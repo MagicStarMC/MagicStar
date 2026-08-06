@@ -7,6 +7,7 @@ void runProtocolRegistryTests();
 void runSessionMapTests();
 void runFixtureEnvelopeTests();
 void runBootstrapContractsTests();
+void runCaptureManifestTests();
 } // namespace magicstar::tests
 
 int main() {
@@ -16,6 +17,7 @@ int main() {
         magicstar::tests::runSessionMapTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();
+        magicstar::tests::runCaptureManifestTests();
         std::cout << "MagicStar unit tests passed\n";
         return 0;
     } catch (std::exception const& error) {
