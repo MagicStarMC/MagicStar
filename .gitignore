@@ -1,0 +1,6 @@
+.xmake/
+build/
+bin/
+.tmp/
+tests/probe/f001-probe.exe
+tests/probe/probe.exe

@@ -1,0 +1,478 @@
+#include "MagicStar/ProtocolRegistry.h"
+
+#include "ll/api/Versions.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/player/PlayerConnectEvent.h"
+#include "ll/api/event/server/ServerStoppingEvent.h"
+#include "ll/api/event/world/ServerLevelTickEvent.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
+#include "ll/api/mod/RegisterHelper.h"
+
+#include "mc/common/SharedConstants.h"
+#include "mc/network/NetworkConnection.h"
+#include "mc/network/NetworkIdentifier.h"
+#include "mc/network/NetworkSystem.h"
+#include "mc/network/ServerNetworkHandler.h"
+#include "mc/network/connection/DisconnectFailReason.h"
+#include "mc/network/packet/RequestNetworkSettingsPacket.h"
+#include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <array>
+#include <memory>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#    include <Windows.h>
+#    include <bcrypt.h>
+#    pragma comment(lib, "bcrypt.lib")
+#endif
+
+namespace magicstar {
+namespace {
+
+constexpr int kCanonicalProtocol = ProtocolRegistry::kCanonicalProtocol;
+constexpr int kNativeRejectProtocol = 0;
+constexpr char kTargetBdsSha256[] =
+    "6E87A27FFB89EA178F257C39D0718A763930366DF991DFE0A6561C19109FF7A8";
+
+static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
+              "MagicStar requires the LL 26.20 RequestNetworkSettings payload layout");
+static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) == 0,
+              "MagicStar requires the protocol field at payload offset zero");
+static_assert(sizeof(NetworkIdentifier) == 176,
+              "MagicStar requires the LL 26.20 NetworkIdentifier layout");
+
+enum class RequestDisposition {
+    PassOriginal,
+    NativeVersionReject,
+    Drop,
+};
+
+struct SessionIdentity {
+    std::string ownerKey;
+    std::string connectionToken;
+};
+
+SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
+    auto endpoint = source.getIPAndPort();
+    if (source.getType() == NetworkIdentifier::Type::RakNet) {
+        auto guid = source.getRakNetGUID();
+        return {
+            "raknet:" + std::to_string(guid.g),
+            endpoint + "#" + std::to_string(guid.systemIndex),
+        };
+    }
+
+    auto serialized = source.toString();
+    if (endpoint.empty()) {
+        endpoint = serialized;
+    }
+    return {
+        "type:" + std::to_string(static_cast<int>(source.getType())) + ":" + serialized,
+        endpoint,
+    };
+}
+
+} // namespace
+
+class MagicStar {
+public:
+    using SessionKey = std::string;
+
+    static MagicStar& getInstance() {
+        static MagicStar instance;
+        return instance;
+    }
+
+    MagicStar() : mSelf(*ll::mod::NativeMod::current()) {}
+
+    [[nodiscard]] ll::mod::NativeMod& getSelf() const { return mSelf; }
+
+    bool load() {
+        getSelf().getLogger().info("MagicStar F001 loading");
+        return true;
+    }
+
+    bool enable();
+    bool disable();
+
+    // Called by the RequestNetworkSettings hook. Rejection is delegated to the
+    // native version-mismatch path because disconnectClient is unsafe this early.
+    RequestDisposition processRequest(
+        NetworkIdentifier const&             source,
+        RequestNetworkSettingsPacket const& packet
+    );
+
+    void onConnectionClosed(NetworkIdentifier const& source) {
+        auto identity = sessionIdentity(source);
+        (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+    }
+
+    void onPlayerConnect(ll::event::PlayerConnectEvent& event) {
+        auto identity = sessionIdentity(event.networkIdentifier());
+        (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
+    }
+
+    void onServerTick() { (void)mSessions.purgeExpired(); }
+
+    void onServerStopping() { mSessions.clear(); }
+
+private:
+    bool validateAbi();
+    bool validateBdsImage();
+    bool installHooks();
+    void uninstallHooks();
+
+    ll::mod::NativeMod&                                  mSelf;
+    ProtocolRegistry                                     mRegistry;
+    SessionMap<SessionKey>                               mSessions;
+    std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
+    bool                                                 mHooksInstalled = false;
+};
+
+LL_TYPE_INSTANCE_HOOK(
+    RequestNetworkSettingsHook,
+    ll::memory::HookPriority::High,
+    ServerNetworkHandler,
+    &ServerNetworkHandler::$handle,
+    void,
+    NetworkIdentifier const& source,
+    RequestNetworkSettingsPacket const& packet
+) {
+    auto disposition = MagicStar::getInstance().processRequest(source, packet);
+    if (disposition == RequestDisposition::PassOriginal) {
+        origin(source, packet);
+        return;
+    }
+    if (disposition == RequestDisposition::NativeVersionReject) {
+        RequestNetworkSettingsPacket rejected;
+        rejected.mClientNetworkVersion = kNativeRejectProtocol;
+        origin(source, rejected);
+    }
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    ConnectionClosedHook,
+    ll::memory::HookPriority::High,
+    NetworkSystem,
+    &NetworkSystem::$onConnectionClosed,
+    void,
+    NetworkIdentifier const&                    source,
+    Connection::DisconnectFailReason const     reason,
+    std::string const&                          messageFromServer,
+    std::string const&                          messageBodyOverride,
+    bool                                        skipDisconnectMessage,
+    Json::Value const&                          sessionSummary
+) {
+    MagicStar::getInstance().onConnectionClosed(source);
+    origin(
+        source,
+        reason,
+        messageFromServer,
+        messageBodyOverride,
+        skipDisconnectMessage,
+        sessionSummary
+    );
+}
+
+bool MagicStar::validateBdsImage() {
+#if defined(_WIN32)
+    auto& logger = getSelf().getLogger();
+    std::array<wchar_t, 32768> path{};
+    DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size()) {
+        logger.error("MagicStar disabled: unable to resolve BDS executable path for SHA-256 verification");
+        return false;
+    }
+
+    auto hashFile = [](std::wstring const& candidate) {
+        HANDLE file = CreateFileW(
+            candidate.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr
+        );
+        if (file == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+
+        BCRYPT_ALG_HANDLE algorithm = nullptr;
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        PUCHAR hashObject = nullptr;
+        bool ok = false;
+        do {
+            if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) {
+                break;
+            }
+            ULONG objectLength = 0;
+            ULONG resultLength = 0;
+            if (BCryptGetProperty(
+                    algorithm,
+                    BCRYPT_OBJECT_LENGTH,
+                    reinterpret_cast<PUCHAR>(&objectLength),
+                    sizeof(objectLength),
+                    &resultLength,
+                    0
+                ) != 0
+                || objectLength == 0) {
+                break;
+            }
+            hashObject = static_cast<PUCHAR>(HeapAlloc(GetProcessHeap(), 0, objectLength));
+            if (!hashObject
+                || BCryptCreateHash(algorithm, &hash, hashObject, objectLength, nullptr, 0, 0) != 0) {
+                break;
+            }
+
+            std::array<BYTE, 64 * 1024> buffer{};
+            DWORD bytesRead = 0;
+            for (;;) {
+                if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, nullptr)) {
+                    break;
+                }
+                if (bytesRead == 0) {
+                    ok = true;
+                    break;
+                }
+                if (BCryptHashData(hash, buffer.data(), bytesRead, 0) != 0) {
+                    break;
+                }
+            }
+            if (!ok) {
+                break;
+            }
+
+            std::array<BYTE, 32> digest{};
+            if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0) {
+                break;
+            }
+            char hex[65]{};
+            static constexpr char digits[] = "0123456789ABCDEF";
+            for (std::size_t i = 0; i < digest.size(); ++i) {
+                hex[i * 2]     = digits[digest[i] >> 4];
+                hex[i * 2 + 1] = digits[digest[i] & 0x0F];
+            }
+            ok = std::string(hex, 64) == kTargetBdsSha256;
+        } while (false);
+
+        if (hash) {
+            BCryptDestroyHash(hash);
+        }
+        if (hashObject) {
+            HeapFree(GetProcessHeap(), 0, hashObject);
+        }
+        if (algorithm) {
+            BCryptCloseAlgorithmProvider(algorithm, 0);
+        }
+        CloseHandle(file);
+        return ok;
+    };
+
+    std::wstring currentPath(path.data(), length);
+    std::vector<std::wstring> candidates{currentPath};
+    auto separator = currentPath.find_last_of(L"\\/");
+    if (separator != std::wstring::npos) {
+        auto directory = currentPath.substr(0, separator + 1);
+        // LeviLamina's Windows preloader runs from bedrock_server_mod.exe while
+        // retaining the exact official image beside it as bedrock_server.exe.bak.
+        candidates.push_back(directory + L"bedrock_server.exe.bak");
+        candidates.push_back(directory + L"bedrock_server.exe");
+    }
+
+    for (auto const& candidate : candidates) {
+        if (hashFile(candidate)) {
+            logger.info("MagicStar verified the pinned BDS SHA-256 image");
+            return true;
+        }
+    }
+
+    logger.error("MagicStar disabled: no loaded or sibling BDS image matches pinned SHA-256");
+    return false;
+#else
+    getSelf().getLogger().error("MagicStar disabled: BDS executable SHA-256 verification requires Windows BCrypt");
+    return false;
+#endif
+}
+
+bool MagicStar::validateAbi() {
+    auto& logger = getSelf().getLogger();
+    auto bdsProtocol = SharedConstants::NetworkProtocolVersion();
+    auto llProtocol  = ll::getNetworkProtocolVersion();
+
+    logger.info(
+        "MagicStar ABI target: bds_protocol={}, ll_reported_protocol={}, bds_sha256={}",
+        bdsProtocol,
+        llProtocol,
+        kTargetBdsSha256
+    );
+
+    if (bdsProtocol != kCanonicalProtocol) {
+        logger.error(
+            "MagicStar disabled: BDS protocol {} does not match canonical protocol {}",
+            bdsProtocol,
+            kCanonicalProtocol
+        );
+        return false;
+    }
+
+    if (llProtocol != kCanonicalProtocol) {
+        // LeviLamina 26.20's generated banner value is known to report 944. It is
+        // informational only; the official BDS SharedConstants value is authoritative.
+        logger.warn(
+            "LeviLamina reported protocol {} (known banner mismatch); using BDS protocol {}",
+            llProtocol,
+            bdsProtocol
+        );
+    }
+
+    if (sizeof(RequestNetworkSettingsPacketPayload) != sizeof(int)
+        || offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) != 0
+        || sizeof(NetworkIdentifier) != 176) {
+        logger.error("MagicStar disabled: generated network ABI layout check failed");
+        return false;
+    }
+    return validateBdsImage();
+}
+
+bool MagicStar::installHooks() {
+    auto& logger = getSelf().getLogger();
+    bool requestInstalled = false;
+    bool closeInstalled   = false;
+
+    try {
+        int requestResult = RequestNetworkSettingsHook::hook(false);
+        if (requestResult != 0) {
+            logger.error("MagicStar disabled: RequestNetworkSettings hook failed ({})", requestResult);
+            return false;
+        }
+        requestInstalled = true;
+
+        int closeResult = ConnectionClosedHook::hook(false);
+        if (closeResult != 0) {
+            logger.error("MagicStar disabled: connection-close hook failed ({})", closeResult);
+            RequestNetworkSettingsHook::unhook(false);
+            return false;
+        }
+        closeInstalled = true;
+    } catch (...) {
+        logger.error("MagicStar disabled: exception while installing ABI hooks");
+        if (closeInstalled) {
+            ConnectionClosedHook::unhook(false);
+        }
+        if (requestInstalled) {
+            RequestNetworkSettingsHook::unhook(false);
+        }
+        return false;
+    }
+
+    mHooksInstalled = true;
+    logger.info("MagicStar F001 hooks installed: request-settings, connection-close");
+    return true;
+}
+
+void MagicStar::uninstallHooks() {
+    if (!mHooksInstalled) {
+        return;
+    }
+    ConnectionClosedHook::unhook(false);
+    RequestNetworkSettingsHook::unhook(false);
+    mHooksInstalled = false;
+}
+
+RequestDisposition MagicStar::processRequest(
+    NetworkIdentifier const&             source,
+    RequestNetworkSettingsPacket const& packet
+) {
+    int protocol = packet.mClientNetworkVersion;
+    auto& logger = getSelf().getLogger();
+    if (source.isUnassigned()) {
+        logger.warn("MagicStar dropped unassigned network identity (protocol={})", protocol);
+        return RequestDisposition::Drop;
+    }
+
+    auto descriptor = mRegistry.find(protocol);
+    if (!descriptor.has_value()) {
+        logger.warn("MagicStar rejected unknown protocol={}", protocol);
+        // Let the native handler emit its tested VersionMismatch response. Calling
+        // disconnectClient from this pre-login boundary is unsafe on the target BDS.
+        return RequestDisposition::PassOriginal;
+    }
+
+    logger.info(
+        "MagicStar captured protocol={} game_version={} enabled={}",
+        descriptor->id,
+        descriptor->gameVersion,
+        descriptor->enabled
+    );
+
+    if (!descriptor->enabled) {
+        // The native handler owns the pre-login version-mismatch teardown.
+        return RequestDisposition::PassOriginal;
+    }
+
+    auto identity = sessionIdentity(source);
+    auto result = mSessions.begin(identity.ownerKey, protocol, identity.connectionToken);
+    if (result == SessionInsertResult::Duplicate) {
+        logger.warn("MagicStar rejected duplicate active network identity (protocol={})", protocol);
+        return RequestDisposition::NativeVersionReject;
+    }
+    if (result == SessionInsertResult::CapacityExceeded) {
+        logger.warn("MagicStar rejected protocol={} because pending session capacity is full", protocol);
+        return RequestDisposition::NativeVersionReject;
+    }
+
+    // Protocol 975 is already the BDS canonical protocol. No packet or Ping mutation
+    // is needed in F001; the original handler continues with native online auth.
+    return RequestDisposition::PassOriginal;
+}
+
+bool MagicStar::enable() {
+    if (mHooksInstalled) {
+        return true;
+    }
+
+    if (!validateAbi() || !installHooks()) {
+        mSessions.clear();
+        getSelf().getLogger().error(
+            "MagicStar F001 extension disabled; BDS remains on native p975 pass-through"
+        );
+        return true;
+    }
+
+    auto& eventBus = ll::event::EventBus::getInstance();
+    mListeners.push_back(eventBus.emplaceListener<ll::event::ServerStoppingEvent>(
+        [this](ll::event::ServerStoppingEvent&) { onServerStopping(); }
+    ));
+    mListeners.push_back(eventBus.emplaceListener<ll::event::PlayerConnectEvent>(
+        [this](ll::event::PlayerConnectEvent& event) { onPlayerConnect(event); }
+    ));
+    mListeners.push_back(eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
+        [this](ll::event::ServerLevelTickEvent&) { onServerTick(); }
+    ));
+
+    getSelf().getLogger().info(
+        "MagicStar F001 enabled: canonical p975, 944/1001/766 disabled, Ping untouched"
+    );
+    return true;
+}
+
+bool MagicStar::disable() {
+    uninstallHooks();
+    auto& eventBus = ll::event::EventBus::getInstance();
+    for (auto& listener : mListeners) {
+        eventBus.removeListener(listener);
+    }
+    mListeners.clear();
+    onServerStopping();
+    return true;
+}
+
+} // namespace magicstar
+
+LL_REGISTER_MOD(magicstar::MagicStar, magicstar::MagicStar::getInstance());
