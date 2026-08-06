@@ -1,44 +1,40 @@
-# MagicStar Protocol Gateway
+# MagicStar Protocol Plugin
 
-MagicStar 是为 LeviLamina / Bedrock Dedicated Server 设计的多协议兼容网关。
-目标后端固定为 Minecraft Bedrock `1.26.20`（network protocol `975`），首期计划接入
-`1.26.10`（`944`）、`1.26.20`（`975`）和 `1.26.30`（`1001`）客户端。
+MagicStar 是面向 LeviLamina / Bedrock Dedicated Server 的单端口多协议插件。
+后端目标是 Minecraft Bedrock `1.26.20.5`，network protocol `975`。当前 F001 只对 `975`
+做原生透传；历史版本先完成协议捕获和受控拒绝，后续 adapter 切片通过后才会声明支持：
 
-> 当前状态：架构设计完成，尚无可运行的协议转换代码。`1.21.50`（`766`）仅为远期研究目标，
-> 不能宣称已支持。
+- `1.26.10` / protocol `944`
+- `1.26.20` / protocol `975`
+- `1.26.30` / protocol `1001`
 
-## 为什么不是纯 LeviLamina 插件
+`1.21.50` / `766` 只列入研究队列，尚未支持。
 
-LeviLamina 的公开 Network API 面向自定义数据包，公开事件也发生在 Bedrock 登录协议之后。
-它没有稳定的 RakNet、`RequestNetworkSettings`、`Login`、加密握手或 `StartGame` 前置拦截接口。
-直接 hook BDS 私有符号会把实现绑定到每个 BDS ABI，无法成为可维护的多版本方案。
+## 当前架构
 
-因此 MagicStar 作为一套产品交付两个组件：
-
-- `magicstar-gateway`：Go 独立进程，处理 RakNet、认证、加密、压缩和协议转换。
-- `magicstar-ll`：薄 LeviLamina C++ 插件，负责会话证明、状态、排空和服内管理，不处理协议数据面。
+MagicStar 使用锁定 BDS/LeviLamina ABI 的原生 hook，在 `RequestNetworkSettings` 边界记录协议，
+并让 canonical p975 继续走 BDS 原生在线认证。F001 尚未安装 Packet read/write 或历史 schema
+转换 hook；944/1001/766/未知协议通过 BDS 原生 VersionMismatch 路径受控拒绝。
 
 ```mermaid
 flowchart LR
-    C["Bedrock clients<br/>944 / 975 / 1001"] -->|"public UDP"| G["magicstar-gateway"]
-    G -->|"private protocol 975"| B["BDS 1.26.20"]
-    P["magicstar-ll control plugin"] <-->|"local authenticated control"| G
-    P --- B
+    C["Client 944 / 975 / 1001"] -->|"one UDP endpoint"| R["RakNet + RequestNetworkSettings"]
+    R --> H["MagicStar private hooks"]
+    H -->|"p975 native pass-through"| W["World / gameplay"]
 ```
 
-## 安全前提
+这不是纯公开 LeviLamina API 方案。它依赖 BDS 私有符号和精确 ABI，因此每个 BDS patch 必须有
+独立构建、启动自检和真实客户端验收。Go/gophertunnel 保留为抓包、codec 对照和未来侧车备选，
+不作为当前首版运行时依赖。
 
-协议翻译必须终止客户端会话，因此不能把原客户端的端到端加密直接转发给 BDS。
-推荐模式是由公网网关验证 Xbox 身份，BDS 仅绑定回环或受保护私网并关闭自身在线认证，
-网关只转交它已经验证过的玩家名、UUID 和 XUID。BDS 端口一旦可被公网或不可信主机直连，
-该模式立即失去安全性。
+F001 的自动化负向矩阵和 p975 Login 阶段探针已通过；真实 Xbox 在线客户端的 StartGame、移动、
+聊天和断开仍是发布门槛。
 
-不支持以下做法：
+## 单端口行为
 
-- 为了兼容而跳过公网客户端身份验证。
-- 使用代理自己的 Xbox 账号代表所有玩家登录后端。
-- 信任客户端可修改的 `ClientData` 中的 XUID。
-- 对未知包、未知枚举或缺失 runtime ID 映射做原始字节兜底。
+服务器列表 Ping 保持原始 p975 数据，不按版本修改。客户端真正连接后，在
+`RequestNetworkSettingsPacket::mClientNetworkVersion` 中报告协议；MagicStar 用这个值做精确
+allowlist 和每连接状态绑定。无法识别的协议会受控断开，不会选择“最近版本”。
 
 ## 文档
 
@@ -46,14 +42,10 @@ flowchart LR
 - [协议与测试矩阵](docs/protocol-matrix.md)
 - [威胁模型](docs/threat-model.md)
 
-## 主要证据
+## 参考与许可证
 
 - [LeviLamina Network API](https://github.com/LiteLDev/LeviLamina/blob/main/docs/main/contents/api_reference/network.zh.md)
-- [LeviLamina Event API](https://github.com/LiteLDev/LeviLamina/blob/main/docs/main/contents/api_reference/event.zh.md)
-- [gophertunnel Protocol interface](https://github.com/Sandertv/gophertunnel/blob/master/minecraft/protocol.go)
-- [gophertunnel listener configuration](https://github.com/Sandertv/gophertunnel/blob/master/minecraft/listener.go)
-- [gophertunnel dialer identity behavior](https://github.com/Sandertv/gophertunnel/blob/master/minecraft/dial.go)
+- [gophertunnel v1.56.0](https://github.com/Sandertv/gophertunnel/tree/v1.56.0)
 - [Mojang Bedrock protocol docs](https://github.com/Mojang/bedrock-protocol-docs)
-
-依赖许可证将在引入代码时逐项记录。gophertunnel 为 MIT；Mojang 协议文档不是可直接复制的
-宽松许可证代码来源；SculkCatalystMC/Protocol 为 MPL-2.0，当前设计不依赖它。
+- 本机 Glacie 源码仅作为 hook 设计参考，不直接复制实现；其构建文件声明 LGPL-3，具体复用须先完成许可证审查。
+- SculkCatalystMC/Protocol 为 MPL-2.0，当前只作为协议模型参考，不直接链接其运行时。

@@ -1,0 +1,7 @@
+{
+  "name": "MagicStar",
+  "entry": "MagicStar.dll",
+  "version": "${modVersion}",
+  "type": "native",
+  "platform": "${modPlatform}"
+}

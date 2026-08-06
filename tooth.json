@@ -1,0 +1,54 @@
+{
+  "format_version": 3,
+  "format_uuid": "bb4be0b4-9fd8-4fb4-9aa9-54d5f974f001",
+  "tooth": "github.com/MagicStarMC/MagicStar",
+  "version": "0.1.0",
+  "info": {
+    "name": "MagicStar",
+    "description": "Single-port Bedrock protocol capture foundation for LeviLamina.",
+    "tags": [
+      "platform:levilamina",
+      "type:mod",
+      "protocol:975"
+    ],
+    "avatar_url": ""
+  },
+  "variants": [
+    {
+      "label": "server",
+      "platform": "win-x64",
+      "dependencies": {
+        "github.com/LiteLDev/LeviLamina": "26.20.0",
+          "github.com/LiteLDev/bds": "1.26.20.5",
+        "github.com/LiteLDev/bedrock-runtime-data": "26.20.5-server.4"
+      },
+      "assets": [
+        {
+          "type": "zip",
+          "urls": [
+            "https://{{tooth}}/releases/download/v{{version}}/MagicStar-server-windows-x64.zip"
+          ],
+          "placements": [
+            {
+              "type": "dir",
+              "src": "MagicStar/",
+              "dest": "plugins/MagicStar/"
+            }
+          ]
+        }
+      ],
+      "preserve_files": [],
+      "remove_files": [],
+      "scripts": {
+        "pre_install": [],
+        "install": [],
+        "post_install": [],
+        "pre_pack": [],
+        "post_pack": [],
+        "pre_uninstall": [],
+        "uninstall": [],
+        "post_uninstall": []
+      }
+    }
+  ]
+}
