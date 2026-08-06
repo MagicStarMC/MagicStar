@@ -77,6 +77,30 @@ public:
         return ConversionResult::Unsupported;
     }
 
+    // Keep the pair policy reusable by evidence-only contracts without exposing mutable registry state.
+    [[nodiscard]] static constexpr bool isValidDirection(PacketDirection direction) noexcept {
+        return validDirection(direction);
+    }
+
+    [[nodiscard]] static constexpr bool isValidResult(ConversionResult result) noexcept {
+        return validResult(result);
+    }
+
+    [[nodiscard]] static constexpr bool isValidCriticality(PacketCriticality criticality) noexcept {
+        return validCriticality(criticality);
+    }
+
+    [[nodiscard]] static constexpr bool isValidPair(
+        PacketDirection direction,
+        ProtocolPair const& protocols
+    ) noexcept {
+        return validPair(direction, protocols);
+    }
+
+    [[nodiscard]] static constexpr bool isValidKey(AdapterKey const& key) noexcept {
+        return validKey(key);
+    }
+
 private:
     [[nodiscard]] static constexpr bool validDirection(PacketDirection direction) noexcept {
         switch (direction) {
@@ -121,7 +145,8 @@ private:
     }
 
     [[nodiscard]] static constexpr bool validKey(AdapterKey const& key) noexcept {
-        return validDirection(key.direction) && validPair(key.direction, key.protocols);
+        return validDirection(key.direction) && validPair(key.direction, key.protocols)
+            && key.sourcePacketId != 0;
     }
 
     [[nodiscard]] static constexpr bool validate(std::span<AdapterContract const> contracts) noexcept {
