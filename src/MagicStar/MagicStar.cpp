@@ -18,12 +18,30 @@
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
 #include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
 
+#ifndef MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    define MAGICSTAR_P1001_LOGIN_CANARY_BUILD 0
+#endif
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include "mc/network/packet/LoginPacket.h"
+#    include "mc/network/packet/LoginPacketPayload.h"
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <array>
 #include <memory>
 #include <string>
 #include <vector>
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include <atomic>
+#    include <string_view>
+#    include <type_traits>
+#    if !defined(_WIN32)
+#        include <cstdlib>
+#    endif
+#endif
 
 #if defined(_WIN32)
 #    include <Windows.h>
@@ -46,10 +64,23 @@ static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersio
 static_assert(sizeof(NetworkIdentifier) == 176,
               "MagicStar requires the LL 26.20 NetworkIdentifier layout");
 
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+constexpr int kP1001Protocol = 1001;
+static_assert(sizeof(LoginPacketPayload) == 16,
+              "MagicStar requires the LL 26.20 Login payload layout");
+static_assert(offsetof(LoginPacketPayload, mClientNetworkVersion) == 0,
+              "MagicStar requires the Login protocol field at payload offset zero");
+static_assert(std::is_base_of_v<LoginPacketPayload, LoginPacket>,
+              "MagicStar requires LoginPacket to expose the generated Login payload base");
+#endif
+
 enum class RequestDisposition {
     PassOriginal,
     NativeVersionReject,
     Drop,
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    ForwardCanonicalCanary,
+#endif
 };
 
 struct SessionIdentity {
@@ -107,6 +138,10 @@ public:
         RequestNetworkSettingsPacket const& packet
     );
 
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
+#endif
+
     void onConnectionClosed(NetworkIdentifier const& source) {
         auto identity = sessionIdentity(source);
         (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
@@ -132,6 +167,11 @@ private:
     SessionMap<SessionKey>                               mSessions;
     std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
     bool                                                 mHooksInstalled = false;
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    [[nodiscard]] bool validateLoginCanaryAbi();
+    std::atomic_bool                                      mLoginCanaryReady{false};
+    bool                                                  mLoginHookInstalled = false;
+#endif
 };
 
 LL_TYPE_INSTANCE_HOOK(
@@ -153,7 +193,30 @@ LL_TYPE_INSTANCE_HOOK(
         rejected.mClientNetworkVersion = kNativeRejectProtocol;
         origin(source, rejected);
     }
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    if (disposition == RequestDisposition::ForwardCanonicalCanary) {
+        RequestNetworkSettingsPacket canonical;
+        canonical.mClientNetworkVersion = kCanonicalProtocol;
+        origin(source, canonical);
+    }
+#endif
 }
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+LL_TYPE_INSTANCE_HOOK(
+    LoginHook,
+    ll::memory::HookPriority::High,
+    ServerNetworkHandler,
+    &ServerNetworkHandler::$handle,
+    void,
+    NetworkIdentifier const& source,
+    std::shared_ptr<LoginPacket> packet
+) {
+    if (MagicStar::getInstance().processLogin(source, packet)) {
+        origin(source, std::move(packet));
+    }
+}
+#endif
 
 LL_TYPE_INSTANCE_HOOK(
     ConnectionClosedHook,
@@ -178,6 +241,36 @@ LL_TYPE_INSTANCE_HOOK(
         sessionSummary
     );
 }
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+namespace {
+
+bool loginCanaryEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_LOGIN_CANARY",
+        value.data(),
+        static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_LOGIN_CANARY");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
+} // namespace
+
+bool MagicStar::validateLoginCanaryAbi() {
+    if (sizeof(LoginPacketPayload) != 16
+        || offsetof(LoginPacketPayload, mClientNetworkVersion) != 0) {
+        getSelf().getLogger().warn("MagicStar p1001 login canary stage=abi_rejected");
+        return false;
+    }
+    return true;
+}
+#endif
 
 bool MagicStar::validateBdsImage() {
 #if defined(_WIN32)
@@ -373,10 +466,38 @@ bool MagicStar::installHooks() {
 
     mHooksInstalled = true;
     logger.info("MagicStar F001 hooks installed: request-settings, connection-close");
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    if (!loginCanaryEnvironmentEnabled()) {
+        logger.info("MagicStar p1001 login canary stage=environment_disabled");
+    } else if (validateLoginCanaryAbi()) {
+        int loginResult = -1;
+        try {
+            loginResult = LoginHook::hook(false);
+        } catch (...) {
+            logger.warn("MagicStar p1001 login canary stage=hook_exception");
+        }
+        if (loginResult == 0) {
+            mLoginHookInstalled = true;
+            mLoginCanaryReady.store(true, std::memory_order_release);
+            logger.info("MagicStar p1001 login canary stage=ready");
+        } else if (loginResult != -1) {
+            logger.warn("MagicStar p1001 login canary stage=hook_failed result={}", loginResult);
+        }
+    }
+#endif
+
     return true;
 }
 
 void MagicStar::uninstallHooks() {
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    mLoginCanaryReady.store(false, std::memory_order_release);
+    if (mLoginHookInstalled) {
+        LoginHook::unhook(false);
+        mLoginHookInstalled = false;
+    }
+#endif
     if (!mHooksInstalled) {
         return;
     }
@@ -412,6 +533,18 @@ RequestDisposition MagicStar::processRequest(
     );
 
     if (!descriptor->enabled) {
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        if (protocol == kP1001Protocol && mLoginCanaryReady.load(std::memory_order_acquire)) {
+            auto identity = sessionIdentity(source);
+            auto result = mSessions.begin(identity.ownerKey, protocol, identity.connectionToken);
+            if (result == SessionInsertResult::Inserted) {
+                logger.info("MagicStar p1001 login canary stage=request_forward protocol={}", protocol);
+                return RequestDisposition::ForwardCanonicalCanary;
+            }
+            logger.warn("MagicStar p1001 login canary stage=request_reject protocol={}", protocol);
+            return RequestDisposition::NativeVersionReject;
+        }
+#endif
         // The native handler owns the pre-login version-mismatch teardown.
         return RequestDisposition::PassOriginal;
     }
@@ -431,6 +564,38 @@ RequestDisposition MagicStar::processRequest(
     // is needed in F001; the original handler continues with native online auth.
     return RequestDisposition::PassOriginal;
 }
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+bool MagicStar::processLogin(
+    NetworkIdentifier const&                   source,
+    std::shared_ptr<LoginPacket> const& packet
+) {
+    if (!packet) {
+        getSelf().getLogger().warn("MagicStar p1001 login canary stage=login_null_drop");
+        return false;
+    }
+
+    int protocol = packet->mClientNetworkVersion;
+    if (protocol != kP1001Protocol) {
+        return true;
+    }
+
+    if (!mLoginCanaryReady.load(std::memory_order_acquire)) {
+        getSelf().getLogger().warn("MagicStar p1001 login canary stage=login_drop protocol={}", protocol);
+        return false;
+    }
+
+    auto identity = sessionIdentity(source);
+    if (!mSessions.markLoginForwarded(identity.ownerKey, identity.connectionToken, kP1001Protocol)) {
+        getSelf().getLogger().warn("MagicStar p1001 login canary stage=login_drop protocol={}", protocol);
+        return false;
+    }
+
+    packet->mClientNetworkVersion = kCanonicalProtocol;
+    getSelf().getLogger().info("MagicStar p1001 login canary stage=login_forward protocol={}", protocol);
+    return true;
+}
+#endif
 
 bool MagicStar::enable() {
     if (mHooksInstalled) {

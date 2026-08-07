@@ -31,6 +31,7 @@ enum class SessionState {
     Pending,
     Authenticated,
     Closing,
+    LoginForwarded,
 };
 
 enum class SessionInsertResult {
@@ -99,12 +100,33 @@ public:
         TimePoint now = Clock::now()
     ) {
         std::scoped_lock lock(mMutex);
+        purgeExpiredLocked(now);
+
         auto it = mSessions.find(key);
         if (it == mSessions.end() || it->second.connectionToken != connectionToken
             || it->second.state == SessionState::Closing) {
             return false;
         }
         it->second.state    = SessionState::Authenticated;
+        it->second.lastSeen = now;
+        return true;
+    }
+
+    [[nodiscard]] bool markLoginForwarded(
+        Key const& key,
+        Token const& connectionToken,
+        int expectedProtocol,
+        TimePoint now = Clock::now()
+    ) {
+        std::scoped_lock lock(mMutex);
+        purgeExpiredLocked(now);
+
+        auto it = mSessions.find(key);
+        if (it == mSessions.end() || it->second.connectionToken != connectionToken
+            || it->second.protocol != expectedProtocol || it->second.state != SessionState::Pending) {
+            return false;
+        }
+        it->second.state    = SessionState::LoginForwarded;
         it->second.lastSeen = now;
         return true;
     }
@@ -169,11 +191,15 @@ public:
     }
 
 private:
+    static bool isPreAuth(SessionState state) {
+        return state == SessionState::Pending || state == SessionState::LoginForwarded;
+    }
+
     std::size_t pendingCountLocked() const {
         std::size_t count = 0;
         for (auto const& [key, record] : mSessions) {
             (void)key;
-            if (record.state == SessionState::Pending) {
+            if (isPreAuth(record.state)) {
                 ++count;
             }
         }
@@ -184,7 +210,7 @@ private:
         std::size_t removed = 0;
         for (auto it = mSessions.begin(); it != mSessions.end();) {
             auto const& record = it->second;
-            bool expired = record.state == SessionState::Pending
+            bool expired = isPreAuth(record.state)
                 && now >= record.lastSeen
                 && now - record.lastSeen >= mPendingTtl;
             if (expired) {

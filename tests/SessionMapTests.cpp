@@ -70,6 +70,104 @@ void runSessionMapTests() {
     require(current.has_value() && current->connectionToken == "new",
             "reused identity lost the new connection token");
 
+    Map forwarded(1, std::chrono::seconds{10});
+    require(forwarded.begin(20, 1001, "forwarded", t0) == SessionInsertResult::Inserted,
+            "forwarded session not inserted");
+    require(!forwarded.markLoginForwarded(21, "forwarded", 1001, t0 + std::chrono::seconds{1}),
+            "missing session accepted login forwarding");
+    require(!forwarded.markLoginForwarded(20, "wrong", 1001, t0 + std::chrono::seconds{2}),
+            "wrong token accepted login forwarding");
+    require(!forwarded.markLoginForwarded(20, "forwarded", 975, t0 + std::chrono::seconds{3}),
+            "wrong protocol accepted login forwarding");
+    auto unchanged = forwarded.lookup(20, t0 + std::chrono::seconds{3});
+    require(unchanged.has_value() && unchanged->state == SessionState::Pending
+                && unchanged->lastSeen == t0,
+            "failed login forwarding changed the session");
+    auto forwardedAt = t0 + std::chrono::seconds{4};
+    require(forwarded.markLoginForwarded(20, "forwarded", 1001, forwardedAt),
+            "login forwarding transition failed");
+    auto forwardedRecord = forwarded.lookup(20, forwardedAt);
+    require(forwardedRecord.has_value() && forwardedRecord->state == SessionState::LoginForwarded
+                && forwardedRecord->lastSeen == forwardedAt,
+            "forwarded state or timestamp missing");
+    require(forwarded.pendingCount() == 1, "forwarded session not counted against pending cap");
+    require(forwarded.begin(21, 1001, "blocked", forwardedAt) == SessionInsertResult::CapacityExceeded,
+            "forwarded session did not occupy pending capacity");
+    require(!forwarded.markLoginForwarded(20, "forwarded", 1001, forwardedAt + std::chrono::seconds{1}),
+            "forwarded session transitioned twice");
+    auto repeated = forwarded.lookup(20, forwardedAt + std::chrono::seconds{1});
+    require(repeated.has_value() && repeated->state == SessionState::LoginForwarded
+                && repeated->lastSeen == forwardedAt,
+            "repeated login forwarding changed the session");
+    require(forwarded.contains(20, forwardedAt + std::chrono::seconds{9}),
+            "forwarded session expired before refreshed TTL");
+    require(!forwarded.contains(20, forwardedAt + std::chrono::seconds{10}),
+            "forwarded session survived exact TTL boundary");
+
+    Map expiredAuthentication;
+    require(expiredAuthentication.begin(22, 1001, "expired", t0) == SessionInsertResult::Inserted,
+            "expiring authentication session not inserted");
+    require(expiredAuthentication.markLoginForwarded(22, "expired", 1001, t0 + std::chrono::seconds{1}),
+            "expiring authentication session not forwarded");
+    require(!expiredAuthentication.markAuthenticated(22, "expired", t0 + std::chrono::seconds{11}),
+            "expired forwarded session authenticated at the TTL boundary");
+    require(!expiredAuthentication.contains(22, t0 + std::chrono::seconds{11}),
+            "expired forwarded session survived failed authentication");
+
+    Map expiredPending;
+    require(expiredPending.begin(23, 975, "pending-expired", t0) == SessionInsertResult::Inserted,
+            "expiring pending session not inserted");
+    require(!expiredPending.markAuthenticated(23, "pending-expired", t0 + std::chrono::seconds{10}),
+            "expired pending session authenticated at the TTL boundary");
+    require(!expiredPending.contains(23, t0 + std::chrono::seconds{10}),
+            "expired pending session survived failed authentication");
+
+    Map forwardedAuth;
+    require(forwardedAuth.begin(30, 1001, "auth", t0) == SessionInsertResult::Inserted,
+            "authentication session not inserted");
+    require(forwardedAuth.markLoginForwarded(30, "auth", 1001, t0 + std::chrono::seconds{1}),
+            "authentication session not forwarded");
+    require(forwardedAuth.markAuthenticated(30, "auth", t0 + std::chrono::seconds{2}),
+            "forwarded p1001 session was not authenticated");
+    auto authenticatedBeforeReject = forwardedAuth.lookup(30, t0 + std::chrono::seconds{2});
+    require(!forwardedAuth.markLoginForwarded(30, "auth", 1001, t0 + std::chrono::seconds{3}),
+            "authenticated session accepted login forwarding");
+    auto authenticatedAfterReject = forwardedAuth.lookup(30, t0 + std::chrono::seconds{3});
+    require(authenticatedBeforeReject.has_value() && authenticatedAfterReject.has_value()
+                && authenticatedAfterReject->state == SessionState::Authenticated
+                && authenticatedAfterReject->lastSeen == authenticatedBeforeReject->lastSeen,
+            "rejected authenticated transition changed the session");
+
+    Map closingReject;
+    require(closingReject.begin(31, 1001, "closing", t0) == SessionInsertResult::Inserted,
+            "closing session not inserted");
+    require(closingReject.markClosing(31, "closing", t0 + std::chrono::seconds{1}),
+            "closing session transition failed");
+    require(!closingReject.markLoginForwarded(31, "closing", 1001, t0 + std::chrono::seconds{2}),
+            "closing session accepted login forwarding");
+    auto closingAfterReject = closingReject.lookup(31, t0 + std::chrono::seconds{2});
+    require(closingAfterReject.has_value() && closingAfterReject->state == SessionState::Closing
+                && closingAfterReject->lastSeen == t0 + std::chrono::seconds{1},
+            "rejected closing transition changed the session");
+
+    Map forwardingRace;
+    require(forwardingRace.begin(40, 1001, "race", t0) == SessionInsertResult::Inserted,
+            "racing session not inserted");
+    std::atomic_int forwardingWins = 0;
+    std::vector<std::thread> forwardingWorkers;
+    for (int i = 0; i < 16; ++i) {
+        forwardingWorkers.emplace_back([&forwardingRace, &forwardingWins, t0] {
+            if (forwardingRace.markLoginForwarded(40, "race", 1001, t0 + std::chrono::seconds{1})) {
+                forwardingWins.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (auto& worker : forwardingWorkers) {
+        worker.join();
+    }
+    require(forwardingWins.load(std::memory_order_relaxed) == 1,
+            "concurrent login forwarding did not have exactly one winner");
+
     Map concurrent(128, std::chrono::seconds{10});
     std::atomic_bool lifecycleFailed = false;
     std::vector<std::thread> workers;
