@@ -12,14 +12,15 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Metadata paths: `minecraft/protocol/info.go`, `minecraft/protocol/packet/id.go`
 - Schema paths: `minecraft/protocol/packet/request_network_settings.go`,
   `minecraft/protocol/packet/network_settings.go`, `minecraft/protocol/packet/play_status.go`,
-  `minecraft/protocol/packet/resource_pack_chunk_request.go`
+  `minecraft/protocol/packet/resource_pack_chunk_request.go`,
+  `minecraft/protocol/packet/resource_pack_client_response.go`
 - License: MIT
 
-The first three schema files are byte-identical at the two pinned commits. The ID 84
-`resource_pack_chunk_request.go` file has an explicit signedness and IO-method difference: p975 uses a
-`uint32` chunk index with `io.Uint32`, while p1001 uses an `int32` chunk index with `io.Int32`. MagicStar's
-codec is an independent implementation based on the schema information; no gophertunnel implementation
-source code is copied. The upstream license text follows once below.
+The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
+the two pinned commits. The ID 84 `resource_pack_chunk_request.go` file has an explicit signedness and
+IO-method difference: p975 uses a `uint32` chunk index with `io.Uint32`, while p1001 uses an `int32` chunk
+index with `io.Int32`. MagicStar's codec is an independent implementation based on the schema information;
+no gophertunnel implementation source code is copied. The upstream license text follows once below.
 
 MIT License
 
