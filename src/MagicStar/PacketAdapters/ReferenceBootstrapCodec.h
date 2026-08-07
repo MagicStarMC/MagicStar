@@ -8,9 +8,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace magicstar::packet_adapters {
 
@@ -18,6 +21,7 @@ enum class ReferenceBootstrapPacket : std::uint8_t {
     RequestNetworkSettings,
     NetworkSettings,
     PlayStatus,
+    ResourcePackChunkRequest,
 };
 
 enum class ReferenceBootstrapCodecStatus : std::uint8_t {
@@ -28,6 +32,9 @@ enum class ReferenceBootstrapCodecStatus : std::uint8_t {
     InvalidBoolean,
     InvalidFloat,
     InvalidPlayStatus,
+    InvalidVarUInt,
+    InvalidStringLength,
+    InvalidChunkIndex,
     OutputTooSmall,
 };
 
@@ -43,6 +50,7 @@ struct ReferenceBootstrapSource {
     std::string_view requestNetworkSettingsPath;
     std::string_view networkSettingsPath;
     std::string_view playStatusPath;
+    std::string_view resourcePackChunkRequestPath;
     std::string_view licenseSpdx;
 
     constexpr bool operator==(ReferenceBootstrapSource const&) const = default;
@@ -53,24 +61,31 @@ struct ReferenceBootstrapContract {
     AdapterKey requirementKey;
     PacketId clientWirePacketId;
     std::string_view upstreamPacketSymbol;
-    std::size_t bodyLength;
-    std::span<SchemaFieldDescriptor const> fields;
+    std::optional<std::size_t> exactBodyLength;
+    std::span<SchemaFieldDescriptor const> canonicalFields;
+    std::span<SchemaFieldDescriptor const> clientFields;
 
     constexpr bool operator==(ReferenceBootstrapContract const& other) const noexcept {
         if (packet != other.packet || requirementKey != other.requirementKey ||
             clientWirePacketId != other.clientWirePacketId ||
-            upstreamPacketSymbol != other.upstreamPacketSymbol || bodyLength != other.bodyLength ||
-            fields.size() != other.fields.size()) {
+            upstreamPacketSymbol != other.upstreamPacketSymbol ||
+            exactBodyLength != other.exactBodyLength ||
+            canonicalFields.size() != other.canonicalFields.size() ||
+            clientFields.size() != other.clientFields.size()) {
             return false;
         }
-        for (std::size_t index = 0; index < fields.size(); ++index) {
-            auto const& left = fields[index];
-            auto const& right = other.fields[index];
-            if (left.ordinal != right.ordinal || left.wireType != right.wireType ||
-                left.cardinality != right.cardinality || left.conditionTag != right.conditionTag ||
-                left.nestedSchemaTag != right.nestedSchemaTag ||
-                left.enumDomainTag != right.enumDomainTag) {
-                return false;
+        for (auto const pair : {std::pair{canonicalFields, other.canonicalFields},
+                                std::pair{clientFields, other.clientFields}}) {
+            for (std::size_t index = 0; index < pair.first.size(); ++index) {
+                auto const& left = pair.first[index];
+                auto const& right = pair.second[index];
+                if (left.ordinal != right.ordinal || left.wireType != right.wireType ||
+                    left.cardinality != right.cardinality ||
+                    left.conditionTag != right.conditionTag ||
+                    left.nestedSchemaTag != right.nestedSchemaTag ||
+                    left.enumDomainTag != right.enumDomainTag) {
+                    return false;
+                }
             }
         }
         return true;
@@ -85,6 +100,7 @@ inline constexpr ReferenceBootstrapSource kReferenceBootstrapSource{
     "minecraft/protocol/packet/request_network_settings.go",
     "minecraft/protocol/packet/network_settings.go",
     "minecraft/protocol/packet/play_status.go",
+    "minecraft/protocol/packet/resource_pack_chunk_request.go",
     "MIT",
 };
 
@@ -107,16 +123,30 @@ inline constexpr std::array<SchemaFieldDescriptor, 1> kPlayStatusFields{{
      "play_status.0_9"},
 }};
 
-inline constexpr std::array<ReferenceBootstrapContract, 3> kReferenceBootstrapContracts{{
+inline constexpr std::array<SchemaFieldDescriptor, 2> kResourcePackChunkRequest975Fields{{
+    {1, SchemaWireType::VarUIntLengthUtf8, FieldCardinality::Required, {}, {}, {}},
+    {2, SchemaWireType::UInt32LittleEndian, FieldCardinality::Required, {}, {}, {}},
+}};
+
+inline constexpr std::array<SchemaFieldDescriptor, 2> kResourcePackChunkRequest1001Fields{{
+    {1, SchemaWireType::VarUIntLengthUtf8, FieldCardinality::Required, {}, {}, {}},
+    {2, SchemaWireType::Int32LittleEndian, FieldCardinality::Required, {}, {}, {}},
+}};
+
+inline constexpr std::array<ReferenceBootstrapContract, 4> kReferenceBootstrapContracts{{
     {ReferenceBootstrapPacket::RequestNetworkSettings,
      {PacketDirection::ClientToServer, {1001, 975}, 193}, 193,
-     "IDRequestNetworkSettings", 4, kRequestNetworkSettingsFields},
+     "IDRequestNetworkSettings", 4, kRequestNetworkSettingsFields, kRequestNetworkSettingsFields},
     {ReferenceBootstrapPacket::NetworkSettings,
      {PacketDirection::ServerToClient, {975, 1001}, 143}, 143,
-     "IDNetworkSettings", 10, kNetworkSettingsFields},
+     "IDNetworkSettings", 10, kNetworkSettingsFields, kNetworkSettingsFields},
     {ReferenceBootstrapPacket::PlayStatus,
      {PacketDirection::ServerToClient, {975, 1001}, 2}, 2,
-     "IDPlayStatus", 4, kPlayStatusFields},
+     "IDPlayStatus", 4, kPlayStatusFields, kPlayStatusFields},
+    {ReferenceBootstrapPacket::ResourcePackChunkRequest,
+     {PacketDirection::ClientToServer, {1001, 975}, 84}, 84,
+     "IDResourcePackChunkRequest", std::nullopt, kResourcePackChunkRequest975Fields,
+     kResourcePackChunkRequest1001Fields},
 }};
 
 inline constexpr auto const& kReferenceBootstrapCodecSource = kReferenceBootstrapSource;
@@ -224,7 +254,7 @@ findReferenceBootstrapContractByWire(PacketDirection direction, PacketId packetI
         contract->requirementKey.direction,
         contract->clientWirePacketId,
         {"sandertv/gophertunnel", kReferenceBootstrapSource.p1001Revision},
-        contract->fields,
+        contract->clientFields,
     };
 }
 
@@ -247,6 +277,12 @@ networkSettingsCatalogBoundDescriptor() noexcept {
 
 [[nodiscard]] constexpr CatalogBoundSchemaDescriptor playStatusCatalogBoundDescriptor() noexcept {
     return referenceBootstrapCatalogBoundDescriptor(ReferenceBootstrapPacket::PlayStatus);
+}
+
+[[nodiscard]] constexpr CatalogBoundSchemaDescriptor
+resourcePackChunkRequestCatalogBoundDescriptor() noexcept {
+    return referenceBootstrapCatalogBoundDescriptor(
+        ReferenceBootstrapPacket::ResourcePackChunkRequest);
 }
 
 struct ReferenceBootstrapCodecReport {
@@ -290,6 +326,20 @@ struct PlayStatusBody {
     constexpr bool operator==(PlayStatusBody const&) const = default;
 };
 
+struct ResourcePackChunkRequest975Body {
+    std::string_view packId;
+    std::uint32_t chunkIndex{};
+
+    constexpr bool operator==(ResourcePackChunkRequest975Body const&) const = default;
+};
+
+struct ResourcePackChunkRequest1001Body {
+    std::string_view packId;
+    std::int32_t chunkIndex{};
+
+    constexpr bool operator==(ResourcePackChunkRequest1001Body const&) const = default;
+};
+
 template <typename Body>
 struct ReferenceBootstrapDecodeResult {
     ReferenceBootstrapCodecReport report{};
@@ -316,6 +366,68 @@ namespace reference_bootstrap_codec_detail {
 
 [[nodiscard]] constexpr bool validStatus(std::int32_t value) noexcept {
     return value >= 0 && value <= 9;
+}
+
+struct VarUInt32 {
+    std::uint32_t value{};
+    std::size_t size{};
+};
+
+[[nodiscard]] constexpr std::size_t varUInt32Size(std::uint32_t value) noexcept {
+    std::size_t size = 1;
+    while (value >= 0x80) {
+        value >>= 7;
+        ++size;
+    }
+    return size;
+}
+
+[[nodiscard]] constexpr std::optional<VarUInt32> readCanonicalVarUInt32(
+    std::span<std::uint8_t const> input
+) noexcept {
+    std::uint32_t value = 0;
+    for (std::size_t index = 0; index < 5 && index < input.size(); ++index) {
+        auto const byte = input[index];
+        if (index == 4 && (byte & 0xf0) != 0) {
+            return std::nullopt;
+        }
+        value |= static_cast<std::uint32_t>(byte & 0x7f) << (index * 7);
+        if ((byte & 0x80) == 0) {
+            auto const size = index + 1;
+            if (varUInt32Size(value) != size) {
+                return std::nullopt;
+            }
+            return VarUInt32{value, size};
+        }
+    }
+    return std::nullopt;
+}
+
+constexpr std::size_t writeVarUInt32(std::span<std::uint8_t> output,
+                                     std::uint32_t value) noexcept {
+    std::size_t index = 0;
+    do {
+        auto byte = static_cast<std::uint8_t>(value & 0x7f);
+        value >>= 7;
+        if (value != 0) {
+            byte |= 0x80;
+        }
+        output[index++] = byte;
+    } while (value != 0);
+    return index;
+}
+
+[[nodiscard]] constexpr std::optional<std::size_t> resourcePackBodyLength(
+    std::size_t packIdLength
+) noexcept {
+    if (packIdLength > std::numeric_limits<std::uint32_t>::max()) {
+        return std::nullopt;
+    }
+    auto const prefixLength = varUInt32Size(static_cast<std::uint32_t>(packIdLength));
+    if (packIdLength > std::numeric_limits<std::size_t>::max() - prefixLength - 4) {
+        return std::nullopt;
+    }
+    return prefixLength + packIdLength + 4;
 }
 
 [[nodiscard]] constexpr std::uint16_t readU16Le(std::span<std::uint8_t const> input,
@@ -484,6 +596,116 @@ decodePlayStatusBody(std::span<std::uint8_t const> input) noexcept {
             ReferenceBootstrapCodecTrust::ReferenceOnly, body};
 }
 
+[[nodiscard]] inline ReferenceBootstrapEncodeResult encodeResourcePackChunkRequest975Body(
+    ResourcePackChunkRequest975Body const& body, std::span<std::uint8_t> output
+) noexcept {
+    using namespace reference_bootstrap_codec_detail;
+    auto const bodyLength = resourcePackBodyLength(body.packId.size());
+    if (!bodyLength.has_value()) {
+        return failure(ReferenceBootstrapCodecStatus::InvalidStringLength);
+    }
+    if (output.size() < bodyLength.value()) {
+        return failure(ReferenceBootstrapCodecStatus::OutputTooSmall);
+    }
+
+    std::array<std::uint8_t, 5> prefix{};
+    auto const prefixLength = writeVarUInt32(prefix, static_cast<std::uint32_t>(body.packId.size()));
+    if (!body.packId.empty()) {
+        std::memmove(output.data() + prefixLength, body.packId.data(), body.packId.size());
+    }
+    std::copy_n(prefix.begin(), prefixLength, output.begin());
+    writeU32Le(output, prefixLength + body.packId.size(), body.chunkIndex);
+    return success(bodyLength.value());
+}
+
+[[nodiscard]] inline ReferenceBootstrapDecodeResult<ResourcePackChunkRequest975Body>
+decodeResourcePackChunkRequest975Body(std::span<std::uint8_t const> input) noexcept {
+    using namespace reference_bootstrap_codec_detail;
+    auto const length = readCanonicalVarUInt32(input);
+    if (!length.has_value()) {
+        return {{ReferenceBootstrapCodecStatus::InvalidVarUInt, 0, 0}, {}, {}};
+    }
+    auto const bodyLength = resourcePackBodyLength(length->value);
+    if (!bodyLength.has_value() || input.size() != bodyLength.value()) {
+        return {{ReferenceBootstrapCodecStatus::InvalidLength, 0, 0}, {}, {}};
+    }
+    auto const packOffset = length->size;
+    auto const indexOffset = packOffset + length->value;
+    ResourcePackChunkRequest975Body body{
+        {reinterpret_cast<char const*>(input.data() + packOffset), length->value},
+        readU32Le(input, indexOffset),
+    };
+    return {{ReferenceBootstrapCodecStatus::Success, input.size(), 0},
+            ReferenceBootstrapCodecTrust::ReferenceOnly, body};
+}
+
+[[nodiscard]] inline ReferenceBootstrapEncodeResult encodeResourcePackChunkRequest1001Body(
+    ResourcePackChunkRequest1001Body const& body, std::span<std::uint8_t> output
+) noexcept {
+    using namespace reference_bootstrap_codec_detail;
+    if (body.chunkIndex < 0) {
+        return failure(ReferenceBootstrapCodecStatus::InvalidChunkIndex);
+    }
+    auto const bodyLength = resourcePackBodyLength(body.packId.size());
+    if (!bodyLength.has_value()) {
+        return failure(ReferenceBootstrapCodecStatus::InvalidStringLength);
+    }
+    if (output.size() < bodyLength.value()) {
+        return failure(ReferenceBootstrapCodecStatus::OutputTooSmall);
+    }
+
+    std::array<std::uint8_t, 5> prefix{};
+    auto const prefixLength = writeVarUInt32(prefix, static_cast<std::uint32_t>(body.packId.size()));
+    if (!body.packId.empty()) {
+        std::memmove(output.data() + prefixLength, body.packId.data(), body.packId.size());
+    }
+    std::copy_n(prefix.begin(), prefixLength, output.begin());
+    writeU32Le(output, prefixLength + body.packId.size(),
+               static_cast<std::uint32_t>(body.chunkIndex));
+    return success(bodyLength.value());
+}
+
+[[nodiscard]] inline ReferenceBootstrapDecodeResult<ResourcePackChunkRequest1001Body>
+decodeResourcePackChunkRequest1001Body(std::span<std::uint8_t const> input) noexcept {
+    using namespace reference_bootstrap_codec_detail;
+    auto const length = readCanonicalVarUInt32(input);
+    if (!length.has_value()) {
+        return {{ReferenceBootstrapCodecStatus::InvalidVarUInt, 0, 0}, {}, {}};
+    }
+    auto const bodyLength = resourcePackBodyLength(length->value);
+    if (!bodyLength.has_value() || input.size() != bodyLength.value()) {
+        return {{ReferenceBootstrapCodecStatus::InvalidLength, 0, 0}, {}, {}};
+    }
+    auto const packOffset = length->size;
+    auto const indexOffset = packOffset + length->value;
+    auto const chunkIndex = std::bit_cast<std::int32_t>(readU32Le(input, indexOffset));
+    if (chunkIndex < 0) {
+        return {{ReferenceBootstrapCodecStatus::InvalidChunkIndex, 0, 0}, {}, {}};
+    }
+    ResourcePackChunkRequest1001Body body{
+        {reinterpret_cast<char const*>(input.data() + packOffset), length->value},
+        chunkIndex,
+    };
+    return {{ReferenceBootstrapCodecStatus::Success, input.size(), 0},
+            ReferenceBootstrapCodecTrust::ReferenceOnly, body};
+}
+
+[[nodiscard]] inline ReferenceBootstrapEncodeResult
+convertResourcePackChunkRequest1001To975Body(
+    std::span<std::uint8_t const> input, std::span<std::uint8_t> output
+) noexcept {
+    auto const decoded = decodeResourcePackChunkRequest1001Body(input);
+    if (!decoded.valid()) {
+        return reference_bootstrap_codec_detail::failure(decoded.report.status);
+    }
+    auto encoded = encodeResourcePackChunkRequest975Body(
+        {decoded.value->packId, static_cast<std::uint32_t>(decoded.value->chunkIndex)}, output);
+    if (encoded.valid()) {
+        encoded.report.consumed = input.size();
+    }
+    return encoded;
+}
+
 [[nodiscard]] inline ReferenceBootstrapEncodeResult convertRequestNetworkSettings1001To975Body(
     std::span<std::uint8_t const> input, std::span<std::uint8_t> output
 ) noexcept {
@@ -529,8 +751,9 @@ decodePlayStatusBody(std::span<std::uint8_t const> input) noexcept {
 
 static_assert(validReferenceBootstrapSource(kReferenceBootstrapSource));
 static_assert(validReferenceBootstrapContracts(kReferenceBootstrapContracts));
-static_assert(kReferenceBootstrapContracts[0].bodyLength == 4);
-static_assert(kReferenceBootstrapContracts[1].bodyLength == 10);
-static_assert(kReferenceBootstrapContracts[2].bodyLength == 4);
+static_assert(kReferenceBootstrapContracts[0].exactBodyLength == 4);
+static_assert(kReferenceBootstrapContracts[1].exactBodyLength == 10);
+static_assert(kReferenceBootstrapContracts[2].exactBodyLength == 4);
+static_assert(!kReferenceBootstrapContracts[3].exactBodyLength.has_value());
 
 } // namespace magicstar::packet_adapters

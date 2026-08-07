@@ -64,7 +64,9 @@ void testSourceAndContracts() {
                 kReferenceBootstrapSource.networkSettingsPath ==
                     "minecraft/protocol/packet/network_settings.go" &&
                 kReferenceBootstrapSource.playStatusPath ==
-                    "minecraft/protocol/packet/play_status.go",
+                    "minecraft/protocol/packet/play_status.go" &&
+                kReferenceBootstrapSource.resourcePackChunkRequestPath ==
+                    "minecraft/protocol/packet/resource_pack_chunk_request.go",
             "schema path KAT mismatch");
     require(kReferenceBootstrapSource.licenseSpdx == "MIT", "license mismatch");
     require(validReferenceBootstrapSource(kReferenceBootstrapSource), "source rejected");
@@ -74,20 +76,22 @@ void testSourceAndContracts() {
 
     require(validReferenceBootstrapContracts(kReferenceBootstrapContracts),
             "canonical contracts rejected");
-    require(kReferenceBootstrapContracts.size() == 3, "contract count mismatch");
-    constexpr std::array<ReferenceBootstrapPacket, 3> packets{{
+    require(kReferenceBootstrapContracts.size() == 4, "contract count mismatch");
+    constexpr std::array<ReferenceBootstrapPacket, 4> packets{{
         ReferenceBootstrapPacket::RequestNetworkSettings,
         ReferenceBootstrapPacket::NetworkSettings,
         ReferenceBootstrapPacket::PlayStatus,
+        ReferenceBootstrapPacket::ResourcePackChunkRequest,
     }};
-    constexpr std::array<PacketId, 3> packetIds{{193, 143, 2}};
-    constexpr std::array<std::size_t, 3> lengths{{4, 10, 4}};
-    constexpr std::array<std::size_t, 3> fieldCounts{{1, 5, 1}};
+    constexpr std::array<PacketId, 4> packetIds{{193, 143, 2, 84}};
+    constexpr std::array<std::optional<std::size_t>, 4> lengths{{4, 10, 4, std::nullopt}};
+    constexpr std::array<std::size_t, 4> fieldCounts{{1, 5, 1, 2}};
     for (std::size_t index = 0; index < kReferenceBootstrapContracts.size(); ++index) {
         auto const& contract = kReferenceBootstrapContracts[index];
         require(contract.packet == packets[index] && contract.clientWirePacketId == packetIds[index]
-                    && contract.bodyLength == lengths[index] &&
-                    contract.fields.size() == fieldCounts[index],
+                    && contract.exactBodyLength == lengths[index] &&
+                    contract.canonicalFields.size() == fieldCounts[index] &&
+                    contract.clientFields.size() == fieldCounts[index],
                 "contract KAT mismatch");
         auto catalog = kP1001ReferencePacketCatalog.findByRequirement(contract.requirementKey);
         require(catalog.has_value() && catalog->clientWirePacketId == contract.clientWirePacketId &&
@@ -116,9 +120,28 @@ void testSourceAndContracts() {
     require(kPlayStatusFields[0].wireType == SchemaWireType::Int32BigEndian &&
                 kPlayStatusFields[0].enumDomainTag == "play_status.0_9",
             "play status field mismatch");
+    require(kResourcePackChunkRequest975Fields[0].wireType ==
+                    SchemaWireType::VarUIntLengthUtf8 &&
+                kResourcePackChunkRequest975Fields[1].wireType ==
+                    SchemaWireType::UInt32LittleEndian &&
+                kResourcePackChunkRequest1001Fields[0].wireType ==
+                    SchemaWireType::VarUIntLengthUtf8 &&
+                kResourcePackChunkRequest1001Fields[1].wireType ==
+                    SchemaWireType::Int32LittleEndian,
+            "resource pack request field mismatch");
+    for (std::size_t index = 0; index < 3; ++index) {
+        require(kReferenceBootstrapContracts[index].canonicalFields.data() ==
+                        kReferenceBootstrapContracts[index].clientFields.data(),
+                "unchanged contract split fields");
+    }
+    require(kReferenceBootstrapContracts[3].canonicalFields.data() ==
+                    kResourcePackChunkRequest975Fields.data() &&
+                kReferenceBootstrapContracts[3].clientFields.data() ==
+                    kResourcePackChunkRequest1001Fields.data(),
+            "resource pack dual fields mismatch");
 
     auto changedContracts = kReferenceBootstrapContracts;
-    changedContracts[0].bodyLength = 5;
+    changedContracts[0].exactBodyLength = 5;
     require(!validReferenceBootstrapContracts(changedContracts), "changed contract accepted");
     require(!validReferenceBootstrapContracts(
                 std::span<ReferenceBootstrapContract const>{kReferenceBootstrapContracts}.first(2)),
@@ -135,13 +158,14 @@ void testSourceAndContracts() {
 void testDescriptorsAndFingerprints() {
     for (auto packet : {ReferenceBootstrapPacket::RequestNetworkSettings,
                         ReferenceBootstrapPacket::NetworkSettings,
-                        ReferenceBootstrapPacket::PlayStatus}) {
+                        ReferenceBootstrapPacket::PlayStatus,
+                        ReferenceBootstrapPacket::ResourcePackChunkRequest}) {
         auto descriptor = referenceBootstrapCatalogBoundDescriptor(packet);
         auto contract = findReferenceBootstrapContract(packet);
         require(contract.has_value(), "descriptor contract missing");
         require(descriptor.formatVersion == kCatalogBoundSchemaFingerprintFormatVersion &&
-                    descriptor.schema.fields.data() == contract->fields.data() &&
-                    descriptor.schema.fields.size() == contract->fields.size(),
+                    descriptor.schema.fields.data() == contract->clientFields.data() &&
+                    descriptor.schema.fields.size() == contract->clientFields.size(),
                 "descriptor did not retain static fields span");
         require(descriptor.schema.provenance.sourceId == "sandertv/gophertunnel" &&
                     descriptor.schema.provenance.sourceRevision ==
@@ -152,6 +176,12 @@ void testDescriptorsAndFingerprints() {
         require(fingerprint.trust == CatalogBoundSchemaTrust::ReferenceOnly,
                 "fingerprint trust promoted");
     }
+    auto resourceDescriptor = resourcePackChunkRequestCatalogBoundDescriptor();
+    require(resourceDescriptor.schema.fields.data() ==
+                kResourcePackChunkRequest1001Fields.data() &&
+                resourceDescriptor.schema.fields[1].wireType ==
+                    SchemaWireType::Int32LittleEndian,
+            "resource descriptor did not select p1001 fields");
 }
 
 void testRequestCodecAndConversion() {
@@ -438,6 +468,201 @@ void testPlayStatusCodecAndConversion() {
     }
 }
 
+void testResourcePackChunkRequestCodecAndConversion() {
+    constexpr std::string_view packId = "synthetic-pack";
+    constexpr std::array<std::uint8_t, 19> kat{{
+        0x0e, 's', 'y', 'n', 't', 'h', 'e', 't', 'i', 'c', '-', 'p', 'a', 'c', 'k',
+        0x01, 0x00, 0x00, 0x00,
+    }};
+
+    auto decoded1001 = decodeResourcePackChunkRequest1001Body(kat);
+    require(decoded1001.valid() && decoded1001.value->packId == packId &&
+                decoded1001.value->chunkIndex == 1,
+            "resource request p1001 KAT decode mismatch");
+    require(decoded1001.report.consumed == kat.size() && decoded1001.report.written == 0,
+            "resource request decode accounting mismatch");
+    require(decoded1001.value->packId.data() ==
+                reinterpret_cast<char const*>(kat.data() + 1),
+            "resource request pack id was not borrowed");
+
+    std::array<std::uint8_t, kat.size()> encoded{};
+    auto encoded1001 = encodeResourcePackChunkRequest1001Body({packId, 1}, encoded);
+    require(encoded1001.valid() && encoded == kat,
+            "resource request p1001 KAT encode mismatch");
+    require(encoded1001.report.consumed == 0 && encoded1001.report.written == kat.size(),
+            "resource request encode accounting mismatch");
+
+    auto decoded975 = decodeResourcePackChunkRequest975Body(kat);
+    require(decoded975.valid() && decoded975.value->packId == packId &&
+                decoded975.value->chunkIndex == 1,
+            "resource request p975 KAT decode mismatch");
+    require(decoded975.report.consumed == kat.size() && decoded975.report.written == 0,
+            "resource request p975 decode accounting mismatch");
+    encoded.fill(0);
+    auto encoded975 = encodeResourcePackChunkRequest975Body({packId, 1}, encoded);
+    require(encoded975.valid() && encoded == kat,
+            "resource request p975 KAT encode mismatch");
+    require(encoded975.report.consumed == 0 && encoded975.report.written == kat.size(),
+            "resource request p975 encode accounting mismatch");
+
+    std::array<std::uint8_t, kat.size()> converted{};
+    auto conversion = convertResourcePackChunkRequest1001To975Body(kat, converted);
+    require(conversion.valid() && converted == kat,
+            "resource request conversion KAT mismatch");
+    require(conversion.report.consumed == kat.size() &&
+                conversion.report.written == kat.size(),
+            "resource request conversion accounting mismatch");
+    auto inPlace = kat;
+    auto inPlaceResult = convertResourcePackChunkRequest1001To975Body(
+        std::span<std::uint8_t const>{inPlace}, inPlace);
+    require(inPlaceResult.valid() && inPlace == kat,
+            "resource request exact in-place conversion mismatch");
+    std::array<std::uint8_t, kat.size() + 1> overlapRight{};
+    std::copy(kat.begin(), kat.end(), overlapRight.begin());
+    auto overlapRightResult = convertResourcePackChunkRequest1001To975Body(
+        std::span<std::uint8_t const>{overlapRight}.first(kat.size()),
+        std::span<std::uint8_t>{overlapRight}.subspan(1));
+    require(overlapRightResult.valid() &&
+                std::equal(kat.begin(), kat.end(), overlapRight.begin() + 1),
+            "resource request right-overlap conversion mismatch");
+    std::array<std::uint8_t, kat.size() + 1> overlapLeft{};
+    std::copy(kat.begin(), kat.end(), overlapLeft.begin() + 1);
+    auto overlapLeftResult = convertResourcePackChunkRequest1001To975Body(
+        std::span<std::uint8_t const>{overlapLeft}.subspan(1),
+        std::span<std::uint8_t>{overlapLeft}.first(kat.size()));
+    require(overlapLeftResult.valid() &&
+                std::equal(kat.begin(), kat.end(), overlapLeft.begin()),
+            "resource request left-overlap conversion mismatch");
+
+    std::array<std::uint8_t, 140> buffer{};
+    for (std::size_t length : {std::size_t{0}, std::size_t{1}, std::size_t{127},
+                               std::size_t{128}}) {
+        std::string id(length, 'x');
+        auto result = encodeResourcePackChunkRequest1001Body({id, INT32_MAX}, buffer);
+        auto const prefixLength = length < 128 ? 1U : 2U;
+        auto const expectedLength = prefixLength + length + 4;
+        require(result.valid() && result.report.written == expectedLength,
+                "resource request string boundary encode failed");
+        if (length == 127) {
+            require(buffer[0] == 0x7f, "127-byte string prefix mismatch");
+        } else if (length == 128) {
+            require(buffer[0] == 0x80 && buffer[1] == 0x01,
+                    "128-byte string prefix mismatch");
+        }
+        auto roundTrip = decodeResourcePackChunkRequest1001Body(
+            std::span<std::uint8_t const>{buffer}.first(expectedLength));
+        require(roundTrip.valid() && roundTrip.value->packId == id &&
+                    roundTrip.value->chunkIndex == INT32_MAX &&
+                    roundTrip.value->packId.data() ==
+                        reinterpret_cast<char const*>(buffer.data() + prefixLength),
+                "resource request string boundary round-trip mismatch");
+    }
+
+    for (auto index : {std::int32_t{0}, std::int32_t{1}, INT32_MAX}) {
+        auto result = encodeResourcePackChunkRequest1001Body({packId, index}, buffer);
+        auto roundTrip = decodeResourcePackChunkRequest1001Body(
+            std::span<std::uint8_t const>{buffer}.first(result.report.written));
+        require(result.valid() && roundTrip.valid() && roundTrip.value->chunkIndex == index,
+                "resource request p1001 index boundary mismatch");
+    }
+    auto max975 = encodeResourcePackChunkRequest975Body({packId, UINT32_MAX}, buffer);
+    auto max975RoundTrip = decodeResourcePackChunkRequest975Body(
+        std::span<std::uint8_t const>{buffer}.first(max975.report.written));
+    require(max975.valid() && max975RoundTrip.valid() &&
+                max975RoundTrip.value->chunkIndex == UINT32_MAX,
+            "resource request p975 UINT32_MAX mismatch");
+    if constexpr (std::numeric_limits<std::size_t>::max() > UINT32_MAX) {
+        auto const oversized = static_cast<std::size_t>(UINT32_MAX) + 1;
+        require(!reference_bootstrap_codec_detail::resourcePackBodyLength(oversized).has_value(),
+                "oversized resource pack id length accepted");
+    }
+
+    constexpr std::array<char, 3> opaqueId{{'a', '\0', static_cast<char>(0xff)}};
+    auto opaqueEncoded = encodeResourcePackChunkRequest975Body(
+        {{opaqueId.data(), opaqueId.size()}, 0}, buffer);
+    auto opaqueDecoded = decodeResourcePackChunkRequest975Body(
+        std::span<std::uint8_t const>{buffer}.first(opaqueEncoded.report.written));
+    require(opaqueEncoded.valid() && opaqueDecoded.valid() &&
+                opaqueDecoded.value->packId == std::string_view{opaqueId.data(), opaqueId.size()},
+            "opaque pack id bytes were rejected or changed");
+
+    constexpr std::array<std::uint8_t, 6> nonCanonical{{0x80, 0x00, 0, 0, 0, 0}};
+    constexpr std::array<std::uint8_t, 5> unterminated{{0x80, 0x80, 0x80, 0x80, 0x80}};
+    constexpr std::array<std::uint8_t, 5> overflow{{0xff, 0xff, 0xff, 0xff, 0x10}};
+    for (auto input : {std::span<std::uint8_t const>{nonCanonical},
+                       std::span<std::uint8_t const>{unterminated},
+                       std::span<std::uint8_t const>{overflow}}) {
+        requireDecodeFailure(decodeResourcePackChunkRequest975Body(input),
+                             ReferenceBootstrapCodecStatus::InvalidVarUInt,
+                             "invalid varuint accepted by p975");
+        requireDecodeFailure(decodeResourcePackChunkRequest1001Body(input),
+                             ReferenceBootstrapCodecStatus::InvalidVarUInt,
+                             "invalid varuint accepted by p1001");
+    }
+    constexpr std::array<std::uint8_t, 7> declaredMismatch{{3, 'a', 'b', 0, 0, 0, 0}};
+    constexpr std::array<std::uint8_t, 5> missingIndex{{1, 'x', 0, 0, 0}};
+    constexpr std::array<std::uint8_t, 6> trailing{{0, 0, 0, 0, 0, 0xaa}};
+    for (auto input : {std::span<std::uint8_t const>{declaredMismatch},
+                       std::span<std::uint8_t const>{missingIndex},
+                       std::span<std::uint8_t const>{trailing}}) {
+        requireDecodeFailure(decodeResourcePackChunkRequest975Body(input),
+                             ReferenceBootstrapCodecStatus::InvalidLength,
+                             "invalid resource request length accepted");
+        requireDecodeFailure(decodeResourcePackChunkRequest1001Body(input),
+                             ReferenceBootstrapCodecStatus::InvalidLength,
+                             "invalid p1001 resource request length accepted");
+    }
+
+    constexpr std::array<std::uint8_t, 5> negativeIndex{{0, 0xff, 0xff, 0xff, 0xff}};
+    requireDecodeFailure(decodeResourcePackChunkRequest1001Body(negativeIndex),
+                         ReferenceBootstrapCodecStatus::InvalidChunkIndex,
+                         "negative p1001 chunk index decoded");
+    std::array<std::uint8_t, kat.size()> unchanged{};
+    unchanged.fill(0xa5);
+    auto const before = unchanged;
+    requireFailure(encodeResourcePackChunkRequest1001Body({packId, -1}, unchanged),
+                   ReferenceBootstrapCodecStatus::InvalidChunkIndex,
+                   "negative p1001 chunk index encoded");
+    require(unchanged == before, "negative p1001 encode changed output");
+    requireFailure(convertResourcePackChunkRequest1001To975Body(negativeIndex, unchanged),
+                   ReferenceBootstrapCodecStatus::InvalidChunkIndex,
+                   "negative p1001 chunk index converted");
+    require(unchanged == before, "negative p1001 conversion changed output");
+    for (auto input : {std::span<std::uint8_t const>{nonCanonical},
+                       std::span<std::uint8_t const>{unterminated},
+                       std::span<std::uint8_t const>{overflow}}) {
+        requireFailure(convertResourcePackChunkRequest1001To975Body(input, unchanged),
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt,
+                       "invalid varuint resource request converted");
+        require(unchanged == before, "invalid varuint conversion changed output");
+    }
+    for (auto input : {std::span<std::uint8_t const>{declaredMismatch},
+                       std::span<std::uint8_t const>{missingIndex},
+                       std::span<std::uint8_t const>{trailing}}) {
+        requireFailure(convertResourcePackChunkRequest1001To975Body(input, unchanged),
+                       ReferenceBootstrapCodecStatus::InvalidLength,
+                       "invalid-length resource request converted");
+        require(unchanged == before, "invalid-length conversion changed output");
+    }
+
+    requireFailure(encodeResourcePackChunkRequest1001Body(
+                       {packId, 1}, std::span<std::uint8_t>{unchanged}.first(kat.size() - 1)),
+                   ReferenceBootstrapCodecStatus::OutputTooSmall,
+                   "undersized p1001 resource output accepted");
+    require(unchanged == before, "undersized p1001 encode changed output");
+    requireFailure(encodeResourcePackChunkRequest975Body(
+                       {packId, UINT32_MAX},
+                       std::span<std::uint8_t>{unchanged}.first(kat.size() - 1)),
+                   ReferenceBootstrapCodecStatus::OutputTooSmall,
+                   "undersized p975 resource output accepted");
+    require(unchanged == before, "undersized p975 encode changed output");
+    requireFailure(convertResourcePackChunkRequest1001To975Body(
+                       kat, std::span<std::uint8_t>{unchanged}.first(kat.size() - 1)),
+                   ReferenceBootstrapCodecStatus::OutputTooSmall,
+                   "undersized resource conversion output accepted");
+    require(unchanged == before, "undersized resource conversion changed output");
+}
+
 void testRuntimeAndEvidenceBoundaries() {
     static_assert(!std::is_same_v<ReferenceBootstrapCodecTrust, EvidenceState>);
     static_assert(!std::is_same_v<ReferenceBootstrapCodecReport, ConversionReport>);
@@ -467,6 +692,7 @@ void runReferenceBootstrapCodecTests() {
     testRequestCodecAndConversion();
     testNetworkSettingsCodecAndConversion();
     testPlayStatusCodecAndConversion();
+    testResourcePackChunkRequestCodecAndConversion();
     testRuntimeAndEvidenceBoundaries();
 }
 
