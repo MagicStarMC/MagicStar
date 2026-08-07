@@ -2,15 +2,21 @@
 
 ## Sandertv/gophertunnel
 
-MagicStar's value-free p1001 bootstrap reference packet catalog uses protocol metadata and packet ID/name
-information from:
+MagicStar's value-free p1001 bootstrap reference packet catalog and independent reference body codec use
+protocol metadata, packet ID/name, and packet schema information from:
 
 - Repository: https://github.com/Sandertv/gophertunnel
 - Git commit: `6353c49baf32edb06fb6af7a3c9c29baff9e2f6f`
-- Source paths: `minecraft/protocol/info.go`, `minecraft/protocol/packet/id.go`
+- p975 release: `v1.56.0`
+- p975 Git commit: `2fcb63f75180dc8e107abb43a80875bd4e202ccf`
+- Metadata paths: `minecraft/protocol/info.go`, `minecraft/protocol/packet/id.go`
+- Schema paths: `minecraft/protocol/packet/request_network_settings.go`,
+  `minecraft/protocol/packet/network_settings.go`, `minecraft/protocol/packet/play_status.go`
 - License: MIT
 
-No gophertunnel implementation source code is copied into MagicStar. The upstream license text follows.
+The three schema files are byte-identical at the two pinned commits. MagicStar's codec is an independent
+implementation based on the schema information; no gophertunnel implementation source code is copied.
+The upstream license text follows once below.
 
 MIT License
 
