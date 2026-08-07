@@ -25,6 +25,9 @@
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
+#    include "mc/network/packet/ClientToServerHandshakePacket.h"
+#    include "mc/network/MinecraftPacketIds.h"
+#    include "mc/network/Packet.h"
 #endif
 
 #include <cstddef>
@@ -72,6 +75,8 @@ static_assert(offsetof(LoginPacketPayload, mClientNetworkVersion) == 0,
               "MagicStar requires the Login protocol field at payload offset zero");
 static_assert(std::is_base_of_v<LoginPacketPayload, LoginPacket>,
               "MagicStar requires LoginPacket to expose the generated Login payload base");
+static_assert(std::is_base_of_v<Packet, ClientToServerHandshakePacket>,
+              "MagicStar requires ClientToServerHandshakePacket to derive from Packet");
 #endif
 
 enum class RequestDisposition {
@@ -140,6 +145,7 @@ public:
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
+    void recordStage(char const* stage, NetworkIdentifier const& source);
 #endif
 
     void onConnectionClosed(NetworkIdentifier const& source) {
@@ -148,6 +154,9 @@ public:
     }
 
     void onPlayerConnect(ll::event::PlayerConnectEvent& event) {
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        recordStage("player_connect_event", event.networkIdentifier());
+#endif
         auto identity = sessionIdentity(event.networkIdentifier());
         (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
     }
@@ -171,6 +180,10 @@ private:
     [[nodiscard]] bool validateLoginCanaryAbi();
     std::atomic_bool                                      mLoginCanaryReady{false};
     bool                                                  mLoginHookInstalled = false;
+    std::array<std::atomic_uint64_t, 6>                  mStageProbeCounters{};
+    std::atomic_bool                                      mStageProbeReady{false};
+    bool                                                  mStageProbeInboundHookInstalled = false;
+    bool                                                  mStageProbeSendHookInstalled = false;
 #endif
 };
 
@@ -216,6 +229,36 @@ LL_TYPE_INSTANCE_HOOK(
         origin(source, std::move(packet));
     }
 }
+
+LL_TYPE_INSTANCE_HOOK(
+    StageProbeInboundHook,
+    ll::memory::HookPriority::High,
+    ServerNetworkHandler,
+    &ServerNetworkHandler::$handle,
+    void,
+    NetworkIdentifier const& source,
+    ClientToServerHandshakePacket const& packet
+) {
+    MagicStar::getInstance().recordStage("client_to_server_handshake_handle", source);
+    origin(source, packet);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    StageProbeSendHook,
+    ll::memory::HookPriority::High,
+    NetworkSystem,
+    &NetworkSystem::send,
+    void,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId
+) {
+    auto id = packet.getId();
+    if (id == MinecraftPacketIds::ServerToClientHandshake) {
+        MagicStar::getInstance().recordStage("server_to_client_handshake_send_call", source);
+    }
+    origin(source, packet, recipientSubId);
+}
 #endif
 
 LL_TYPE_INSTANCE_HOOK(
@@ -260,6 +303,19 @@ bool loginCanaryEnvironmentEnabled() {
 #    endif
 }
 
+bool stageProbeEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_STAGE_PROBE", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_STAGE_PROBE");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
 } // namespace
 
 bool MagicStar::validateLoginCanaryAbi() {
@@ -269,6 +325,38 @@ bool MagicStar::validateLoginCanaryAbi() {
         return false;
     }
     return true;
+}
+
+void MagicStar::recordStage(char const* stage, NetworkIdentifier const& source) {
+    if (!mStageProbeReady.load(std::memory_order_acquire)) {
+        return;
+    }
+    auto identity = sessionIdentity(source);
+    auto record = mSessions.lookup(identity.ownerKey);
+    if (!record.has_value() || record->connectionToken != identity.connectionToken
+        || (record->protocol != kCanonicalProtocol && record->protocol != kP1001Protocol)) {
+        return;
+    }
+
+    std::size_t stageIndex = 0;
+    if (std::string_view(stage) == "client_to_server_handshake_handle") {
+        stageIndex = 0;
+    } else if (std::string_view(stage) == "server_to_client_handshake_send_call") {
+        stageIndex = 1;
+    } else if (std::string_view(stage) == "player_connect_event") {
+        stageIndex = 2;
+    } else {
+        return;
+    }
+    auto protocolIndex = record->protocol == kP1001Protocol ? 1U : 0U;
+    auto index         = stageIndex * 2U + protocolIndex;
+    auto count = mStageProbeCounters[index].fetch_add(1, std::memory_order_relaxed) + 1;
+    getSelf().getLogger().info(
+        "MagicStar p1001 stage_probe stage={} protocol={} count={}",
+        stage,
+        record->protocol,
+        count
+    );
 }
 #endif
 
@@ -485,6 +573,39 @@ bool MagicStar::installHooks() {
             logger.warn("MagicStar p1001 login canary stage=hook_failed result={}", loginResult);
         }
     }
+
+    if (stageProbeEnvironmentEnabled() && mLoginCanaryReady.load(std::memory_order_acquire)) {
+        for (auto& counter : mStageProbeCounters) {
+            counter.store(0, std::memory_order_relaxed);
+        }
+        int inboundResult = -1;
+        try {
+            inboundResult = StageProbeInboundHook::hook(false);
+        } catch (...) {
+            logger.warn("MagicStar p1001 stage_probe status=inbound_hook_exception");
+        }
+        if (inboundResult == 0) {
+            mStageProbeInboundHookInstalled = true;
+            logger.info("MagicStar p1001 stage_probe status=inbound_hook_ready");
+
+            int sendResult = -1;
+            try {
+                sendResult = StageProbeSendHook::hook(false);
+            } catch (...) {
+                logger.warn("MagicStar p1001 stage_probe status=send_hook_exception");
+            }
+            if (sendResult == 0) {
+                mStageProbeSendHookInstalled = true;
+                logger.info("MagicStar p1001 stage_probe status=send_hook_ready");
+            } else if (sendResult != -1) {
+                logger.warn("MagicStar p1001 stage_probe status=send_hook_unavailable");
+            }
+        } else if (inboundResult != -1) {
+            logger.warn("MagicStar p1001 stage_probe status=inbound_hook_failed");
+        }
+    } else if (stageProbeEnvironmentEnabled()) {
+        logger.info("MagicStar p1001 stage_probe status=login_canary_unavailable");
+    }
 #endif
 
     return true;
@@ -492,6 +613,15 @@ bool MagicStar::installHooks() {
 
 void MagicStar::uninstallHooks() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    mStageProbeReady.store(false, std::memory_order_release);
+    if (mStageProbeSendHookInstalled) {
+        StageProbeSendHook::unhook(false);
+        mStageProbeSendHookInstalled = false;
+    }
+    if (mStageProbeInboundHookInstalled) {
+        StageProbeInboundHook::unhook(false);
+        mStageProbeInboundHookInstalled = false;
+    }
     mLoginCanaryReady.store(false, std::memory_order_release);
     if (mLoginHookInstalled) {
         LoginHook::unhook(false);
@@ -620,6 +750,17 @@ bool MagicStar::enable() {
     mListeners.push_back(eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
         [this](ll::event::ServerLevelTickEvent&) { onServerTick(); }
     ));
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    if (mStageProbeInboundHookInstalled) {
+        mStageProbeReady.store(true, std::memory_order_release);
+        if (mStageProbeSendHookInstalled) {
+            getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=ready");
+        } else {
+            getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=unavailable");
+        }
+    }
+#endif
 
     getSelf().getLogger().info(
         "MagicStar F001 enabled: canonical p975, 944/1001/766 disabled, Ping untouched"
