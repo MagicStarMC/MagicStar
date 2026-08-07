@@ -1,8 +1,10 @@
 #include "MagicStar/PacketAdapters/BootstrapContracts.h"
+#include "MagicStar/PacketAdapters/TargetIdentityEvidence.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -142,6 +144,14 @@ inline constexpr std::array kZeroPacketContracts{
     AdapterContract{c2s1001(0), ConversionResult::Exact, PacketCriticality::Critical},
 };
 inline constexpr AdapterRegistry kZeroPacketRegistry{kZeroPacketContracts};
+inline constexpr std::array kP2168Contracts{
+    AdapterContract{
+        {PacketDirection::ClientToServer, {2168, kCanonicalProtocol}, 1},
+        ConversionResult::Exact,
+        PacketCriticality::Critical,
+    },
+};
+inline constexpr AdapterRegistry kP2168Registry{kP2168Contracts};
 
 static_assert(AdapterRegistry::isValidDirection(PacketDirection::ClientToServer));
 static_assert(AdapterRegistry::isValidResult(ConversionResult::Exact));
@@ -153,6 +163,7 @@ static_assert(AdapterRegistry::isValidPair(
 static_assert(AdapterRegistry::isValidKey(c2s1001(1)));
 static_assert(!AdapterRegistry::isValidKey(c2s1001(0)));
 static_assert(!kZeroPacketRegistry.valid());
+static_assert(!kP2168Registry.valid());
 static_assert(!AdapterRegistry::isValidPair(
     PacketDirection::ClientToServer,
     ProtocolPair{kCanonicalProtocol, kP1001Protocol}
@@ -177,6 +188,187 @@ static_assert(kReadyAssessment.ready());
 static_assert(kReadyAssessment.evaluate() == BootstrapDecision::Ready);
 static_assert(kReferenceAssessment.evaluate() == BootstrapDecision::MissingEvidence);
 static_assert(kUnknown2640Assessment.evaluate() == BootstrapDecision::MissingProtocolIdentity);
+static_assert(kTargetIdentityEvidenceTable.size() == 2);
+static_assert(validTargetIdentityEvidenceTable(kTargetIdentityEvidenceTable));
+static_assert(findTargetIdentityEvidenceByVersion("1.26.30.5")->protocol == 1001);
+static_assert(findTargetIdentityEvidenceByProtocol(2168)->exactGameVersion == "1.26.40.8");
+static_assert(!findTargetIdentityEvidenceByVersion("1.26.30").has_value());
+static_assert(!findTargetIdentityEvidenceByProtocol(975).has_value());
+
+void testTargetIdentityEvidenceKnownAnswers() {
+    auto const& p1001 = kTargetIdentityEvidenceTable[0];
+    require(p1001.exactGameVersion == "1.26.30.5", "p1001 exact version mismatch");
+    require(p1001.protocol == 1001, "p1001 protocol mismatch");
+    require(
+        p1001.archiveSha256 ==
+            "ba45398e0a611d570732ffbddbc4d195d0902fd4437cbb9e371dfccb4b290e37",
+        "p1001 archive hash mismatch"
+    );
+    require(
+        p1001.executableSha256 ==
+            "faab0dd816aa146896c22d15b90effb51d2b27724ab675cd48151c45b42ee7fc",
+        "p1001 executable hash mismatch"
+    );
+    require(p1001.buildId == 46323734, "p1001 Build ID mismatch");
+    require(p1001.signerSubject == kMicrosoftCorporationSignerSubject, "p1001 signer mismatch");
+    require(
+        p1001.signerThumbprint == "AB172913A2960A224809EE8A0C371CD47A079B72",
+        "p1001 signer thumbprint mismatch"
+    );
+    require(p1001.lowerRejectedProtocol == 1000, "p1001 lower control mismatch");
+    require(p1001.upperRejectedProtocol == 1002, "p1001 upper control mismatch");
+    require(p1001.requestNetworkSettingsPacketsSent == 1, "p1001 request count mismatch");
+    require(p1001.loginPacketsSent == 0, "p1001 Login count mismatch");
+    require(
+        p1001.scope == TargetIdentityEvidenceScope::RequestNetworkSettingsOnlyNoLogin,
+        "p1001 scope mismatch"
+    );
+    require(
+        p1001.status
+            == TargetIdentityEvidenceStatus::OfficialAssetAndNoLoginIdentityVerified,
+        "p1001 provenance status mismatch"
+    );
+
+    auto const& p2168 = kTargetIdentityEvidenceTable[1];
+    require(p2168.exactGameVersion == "1.26.40.8", "p2168 exact version mismatch");
+    require(p2168.protocol == 2168, "p2168 protocol mismatch");
+    require(
+        p2168.archiveSha256 ==
+            "7b649671e1d88f8bd1499c580910f099e27533efc213f9faf5a5c68dd41a77c9",
+        "p2168 archive hash mismatch"
+    );
+    require(
+        p2168.executableSha256 ==
+            "e7775e636b9fdcbc354823d92d0c22c12738a2141d12557d856744293d258372",
+        "p2168 executable hash mismatch"
+    );
+    require(p2168.buildId == 48609425, "p2168 Build ID mismatch");
+    require(p2168.signerSubject == kMicrosoftCorporationSignerSubject, "p2168 signer mismatch");
+    require(
+        p2168.signerThumbprint == "1D77A9B9E8FE2075D9AD15123257FB90DB0DA4A1",
+        "p2168 signer thumbprint mismatch"
+    );
+    require(p2168.lowerRejectedProtocol == 2167, "p2168 lower control mismatch");
+    require(p2168.upperRejectedProtocol == 2169, "p2168 upper control mismatch");
+    require(p2168.requestNetworkSettingsPacketsSent == 1, "p2168 request count mismatch");
+    require(p2168.loginPacketsSent == 0, "p2168 Login count mismatch");
+    require(
+        p2168.scope == TargetIdentityEvidenceScope::RequestNetworkSettingsOnlyNoLogin,
+        "p2168 scope mismatch"
+    );
+    require(
+        p2168.status
+            == TargetIdentityEvidenceStatus::OfficialAssetAndNoLoginIdentityVerified,
+        "p2168 provenance status mismatch"
+    );
+
+    require(
+        findTargetIdentityEvidenceByVersion("1.26.30.5") == std::optional{p1001},
+        "exact p1001 version lookup mismatch"
+    );
+    require(
+        findTargetIdentityEvidenceByProtocol(2168) == std::optional{p2168},
+        "exact p2168 protocol lookup mismatch"
+    );
+    require(
+        !findTargetIdentityEvidenceByVersion("1.26.30").has_value(),
+        "coarse version matched exact identity evidence"
+    );
+    require(
+        !findTargetIdentityEvidenceByVersion("1.26.50.1").has_value(),
+        "unknown version matched identity evidence"
+    );
+    require(
+        !findTargetIdentityEvidenceByProtocol(975).has_value(),
+        "unknown evidence protocol matched"
+    );
+}
+
+void testTargetIdentityEvidenceValidation() {
+    std::array<TargetIdentityEvidence, 0> const emptyTable{};
+    require(!validTargetIdentityEvidenceTable(emptyTable), "empty evidence table accepted");
+    std::array const incompleteTable{kTargetIdentityEvidenceTable[0]};
+    require(!validTargetIdentityEvidenceTable(incompleteTable), "incomplete evidence table accepted");
+
+    auto malformed = kTargetIdentityEvidenceTable[0];
+    malformed.exactGameVersion = "1.26.30";
+    require(!validTargetIdentityEvidence(malformed), "coarse evidence version accepted");
+    malformed.exactGameVersion = "1.26.30.5.1";
+    require(!validTargetIdentityEvidence(malformed), "five-component evidence version accepted");
+    malformed.exactGameVersion = "1.26.x.5";
+    require(!validTargetIdentityEvidence(malformed), "nonnumeric evidence version accepted");
+
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.archiveSha256 =
+        "ba45398e0a611d570732ffbddbc4d195d0902fd4437cbb9e371dfccb4b290e3";
+    require(!validTargetIdentityEvidence(malformed), "63-character archive hash accepted");
+    malformed.archiveSha256 =
+        "ba45398e0a611d570732ffbddbc4d195d0902fd4437cbb9e371dfccb4b290e370";
+    require(!validTargetIdentityEvidence(malformed), "65-character archive hash accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.executableSha256 =
+        "Faab0dd816aa146896c22d15b90effb51d2b27724ab675cd48151c45b42ee7fc";
+    require(!validTargetIdentityEvidence(malformed), "uppercase executable hash accepted");
+
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.signerThumbprint = "AB172913A2960A224809EE8A0C371CD47A079B7";
+    require(!validTargetIdentityEvidence(malformed), "39-character thumbprint accepted");
+    malformed.signerThumbprint = "AB172913A2960A224809EE8A0C371CD47A079B720";
+    require(!validTargetIdentityEvidence(malformed), "41-character thumbprint accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.signerThumbprint = "aB172913A2960A224809EE8A0C371CD47A079B72";
+    require(!validTargetIdentityEvidence(malformed), "lowercase thumbprint accepted");
+
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.protocol = 0;
+    require(!validTargetIdentityEvidence(malformed), "zero protocol accepted");
+    malformed.protocol = std::numeric_limits<ProtocolId>::max();
+    require(!validTargetIdentityEvidence(malformed), "maximum protocol overflow boundary accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.buildId = 0;
+    require(!validTargetIdentityEvidence(malformed), "zero Build ID accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.signerSubject = "CN=Microsoft Corporation";
+    require(!validTargetIdentityEvidence(malformed), "inexact Microsoft signer accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.lowerRejectedProtocol = 999;
+    require(!validTargetIdentityEvidence(malformed), "nonadjacent lower control accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.upperRejectedProtocol = 1003;
+    require(!validTargetIdentityEvidence(malformed), "nonadjacent upper control accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.requestNetworkSettingsPacketsSent = 2;
+    require(!validTargetIdentityEvidence(malformed), "multiple request packets accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.loginPacketsSent = 1;
+    require(!validTargetIdentityEvidence(malformed), "Login packet accepted in no-Login scope");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.scope = static_cast<TargetIdentityEvidenceScope>(255);
+    require(!validTargetIdentityEvidence(malformed), "invalid evidence scope accepted");
+    malformed = kTargetIdentityEvidenceTable[0];
+    malformed.status = TargetIdentityEvidenceStatus::Missing;
+    require(!validTargetIdentityEvidence(malformed), "missing provenance status accepted");
+    malformed.status = static_cast<TargetIdentityEvidenceStatus>(255);
+    require(!validTargetIdentityEvidence(malformed), "invalid provenance status accepted");
+
+    auto duplicate = kTargetIdentityEvidenceTable;
+    duplicate[1].exactGameVersion = duplicate[0].exactGameVersion;
+    require(!validTargetIdentityEvidenceTable(duplicate), "duplicate evidence version accepted");
+    duplicate = kTargetIdentityEvidenceTable;
+    duplicate[1].protocol = duplicate[0].protocol;
+    duplicate[1].lowerRejectedProtocol = duplicate[0].lowerRejectedProtocol;
+    duplicate[1].upperRejectedProtocol = duplicate[0].upperRejectedProtocol;
+    require(!validTargetIdentityEvidenceTable(duplicate), "duplicate evidence protocol accepted");
+    duplicate = kTargetIdentityEvidenceTable;
+    duplicate[1].buildId = duplicate[0].buildId;
+    require(!validTargetIdentityEvidenceTable(duplicate), "duplicate evidence Build ID accepted");
+    duplicate = kTargetIdentityEvidenceTable;
+    duplicate[1].archiveSha256 = duplicate[0].archiveSha256;
+    require(!validTargetIdentityEvidenceTable(duplicate), "duplicate archive hash accepted");
+    duplicate = kTargetIdentityEvidenceTable;
+    duplicate[1].executableSha256 = duplicate[0].executableSha256;
+    require(!validTargetIdentityEvidenceTable(duplicate), "duplicate executable hash accepted");
+}
 
 void testReportInvariants() {
     auto exact = exactReport(c2s1001(1));
@@ -417,15 +609,41 @@ void testReportCoverageAndRuntimeInvariants() {
     );
 
     ProtocolRegistry registry;
+    require(registry.isKnown(kP1001Protocol), "p1001 disappeared from the protocol registry");
     require(!registry.isEnabled(kP1001Protocol), "p1001 was enabled by evidence contracts");
+    require(!registry.isKnown(2168), "p2168 entered the protocol registry");
+    require(!registry.isEnabled(2168), "p2168 was enabled by evidence contracts");
+    require(
+        kP1001Target.identityEvidence == EvidenceState::ReferenceOnly,
+        "p1001 bootstrap identity evidence changed"
+    );
+    require(
+        !kMinecraft12640Target.protocol.has_value(),
+        "1.26.40 bootstrap target received a protocol"
+    );
+    require(
+        !findModernTargetByProtocol(2168).has_value(),
+        "p2168 entered modern bootstrap discovery"
+    );
+    require(
+        kReferenceAssessment.evaluate() == BootstrapDecision::MissingEvidence,
+        "p1001 bootstrap assessment decision changed"
+    );
+    require(
+        kUnknown2640Assessment.evaluate() == BootstrapDecision::MissingProtocolIdentity,
+        "1.26.40 bootstrap assessment decision changed"
+    );
     require(kAdapterContracts.empty(), "production adapter rows were added by evidence contracts");
     require(kAdapterRegistry.valid(), "production adapter registry became invalid");
+    require(!kP2168Registry.valid(), "p2168 adapter contract became valid");
     require(!kZeroPacketRegistry.valid(), "zero packet id entered an adapter registry");
 }
 
 } // namespace
 
 void runBootstrapContractsTests() {
+    testTargetIdentityEvidenceKnownAnswers();
+    testTargetIdentityEvidenceValidation();
     testReportInvariants();
     testDiscoveryAndTargets();
     testAssessmentGates();
