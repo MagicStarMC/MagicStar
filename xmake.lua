@@ -35,6 +35,12 @@ option("tests")
     set_description("Build the pure F001 unit-test executable")
 option_end()
 
+option("p1001_login_canary")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the isolated p1001 login canary runtime path")
+option_end()
+
 add_requires("levilamina 26.20.0", {configs = {target_type = "server"}})
 add_requires("levibuildscript 0.6.1")
 
@@ -57,6 +63,9 @@ target("MagicStar")
     add_files("src/**.cpp")
     add_includedirs("src")
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_CANONICAL_PROTOCOL=975")
+    if has_config("p1001_login_canary") then
+        add_defines("MAGICSTAR_P1001_LOGIN_CANARY_BUILD=1")
+    end
 
     if is_plat("windows") then
         set_exceptions("none")
