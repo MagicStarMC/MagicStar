@@ -14,6 +14,9 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/packet/network_settings.go`, `minecraft/protocol/packet/play_status.go`,
   `minecraft/protocol/packet/resource_pack_chunk_request.go`,
   `minecraft/protocol/packet/resource_pack_client_response.go`
+- Framing paths: `minecraft/protocol/packet/packet.go`,
+  `minecraft/protocol/packet/encoder.go`, `minecraft/protocol/packet/decoder.go`,
+  `minecraft/protocol/packet/compression.go`, `minecraft/protocol/packet/network_settings.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -21,6 +24,17 @@ the two pinned commits. The ID 84 `resource_pack_chunk_request.go` file has an e
 IO-method difference: p975 uses a `uint32` chunk index with `io.Uint32`, while p1001 uses an `int32` chunk
 index with `io.Int32`. MagicStar's codec is an independent implementation based on the schema information;
 no gophertunnel implementation source code is copied. The upstream license text follows once below.
+
+For packet framing and plain batch envelope reference, `packet.go` is byte-identical at both pinned
+commits (Git blob `b2c986b9f4c0fdd6ccbec292398afb5f1c0dfb23`). `compression.go` and
+`network_settings.go` are also shared, with blobs `7d0641a021f1d42d1ca37875d887f006871b528f` and
+`98c27ef8fc08d39e094d144d824be10fb0e13519`. The encoder implementations are different: p975 blob
+`0133538d080cd278daebb9a67cfba8399286a3dc` and p1001 blob
+`c4a9953c3a685b216ff994b4d07ff9fc9d7ae6a1`. The decoder implementations are likewise different: p975
+blob `d2fb4e1642ad4d265ad70dd65647158331cf6ac1` and p1001 blob
+`ec2191738251f2cd63c23fefbd0903262b36285c`. MagicStar records only their common wire structure and applies
+an independent strict reference policy; it does not claim implementation identity. This implementation is
+independently written under the upstream MIT terms, and no gophertunnel source code is copied.
 
 MIT License
 
