@@ -49,6 +49,8 @@ void requireDecodeFailure(ReferenceBootstrapDecodeResult<Body> const& result,
 }
 
 void testSourceAndContracts() {
+    constexpr std::string_view resourcePackClientResponseSharedBlob =
+        "ce20e832ac6f91a139f452f2dd573864abf3778a";
     require(kReferenceBootstrapSource.repository ==
                 "https://github.com/Sandertv/gophertunnel",
             "source repository mismatch");
@@ -66,7 +68,11 @@ void testSourceAndContracts() {
                 kReferenceBootstrapSource.playStatusPath ==
                     "minecraft/protocol/packet/play_status.go" &&
                 kReferenceBootstrapSource.resourcePackChunkRequestPath ==
-                    "minecraft/protocol/packet/resource_pack_chunk_request.go",
+                    "minecraft/protocol/packet/resource_pack_chunk_request.go" &&
+                kReferenceBootstrapSource.resourcePackClientResponsePath ==
+                    "minecraft/protocol/packet/resource_pack_client_response.go" &&
+                resourcePackClientResponseSharedBlob ==
+                    "ce20e832ac6f91a139f452f2dd573864abf3778a",
             "schema path KAT mismatch");
     require(kReferenceBootstrapSource.licenseSpdx == "MIT", "license mismatch");
     require(validReferenceBootstrapSource(kReferenceBootstrapSource), "source rejected");
@@ -76,16 +82,19 @@ void testSourceAndContracts() {
 
     require(validReferenceBootstrapContracts(kReferenceBootstrapContracts),
             "canonical contracts rejected");
-    require(kReferenceBootstrapContracts.size() == 4, "contract count mismatch");
-    constexpr std::array<ReferenceBootstrapPacket, 4> packets{{
+    require(kReferenceBootstrapContracts.size() == 5, "contract count mismatch");
+    constexpr std::array<ReferenceBootstrapPacket, 5> packets{{
         ReferenceBootstrapPacket::RequestNetworkSettings,
         ReferenceBootstrapPacket::NetworkSettings,
         ReferenceBootstrapPacket::PlayStatus,
         ReferenceBootstrapPacket::ResourcePackChunkRequest,
+        ReferenceBootstrapPacket::ResourcePackClientResponse,
     }};
-    constexpr std::array<PacketId, 4> packetIds{{193, 143, 2, 84}};
-    constexpr std::array<std::optional<std::size_t>, 4> lengths{{4, 10, 4, std::nullopt}};
-    constexpr std::array<std::size_t, 4> fieldCounts{{1, 5, 1, 2}};
+    constexpr std::array<PacketId, 5> packetIds{{193, 143, 2, 84, 8}};
+    constexpr std::array<std::optional<std::size_t>, 5> lengths{{
+        4, 10, 4, std::nullopt, std::nullopt,
+    }};
+    constexpr std::array<std::size_t, 5> fieldCounts{{1, 5, 1, 2, 3}};
     for (std::size_t index = 0; index < kReferenceBootstrapContracts.size(); ++index) {
         auto const& contract = kReferenceBootstrapContracts[index];
         require(contract.packet == packets[index] && contract.clientWirePacketId == packetIds[index]
@@ -139,6 +148,26 @@ void testSourceAndContracts() {
                 kReferenceBootstrapContracts[3].clientFields.data() ==
                     kResourcePackChunkRequest1001Fields.data(),
             "resource pack dual fields mismatch");
+    require(kReferenceBootstrapContracts[4].requirementKey ==
+                    AdapterKey{PacketDirection::ClientToServer, {1001, 975}, 8} &&
+                kReferenceBootstrapContracts[4].upstreamPacketSymbol ==
+                    "IDResourcePackClientResponse" &&
+                kReferenceBootstrapContracts[4].canonicalFields.data() ==
+                    kResourcePackClientResponseFields.data() &&
+                kReferenceBootstrapContracts[4].clientFields.data() ==
+                    kResourcePackClientResponseFields.data() &&
+                kResourcePackClientResponseFields[0].wireType == SchemaWireType::UInt8 &&
+                kResourcePackClientResponseFields[0].enumDomainTag ==
+                    "resource_pack_response.1_4" &&
+                kResourcePackClientResponseFields[1].wireType ==
+                    SchemaWireType::UInt16LittleEndian &&
+                kResourcePackClientResponseFields[1].cardinality ==
+                    FieldCardinality::Required &&
+                kResourcePackClientResponseFields[2].wireType ==
+                    SchemaWireType::VarUIntLengthUtf8 &&
+                kResourcePackClientResponseFields[2].cardinality ==
+                    FieldCardinality::Repeated,
+            "resource pack response contract mismatch");
 
     auto changedContracts = kReferenceBootstrapContracts;
     changedContracts[0].exactBodyLength = 5;
@@ -159,7 +188,8 @@ void testDescriptorsAndFingerprints() {
     for (auto packet : {ReferenceBootstrapPacket::RequestNetworkSettings,
                         ReferenceBootstrapPacket::NetworkSettings,
                         ReferenceBootstrapPacket::PlayStatus,
-                        ReferenceBootstrapPacket::ResourcePackChunkRequest}) {
+                        ReferenceBootstrapPacket::ResourcePackChunkRequest,
+                        ReferenceBootstrapPacket::ResourcePackClientResponse}) {
         auto descriptor = referenceBootstrapCatalogBoundDescriptor(packet);
         auto contract = findReferenceBootstrapContract(packet);
         require(contract.has_value(), "descriptor contract missing");
@@ -182,6 +212,15 @@ void testDescriptorsAndFingerprints() {
                 resourceDescriptor.schema.fields[1].wireType ==
                     SchemaWireType::Int32LittleEndian,
             "resource descriptor did not select p1001 fields");
+    auto responseDescriptor = resourcePackClientResponseCatalogBoundDescriptor();
+    require(responseDescriptor.formatVersion ==
+                kCatalogBoundSchemaFingerprintFormatVersion &&
+                responseDescriptor.schema.requirement.key ==
+                    AdapterKey{PacketDirection::ClientToServer, {1001, 975}, 8} &&
+                responseDescriptor.schema.clientWirePacketId == 8 &&
+                responseDescriptor.schema.fields.data() ==
+                    kResourcePackClientResponseFields.data(),
+            "resource response v2 descriptor mismatch");
 }
 
 void testRequestCodecAndConversion() {
@@ -663,6 +702,323 @@ void testResourcePackChunkRequestCodecAndConversion() {
     require(unchanged == before, "undersized resource conversion changed output");
 }
 
+void testResourcePackClientResponseCodecAndConversion() {
+    constexpr std::array<std::uint8_t, 17> kat{{
+        2, 2, 0, 11, 's', 'y', 'n', 't', 'h', 'e', 't', 'i', 'c', '-', 'a', 1, 'b',
+    }};
+    constexpr std::array<std::string_view, 2> packIds{{"synthetic-a", "b"}};
+    std::array<std::string_view, 2> workspace{{"sentinel-0", "sentinel-1"}};
+    auto decoded = decodeResourcePackClientResponseBody(kat, workspace);
+    require(decoded.valid() && decoded.value->response == 2 &&
+                decoded.value->packIds.size() == 2 &&
+                decoded.value->packIds[0] == packIds[0] &&
+                decoded.value->packIds[1] == packIds[1],
+            "resource response KAT decode mismatch");
+    require(decoded.report.consumed == kat.size() && decoded.report.written == 0 &&
+                decoded.trust == ReferenceBootstrapCodecTrust::ReferenceOnly,
+            "resource response decode accounting/trust mismatch");
+    require(decoded.value->packIds.data() == workspace.data() &&
+                decoded.value->packIds[0].data() ==
+                    reinterpret_cast<char const*>(kat.data() + 4) &&
+                decoded.value->packIds[1].data() ==
+                    reinterpret_cast<char const*>(kat.data() + 16),
+            "resource response decode did not borrow caller storage");
+
+    std::array<std::uint8_t, kat.size()> encoded{};
+    std::array<std::uint8_t, kat.size()> scratch{};
+    auto encodedResult = encodeResourcePackClientResponseBody({2, packIds}, encoded, scratch);
+    require(encodedResult.valid() && encoded == kat,
+            "resource response KAT encode mismatch");
+    require(encodedResult.report.consumed == 0 &&
+                encodedResult.report.written == kat.size() &&
+                encodedResult.trust == ReferenceBootstrapCodecTrust::ReferenceOnly,
+            "resource response encode accounting/trust mismatch");
+    workspace.fill("reset");
+    auto roundTrip = decodeResourcePackClientResponseBody(encoded, workspace);
+    require(roundTrip.valid() &&
+                roundTrip.value.value() == ResourcePackClientResponseBody{2, packIds},
+            "resource response KAT round-trip mismatch");
+
+    std::array<std::uint8_t, 140> boundaryOutput{};
+    std::array<std::uint8_t, 140> boundaryScratch{};
+    std::array<std::string_view, 1> oneWorkspace{};
+    for (std::size_t length : {std::size_t{0}, std::size_t{1}, std::size_t{127},
+                               std::size_t{128}}) {
+        std::string id(length, 'x');
+        std::array<std::string_view, 1> ids{{id}};
+        auto result = encodeResourcePackClientResponseBody(
+            {2, ids}, boundaryOutput, boundaryScratch);
+        auto const prefixLength = length < 128 ? 1U : 2U;
+        auto const expectedLength = 3 + prefixLength + length;
+        require(result.valid() && result.report.written == expectedLength,
+                "resource response string boundary encode failed");
+        require(boundaryOutput[0] == 2 && boundaryOutput[1] == 1 &&
+                    boundaryOutput[2] == 0,
+                "resource response count prefix mismatch");
+        if (length == 127) {
+            require(boundaryOutput[3] == 0x7f, "response 127-byte prefix mismatch");
+        } else if (length == 128) {
+            require(boundaryOutput[3] == 0x80 && boundaryOutput[4] == 0x01,
+                    "response 128-byte prefix mismatch");
+        }
+        auto boundaryRoundTrip = decodeResourcePackClientResponseBody(
+            std::span<std::uint8_t const>{boundaryOutput}.first(expectedLength), oneWorkspace);
+        require(boundaryRoundTrip.valid() && boundaryRoundTrip.value->packIds[0] == id &&
+                    boundaryRoundTrip.value->packIds[0].data() ==
+                        reinterpret_cast<char const*>(boundaryOutput.data() + 3 + prefixLength),
+                "resource response string boundary round-trip mismatch");
+    }
+
+    constexpr std::array<std::string_view, 0> noIds{};
+    for (auto response : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}}) {
+        std::array<std::uint8_t, 3> emptyOutput{};
+        std::array<std::uint8_t, 3> emptyScratch{};
+        auto result = encodeResourcePackClientResponseBody(
+            {response, noIds}, emptyOutput, emptyScratch);
+        std::array<std::string_view, 0> emptyWorkspace{};
+        auto decodedEmpty = decodeResourcePackClientResponseBody(emptyOutput, emptyWorkspace);
+        require(result.valid() && emptyOutput == std::array<std::uint8_t, 3>{{response, 0, 0}} &&
+                    decodedEmpty.valid() && decodedEmpty.value->response == response &&
+                    decodedEmpty.value->packIds.empty(),
+                "valid resource response with empty list rejected");
+    }
+    constexpr std::array<std::string_view, 3> permissiveIds{{"", "duplicate", "duplicate"}};
+    for (auto response : {std::uint8_t{1}, std::uint8_t{3}, std::uint8_t{4}}) {
+        std::array<std::uint8_t, 32> output{};
+        std::array<std::uint8_t, 32> localScratch{};
+        auto result = encodeResourcePackClientResponseBody(
+            {response, permissiveIds}, output, localScratch);
+        std::array<std::string_view, 3> localWorkspace{};
+        auto permissiveRoundTrip = decodeResourcePackClientResponseBody(
+            std::span<std::uint8_t const>{output}.first(result.report.written), localWorkspace);
+        require(result.valid() && permissiveRoundTrip.valid() &&
+                    permissiveRoundTrip.value.value() ==
+                        ResourcePackClientResponseBody{response, permissiveIds},
+                "opaque empty/duplicate response strings rejected");
+    }
+
+    constexpr std::array<std::uint8_t, 5> nonCanonical{{2, 1, 0, 0x80, 0x00}};
+    constexpr std::array<std::uint8_t, 8> unterminated{{
+        2, 1, 0, 0x80, 0x80, 0x80, 0x80, 0x80,
+    }};
+    constexpr std::array<std::uint8_t, 8> overflow{{
+        2, 1, 0, 0xff, 0xff, 0xff, 0xff, 0x10,
+    }};
+    constexpr std::array<std::uint8_t, 4> insufficientCount{{2, 2, 0, 0}};
+    constexpr std::array<std::uint8_t, 3> excessiveCount{{2, 0xff, 0xff}};
+    constexpr std::array<std::uint8_t, 5> declaredShort{{2, 1, 0, 2, 'x'}};
+    constexpr std::array<std::uint8_t, 4> trailing{{2, 0, 0, 0xaa}};
+    auto requireAtomicDecodeFailure = [&](std::span<std::uint8_t const> input,
+                                          ReferenceBootstrapCodecStatus status,
+                                          std::string_view message) {
+        std::array<std::string_view, 3> sentinel{{"left", "middle", "right"}};
+        auto const before = sentinel;
+        requireDecodeFailure(decodeResourcePackClientResponseBody(input, sentinel), status,
+                             message);
+        require(sentinel == before, message);
+    };
+    for (auto input : {std::span<std::uint8_t const>{nonCanonical},
+                       std::span<std::uint8_t const>{unterminated},
+                       std::span<std::uint8_t const>{overflow},
+                       std::span<std::uint8_t const>{insufficientCount},
+                       std::span<std::uint8_t const>{excessiveCount}}) {
+        requireAtomicDecodeFailure(input, ReferenceBootstrapCodecStatus::InvalidVarUInt,
+                                   "invalid response varuint/count changed workspace");
+    }
+    for (auto input : {std::span<std::uint8_t const>{declaredShort},
+                       std::span<std::uint8_t const>{trailing},
+                       std::span<std::uint8_t const>{kat}.first(2)}) {
+        requireAtomicDecodeFailure(input, ReferenceBootstrapCodecStatus::InvalidLength,
+                                   "invalid response length changed workspace");
+    }
+    for (auto response : {std::uint8_t{0}, std::uint8_t{5}}) {
+        std::array<std::uint8_t, 3> input{{response, 0, 0}};
+        requireAtomicDecodeFailure(input,
+                                   ReferenceBootstrapCodecStatus::InvalidResourcePackResponse,
+                                   "invalid response enum changed workspace");
+    }
+    std::array<std::string_view, 1> smallWorkspace{{"unchanged"}};
+    auto const smallWorkspaceBefore = smallWorkspace;
+    requireDecodeFailure(decodeResourcePackClientResponseBody(kat, smallWorkspace),
+                         ReferenceBootstrapCodecStatus::WorkspaceTooSmall,
+                         "small response workspace accepted");
+    require(smallWorkspace == smallWorkspaceBefore,
+            "small response workspace was partially changed");
+
+    auto requireAtomicEncodeFailure = [&](ResourcePackClientResponseBody const& body,
+                                          std::span<std::uint8_t> output,
+                                          std::span<std::uint8_t> localScratch,
+                                          ReferenceBootstrapCodecStatus status,
+                                          std::string_view message) {
+        std::fill(output.begin(), output.end(), 0xa5);
+        std::fill(localScratch.begin(), localScratch.end(), 0x5a);
+        std::array<std::uint8_t, 32> outputBefore{};
+        std::array<std::uint8_t, 32> scratchBefore{};
+        require(output.size() <= outputBefore.size() &&
+                    localScratch.size() <= scratchBefore.size(),
+                "atomic encode test buffer too large");
+        std::copy(output.begin(), output.end(), outputBefore.begin());
+        std::copy(localScratch.begin(), localScratch.end(), scratchBefore.begin());
+        requireFailure(encodeResourcePackClientResponseBody(body, output, localScratch), status,
+                       message);
+        require(std::equal(output.begin(), output.end(), outputBefore.begin()) &&
+                    std::equal(localScratch.begin(), localScratch.end(), scratchBefore.begin()),
+                message);
+    };
+    std::array<std::uint8_t, 32> failureOutput{};
+    std::array<std::uint8_t, 32> failureScratch{};
+    for (auto response : {std::uint8_t{0}, std::uint8_t{5}}) {
+        requireAtomicEncodeFailure({response, packIds}, failureOutput, failureScratch,
+                                   ReferenceBootstrapCodecStatus::InvalidResourcePackResponse,
+                                   "invalid response enum encode was not atomic");
+    }
+    requireAtomicEncodeFailure(
+        {2, packIds}, std::span<std::uint8_t>{failureOutput}.first(kat.size() - 1),
+        failureScratch, ReferenceBootstrapCodecStatus::OutputTooSmall,
+        "small response output encode was not atomic");
+    requireAtomicEncodeFailure(
+        {2, packIds}, failureOutput,
+        std::span<std::uint8_t>{failureScratch}.first(kat.size() - 1),
+        ReferenceBootstrapCodecStatus::ScratchTooSmall,
+        "small response scratch encode was not atomic");
+
+    std::array<std::uint8_t, 36> aliasStorage{};
+    aliasStorage.fill(0x33);
+    auto aliasBefore = aliasStorage;
+    requireFailure(encodeResourcePackClientResponseBody(
+                       {2, packIds}, std::span<std::uint8_t>{aliasStorage}.first(kat.size()),
+                       std::span<std::uint8_t>{aliasStorage}.first(kat.size())),
+                   ReferenceBootstrapCodecStatus::AliasingNotAllowed,
+                   "exact output/scratch alias accepted");
+    require(aliasStorage == aliasBefore, "exact output/scratch alias changed storage");
+    requireFailure(encodeResourcePackClientResponseBody(
+                       {2, packIds}, std::span<std::uint8_t>{aliasStorage}.first(kat.size()),
+                       std::span<std::uint8_t>{aliasStorage}.subspan(1, kat.size())),
+                   ReferenceBootstrapCodecStatus::AliasingNotAllowed,
+                   "partial output/scratch alias accepted");
+    require(aliasStorage == aliasBefore, "partial output/scratch alias changed storage");
+
+    std::array<std::uint8_t, 16> scratchInput{};
+    scratchInput.fill('q');
+    std::array<std::uint8_t, 16> disjointOutput{};
+    disjointOutput.fill(0xa5);
+    auto scratchInputBefore = scratchInput;
+    auto disjointBefore = disjointOutput;
+    std::array<std::string_view, 1> scratchExactId{{
+        {reinterpret_cast<char const*>(scratchInput.data()), 4},
+    }};
+    requireFailure(encodeResourcePackClientResponseBody(
+                       {2, scratchExactId}, disjointOutput,
+                       std::span<std::uint8_t>{scratchInput}.first(8)),
+                   ReferenceBootstrapCodecStatus::AliasingNotAllowed,
+                   "exact scratch/input alias accepted");
+    require(scratchInput == scratchInputBefore && disjointOutput == disjointBefore,
+            "exact scratch/input alias changed buffers");
+    std::array<std::string_view, 1> scratchPartialId{{
+        {reinterpret_cast<char const*>(scratchInput.data() + 2), 4},
+    }};
+    requireFailure(encodeResourcePackClientResponseBody(
+                       {2, scratchPartialId}, disjointOutput,
+                       std::span<std::uint8_t>{scratchInput}.first(8)),
+                   ReferenceBootstrapCodecStatus::AliasingNotAllowed,
+                   "partial scratch/input alias accepted");
+    require(scratchInput == scratchInputBefore && disjointOutput == disjointBefore,
+            "partial scratch/input alias changed buffers");
+
+    std::array<std::uint8_t, 16> outputInput{};
+    std::array<std::uint8_t, 16> disjointScratch{};
+    std::copy_n("abc", 3, reinterpret_cast<char*>(outputInput.data()));
+    std::array<std::string_view, 1> outputExactId{{
+        {reinterpret_cast<char const*>(outputInput.data()), 3},
+    }};
+    auto outputInputResult = encodeResourcePackClientResponseBody(
+        {2, outputExactId}, outputInput, disjointScratch);
+    constexpr std::array<std::uint8_t, 7> abcEncoded{{2, 1, 0, 3, 'a', 'b', 'c'}};
+    require(outputInputResult.valid() &&
+                std::equal(abcEncoded.begin(), abcEncoded.end(), outputInput.begin()),
+            "exact output/input overlap failed");
+    outputInput.fill(0);
+    std::copy_n("abc", 3, reinterpret_cast<char*>(outputInput.data() + 1));
+    std::array<std::string_view, 1> outputPartialId{{
+        {reinterpret_cast<char const*>(outputInput.data() + 1), 3},
+    }};
+    outputInputResult = encodeResourcePackClientResponseBody(
+        {2, outputPartialId}, outputInput, disjointScratch);
+    require(outputInputResult.valid() &&
+                std::equal(abcEncoded.begin(), abcEncoded.end(), outputInput.begin()),
+            "partial output/input overlap failed");
+
+    std::array<std::uint8_t, kat.size()> converted{};
+    auto conversion = convertResourcePackClientResponse1001To975Body(kat, converted);
+    require(conversion.valid() && converted == kat &&
+                conversion.report.consumed == kat.size() &&
+                conversion.report.written == kat.size(),
+            "resource response conversion KAT/accounting mismatch");
+    auto exact = kat;
+    require(convertResourcePackClientResponse1001To975Body(
+                std::span<std::uint8_t const>{exact}, exact).valid() && exact == kat,
+            "resource response exact overlap conversion failed");
+    std::array<std::uint8_t, kat.size() + 1> right{};
+    std::copy(kat.begin(), kat.end(), right.begin());
+    require(convertResourcePackClientResponse1001To975Body(
+                std::span<std::uint8_t const>{right}.first(kat.size()),
+                std::span<std::uint8_t>{right}.subspan(1)).valid() &&
+                std::equal(kat.begin(), kat.end(), right.begin() + 1),
+            "resource response right overlap conversion failed");
+    std::array<std::uint8_t, kat.size() + 1> left{};
+    std::copy(kat.begin(), kat.end(), left.begin() + 1);
+    require(convertResourcePackClientResponse1001To975Body(
+                std::span<std::uint8_t const>{left}.subspan(1),
+                std::span<std::uint8_t>{left}.first(kat.size())).valid() &&
+                std::equal(kat.begin(), kat.end(), left.begin()),
+            "resource response left overlap conversion failed");
+
+    std::array<std::uint8_t, kat.size()> conversionFailure{};
+    conversionFailure.fill(0xa5);
+    auto conversionBefore = conversionFailure;
+    for (auto const& sample : std::array{
+             std::pair{std::span<std::uint8_t const>{nonCanonical},
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt},
+             std::pair{std::span<std::uint8_t const>{unterminated},
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt},
+             std::pair{std::span<std::uint8_t const>{overflow},
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt},
+             std::pair{std::span<std::uint8_t const>{insufficientCount},
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt},
+             std::pair{std::span<std::uint8_t const>{excessiveCount},
+                       ReferenceBootstrapCodecStatus::InvalidVarUInt},
+             std::pair{std::span<std::uint8_t const>{declaredShort},
+                       ReferenceBootstrapCodecStatus::InvalidLength},
+             std::pair{std::span<std::uint8_t const>{trailing},
+                       ReferenceBootstrapCodecStatus::InvalidLength},
+         }) {
+        requireFailure(convertResourcePackClientResponse1001To975Body(
+                           sample.first, conversionFailure), sample.second,
+                       "malformed response conversion accepted");
+        require(conversionFailure == conversionBefore,
+                "malformed response conversion changed output");
+    }
+    for (auto response : {std::uint8_t{0}, std::uint8_t{5}}) {
+        std::array<std::uint8_t, 3> invalidResponse{{response, 0, 0}};
+        requireFailure(convertResourcePackClientResponse1001To975Body(
+                           invalidResponse, conversionFailure),
+                       ReferenceBootstrapCodecStatus::InvalidResourcePackResponse,
+                       "invalid response conversion accepted");
+        require(conversionFailure == conversionBefore,
+                "invalid response conversion changed output");
+    }
+    requireFailure(convertResourcePackClientResponse1001To975Body(
+                       kat, std::span<std::uint8_t>{conversionFailure}.first(kat.size() - 1)),
+                   ReferenceBootstrapCodecStatus::OutputTooSmall,
+                   "small response conversion output accepted");
+    require(conversionFailure == conversionBefore,
+            "small response conversion changed output");
+
+    static_assert(reference_bootstrap_codec_detail::varUInt32Size(UINT32_MAX) == 5);
+    static_assert(std::numeric_limits<std::uint16_t>::max() <
+                  std::numeric_limits<std::size_t>::max());
+}
+
 void testRuntimeAndEvidenceBoundaries() {
     static_assert(!std::is_same_v<ReferenceBootstrapCodecTrust, EvidenceState>);
     static_assert(!std::is_same_v<ReferenceBootstrapCodecReport, ConversionReport>);
@@ -670,6 +1026,9 @@ void testRuntimeAndEvidenceBoundaries() {
     require(!registry.isEnabled(1001), "reference codec enabled p1001");
     require(!registry.isKnown(2168), "reference codec registered p2168");
     require(kAdapterContracts.empty(), "reference codec populated adapter table");
+    require(kReferenceBootstrapContracts.size() == 5 &&
+                kP1001BootstrapRequirements.size() == 13,
+            "reference-only isolation counts changed");
     require(kP1001Target.identityEvidence == EvidenceState::ReferenceOnly,
             "reference codec promoted target evidence");
     for (auto const& requirement : kP1001BootstrapRequirements) {
@@ -679,6 +1038,8 @@ void testRuntimeAndEvidenceBoundaries() {
     }
     require(kRequiredBootstrapGates[3] == BootstrapGateKind::GoldenRoundTrip,
             "golden gate changed");
+    require(kRequiredBootstrapGates[4] == BootstrapGateKind::RequiredCoverage,
+            "coverage gate changed");
     require(kTargetIdentityEvidenceTable.size() == 2 &&
                 validTargetIdentityEvidenceTable(kTargetIdentityEvidenceTable),
             "identity evidence boundary changed");
@@ -687,6 +1048,7 @@ void testRuntimeAndEvidenceBoundaries() {
 } // namespace
 
 void runReferenceBootstrapCodecTests() {
+    testResourcePackClientResponseCodecAndConversion();
     testSourceAndContracts();
     testDescriptorsAndFingerprints();
     testRequestCodecAndConversion();
