@@ -88,6 +88,14 @@ enum class StageDiagnosticStage : std::size_t {
     PlayerConnectEventUncorrelated,
     Count,
 };
+
+enum class StageDiagnosticFault {
+    Unset,
+    AuthHookInstallFailure,
+    WriteHookInstallFailure,
+    PlayerConnectListenerUnavailable,
+    Invalid,
+};
 #endif
 
 enum class RequestDisposition {
@@ -205,6 +213,8 @@ private:
     std::atomic_bool                                      mStageDiagnosticReady{false};
     bool                                                  mStageDiagnosticAuthHookInstalled = false;
     bool                                                  mStageDiagnosticWriteHookInstalled = false;
+    StageDiagnosticFault                                  mStageDiagnosticFault =
+        StageDiagnosticFault::Unset;
 #endif
 };
 
@@ -389,6 +399,46 @@ bool stageDiagnosticEnvironmentEnabled() {
     auto const* value = std::getenv("MAGICSTAR_P1001_STAGE_DIAGNOSTIC");
     return value != nullptr && std::string_view(value) == "isolated";
 #    endif
+}
+
+StageDiagnosticFault stageDiagnosticFaultFromEnvironment() {
+#    if defined(_WIN32)
+    std::array<char, 36> value{};
+    SetLastError(ERROR_SUCCESS);
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_STAGE_DIAGNOSTIC_FAULT",
+        value.data(),
+        static_cast<DWORD>(value.size())
+    );
+    if (length == 0) {
+        return GetLastError() == ERROR_ENVVAR_NOT_FOUND ? StageDiagnosticFault::Unset
+                                                       : StageDiagnosticFault::Invalid;
+    }
+    if (length >= value.size()) {
+        return StageDiagnosticFault::Invalid;
+    }
+    std::string_view fault(value.data(), length);
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_STAGE_DIAGNOSTIC_FAULT");
+    if (value == nullptr) {
+        return StageDiagnosticFault::Unset;
+    }
+    std::string_view fault(value);
+    if (fault.empty()) {
+        return StageDiagnosticFault::Invalid;
+    }
+#    endif
+
+    if (fault == "auth_hook_install_failure") {
+        return StageDiagnosticFault::AuthHookInstallFailure;
+    }
+    if (fault == "write_hook_install_failure") {
+        return StageDiagnosticFault::WriteHookInstallFailure;
+    }
+    if (fault == "player_connect_listener_unavailable") {
+        return StageDiagnosticFault::PlayerConnectListenerUnavailable;
+    }
+    return StageDiagnosticFault::Invalid;
 }
 
 } // namespace
@@ -659,6 +709,9 @@ bool MagicStar::installHooks() {
     auto& logger = getSelf().getLogger();
     bool requestInstalled = false;
     bool closeInstalled   = false;
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    mStageDiagnosticFault = StageDiagnosticFault::Unset;
+#endif
 
     try {
         int requestResult = RequestNetworkSettingsHook::hook(false);
@@ -746,35 +799,55 @@ bool MagicStar::installHooks() {
         && mLoginCanaryReady.load(std::memory_order_acquire)
         && mStageProbeInboundHookInstalled
         && mStageProbeSendHookInstalled) {
+        mStageDiagnosticFault = stageDiagnosticFaultFromEnvironment();
         for (auto& counter : mStageDiagnosticCounters) {
             counter.store(0, std::memory_order_relaxed);
         }
 
-        int authResult = -1;
-        try {
-            authResult = StageDiagnosticAuthHook::hook(false);
-        } catch (...) {
-            logger.warn("MagicStar stage_diagnostic status=auth_hook_exception");
-        }
-        if (authResult == 0) {
-            mStageDiagnosticAuthHookInstalled = true;
-            logger.info("MagicStar stage_diagnostic status=auth_hook_ready");
-
-            int writeResult = -1;
+        if (mStageDiagnosticFault == StageDiagnosticFault::Invalid) {
+            logger.warn("MagicStar stage_diagnostic status=fault_rejected");
+        } else if (mStageDiagnosticFault == StageDiagnosticFault::AuthHookInstallFailure) {
+            logger.warn(
+                "MagicStar stage_diagnostic status=fault_injected "
+                "fault=auth_hook_install_failure"
+            );
+            logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
+        } else {
+            int authResult = -1;
             try {
-                writeResult = StageDiagnosticWriteHook::hook(false);
+                authResult = StageDiagnosticAuthHook::hook(false);
             } catch (...) {
-                logger.warn("MagicStar stage_diagnostic status=write_hook_exception");
+                logger.warn("MagicStar stage_diagnostic status=auth_hook_exception");
             }
-            if (writeResult == 0) {
-                mStageDiagnosticWriteHookInstalled = true;
-                logger.info("MagicStar stage_diagnostic status=write_hook_ready");
+            if (authResult == 0) {
+                mStageDiagnosticAuthHookInstalled = true;
+                logger.info("MagicStar stage_diagnostic status=auth_hook_ready");
+
+                if (mStageDiagnosticFault == StageDiagnosticFault::WriteHookInstallFailure) {
+                    logger.warn(
+                        "MagicStar stage_diagnostic status=fault_injected "
+                        "fault=write_hook_install_failure"
+                    );
+                    uninstallStageDiagnosticHooks();
+                    logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
+                } else {
+                    int writeResult = -1;
+                    try {
+                        writeResult = StageDiagnosticWriteHook::hook(false);
+                    } catch (...) {
+                        logger.warn("MagicStar stage_diagnostic status=write_hook_exception");
+                    }
+                    if (writeResult == 0) {
+                        mStageDiagnosticWriteHookInstalled = true;
+                        logger.info("MagicStar stage_diagnostic status=write_hook_ready");
+                    } else {
+                        uninstallStageDiagnosticHooks();
+                        logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
+                    }
+                }
             } else {
-                uninstallStageDiagnosticHooks();
                 logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
             }
-        } else {
-            logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
         }
     }
 #endif
@@ -925,6 +998,17 @@ bool MagicStar::enable() {
     ));
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    bool stageDiagnosticPlayerConnectListenerAvailable = static_cast<bool>(playerConnectListener);
+    if (mStageDiagnosticFault == StageDiagnosticFault::PlayerConnectListenerUnavailable
+        && mStageDiagnosticAuthHookInstalled
+        && mStageDiagnosticWriteHookInstalled
+        && stageDiagnosticPlayerConnectListenerAvailable) {
+        stageDiagnosticPlayerConnectListenerAvailable = false;
+        getSelf().getLogger().warn(
+            "MagicStar stage_diagnostic status=fault_injected "
+            "fault=player_connect_listener_unavailable"
+        );
+    }
     if (mStageProbeInboundHookInstalled) {
         mStageProbeReady.store(true, std::memory_order_release);
         if (mStageProbeSendHookInstalled) {
@@ -937,12 +1021,12 @@ bool MagicStar::enable() {
         && mStageDiagnosticWriteHookInstalled
         && mStageProbeInboundHookInstalled
         && mStageProbeSendHookInstalled
-        && playerConnectListener) {
+        && stageDiagnosticPlayerConnectListenerAvailable) {
         mStageDiagnosticReady.store(true, std::memory_order_release);
         getSelf().getLogger().info("MagicStar stage_diagnostic status=ready");
     } else if (mStageDiagnosticAuthHookInstalled || mStageDiagnosticWriteHookInstalled) {
         uninstallStageDiagnosticHooks();
-        if (playerConnectListener) {
+        if (stageDiagnosticPlayerConnectListenerAvailable) {
             getSelf().getLogger().warn("MagicStar stage_diagnostic status=hooks_incomplete");
         } else {
             getSelf().getLogger().warn("MagicStar stage_diagnostic status=listener_unavailable");
