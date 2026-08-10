@@ -27,7 +27,6 @@
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
 #    include "mc/network/packet/ClientToServerHandshakePacket.h"
-#    include "mc/network/packet/ServerToClientHandshakePacket.h"
 #    include "mc/network/MinecraftPacketIds.h"
 #    include "mc/network/Packet.h"
 #endif
@@ -82,7 +81,6 @@ static_assert(std::is_base_of_v<Packet, ClientToServerHandshakePacket>,
 
 enum class StageDiagnosticStage : std::size_t {
     NativeAuthSuccessCallbackEntry,
-    ServerToClientHandshakeWriteEntry,
     ServerToClientHandshakeSendCallUncorrelated,
     ClientToServerHandshakeHandleUncorrelated,
     PlayerConnectEventUncorrelated,
@@ -92,7 +90,6 @@ enum class StageDiagnosticStage : std::size_t {
 enum class StageDiagnosticFault {
     Unset,
     AuthHookInstallFailure,
-    WriteHookInstallFailure,
     PlayerConnectListenerUnavailable,
     Invalid,
 };
@@ -212,7 +209,6 @@ private:
     >                                                     mStageDiagnosticCounters{};
     std::atomic_bool                                      mStageDiagnosticReady{false};
     bool                                                  mStageDiagnosticAuthHookInstalled = false;
-    bool                                                  mStageDiagnosticWriteHookInstalled = false;
     StageDiagnosticFault                                  mStageDiagnosticFault =
         StageDiagnosticFault::Unset;
 #endif
@@ -312,24 +308,6 @@ LL_TYPE_INSTANCE_HOOK(
         StageDiagnosticStage::NativeAuthSuccessCallbackEntry
     );
     origin(source, request, playerInfo, hostMessToken);
-}
-
-auto const kServerToClientHandshakeWrite = static_cast<void (ServerToClientHandshakePacket::*)(
-    BinaryStream&
-) const>(&ServerToClientHandshakePacket::$write);
-
-LL_TYPE_INSTANCE_HOOK(
-    StageDiagnosticWriteHook,
-    ll::memory::HookPriority::High,
-    ServerToClientHandshakePacket,
-    kServerToClientHandshakeWrite,
-    void,
-    BinaryStream& stream
-) {
-    MagicStar::getInstance().recordStageDiagnostic(
-        StageDiagnosticStage::ServerToClientHandshakeWriteEntry
-    );
-    origin(stream);
 }
 #endif
 
@@ -432,9 +410,6 @@ StageDiagnosticFault stageDiagnosticFaultFromEnvironment() {
     if (fault == "auth_hook_install_failure") {
         return StageDiagnosticFault::AuthHookInstallFailure;
     }
-    if (fault == "write_hook_install_failure") {
-        return StageDiagnosticFault::WriteHookInstallFailure;
-    }
     if (fault == "player_connect_listener_unavailable") {
         return StageDiagnosticFault::PlayerConnectListenerUnavailable;
     }
@@ -494,9 +469,6 @@ void MagicStar::recordStageDiagnostic(StageDiagnosticStage stage) {
     case StageDiagnosticStage::NativeAuthSuccessCallbackEntry:
         token = "native_auth_success_callback_entry";
         break;
-    case StageDiagnosticStage::ServerToClientHandshakeWriteEntry:
-        token = "server_to_client_handshake_write_entry";
-        break;
     case StageDiagnosticStage::ServerToClientHandshakeSendCallUncorrelated:
         token = "server_to_client_handshake_send_call_uncorrelated";
         break;
@@ -519,17 +491,6 @@ void MagicStar::uninstallStageDiagnosticHooks() {
     mStageDiagnosticReady.store(false, std::memory_order_release);
     auto& logger = getSelf().getLogger();
 
-    if (mStageDiagnosticWriteHookInstalled) {
-        try {
-            if (StageDiagnosticWriteHook::unhook(false)) {
-                mStageDiagnosticWriteHookInstalled = false;
-            } else {
-                logger.warn("MagicStar stage_diagnostic status=write_unhook_failed");
-            }
-        } catch (...) {
-            logger.warn("MagicStar stage_diagnostic status=write_unhook_exception");
-        }
-    }
     if (mStageDiagnosticAuthHookInstalled) {
         try {
             if (StageDiagnosticAuthHook::unhook(false)) {
@@ -822,29 +783,6 @@ bool MagicStar::installHooks() {
             if (authResult == 0) {
                 mStageDiagnosticAuthHookInstalled = true;
                 logger.info("MagicStar stage_diagnostic status=auth_hook_ready");
-
-                if (mStageDiagnosticFault == StageDiagnosticFault::WriteHookInstallFailure) {
-                    logger.warn(
-                        "MagicStar stage_diagnostic status=fault_injected "
-                        "fault=write_hook_install_failure"
-                    );
-                    uninstallStageDiagnosticHooks();
-                    logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
-                } else {
-                    int writeResult = -1;
-                    try {
-                        writeResult = StageDiagnosticWriteHook::hook(false);
-                    } catch (...) {
-                        logger.warn("MagicStar stage_diagnostic status=write_hook_exception");
-                    }
-                    if (writeResult == 0) {
-                        mStageDiagnosticWriteHookInstalled = true;
-                        logger.info("MagicStar stage_diagnostic status=write_hook_ready");
-                    } else {
-                        uninstallStageDiagnosticHooks();
-                        logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
-                    }
-                }
             } else {
                 logger.warn("MagicStar stage_diagnostic status=hooks_unavailable");
             }
@@ -1001,7 +939,6 @@ bool MagicStar::enable() {
     bool stageDiagnosticPlayerConnectListenerAvailable = static_cast<bool>(playerConnectListener);
     if (mStageDiagnosticFault == StageDiagnosticFault::PlayerConnectListenerUnavailable
         && mStageDiagnosticAuthHookInstalled
-        && mStageDiagnosticWriteHookInstalled
         && stageDiagnosticPlayerConnectListenerAvailable) {
         stageDiagnosticPlayerConnectListenerAvailable = false;
         getSelf().getLogger().warn(
@@ -1018,13 +955,12 @@ bool MagicStar::enable() {
         }
     }
     if (mStageDiagnosticAuthHookInstalled
-        && mStageDiagnosticWriteHookInstalled
         && mStageProbeInboundHookInstalled
         && mStageProbeSendHookInstalled
         && stageDiagnosticPlayerConnectListenerAvailable) {
         mStageDiagnosticReady.store(true, std::memory_order_release);
         getSelf().getLogger().info("MagicStar stage_diagnostic status=ready");
-    } else if (mStageDiagnosticAuthHookInstalled || mStageDiagnosticWriteHookInstalled) {
+    } else if (mStageDiagnosticAuthHookInstalled) {
         uninstallStageDiagnosticHooks();
         if (stageDiagnosticPlayerConnectListenerAvailable) {
             getSelf().getLogger().warn("MagicStar stage_diagnostic status=hooks_incomplete");
