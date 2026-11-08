@@ -25,8 +25,9 @@
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/ConnectionProtocolRoutes.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001StartGamePacket.h"
+#    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "ll/api/service/Bedrock.h"
 #    include "mc/deps/identity/edu_common/MessToken.h"
 #    include "mc/network/packet/LoginPacket.h"
@@ -35,6 +36,7 @@
 #    include "mc/network/MinecraftPackets.h"
 #    include "mc/network/packet/SubChunkRequestPacket.h"
 #    include "mc/network/packet/ClientCacheBlobStatusPacket.h"
+#    include "mc/network/NetworkIdentifierWithSubId.h"
 #    include "mc/network/MinecraftPacketIds.h"
 #    include "mc/network/Packet.h"
 #endif
@@ -44,6 +46,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -92,6 +95,9 @@ static_assert(static_cast<int>(MinecraftPacketIds::SubChunkRequestPacket) == 175
               && static_cast<int>(MinecraftPacketIds::ResourcePackChunkRequest) == 84
               && static_cast<int>(MinecraftPacketIds::ClientCacheBlobStatusPacket) == 135,
               "MagicStar requires the pinned chunk request wire IDs");
+static_assert(static_cast<int>(MinecraftPacketIds::InventoryContent) == 49
+              && static_cast<int>(MinecraftPacketIds::MobArmorEquipment) == 32,
+              "MagicStar requires the pinned inventory wire IDs");
 
 enum class StageDiagnosticStage : std::size_t {
     NativeAuthSuccessCallbackEntry,
@@ -110,7 +116,7 @@ enum class StageDiagnosticFault {
     Invalid,
 };
 
-enum class StartGameDisposition {
+enum class P1001OutboundDisposition {
     PassOriginal,
     Convert,
     Reject,
@@ -157,6 +163,31 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
     };
 }
 
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier const& original) {
+    std::unique_ptr<NetworkIdentifier> snapshot;
+    switch (original.getType()) {
+    case NetworkIdentifier::Type::RakNet:
+        snapshot = std::make_unique<NetworkIdentifier>(original.getRakNetGUID());
+        break;
+    case NetworkIdentifier::Type::Address:
+        snapshot = std::make_unique<NetworkIdentifier>(original.getSocketAddress());
+        break;
+    case NetworkIdentifier::Type::Address6:
+        snapshot = std::make_unique<NetworkIdentifier>(original.getSocketAddress6());
+        break;
+    case NetworkIdentifier::Type::NetherNet:
+        snapshot = std::make_unique<NetworkIdentifier>(original.mNetherNetId);
+        break;
+    default: break;
+    }
+    if (!snapshot || !snapshot->equalsTypeData(original) || snapshot->getIPAndPort() != original.getIPAndPort()) {
+        return nullptr;
+    }
+    return snapshot;
+}
+#endif
+
 } // namespace
 
 class MagicStar {
@@ -190,8 +221,11 @@ public:
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
-    [[nodiscard]] StartGameDisposition startGameDisposition(NetworkIdentifier const& source);
-    void rejectP1001StartGame(NetworkIdentifier const& source, SubClientId recipientSubId);
+    [[nodiscard]] P1001OutboundDisposition outboundDisposition(NetworkIdentifier const& source);
+    void rejectP1001Outbound(NetworkIdentifier const& source, SubClientId recipientSubId);
+    [[nodiscard]] bool inventoryAdapterReady() const {
+        return mInventoryAdapterReady.load(std::memory_order_acquire);
+    }
     [[nodiscard]] bool processP1001ChunkRequest(NetworkIdentifier const& source, std::string& packetFrame);
     void recordStage(char const* stage, NetworkIdentifier const& source);
     void recordStageDiagnostic(StageDiagnosticStage stage);
@@ -256,12 +290,16 @@ private:
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
+    [[nodiscard]] bool validateInventoryAdapterAbi();
     [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol);
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
     bool                                                  mLoginHookInstalled = false;
     std::atomic_bool                                      mStartGameAdapterReady{false};
-    bool                                                  mStartGameSendHookInstalled = false;
+    bool                                                  mOutboundSendHookInstalled = false;
+    std::atomic_bool                                      mInventoryAdapterReady{false};
+    std::atomic_bool                                      mInventorySnapshotVerified{false};
+    bool                                                  mInventoryBroadcastHookInstalled = false;
     std::atomic_bool                                      mChunkRequestAdapterReady{false};
     std::atomic_bool                                      mChunkRequestBoundaryObserved{false};
     bool                                                  mChunkRequestReceiveHookInstalled = false;
@@ -361,7 +399,7 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 LL_TYPE_INSTANCE_HOOK(
-    StartGameSendHook,
+    P1001OutboundSendHook,
     ll::memory::HookPriority::Normal,
     NetworkSystem,
     &NetworkSystem::send,
@@ -371,41 +409,112 @@ LL_TYPE_INSTANCE_HOOK(
     SubClientId recipientSubId
 ) {
     auto& plugin = MagicStar::getInstance();
-    if (packet.getId() != MinecraftPacketIds::StartGame) {
+    auto id = packet.getId();
+    bool inventoryPacket = id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment;
+    if (id != MinecraftPacketIds::StartGame && (!inventoryPacket || !plugin.inventoryAdapterReady())) {
         origin(source, packet, recipientSubId);
         return;
     }
-    auto disposition = plugin.startGameDisposition(source);
-    if (disposition == StartGameDisposition::PassOriginal) {
+    auto disposition = plugin.outboundDisposition(source);
+    if (disposition == P1001OutboundDisposition::PassOriginal) {
         origin(source, packet, recipientSubId);
         return;
     }
-    if (disposition == StartGameDisposition::Reject) {
-        plugin.rejectP1001StartGame(source, recipientSubId);
+    if (disposition == P1001OutboundDisposition::Reject) {
+        plugin.rejectP1001Outbound(source, recipientSubId);
         return;
     }
 
-    std::string convertedBody;
-    auto status = packet_adapters::StartGameConversionStatus::InvalidCanonicalBody;
+    std::optional<packet_adapters::P1001BodyPacket> converted;
+    int reason = -1;
     try {
         BinaryStream canonicalStream;
         packet.write(canonicalStream);
-        status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
+        std::string convertedBody;
+        bool success = false;
+        if (id == MinecraftPacketIds::StartGame) {
+            auto status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::StartGameConversionStatus::Converted;
+        } else {
+            auto kind = id == MinecraftPacketIds::InventoryContent
+                ? packet_adapters::P1001InventoryPacket::InventoryContent
+                : packet_adapters::P1001InventoryPacket::ArmorEquipment;
+            auto status = packet_adapters::convertP975InventoryBodyToP1001(kind, canonicalStream.mBuffer, convertedBody);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001InventoryStatus::Converted;
+        }
+        if (success) {
+            converted.emplace(packet, std::move(convertedBody));
+        }
     } catch (...) {
         // No partial body is sent when serialization or allocation fails.
-        plugin.getSelf().getLogger().warn("MagicStar p1001 start_game status=conversion_exception");
+        plugin.getSelf().getLogger().warn("MagicStar p1001 outbound status=conversion_exception");
     }
-    if (status != packet_adapters::StartGameConversionStatus::Converted) {
+    if (!converted) {
         plugin.getSelf().getLogger().warn(
-            "MagicStar p1001 start_game status=conversion_rejected reason={}", static_cast<int>(status)
+            "MagicStar p1001 outbound status=conversion_rejected packet={} reason={}", static_cast<int>(id), reason
         );
-        plugin.rejectP1001StartGame(source, recipientSubId);
+        plugin.rejectP1001Outbound(source, recipientSubId);
         return;
     }
 
-    packet_adapters::P1001StartGamePacket converted(packet, std::move(convertedBody));
-    origin(source, converted, recipientSubId);
-    plugin.getSelf().getLogger().info("MagicStar p1001 start_game status=forwarded");
+    origin(source, *converted, recipientSubId);
+    plugin.getSelf().getLogger().info("MagicStar p1001 outbound status=forwarded packet={}", static_cast<int>(id));
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    InventoryBroadcastHook,
+    ll::memory::HookPriority::Normal,
+    NetworkSystem,
+    &NetworkSystem::sendToMultiple,
+    void,
+    std::vector<NetworkIdentifierWithSubId> const& recipients,
+    Packet const& packet
+) {
+    auto& plugin = MagicStar::getInstance();
+    auto id = packet.getId();
+    if (!plugin.inventoryAdapterReady()
+        || (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::InventoryContent
+            && id != MinecraftPacketIds::MobArmorEquipment)) {
+        origin(recipients, packet);
+        return;
+    }
+    bool needsSplit = false;
+    for (auto const& recipient : recipients) {
+        if (plugin.outboundDisposition(recipient.id) != P1001OutboundDisposition::PassOriginal) {
+            needsSplit = true;
+            break;
+        }
+    }
+    if (!needsSplit) {
+        origin(recipients, packet);
+        return;
+    }
+    struct OutboundRecipient {
+        std::unique_ptr<NetworkIdentifier> id;
+        SubClientId subClientId;
+    };
+    std::vector<OutboundRecipient> targets;
+    try {
+        // Sending/rejecting can reenter connection cleanup. Snapshot before per-client native calls.
+        // Generated NetherNet copy members are unavailable; use supported native type constructors instead.
+        targets.reserve(recipients.size());
+        for (auto const& recipient : recipients) {
+            auto id = snapshotOutboundIdentifier(recipient.id);
+            if (!id) {
+                plugin.getSelf().getLogger().warn("MagicStar p1001 inventory status=broadcast_snapshot_failed");
+                return;
+            }
+            targets.push_back({std::move(id), recipient.subClientId});
+        }
+    } catch (...) {
+        plugin.getSelf().getLogger().warn("MagicStar p1001 inventory status=broadcast_snapshot_failed");
+        return;
+    }
+    for (auto const& recipient : targets) {
+        send(*recipient.id, packet, recipient.subClientId);
+    }
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -548,6 +657,19 @@ bool chunkRequestAdapterEnvironmentEnabled() {
 #    endif
 }
 
+bool inventoryAdapterEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_INVENTORY_ADAPTER", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_INVENTORY_ADAPTER");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
 bool stageDiagnosticEnvironmentEnabled() {
 #    if defined(_WIN32)
     std::array<char, 9> value{};
@@ -612,19 +734,19 @@ bool MagicStar::validateLoginCanaryAbi() {
     return true;
 }
 
-StartGameDisposition MagicStar::startGameDisposition(NetworkIdentifier const& source) {
+P1001OutboundDisposition MagicStar::outboundDisposition(NetworkIdentifier const& source) {
     if (!mStartGameAdapterReady.load(std::memory_order_acquire)) {
-        return StartGameDisposition::PassOriginal;
+        return P1001OutboundDisposition::PassOriginal;
     }
     auto identity = sessionIdentity(source);
     auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
     if (!route || route->protocol != kP1001Protocol) {
-        return StartGameDisposition::PassOriginal;
+        return P1001OutboundDisposition::PassOriginal;
     }
     if (route->state != ProtocolRouteState::Routing) {
-        return StartGameDisposition::Reject;
+        return P1001OutboundDisposition::Reject;
     }
-    return StartGameDisposition::Convert;
+    return P1001OutboundDisposition::Convert;
 }
 
 bool MagicStar::validateStartGameAdapterAbi() {
@@ -688,6 +810,31 @@ bool MagicStar::validateClientCacheAdapterAbi() {
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=cache_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateInventoryAdapterAbi() {
+    try {
+        for (auto [id, kind] : std::array{
+                 std::pair{MinecraftPacketIds::InventoryContent, packet_adapters::P1001InventoryPacket::InventoryContent},
+                 std::pair{MinecraftPacketIds::MobArmorEquipment, packet_adapters::P1001InventoryPacket::ArmorEquipment}}) {
+            auto canonical = MinecraftPackets::createPacket(id);
+            if (!canonical || canonical->getId() != id) {
+                getSelf().getLogger().warn("MagicStar p1001 inventory status=native_contract_rejected");
+                return false;
+            }
+            BinaryStream stream;
+            canonical->write(stream);
+            std::string converted;
+            if (packet_adapters::convertP975InventoryBodyToP1001(kind, stream.mBuffer, converted)
+                != packet_adapters::P1001InventoryStatus::Converted) {
+                getSelf().getLogger().warn("MagicStar p1001 inventory status=native_contract_rejected");
+                return false;
+            }
+        }
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 inventory status=native_contract_rejected");
     return false;
 }
 
@@ -759,7 +906,7 @@ bool MagicStar::bindNegotiatedProtocol(SessionIdentity const& identity, int prot
     return false;
 }
 
-void MagicStar::rejectP1001StartGame(NetworkIdentifier const& source, SubClientId recipientSubId) {
+void MagicStar::rejectP1001Outbound(NetworkIdentifier const& source, SubClientId recipientSubId) {
     auto identity = sessionIdentity(source);
     (void)mProtocolRoutes.markClosing(identity.ownerKey, identity.connectionToken);
     (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken);
@@ -1041,6 +1188,7 @@ bool MagicStar::installHooks() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool const wantsStartGame = startGameAdapterEnvironmentEnabled();
     bool const wantsChunkRequests = chunkRequestAdapterEnvironmentEnabled();
+    bool const wantsInventory = inventoryAdapterEnvironmentEnabled();
     if (!loginCanaryEnvironmentEnabled()) {
         logger.info("MagicStar p1001 login canary stage=environment_disabled");
     } else if (validateLoginCanaryAbi()) {
@@ -1062,13 +1210,13 @@ bool MagicStar::installHooks() {
         int startGameResult = -1;
         try {
             if (validateStartGameAdapterAbi()) {
-                startGameResult = StartGameSendHook::hook(false);
+                startGameResult = P1001OutboundSendHook::hook(false);
             }
         } catch (...) {
             logger.warn("MagicStar p1001 start_game status=hook_exception");
         }
         if (startGameResult == 0) {
-            mStartGameSendHookInstalled = true;
+            mOutboundSendHookInstalled = true;
             mStartGameAdapterReady.store(true, std::memory_order_release);
             logger.info("MagicStar p1001 start_game status=ready");
         } else {
@@ -1098,10 +1246,32 @@ bool MagicStar::installHooks() {
         }
     }
 
+    if (wantsInventory) {
+        int inventoryResult = -1;
+        if (mStartGameAdapterReady.load(std::memory_order_acquire)) {
+            try {
+                if (validateInventoryAdapterAbi()) {
+                    inventoryResult = InventoryBroadcastHook::hook(false);
+                }
+            } catch (...) {
+                logger.warn("MagicStar p1001 inventory status=hook_exception");
+            }
+        }
+        if (inventoryResult == 0) {
+            mInventoryBroadcastHookInstalled = true;
+            mInventorySnapshotVerified.store(false, std::memory_order_relaxed);
+            mInventoryAdapterReady.store(true, std::memory_order_release);
+            logger.info("MagicStar p1001 inventory status=ready");
+        } else {
+            logger.warn("MagicStar p1001 inventory status=unavailable");
+        }
+    }
+
     // Publish admission only after every requested adapter is installed; a partial pipeline must never forward Login.
     bool const pipelineReady = mLoginHookInstalled
         && (!wantsStartGame || mStartGameAdapterReady.load(std::memory_order_acquire))
-        && (!wantsChunkRequests || mChunkRequestAdapterReady.load(std::memory_order_acquire));
+        && (!wantsChunkRequests || mChunkRequestAdapterReady.load(std::memory_order_acquire))
+        && (!wantsInventory || mInventoryAdapterReady.load(std::memory_order_acquire));
     mLoginCanaryReady.store(pipelineReady, std::memory_order_release);
     if (pipelineReady) {
         logger.info("MagicStar p1001 login canary stage=ready");
@@ -1209,8 +1379,8 @@ bool MagicStar::installHooks() {
 bool MagicStar::hasInstalledHooks() const {
     bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    hasOwnership = hasOwnership || mLoginHookInstalled || mStartGameSendHookInstalled
-        || mChunkRequestReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
+    hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
+        || mInventoryBroadcastHookInstalled || mChunkRequestReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
         || mStageDiagnosticAuthHookInstalled || mStageDiagnosticValidationHookInstalled;
 #endif
     return hasOwnership;
@@ -1220,19 +1390,24 @@ bool MagicStar::uninstallHooks() {
     mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     mLoginCanaryReady.store(false, std::memory_order_release);
+    mInventoryAdapterReady.store(false, std::memory_order_release);
     mChunkRequestAdapterReady.store(false, std::memory_order_release);
     mStartGameAdapterReady.store(false, std::memory_order_release);
     mStageProbeReady.store(false, std::memory_order_release);
     mStageDiagnosticReady.store(false, std::memory_order_release);
+    if (mInventoryBroadcastHookInstalled && tryUnhook<InventoryBroadcastHook>(
+            "MagicStar p1001 inventory status=unhook_failed", "MagicStar p1001 inventory status=unhook_exception")) {
+        mInventoryBroadcastHookInstalled = false;
+    }
     if (mChunkRequestReceiveHookInstalled && tryUnhook<ChunkRequestReceiveHook>(
             "MagicStar p1001 chunk_requests status=unhook_failed",
             "MagicStar p1001 chunk_requests status=unhook_exception")) {
         mChunkRequestReceiveHookInstalled = false;
     }
-    if (mStartGameSendHookInstalled && tryUnhook<StartGameSendHook>(
+    if (mOutboundSendHookInstalled && tryUnhook<P1001OutboundSendHook>(
             "MagicStar p1001 start_game status=unhook_failed",
             "MagicStar p1001 start_game status=unhook_exception")) {
-        mStartGameSendHookInstalled = false;
+        mOutboundSendHookInstalled = false;
     }
     uninstallStageDiagnosticHooks();
     if (mStageProbeSendHookInstalled && tryUnhook<StageProbeSendHook>(
@@ -1278,6 +1453,24 @@ RequestDisposition MagicStar::processRequest(
         logger.warn("MagicStar dropped unassigned network identity (protocol={})", protocol);
         return RequestDisposition::Drop;
     }
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    if (mInventoryAdapterReady.load(std::memory_order_acquire)
+        && !mInventorySnapshotVerified.load(std::memory_order_acquire)) {
+        bool verified = false;
+        try {
+            verified = static_cast<bool>(snapshotOutboundIdentifier(source));
+        } catch (...) {}
+        if (verified) {
+            mInventorySnapshotVerified.store(true, std::memory_order_release);
+            logger.info("MagicStar p1001 inventory status=recipient_snapshot_verified");
+        } else {
+            mInventoryAdapterReady.store(false, std::memory_order_release);
+            mLoginCanaryReady.store(false, std::memory_order_release);
+            logger.warn("MagicStar p1001 inventory status=recipient_snapshot_rejected");
+        }
+    }
+#endif
 
     auto descriptor = mRegistry.find(protocol);
     if (!descriptor.has_value()) {

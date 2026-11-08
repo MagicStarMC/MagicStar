@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/PacketWire.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -22,51 +24,9 @@ enum class P1001InboundStatus {
 // A local resource budget for selected plaintext frames, not a wire limit.
 inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
 
-namespace detail {
-
-inline std::optional<std::uint32_t> readInboundVarUInt32(std::string_view frame, std::size_t& offset) {
-    std::uint32_t value = 0;
-    for (unsigned index = 0; index < 5; ++index) {
-        if (offset == frame.size()) {
-            return std::nullopt;
-        }
-        auto byte = static_cast<std::uint8_t>(frame[offset++]);
-        if (index == 4 && byte > 0x0fU) {
-            return std::nullopt;
-        }
-        auto payload = static_cast<std::uint32_t>(byte & 0x7fU);
-        value |= payload << (index * 7);
-        if ((byte & 0x80U) == 0) {
-            if (index != 0 && payload == 0) {
-                return std::nullopt;
-            }
-            return value;
-        }
-    }
-    return std::nullopt;
-}
-
-inline std::uint32_t inboundLittle32(std::string_view bytes) {
-    std::uint32_t value = 0;
-    for (unsigned index = 0; index < 4; ++index) {
-        value |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(bytes[index])) << (index * 8);
-    }
-    return value;
-}
-
-inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
-    while (value >= 0x80U) {
-        frame.push_back(static_cast<char>((value & 0x7fU) | 0x80U));
-        value >>= 7;
-    }
-    frame.push_back(static_cast<char>(value));
-}
-
-} // namespace detail
-
 [[nodiscard]] inline bool p1001RequestNeedsForwardedLogin(std::string_view frame) {
     std::size_t offset = 0;
-    auto header = detail::readInboundVarUInt32(frame, offset);
+    auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     return header && ((*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 175);
 }
 
@@ -77,7 +37,7 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
     std::string& canonicalFrame
 ) {
     std::size_t offset = 0;
-    auto header = detail::readInboundVarUInt32(clientFrame, offset);
+    auto header = wire::readVarUInt<std::uint32_t>(clientFrame, offset);
     if (!header || *header > 0x3fffU || (*header & 0x3ffU) == 0) {
         return P1001InboundStatus::InvalidHeader;
     }
@@ -86,7 +46,7 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
         if (clientFrame.size() > kChunkRequestFrameBudget) {
             return P1001InboundStatus::CapacityExceeded;
         }
-        auto missingCount = detail::readInboundVarUInt32(clientFrame, offset);
+        auto missingCount = wire::readVarUInt<std::uint32_t>(clientFrame, offset);
         if (!missingCount || *missingCount > (clientFrame.size() - offset) / 8) {
             return P1001InboundStatus::InvalidClientCacheBlobStatus;
         }
@@ -94,7 +54,7 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
         auto missingBytes = static_cast<std::size_t>(*missingCount) * 8;
         auto foundCountStart = missingStart + missingBytes;
         auto foundStart = foundCountStart;
-        auto foundCount = detail::readInboundVarUInt32(clientFrame, foundStart);
+        auto foundCount = wire::readVarUInt<std::uint32_t>(clientFrame, foundStart);
         auto foundBytes = clientFrame.size() - foundStart;
         if (!foundCount || foundBytes % 8 != 0 || *foundCount != foundBytes / 8) {
             return P1001InboundStatus::InvalidClientCacheBlobStatus;
@@ -112,12 +72,12 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
         if (clientFrame.size() > kChunkRequestFrameBudget) {
             return P1001InboundStatus::CapacityExceeded;
         }
-        auto nameLength = detail::readInboundVarUInt32(clientFrame, offset);
+        auto nameLength = wire::readVarUInt<std::uint32_t>(clientFrame, offset);
         auto remaining = clientFrame.size() - offset;
         if (!nameLength || remaining < 4 || *nameLength != remaining - 4) {
             return P1001InboundStatus::InvalidResourcePackChunkRequest;
         }
-        auto chunkBits = detail::inboundLittle32(clientFrame.substr(clientFrame.size() - 4));
+        auto chunkBits = wire::little32(clientFrame.substr(clientFrame.size() - 4));
         if ((chunkBits & 0x80000000U) != 0) {
             return P1001InboundStatus::NegativeResourcePackChunkIndex;
         }
@@ -130,12 +90,12 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
     if (clientFrame.size() > kChunkRequestFrameBudget - 6) {
         return P1001InboundStatus::CapacityExceeded;
     }
-    auto dimension = detail::readInboundVarUInt32(clientFrame, offset);
+    auto dimension = wire::readVarUInt<std::uint32_t>(clientFrame, offset);
     if (!dimension) {
         return P1001InboundStatus::InvalidSubChunkRequest;
     }
     auto dimensionEnd = offset;
-    auto count = detail::readInboundVarUInt32(clientFrame, offset);
+    auto count = wire::readVarUInt<std::uint32_t>(clientFrame, offset);
     auto remaining = clientFrame.size() - offset;
     if (!count || remaining < 12 || (remaining - 12) % 3 != 0 || *count != (remaining - 12) / 3) {
         return P1001InboundStatus::InvalidSubChunkRequest;
@@ -146,9 +106,9 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
     converted.reserve(clientFrame.size() + 6);
     converted.append(clientFrame.substr(0, dimensionEnd));
     for (unsigned index = 0; index < 3; ++index) {
-        auto bits = detail::inboundLittle32(centers.substr(index * 4, 4));
+        auto bits = wire::little32(centers.substr(index * 4, 4));
         auto zigzag = (bits << 1) ^ (0U - (bits >> 31));
-        detail::appendInboundVarUInt32(converted, zigzag);
+        wire::appendVarUInt32(converted, zigzag);
     }
     for (unsigned index = 0; index < 4; ++index) {
         converted.push_back(static_cast<char>((*count >> (index * 8)) & 0xffU));
