@@ -34,6 +34,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/inventory.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Prediction schema paths: `minecraft/protocol/packet/client_movement_prediction_sync.go`,
   `minecraft/protocol/entity_metadata.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
+- Biome schema paths: `minecraft/protocol/packet/biome_definition_list.go`, `minecraft/protocol/biome.go`,
+  `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -58,6 +60,8 @@ three fields present in the pinned p1001 schema. The editor connection policy, a
 Education chat logging use zero/false only for non-editor, non-Education worlds. Its local size/depth budgets,
 canonical encoding checks and fail-closed policy are MagicStar constraints, not upstream wire limits or proof
 of official-client compatibility. It does not copy gophertunnel implementation source.
+Converted StartGame bodies now force client-side generation false until cross-version generation semantics/runtime
+mapping are verified. Only the converted recipient body changes; native p975 packets and server settings stay original.
 
 The inbound p1001 adapter independently maps the fixed-source SubChunkRequest schema: a varuint-counted offset
 array followed by three fixed little-endian coordinates becomes the canonical center varints followed by a fixed
@@ -99,6 +103,11 @@ though the old Go reference contains nine floats and 127 status bits. MagicStar 
 frame and independently validates its complete boundary instead of removing fields. Exact synthetic native read/write
 and highest-bit checks gate this contract. Canonical 65/130-bit parsing is shared by actual input consumers; local
 finite-value/budget policies are not upstream wire limits or proof of authenticated prediction processing.
+
+The pinned native biome builder layout matches the p1001 surface/subsurface organization in a nonempty artificial
+definition/dictionary/tag/material/Mesa read/write contract. No legacy surface-field projection or biome body rewrite is
+performed. This representative native schema contract does not establish full biome semantics, target registry mappings
+or real chunk rendering, and no artificial definition is applied to a world.
 
 MIT License
 

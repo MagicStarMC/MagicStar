@@ -42,6 +42,9 @@
 #    include "mc/network/packet/InventoryTransactionPacket.h"
 #    include "mc/network/packet/PlayerAuthInputPacket.h"
 #    include "mc/network/packet/ClientMovementPredictionSyncPacket.h"
+#    include "mc/network/packet/StartGamePacket.h"
+#    include "mc/network/packet/BiomeDefinitionListPacket.h"
+#    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
 #    include "mc/entity/components/PackedItemUseLegacyInventoryTransaction.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/world/inventory/transaction/ComplexInventoryTransaction.h"
@@ -326,6 +329,7 @@ private:
     ConnectionProtocolRoutes                              mProtocolRoutes;
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
+    [[nodiscard]] bool validateBiomeAdapterAbi();
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
@@ -854,15 +858,96 @@ bool MagicStar::validateStartGameAdapterAbi() {
             getSelf().getLogger().warn("MagicStar p1001 start_game status=native_contract_rejected");
             return false;
         }
-        BinaryStream stream;
-        canonical->write(stream);
-        std::string converted;
-        if (packet_adapters::convertP975StartGameToP1001(stream.mBuffer, converted)
+        auto& startGame = static_cast<StartGamePacket&>(*canonical);
+        startGame.mServerEnabledClientSideGeneration = false;
+        BinaryStream disabled;
+        canonical->write(disabled);
+        std::string disabledOutput;
+        if (packet_adapters::convertP975StartGameToP1001(disabled.mBuffer, disabledOutput)
             == packet_adapters::StartGameConversionStatus::Converted) {
-            return true;
+            startGame.mServerEnabledClientSideGeneration = true;
+            BinaryStream enabled;
+            canonical->write(enabled);
+            std::string enabledOutput;
+            if (enabled.mBuffer != disabled.mBuffer
+                && packet_adapters::convertP975StartGameToP1001(enabled.mBuffer, enabledOutput)
+                       == packet_adapters::StartGameConversionStatus::Converted
+                && enabledOutput == disabledOutput) {
+                return validateBiomeAdapterAbi();
+            }
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 start_game status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateBiomeAdapterAbi() {
+    try {
+        std::string body("\x01\x00\x00\x2a\x00", 5);
+        auto append32 = [&](std::uint32_t bits) {
+            for (unsigned byte = 0; byte < 4; ++byte) {
+                body.push_back(static_cast<char>((bits >> (byte * 8)) & 0xffU));
+            }
+        };
+        for (float value : std::array{0.25f, 0.5f, 0.75f, 1.0f, 1.25f}) {
+            append32(std::bit_cast<std::uint32_t>(value));
+        }
+        append32(0xff102030U);
+        body.append("\x01\x01\x01\x01\x00\x01", 6); // Rain, tag index 1, chunk-generation presence.
+        body.append(9, '\0');
+        body.append("\x01\x01", 2); // Surface builder and material.
+        for (unsigned material = 1; material <= 6; ++material) {
+            append32(material);
+        }
+        body.append("\x01\x00\x01\x00\x00\x00\x00", 7);
+        body.append("\x01\x00\x00\x01\x00\x01\x01", 7); // Subsurface builder with Mesa data.
+        append32(7);
+        append32(8);
+        body.append("\x01\x00\x00\x00\x02", 5);
+        for (std::string_view text : {"magicstar:synthetic", "synthetic_tag"}) {
+            packet_adapters::wire::appendVarUInt32(body, static_cast<std::uint32_t>(text.size()));
+            body.append(text);
+        }
+        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::BiomeDefinitionList);
+        if (!packet || packet->getId() != MinecraftPacketIds::BiomeDefinitionList) {
+            return false;
+        }
+        ReadOnlyBinaryStream input(std::string_view(body), false);
+        if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != body.size()) {
+            getSelf().getLogger().warn("MagicStar p1001 biomes status=native_read_contract_rejected");
+            return false;
+        }
+        auto const& biomes = static_cast<BiomeDefinitionListPacket const&>(*packet);
+        auto const& definitions = biomes.mBiomeData.get();
+        auto const& strings = biomes.mStringList.get().mStrings.get();
+        if (definitions.size() != 1 || !definitions.contains(0) || strings.size() != 2
+            || strings[0] != "magicstar:synthetic" || strings[1] != "synthetic_tag") {
+            return false;
+        }
+        auto const& biome = definitions.at(0);
+        auto const& generation = biome.mChunkGenData.get();
+        if (!biome.mRain || !biome.mTags.get() || biome.mTags.get()->mTags.get() != std::vector<ushort>{1}
+            || !generation || !generation->mSurfaceBuilderData.get() || !generation->mSubsurfaceBuilderData.get()) {
+            return false;
+        }
+        auto const& surface = *generation->mSurfaceBuilderData.get();
+        auto const& subsurface = *generation->mSubsurfaceBuilderData.get();
+        if (!surface.mSurfaceMaterials.get() || surface.mSurfaceMaterials.get()->mSeaFloorDepth != 6
+            || !surface.mHasDefaultOverworldSurface || !surface.mHasFrozenOceanSurface
+            || !subsurface.mHasSwampSurface || !subsurface.mHasTheEndSurface || !subsurface.mMesaSurface.get()
+            || subsurface.mMesaSurface.get()->mClayMaterial != 7 || subsurface.mMesaSurface.get()->mHardClayMaterial != 8) {
+            return false;
+        }
+        BinaryStream output;
+        packet->write(output);
+        if (output.mBuffer != body) {
+            getSelf().getLogger().warn("MagicStar p1001 biomes status=native_write_contract_rejected");
+            return false;
+        }
+        getSelf().getLogger().info("MagicStar p1001 biomes status=native_builder_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 biomes status=native_contract_rejected");
     return false;
 }
 
