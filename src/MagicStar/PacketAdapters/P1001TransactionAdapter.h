@@ -183,27 +183,17 @@ private:
         return copy(size);
     }
     std::optional<std::uint64_t> inputFlags() {
-        auto start = mOffset;
-        std::uint64_t lowFlags = 0;
-        for (unsigned shift = 0; shift < 65; shift += 7) {
-            if (remaining() == 0) {
-                return std::nullopt;
-            }
-            auto byte = static_cast<std::uint8_t>(mFrame[mOffset++]);
-            auto payload = static_cast<std::uint8_t>(byte & 0x7fU);
-            if (shift == 63 && payload > 3) {
-                return std::nullopt;
-            }
-            // Bit 64 is validated/preserved on the wire; all four routing flags are in the low 64 bits.
-            lowFlags |= static_cast<std::uint64_t>(payload) << shift;
-            if ((byte & 0x80U) == 0) {
-                if ((shift != 0 && payload == 0) || !append(mFrame.substr(start, mOffset - start))) {
-                    return std::nullopt;
-                }
-                return lowFlags;
-            }
+        auto encoded = wire::readBitset<65>(mFrame, mOffset);
+        if (!encoded || !append(*encoded)) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        std::uint64_t lowFlags = 0;
+        for (std::size_t index = 0; index < encoded->size(); ++index) {
+            auto payload = static_cast<std::uint8_t>((*encoded)[index]) & 0x7fU;
+            // Bit 64 is validated/preserved on the wire; all four routing flags are in the low 64 bits.
+            lowFlags |= static_cast<std::uint64_t>(payload) << (index * 7);
+        }
+        return lowFlags;
     }
     bool legacySlots() {
         auto count = copyVar<std::uint32_t>();
