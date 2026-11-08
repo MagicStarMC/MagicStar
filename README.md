@@ -36,6 +36,22 @@ F001 的自动化负向矩阵和 p975 Login 阶段探针已通过；真实 Xbox 
 `RequestNetworkSettingsPacket::mClientNetworkVersion` 中报告协议；MagicStar 用这个值做精确
 allowlist 和每连接状态绑定。无法识别的协议会受控断开，不会选择“最近版本”。
 
+## p1001 StartGame 实验转换
+
+canary 构建现已包含按连接发送的 `StartGame` 格式转换。它在 p975 原始序列化结果的两个位置
+补入 p1001 新增的三个字段，保留已有字节及发送优先级、可靠性、压缩属性和 subclient。
+默认只支持普通世界；编辑器世界、启用 Education 的世界、格式异常及超出本地 8 MiB
+预算的包会拒绝转换，并请求 BDS 断开该客户端。原始共享 Packet 不会被修改。
+
+此路径需要 `xmake f --p1001_login_canary=y`，并同时设置
+`MAGICSTAR_P1001_LOGIN_CANARY=isolated` 和 `MAGICSTAR_P1001_START_GAME_ADAPTER=isolated`。
+它使用现有连接表中的原始协议和 connection token，独立于阶段诊断开关；新增发送 hook 安装失败
+时会关闭 p1001 canary 的转发。正式构建仍不启用 p1001。
+
+这只是实验性发包实现，尚未完成真实客户端验收。它不解决原生在线认证、后续 chunk/运行时 ID
+转换、连接表过期后的路由或批量广播；完整进服与移动能力仍待验证。只有 `NetworkSystem::send`
+中仍有匹配 p1001 记录的单连接发包会进入本转换。请仅在新的隔离实例中试验。
+
 ## 文档
 
 - [系统架构](docs/architecture.md)
