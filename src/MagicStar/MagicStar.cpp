@@ -68,6 +68,7 @@
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include <bit>
+#    include <mutex>
 #    include <string_view>
 #    include <type_traits>
 #    if !defined(_WIN32)
@@ -330,6 +331,7 @@ private:
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateBiomeAdapterAbi();
+    void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
@@ -348,6 +350,7 @@ private:
     std::atomic_bool                                      mTransactionAdapterReady{false};
     std::atomic_bool                                      mPlayerAuthInputAdapterReady{false};
     std::atomic_bool                                      mOutboundSnapshotVerified{false};
+    std::mutex                                            mOutboundSnapshotMutex;
     bool                                                  mOutboundBroadcastHookInstalled = false;
     std::atomic_bool                                      mChunkRequestAdapterReady{false};
     std::atomic_bool                                      mChunkRequestBoundaryObserved{false};
@@ -848,6 +851,39 @@ bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
         || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
             && mInventoryAdapterReady.load(std::memory_order_acquire))
         || (id == MinecraftPacketIds::LevelSoundEvent && mSoundAdapterReady.load(std::memory_order_acquire));
+}
+
+void MagicStar::verifyOutboundSnapshot(NetworkIdentifier const& source) {
+    bool verified = false;
+    {
+        // Only one initial probe may decide readiness; a late failure must not revoke an admitted route's format.
+        std::scoped_lock lock(mOutboundSnapshotMutex);
+        if (!mLoginCanaryReady.load(std::memory_order_acquire)
+            || !mStartGameAdapterReady.load(std::memory_order_acquire)
+            || mOutboundSnapshotVerified.load(std::memory_order_acquire)) {
+            return;
+        }
+        try {
+            verified = static_cast<bool>(snapshotOutboundIdentifier(source));
+        } catch (...) {}
+        if (!mLoginCanaryReady.load(std::memory_order_acquire)
+            || !mStartGameAdapterReady.load(std::memory_order_acquire)) {
+            return;
+        }
+        if (verified) {
+            mOutboundSnapshotVerified.store(true, std::memory_order_release);
+        } else {
+            mStartGameAdapterReady.store(false, std::memory_order_release);
+            mInventoryAdapterReady.store(false, std::memory_order_release);
+            mSoundAdapterReady.store(false, std::memory_order_release);
+            mLoginCanaryReady.store(false, std::memory_order_release);
+        }
+    }
+    if (verified) {
+        getSelf().getLogger().info("MagicStar p1001 outbound status=recipient_snapshot_verified");
+    } else {
+        getSelf().getLogger().warn("MagicStar p1001 outbound status=recipient_snapshot_rejected");
+    }
 }
 
 bool MagicStar::validateStartGameAdapterAbi() {
@@ -1743,7 +1779,7 @@ bool MagicStar::installHooks() {
         if (startGameResult == 0) {
             mOutboundSendHookInstalled = true;
             mStartGameAdapterReady.store(true, std::memory_order_release);
-            logger.info("MagicStar p1001 start_game status=ready");
+            logger.info("MagicStar p1001 start_game status=send_hook_ready");
         } else {
             logger.warn("MagicStar p1001 start_game status=hook_unavailable");
         }
@@ -1801,7 +1837,7 @@ bool MagicStar::installHooks() {
         }
     }
 
-    if (mInventoryAdapterReady.load(std::memory_order_acquire) || mSoundAdapterReady.load(std::memory_order_acquire)) {
+    if (mStartGameAdapterReady.load(std::memory_order_acquire)) {
         int broadcastResult = -1;
         try {
             broadcastResult = P1001BroadcastHook::hook(false);
@@ -1810,7 +1846,11 @@ bool MagicStar::installHooks() {
         }
         if (broadcastResult == 0) {
             mOutboundBroadcastHookInstalled = true;
-            mOutboundSnapshotVerified.store(false, std::memory_order_relaxed);
+            {
+                std::scoped_lock lock(mOutboundSnapshotMutex);
+                mOutboundSnapshotVerified.store(false, std::memory_order_release);
+            }
+            logger.info("MagicStar p1001 start_game status=ready");
             if (mInventoryAdapterReady.load(std::memory_order_acquire)) {
                 logger.info("MagicStar p1001 inventory status=ready");
             }
@@ -1818,6 +1858,7 @@ bool MagicStar::installHooks() {
                 logger.info("MagicStar p1001 sound status=ready");
             }
         } else {
+            mStartGameAdapterReady.store(false, std::memory_order_release);
             mInventoryAdapterReady.store(false, std::memory_order_release);
             mSoundAdapterReady.store(false, std::memory_order_release);
             logger.warn("MagicStar p1001 outbound status=broadcast_hook_unavailable");
@@ -1851,7 +1892,8 @@ bool MagicStar::installHooks() {
 
     // Publish admission only after every requested adapter is installed; a partial pipeline must never forward Login.
     bool const pipelineReady = mLoginHookInstalled
-        && (!wantsStartGame || mStartGameAdapterReady.load(std::memory_order_acquire))
+        && (!wantsStartGame || (mStartGameAdapterReady.load(std::memory_order_acquire)
+                               && mOutboundBroadcastHookInstalled))
         && (!wantsChunkRequests || mChunkRequestAdapterReady.load(std::memory_order_acquire))
         && (!wantsInventory || mInventoryAdapterReady.load(std::memory_order_acquire))
         && (!wantsSound || mSoundAdapterReady.load(std::memory_order_acquire))
@@ -2043,21 +2085,10 @@ RequestDisposition MagicStar::processRequest(
     }
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    if ((mInventoryAdapterReady.load(std::memory_order_acquire) || mSoundAdapterReady.load(std::memory_order_acquire))
+    if (mLoginCanaryReady.load(std::memory_order_acquire)
+        && mStartGameAdapterReady.load(std::memory_order_acquire)
         && !mOutboundSnapshotVerified.load(std::memory_order_acquire)) {
-        bool verified = false;
-        try {
-            verified = static_cast<bool>(snapshotOutboundIdentifier(source));
-        } catch (...) {}
-        if (verified) {
-            mOutboundSnapshotVerified.store(true, std::memory_order_release);
-            logger.info("MagicStar p1001 outbound status=recipient_snapshot_verified");
-        } else {
-            mInventoryAdapterReady.store(false, std::memory_order_release);
-            mSoundAdapterReady.store(false, std::memory_order_release);
-            mLoginCanaryReady.store(false, std::memory_order_release);
-            logger.warn("MagicStar p1001 outbound status=recipient_snapshot_rejected");
-        }
+        verifyOutboundSnapshot(source);
     }
 #endif
 
