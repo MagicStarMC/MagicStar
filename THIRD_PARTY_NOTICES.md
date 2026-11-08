@@ -78,6 +78,10 @@ The outgoing inventory/armor adapter independently translates the legacy ItemIns
 checked signed16 item IDs, complete empty air fields, the stack-network-ID discriminator and unsigned block-ID bits.
 Opaque extra-data byte slices retain their representation. Local bounds and rejection policies are MagicStar choices;
 this does not establish target item/block registry mappings, inner NBT validation or authenticated-client compatibility.
+Native non-air gates use controlled named stone/sword/shield stacks and the actual InventoryContent packet writer,
+not the descriptor's distinct generic writer. Explicit 0/17 stack IDs, actual item fields, byte-exact converter output
+and nonempty native transaction reads are checked before inventory/transaction readiness. Presence of the zero-ID
+field is retained. These objects are not given to players or applied through an inventory handler.
 
 The bidirectional sound adapter independently replaces LevelSoundEvent's varuint32 ID with the p1001 string name,
 retaining the validated unchanged tail. Names/IDs come only from exact, reversible native LevelSoundEventMap entries;
