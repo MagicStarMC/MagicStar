@@ -23,6 +23,7 @@
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/ConnectionProtocolRoutes.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGamePacket.h"
 #    include "ll/api/service/Bedrock.h"
@@ -180,6 +181,9 @@ public:
 
     void onConnectionClosed(NetworkIdentifier const& source) {
         auto identity = sessionIdentity(source);
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+#endif
         (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
     }
 
@@ -194,7 +198,12 @@ public:
 
     void onServerTick() { (void)mSessions.purgeExpired(); }
 
-    void onServerStopping() { mSessions.clear(); }
+    void onServerStopping() {
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        mProtocolRoutes.clear();
+#endif
+        mSessions.clear();
+    }
 
 private:
     bool validateAbi();
@@ -208,6 +217,7 @@ private:
     std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
     bool                                                 mHooksInstalled = false;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    ConnectionProtocolRoutes                              mProtocolRoutes;
     [[nodiscard]] bool validateLoginCanaryAbi();
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
@@ -527,11 +537,11 @@ StartGameDisposition MagicStar::startGameDisposition(NetworkIdentifier const& so
         return StartGameDisposition::PassOriginal;
     }
     auto identity = sessionIdentity(source);
-    auto record = mSessions.lookup(identity.ownerKey);
-    if (!record || record->connectionToken != identity.connectionToken || record->protocol != kP1001Protocol) {
+    auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+    if (!route || route->protocol != kP1001Protocol) {
         return StartGameDisposition::PassOriginal;
     }
-    if (record->state != SessionState::LoginForwarded && record->state != SessionState::Authenticated) {
+    if (route->state == ProtocolRouteState::Closing) {
         return StartGameDisposition::Reject;
     }
     return StartGameDisposition::Convert;
@@ -539,6 +549,7 @@ StartGameDisposition MagicStar::startGameDisposition(NetworkIdentifier const& so
 
 void MagicStar::rejectP1001StartGame(NetworkIdentifier const& source, SubClientId recipientSubId) {
     auto identity = sessionIdentity(source);
+    (void)mProtocolRoutes.markClosing(identity.ownerKey, identity.connectionToken);
     (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken);
     if (auto handler = ll::service::getServerNetworkHandler()) {
         handler->disconnectClient(source, recipientSubId, Connection::DisconnectFailReason::BadPacket);
@@ -1094,6 +1105,35 @@ bool MagicStar::processLogin(
         return false;
     }
 
+    if (mStartGameAdapterReady.load(std::memory_order_acquire)) {
+        ProtocolRouteInsertResult binding = ProtocolRouteInsertResult::Duplicate;
+        try {
+            binding = mProtocolRoutes.bind(identity.ownerKey, identity.connectionToken, protocol);
+            if (binding == ProtocolRouteInsertResult::Inserted) {
+                // Native close can erase admission between the first transition and route insertion.
+                auto admitted = mSessions.lookup(identity.ownerKey);
+                if (!admitted || admitted->connectionToken != identity.connectionToken
+                    || admitted->state != SessionState::LoginForwarded) {
+                    (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+                    getSelf().getLogger().warn("MagicStar p1001 login canary stage=route_admission_lost");
+                    return false;
+                }
+            }
+        } catch (...) {
+            if (binding == ProtocolRouteInsertResult::Inserted) {
+                (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+            }
+            (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+            getSelf().getLogger().warn("MagicStar p1001 login canary stage=route_exception");
+            return false;
+        }
+        if (binding != ProtocolRouteInsertResult::Inserted) {
+            (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+            getSelf().getLogger().warn("MagicStar p1001 login canary stage=route_rejected");
+            return false;
+        }
+    }
+
     packet->mClientNetworkVersion = kCanonicalProtocol;
     getSelf().getLogger().info("MagicStar p1001 login canary stage=login_forward protocol={}", protocol);
     return true;
@@ -1106,7 +1146,7 @@ bool MagicStar::enable() {
     }
 
     if (!validateAbi() || !installHooks()) {
-        mSessions.clear();
+        onServerStopping();
         getSelf().getLogger().error(
             "MagicStar F001 extension disabled; BDS remains on native p975 pass-through"
         );
