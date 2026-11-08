@@ -20,6 +20,8 @@ protocol metadata, packet ID/name, and packet schema information from:
 - StartGame adapter schema paths: `minecraft/protocol/packet/start_game.go`, `minecraft/protocol/block.go`,
   `minecraft/protocol/player.go`, `minecraft/protocol/experiments.go`, `minecraft/protocol/education.go`,
   `minecraft/protocol/server_join_information.go`, `minecraft/protocol/reader.go`, and `minecraft/nbt/encoding.go`
+- Inbound adapter paths: `minecraft/protocol/packet/sub_chunk_request.go`, `minecraft/protocol/sub_chunk.go`,
+  `minecraft/protocol/packet/resource_pack_chunk_request.go`, and `minecraft/protocol/packet/packet.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -44,6 +46,12 @@ three fields present in the pinned p1001 schema. The editor connection policy, a
 Education chat logging use zero/false only for non-editor, non-Education worlds. Its local size/depth budgets,
 canonical encoding checks and fail-closed policy are MagicStar constraints, not upstream wire limits or proof
 of official-client compatibility. It does not copy gophertunnel implementation source.
+
+The inbound p1001 adapter independently maps the fixed-source SubChunkRequest schema: a varuint-counted offset
+array followed by three fixed little-endian coordinates becomes the canonical center varints followed by a fixed
+uint32-counted array. Nonnegative resource-pack chunk indices preserve their bytes; negative indices reject.
+Its local frame budget and strict parsing are MagicStar policies. Native startup contract checks and experimental
+hook installation do not establish authenticated-client or full world/registry compatibility.
 
 MIT License
 
