@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/P1001PredictionAdapter.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@ enum class P1001InboundStatus {
     NegativeResourcePackChunkIndex,
     CapacityExceeded,
     InvalidClientCacheBlobStatus,
+    InvalidMovementPrediction,
 };
 
 // A local resource budget for selected plaintext frames, not a wire limit.
@@ -28,7 +30,8 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
     std::size_t offset = 0;
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     return header && ((*header & 0x3ffU) == 30 || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123
-                      || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 144 || (*header & 0x3ffU) == 175);
+                      || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 144
+                      || (*header & 0x3ffU) == 175 || (*header & 0x3ffU) == 322);
 }
 
 // The caller provides exactly one plaintext packet after native decryption/decompression/unbatching.
@@ -43,6 +46,14 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
         return P1001InboundStatus::InvalidHeader;
     }
     auto packetId = *header & 0x3ffU;
+    if (packetId == 322) {
+        auto status = validateP1001PredictionFrame(clientFrame);
+        if (status == P1001PredictionStatus::Valid) {
+            return P1001InboundStatus::Unchanged;
+        }
+        return status == P1001PredictionStatus::CapacityExceeded
+            ? P1001InboundStatus::CapacityExceeded : P1001InboundStatus::InvalidMovementPrediction;
+    }
     if (packetId == 135) {
         if (clientFrame.size() > kChunkRequestFrameBudget) {
             return P1001InboundStatus::CapacityExceeded;

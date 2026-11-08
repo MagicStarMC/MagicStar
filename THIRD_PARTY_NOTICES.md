@@ -32,6 +32,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Embedded movement interaction paths: `minecraft/protocol/packet/player_auth_input.go`,
   `minecraft/protocol/inventory.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
+- Prediction schema paths: `minecraft/protocol/packet/client_movement_prediction_sync.go`,
+  `minecraft/protocol/entity_metadata.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -91,6 +93,12 @@ representations and narrows client prediction to a byte. Its action/trigger/face
 InventoryTransaction data and are handled separately. MagicStar independently converts only this embedded region,
 preserves unrelated suffix bytes and leaves optional stack/block-action internals to native decoding. Local finite/
 canonical/budget checks and synthetic native roundtrip gates do not establish real movement or inventory acceptance.
+
+The pinned native prediction writer includes twelve floats and 130 status bits, matching the p1001 schema even
+though the old Go reference contains nine floats and 127 status bits. MagicStar therefore preserves the native-compatible
+frame and independently validates its complete boundary instead of removing fields. Exact synthetic native read/write
+and highest-bit checks gate this contract. Canonical 65/130-bit parsing is shared by actual input consumers; local
+finite-value/budget policies are not upstream wire limits or proof of authenticated prediction processing.
 
 MIT License
 

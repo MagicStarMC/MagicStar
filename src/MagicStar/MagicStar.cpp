@@ -41,6 +41,7 @@
 #    include "mc/network/packet/LevelSoundEventPacket.h"
 #    include "mc/network/packet/InventoryTransactionPacket.h"
 #    include "mc/network/packet/PlayerAuthInputPacket.h"
+#    include "mc/network/packet/ClientMovementPredictionSyncPacket.h"
 #    include "mc/entity/components/PackedItemUseLegacyInventoryTransaction.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/world/inventory/transaction/ComplexInventoryTransaction.h"
@@ -63,6 +64,7 @@
 #include <vector>
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include <bit>
 #    include <string_view>
 #    include <type_traits>
 #    if !defined(_WIN32)
@@ -326,6 +328,7 @@ private:
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
+    [[nodiscard]] bool validatePredictionAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
     [[nodiscard]] bool validateSoundAdapterAbi();
     [[nodiscard]] bool validateTransactionAdapterAbi();
@@ -879,7 +882,7 @@ bool MagicStar::validateChunkRequestAdapterAbi() {
         // Distinguish the native field order, signed varints and uint32 count using artificial values.
         constexpr std::string_view expected("\x00\x06\x03\x0a\x02\x00\x00\x00\x01\xff\x00\xfe\x00\x03", 14);
         if (stream.mBuffer == expected) {
-            return validateClientCacheAdapterAbi();
+            return validateClientCacheAdapterAbi() && validatePredictionAdapterAbi();
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=native_contract_rejected");
@@ -904,6 +907,77 @@ bool MagicStar::validateClientCacheAdapterAbi() {
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=cache_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validatePredictionAdapterAbi() {
+    try {
+        for (unsigned sample = 0; sample < 2; ++sample) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ClientMovementPredictionSyncPacket);
+            if (!packet || packet->getId() != MinecraftPacketIds::ClientMovementPredictionSyncPacket) {
+                return false;
+            }
+            auto& prediction = static_cast<ClientMovementPredictionSyncPacket&>(*packet);
+            prediction.mActorDataFlag.get().mValue = {};
+            prediction.mActorDataFlag.get().mValue.set(129, sample != 0);
+            prediction.mActorBoundingBox.get().mValue = {1, 2, 3};
+            auto& attributes = prediction.mMovementAttributes.get();
+            attributes.mMovementSpeed.get() = 4;
+            attributes.mUnderwaterMovementSpeed.get() = 5;
+            attributes.mLavaMovementSpeed.get() = 6;
+            attributes.mJumpStrength.get() = 7;
+            attributes.mHealth.get() = 8;
+            attributes.mHunger.get() = 9;
+            attributes.mFrictionModifier.get() = 10;
+            attributes.mBounciness.get() = 11;
+            attributes.mAirDragModifier.get() = 12;
+            prediction.mActorID.get().rawID = -7;
+            prediction.mIsFlying = true;
+            std::string expected;
+            if (sample == 0) {
+                expected.push_back('\0');
+            } else {
+                expected.append(18, '\x80');
+                expected.push_back('\x08');
+            }
+            for (float value = 1; value <= 12; value += 1) {
+                auto bits = std::bit_cast<std::uint32_t>(value);
+                for (unsigned byte = 0; byte < 4; ++byte) {
+                    expected.push_back(static_cast<char>((bits >> (byte * 8)) & 0xffU));
+                }
+            }
+            expected.append("\x0d\x01", 2);
+            BinaryStream stream;
+            packet->write(stream);
+            if (stream.mBuffer != expected
+                || packet_adapters::validateP1001PredictionFrame(std::string("\xc2\x02", 2) + expected)
+                       != packet_adapters::P1001PredictionStatus::Valid) {
+                getSelf().getLogger().warn("MagicStar p1001 prediction status=native_contract_rejected");
+                return false;
+            }
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::ClientMovementPredictionSyncPacket);
+            if (!decoded || decoded->getId() != MinecraftPacketIds::ClientMovementPredictionSyncPacket) {
+                return false;
+            }
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 prediction status=native_read_contract_rejected");
+                return false;
+            }
+            auto const& restored = static_cast<ClientMovementPredictionSyncPacket const&>(*decoded);
+            auto const& restoredAttributes = restored.mMovementAttributes.get();
+            if (restored.mActorDataFlag.get().mValue.test(129) != (sample != 0)
+                || restored.mActorID.get().rawID != -7 || !restored.mIsFlying
+                || restoredAttributes.mFrictionModifier.get() != std::optional<float>{10}
+                || restoredAttributes.mBounciness.get() != std::optional<float>{11}
+                || restoredAttributes.mAirDragModifier.get() != std::optional<float>{12}) {
+                return false;
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 prediction status=native_extended_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 prediction status=native_contract_rejected");
     return false;
 }
 
