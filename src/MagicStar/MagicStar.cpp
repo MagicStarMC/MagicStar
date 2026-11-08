@@ -27,6 +27,7 @@
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001TransactionAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "ll/api/service/Bedrock.h"
@@ -38,6 +39,11 @@
 #    include "mc/network/packet/SubChunkRequestPacket.h"
 #    include "mc/network/packet/ClientCacheBlobStatusPacket.h"
 #    include "mc/network/packet/LevelSoundEventPacket.h"
+#    include "mc/network/packet/InventoryTransactionPacket.h"
+#    include "mc/world/inventory/transaction/ComplexInventoryTransaction.h"
+#    include "mc/world/inventory/transaction/ItemUseInventoryTransaction.h"
+#    include "mc/world/inventory/transaction/ItemUseOnActorInventoryTransaction.h"
+#    include "mc/world/inventory/transaction/ItemReleaseInventoryTransaction.h"
 #    include "mc/world/level/block/LevelSoundEventMap.h"
 #    include "mc/network/NetworkIdentifierWithSubId.h"
 #    include "mc/network/MinecraftPacketIds.h"
@@ -319,6 +325,7 @@ private:
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
     [[nodiscard]] bool validateSoundAdapterAbi();
+    [[nodiscard]] bool validateTransactionAdapterAbi();
     [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol);
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
@@ -327,6 +334,7 @@ private:
     bool                                                  mOutboundSendHookInstalled = false;
     std::atomic_bool                                      mInventoryAdapterReady{false};
     std::atomic_bool                                      mSoundAdapterReady{false};
+    std::atomic_bool                                      mTransactionAdapterReady{false};
     std::atomic_bool                                      mOutboundSnapshotVerified{false};
     bool                                                  mOutboundBroadcastHookInstalled = false;
     std::atomic_bool                                      mChunkRequestAdapterReady{false};
@@ -718,6 +726,19 @@ bool soundAdapterEnvironmentEnabled() {
 #    endif
 }
 
+bool transactionAdapterEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_TRANSACTION_ADAPTER", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_TRANSACTION_ADAPTER");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
 bool stageDiagnosticEnvironmentEnabled() {
 #    if defined(_WIN32)
     std::array<char, 9> value{};
@@ -932,6 +953,117 @@ bool MagicStar::validateSoundAdapterAbi() {
     return false;
 }
 
+bool MagicStar::validateTransactionAdapterAbi() {
+    try {
+        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryTransaction);
+        if (packet && packet->getId() == MinecraftPacketIds::InventoryTransaction) {
+            auto& transaction = static_cast<InventoryTransactionPacket&>(*packet);
+            transaction.mIsClientSide = true;
+            transaction.mLegacyRequestId.get().mRawId = 0;
+            transaction.mLegacySetItemSlots.get().clear();
+            transaction.mTransaction = ComplexInventoryTransaction::fromType(
+                ComplexInventoryTransaction::Type::NormalTransaction
+            );
+            if (transaction.mTransaction.get()) {
+                BinaryStream stream;
+                packet->write(stream);
+                if (stream.mBuffer == std::string(3, '\0')) {
+                    transaction.mLegacyRequestId.get().mRawId = -2;
+                    transaction.mLegacySetItemSlots.get().push_back({static_cast<ContainerEnumName>(0), {2, 5}});
+                    BinaryStream legacy;
+                    packet->write(legacy);
+                    constexpr std::string_view expected("\x03\x01\x00\x02\x02\x05\x00\x00", 8);
+                    if (legacy.mBuffer != expected) {
+                        getSelf().getLogger().warn("MagicStar p1001 transactions status=legacy_contract_rejected");
+                        return false;
+                    }
+                    transaction.mLegacyRequestId.get().mRawId = 0;
+                    transaction.mLegacySetItemSlots.get().clear();
+                    for (int request : std::array{1, -1, -3, -2147483647 - 1}) {
+                        transaction.mLegacyRequestId.get().mRawId = request;
+                        BinaryStream requestStream;
+                        packet->write(requestStream);
+                        std::string requestBody;
+                        auto bits = static_cast<std::uint32_t>(request);
+                        packet_adapters::wire::appendVarUInt32(requestBody, (bits << 1) ^ (0U - (bits >> 31)));
+                        bool nativeLegacy = request < -1 && (request & 1) == 0;
+                        requestBody.append(nativeLegacy ? 3 : 2, '\0');
+                        if (requestStream.mBuffer != requestBody) {
+                            getSelf().getLogger().warn("MagicStar p1001 transactions status=request_contract_rejected");
+                            return false;
+                        }
+                    }
+                    transaction.mLegacyRequestId.get().mRawId = 0;
+                    constexpr std::string_view positions(
+                        "\x00\x00\x80\x3f\x00\x00\x00\x40\x00\x00\x40\x40"
+                        "\x00\x00\x80\x40\x00\x00\xa0\x40\x00\x00\xc0\x40", 24
+                    );
+                    for (unsigned type = 0; type <= 4; ++type) {
+                        transaction.mTransaction = ComplexInventoryTransaction::fromType(
+                            static_cast<ComplexInventoryTransaction::Type>(type)
+                        );
+                        if (!transaction.mTransaction) {
+                            return false;
+                        }
+                        std::string client("\x1e\x00\x00\x01", 4);
+                        client.push_back(static_cast<char>(type));
+                        client.append("\x01\x00", 2);
+                        if (type == 2) {
+                            auto& use = static_cast<ItemUseInventoryTransaction&>(*transaction.mTransaction);
+                            use.mActionType = ItemUseInventoryTransaction::ActionType::UseAsAttack;
+                            use.mTriggerType = ItemUseInventoryTransaction::TriggerType::SimulationTick;
+                            use.mPos.get() = BlockPos{3, 2, 5};
+                            use.mFace = 255;
+                            use.mSlot = -1;
+                            use.mFromPos.get() = Vec3{1, 2, 3};
+                            use.mClickPos.get() = Vec3{4, 5, 6};
+                            use.mTargetBlockId = 64;
+                            use.mClientPredictedResult = ItemUseInventoryTransaction::PredictedResult::Success;
+                            use.mClientCooldownState = ItemUseInventoryTransaction::ClientCooldownState::On;
+                            client.append("\x06\x02\x06\x04\x0a\xff\x01", 7);
+                            client.append(8, '\0');
+                            client.append(positions);
+                            client.append("\x40\x01\x01", 3);
+                        } else if (type == 3) {
+                            auto& use = static_cast<ItemUseOnActorInventoryTransaction&>(*transaction.mTransaction);
+                            use.mRuntimeId.get() = ActorRuntimeID{321};
+                            use.mActionType = ItemUseOnActorInventoryTransaction::ActionType::Attack;
+                            use.mSlot = -1;
+                            use.mFromPos.get() = Vec3{1, 2, 3};
+                            use.mHitPos.get() = Vec3{4, 5, 6};
+                            client.append("\xc1\x02\x02\x01", 4);
+                            client.append(8, '\0');
+                            client.append(positions);
+                        } else if (type == 4) {
+                            auto& release = static_cast<ItemReleaseInventoryTransaction&>(*transaction.mTransaction);
+                            release.mActionType = ItemReleaseInventoryTransaction::ActionType::Release;
+                            release.mSlot = -1;
+                            release.mFromPos.get() = Vec3{1, 2, 3};
+                            client.append("\x00\x01", 2);
+                            client.append(8, '\0');
+                            client.append(positions.substr(0, 12));
+                        }
+                        BinaryStream subtype;
+                        packet->write(subtype);
+                        std::string converted;
+                        if (packet_adapters::convertP1001TransactionFrameToP975(client, converted)
+                                != packet_adapters::P1001TransactionStatus::Converted
+                            || converted != std::string(1, '\x1e') + subtype.mBuffer) {
+                            getSelf().getLogger().warn(
+                                "MagicStar p1001 transactions status=subtype_contract_rejected type={}", type
+                            );
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 transactions status=native_contract_rejected");
+    return false;
+}
+
 bool MagicStar::processP1001ChunkRequest(NetworkIdentifier const& source, std::string& packetFrame) {
     if (!mChunkRequestAdapterReady.load(std::memory_order_acquire)) {
         return true;
@@ -965,6 +1097,17 @@ bool MagicStar::processP1001ChunkRequest(NetworkIdentifier const& source, std::s
     std::string converted;
     std::size_t headerOffset = 0;
     auto header = packet_adapters::wire::readVarUInt<std::uint32_t>(packetFrame, headerOffset);
+    if (header && (*header & 0x3ffU) == 30) {
+        if (mTransactionAdapterReady.load(std::memory_order_acquire)
+            && packet_adapters::convertP1001TransactionFrameToP975(packetFrame, converted)
+                   == packet_adapters::P1001TransactionStatus::Converted) {
+            packetFrame.swap(converted);
+            return true;
+        }
+        (void)mProtocolRoutes.markClosing(identity.ownerKey, identity.connectionToken);
+        getSelf().getLogger().warn("MagicStar p1001 transactions status=inbound_rejected");
+        return false;
+    }
     if (header && (*header & 0x3ffU) == 123) {
         auto name = packet_adapters::inspectP1001SoundName(packetFrame);
         auto sound = name && mSoundAdapterReady.load(std::memory_order_acquire)
@@ -1299,6 +1442,7 @@ bool MagicStar::installHooks() {
     bool const wantsChunkRequests = chunkRequestAdapterEnvironmentEnabled();
     bool const wantsInventory = inventoryAdapterEnvironmentEnabled();
     bool const wantsSound = soundAdapterEnvironmentEnabled();
+    bool const wantsTransactions = transactionAdapterEnvironmentEnabled();
     if (!loginCanaryEnvironmentEnabled()) {
         logger.info("MagicStar p1001 login canary stage=environment_disabled");
     } else if (validateLoginCanaryAbi()) {
@@ -1409,12 +1553,29 @@ bool MagicStar::installHooks() {
         }
     }
 
+    if (wantsTransactions) {
+        bool transactionValid = false;
+        if (mStartGameAdapterReady.load(std::memory_order_acquire)
+            && mChunkRequestAdapterReady.load(std::memory_order_acquire)) {
+            try {
+                transactionValid = validateTransactionAdapterAbi();
+            } catch (...) {}
+        }
+        mTransactionAdapterReady.store(transactionValid, std::memory_order_release);
+        if (transactionValid) {
+            logger.info("MagicStar p1001 transactions status=ready");
+        } else {
+            logger.warn("MagicStar p1001 transactions status=unavailable");
+        }
+    }
+
     // Publish admission only after every requested adapter is installed; a partial pipeline must never forward Login.
     bool const pipelineReady = mLoginHookInstalled
         && (!wantsStartGame || mStartGameAdapterReady.load(std::memory_order_acquire))
         && (!wantsChunkRequests || mChunkRequestAdapterReady.load(std::memory_order_acquire))
         && (!wantsInventory || mInventoryAdapterReady.load(std::memory_order_acquire))
-        && (!wantsSound || mSoundAdapterReady.load(std::memory_order_acquire));
+        && (!wantsSound || mSoundAdapterReady.load(std::memory_order_acquire))
+        && (!wantsTransactions || mTransactionAdapterReady.load(std::memory_order_acquire));
     mLoginCanaryReady.store(pipelineReady, std::memory_order_release);
     if (pipelineReady) {
         logger.info("MagicStar p1001 login canary stage=ready");
@@ -1535,6 +1696,7 @@ bool MagicStar::uninstallHooks() {
     mLoginCanaryReady.store(false, std::memory_order_release);
     mInventoryAdapterReady.store(false, std::memory_order_release);
     mSoundAdapterReady.store(false, std::memory_order_release);
+    mTransactionAdapterReady.store(false, std::memory_order_release);
     mChunkRequestAdapterReady.store(false, std::memory_order_release);
     mStartGameAdapterReady.store(false, std::memory_order_release);
     mStageProbeReady.store(false, std::memory_order_release);

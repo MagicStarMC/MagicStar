@@ -28,6 +28,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/writer.go`, and `minecraft/protocol/reader.go`
 - Sound adapter paths: `minecraft/protocol/packet/level_sound_event.go`,
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
+- Transaction adapter paths: `minecraft/protocol/packet/inventory_transaction.go`, `minecraft/protocol/inventory.go`,
+  `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -73,6 +75,14 @@ The bidirectional sound adapter independently replaces LevelSoundEvent's varuint
 retaining the validated unchanged tail. Names/IDs come only from exact, reversible native LevelSoundEventMap entries;
 no upstream constant table is copied and no fallback mapping is used. Finite-position checks, canonical encoding and
 local size budgets are MagicStar policies. Event-specific extra-data semantics remain outside this format conversion.
+
+The incoming transaction adapter independently removes the p1001 presence wrappers, restores canonical legacy-slot
+framing and scalar encodings, and reverses ItemInstanceNew prefixes in all five known transaction forms. Extra-data
+spans remain opaque. Strict presence agreement, reserved-tag/air rejection, finite vectors and local budgets are
+MagicStar policies; this format conversion does not perform inventory balancing, item ownership or registry mapping.
+The pinned native writer differs from the old Go reference's nonzero legacy-request condition: it emits the slot
+array only for negative even request IDs below -1. The adapter follows the measured native condition, checked with
+positive, negative odd and minimum signed IDs plus an explicit legacy-slot sample at startup.
 
 MIT License
 
