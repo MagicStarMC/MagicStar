@@ -26,6 +26,7 @@
 #    include "MagicStar/ConnectionProtocolRoutes.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "ll/api/service/Bedrock.h"
@@ -36,6 +37,8 @@
 #    include "mc/network/MinecraftPackets.h"
 #    include "mc/network/packet/SubChunkRequestPacket.h"
 #    include "mc/network/packet/ClientCacheBlobStatusPacket.h"
+#    include "mc/network/packet/LevelSoundEventPacket.h"
+#    include "mc/world/level/block/LevelSoundEventMap.h"
 #    include "mc/network/NetworkIdentifierWithSubId.h"
 #    include "mc/network/MinecraftPacketIds.h"
 #    include "mc/network/Packet.h"
@@ -186,6 +189,32 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
     }
     return snapshot;
 }
+
+std::optional<packet_adapters::SoundEventIdentity> soundIdentityFromId(std::uint32_t id) {
+    auto const& mapping = LevelSoundEventMap::map();
+    auto entry = mapping.mLeft.find(static_cast<SharedTypes::Legacy::LevelSoundEvent>(id));
+    if (entry == mapping.mLeft.end()) {
+        return std::nullopt;
+    }
+    auto reverse = mapping.mRight.find(entry->second);
+    if (reverse == mapping.mRight.end() || reverse->second != entry->first) {
+        return std::nullopt;
+    }
+    return packet_adapters::SoundEventIdentity{id, entry->second};
+}
+
+std::optional<packet_adapters::SoundEventIdentity> soundIdentityFromName(std::string_view name) {
+    auto const& mapping = LevelSoundEventMap::map();
+    auto entry = mapping.mRight.find(std::string(name));
+    if (entry == mapping.mRight.end()) {
+        return std::nullopt;
+    }
+    auto reverse = mapping.mLeft.find(entry->second);
+    if (reverse == mapping.mLeft.end() || reverse->second != entry->first) {
+        return std::nullopt;
+    }
+    return packet_adapters::SoundEventIdentity{static_cast<std::uint32_t>(entry->second), reverse->second};
+}
 #endif
 
 } // namespace
@@ -223,9 +252,7 @@ public:
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
     [[nodiscard]] P1001OutboundDisposition outboundDisposition(NetworkIdentifier const& source);
     void rejectP1001Outbound(NetworkIdentifier const& source, SubClientId recipientSubId);
-    [[nodiscard]] bool inventoryAdapterReady() const {
-        return mInventoryAdapterReady.load(std::memory_order_acquire);
-    }
+    [[nodiscard]] bool shouldAdaptOutbound(MinecraftPacketIds id) const;
     [[nodiscard]] bool processP1001ChunkRequest(NetworkIdentifier const& source, std::string& packetFrame);
     void recordStage(char const* stage, NetworkIdentifier const& source);
     void recordStageDiagnostic(StageDiagnosticStage stage);
@@ -291,6 +318,7 @@ private:
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
+    [[nodiscard]] bool validateSoundAdapterAbi();
     [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol);
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
@@ -298,8 +326,9 @@ private:
     std::atomic_bool                                      mStartGameAdapterReady{false};
     bool                                                  mOutboundSendHookInstalled = false;
     std::atomic_bool                                      mInventoryAdapterReady{false};
-    std::atomic_bool                                      mInventorySnapshotVerified{false};
-    bool                                                  mInventoryBroadcastHookInstalled = false;
+    std::atomic_bool                                      mSoundAdapterReady{false};
+    std::atomic_bool                                      mOutboundSnapshotVerified{false};
+    bool                                                  mOutboundBroadcastHookInstalled = false;
     std::atomic_bool                                      mChunkRequestAdapterReady{false};
     std::atomic_bool                                      mChunkRequestBoundaryObserved{false};
     bool                                                  mChunkRequestReceiveHookInstalled = false;
@@ -410,8 +439,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     auto& plugin = MagicStar::getInstance();
     auto id = packet.getId();
-    bool inventoryPacket = id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment;
-    if (id != MinecraftPacketIds::StartGame && (!inventoryPacket || !plugin.inventoryAdapterReady())) {
+    if (!plugin.shouldAdaptOutbound(id)) {
         origin(source, packet, recipientSubId);
         return;
     }
@@ -436,6 +464,15 @@ LL_TYPE_INSTANCE_HOOK(
             auto status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
             success = status == packet_adapters::StartGameConversionStatus::Converted;
+        } else if (id == MinecraftPacketIds::LevelSoundEvent) {
+            std::size_t offset = 0;
+            auto soundId = packet_adapters::wire::readVarUInt<std::uint32_t>(canonicalStream.mBuffer, offset);
+            auto identity = soundId ? soundIdentityFromId(*soundId) : std::nullopt;
+            auto status = identity
+                ? packet_adapters::convertP975SoundBodyToP1001(canonicalStream.mBuffer, *identity, convertedBody)
+                : packet_adapters::P1001SoundStatus::Unmapped;
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001SoundStatus::Converted;
         } else {
             auto kind = id == MinecraftPacketIds::InventoryContent
                 ? packet_adapters::P1001InventoryPacket::InventoryContent
@@ -464,7 +501,7 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 LL_TYPE_INSTANCE_HOOK(
-    InventoryBroadcastHook,
+    P1001BroadcastHook,
     ll::memory::HookPriority::Normal,
     NetworkSystem,
     &NetworkSystem::sendToMultiple,
@@ -474,9 +511,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     auto& plugin = MagicStar::getInstance();
     auto id = packet.getId();
-    if (!plugin.inventoryAdapterReady()
-        || (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::InventoryContent
-            && id != MinecraftPacketIds::MobArmorEquipment)) {
+    if (!plugin.shouldAdaptOutbound(id)) {
         origin(recipients, packet);
         return;
     }
@@ -503,13 +538,13 @@ LL_TYPE_INSTANCE_HOOK(
         for (auto const& recipient : recipients) {
             auto id = snapshotOutboundIdentifier(recipient.id);
             if (!id) {
-                plugin.getSelf().getLogger().warn("MagicStar p1001 inventory status=broadcast_snapshot_failed");
+                plugin.getSelf().getLogger().warn("MagicStar p1001 outbound status=broadcast_snapshot_failed");
                 return;
             }
             targets.push_back({std::move(id), recipient.subClientId});
         }
     } catch (...) {
-        plugin.getSelf().getLogger().warn("MagicStar p1001 inventory status=broadcast_snapshot_failed");
+        plugin.getSelf().getLogger().warn("MagicStar p1001 outbound status=broadcast_snapshot_failed");
         return;
     }
     for (auto const& recipient : targets) {
@@ -670,6 +705,19 @@ bool inventoryAdapterEnvironmentEnabled() {
 #    endif
 }
 
+bool soundAdapterEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_SOUND_ADAPTER", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_SOUND_ADAPTER");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
 bool stageDiagnosticEnvironmentEnabled() {
 #    if defined(_WIN32)
     std::array<char, 9> value{};
@@ -747,6 +795,13 @@ P1001OutboundDisposition MagicStar::outboundDisposition(NetworkIdentifier const&
         return P1001OutboundDisposition::Reject;
     }
     return P1001OutboundDisposition::Convert;
+}
+
+bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
+    return (id == MinecraftPacketIds::StartGame && mStartGameAdapterReady.load(std::memory_order_acquire))
+        || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
+            && mInventoryAdapterReady.load(std::memory_order_acquire))
+        || (id == MinecraftPacketIds::LevelSoundEvent && mSoundAdapterReady.load(std::memory_order_acquire));
 }
 
 bool MagicStar::validateStartGameAdapterAbi() {
@@ -838,6 +893,45 @@ bool MagicStar::validateInventoryAdapterAbi() {
     return false;
 }
 
+bool MagicStar::validateSoundAdapterAbi() {
+    try {
+        auto identity = soundIdentityFromId(2);
+        auto reverse = soundIdentityFromName("step");
+        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::LevelSoundEvent);
+        if (identity && identity->name == "step" && reverse && reverse->canonicalId == 2
+            && packet && packet->getId() == MinecraftPacketIds::LevelSoundEvent) {
+            auto& sound = static_cast<LevelSoundEventPacket&>(*packet);
+            sound.mEventId = SharedTypes::Legacy::LevelSoundEvent::Step;
+            sound.mPos.get() = Vec3{1.25f, 2.5f, -3.75f};
+            sound.mData = -7;
+            sound.mActorIdentifier.get() = "minecraft:player";
+            sound.mActor.get().rawID = 0x0807060504030201LL;
+            sound.mIsBaby = true;
+            sound.mIsGlobal = false;
+            sound.mFireAtPosition.get() = Vec3{4, 5, 6};
+            BinaryStream stream;
+            packet->write(stream);
+            constexpr std::string_view expected(
+                "\x02\x00\x00\xa0\x3f\x00\x00\x20\x40\x00\x00\x70\xc0\x0d\x10"
+                "minecraft:player\x01\x00\x01\x02\x03\x04\x05\x06\x07\x08\x01"
+                "\x00\x00\x80\x40\x00\x00\xa0\x40\x00\x00\xc0\x40", 54
+            );
+            std::string converted;
+            std::string roundtrip;
+            if (stream.mBuffer == expected
+                && packet_adapters::convertP975SoundBodyToP1001(stream.mBuffer, *identity, converted)
+                    == packet_adapters::P1001SoundStatus::Converted
+                && packet_adapters::convertP1001SoundFrameToP975(std::string(1, '\x7b') + converted, *reverse, roundtrip)
+                    == packet_adapters::P1001SoundStatus::Converted
+                && roundtrip == std::string(1, '\x7b') + stream.mBuffer) {
+                return true;
+            }
+        }
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 sound status=native_contract_rejected");
+    return false;
+}
+
 bool MagicStar::processP1001ChunkRequest(NetworkIdentifier const& source, std::string& packetFrame) {
     if (!mChunkRequestAdapterReady.load(std::memory_order_acquire)) {
         return true;
@@ -869,6 +963,21 @@ bool MagicStar::processP1001ChunkRequest(NetworkIdentifier const& source, std::s
         return false;
     }
     std::string converted;
+    std::size_t headerOffset = 0;
+    auto header = packet_adapters::wire::readVarUInt<std::uint32_t>(packetFrame, headerOffset);
+    if (header && (*header & 0x3ffU) == 123) {
+        auto name = packet_adapters::inspectP1001SoundName(packetFrame);
+        auto sound = name && mSoundAdapterReady.load(std::memory_order_acquire)
+            ? soundIdentityFromName(*name) : std::nullopt;
+        if (sound && packet_adapters::convertP1001SoundFrameToP975(packetFrame, *sound, converted)
+                         == packet_adapters::P1001SoundStatus::Converted) {
+            packetFrame.swap(converted);
+            return true;
+        }
+        (void)mProtocolRoutes.markClosing(identity.ownerKey, identity.connectionToken);
+        getSelf().getLogger().warn("MagicStar p1001 sound status=inbound_rejected");
+        return false;
+    }
     auto status = packet_adapters::convertP1001InboundPacket(packetFrame, converted);
     if (status == packet_adapters::P1001InboundStatus::Unchanged) {
         return true;
@@ -1189,6 +1298,7 @@ bool MagicStar::installHooks() {
     bool const wantsStartGame = startGameAdapterEnvironmentEnabled();
     bool const wantsChunkRequests = chunkRequestAdapterEnvironmentEnabled();
     bool const wantsInventory = inventoryAdapterEnvironmentEnabled();
+    bool const wantsSound = soundAdapterEnvironmentEnabled();
     if (!loginCanaryEnvironmentEnabled()) {
         logger.info("MagicStar p1001 login canary stage=environment_disabled");
     } else if (validateLoginCanaryAbi()) {
@@ -1247,23 +1357,55 @@ bool MagicStar::installHooks() {
     }
 
     if (wantsInventory) {
-        int inventoryResult = -1;
+        bool inventoryValid = false;
         if (mStartGameAdapterReady.load(std::memory_order_acquire)) {
             try {
-                if (validateInventoryAdapterAbi()) {
-                    inventoryResult = InventoryBroadcastHook::hook(false);
-                }
+                inventoryValid = validateInventoryAdapterAbi();
             } catch (...) {
                 logger.warn("MagicStar p1001 inventory status=hook_exception");
             }
         }
-        if (inventoryResult == 0) {
-            mInventoryBroadcastHookInstalled = true;
-            mInventorySnapshotVerified.store(false, std::memory_order_relaxed);
+        if (inventoryValid) {
             mInventoryAdapterReady.store(true, std::memory_order_release);
-            logger.info("MagicStar p1001 inventory status=ready");
         } else {
             logger.warn("MagicStar p1001 inventory status=unavailable");
+        }
+    }
+
+    if (wantsSound) {
+        bool soundValid = false;
+        if (mStartGameAdapterReady.load(std::memory_order_acquire)
+            && mChunkRequestAdapterReady.load(std::memory_order_acquire)) {
+            try {
+                soundValid = validateSoundAdapterAbi();
+            } catch (...) {}
+        }
+        mSoundAdapterReady.store(soundValid, std::memory_order_release);
+        if (!soundValid) {
+            logger.warn("MagicStar p1001 sound status=unavailable");
+        }
+    }
+
+    if (mInventoryAdapterReady.load(std::memory_order_acquire) || mSoundAdapterReady.load(std::memory_order_acquire)) {
+        int broadcastResult = -1;
+        try {
+            broadcastResult = P1001BroadcastHook::hook(false);
+        } catch (...) {
+            logger.warn("MagicStar p1001 outbound status=broadcast_hook_exception");
+        }
+        if (broadcastResult == 0) {
+            mOutboundBroadcastHookInstalled = true;
+            mOutboundSnapshotVerified.store(false, std::memory_order_relaxed);
+            if (mInventoryAdapterReady.load(std::memory_order_acquire)) {
+                logger.info("MagicStar p1001 inventory status=ready");
+            }
+            if (mSoundAdapterReady.load(std::memory_order_acquire)) {
+                logger.info("MagicStar p1001 sound status=ready");
+            }
+        } else {
+            mInventoryAdapterReady.store(false, std::memory_order_release);
+            mSoundAdapterReady.store(false, std::memory_order_release);
+            logger.warn("MagicStar p1001 outbound status=broadcast_hook_unavailable");
         }
     }
 
@@ -1271,7 +1413,8 @@ bool MagicStar::installHooks() {
     bool const pipelineReady = mLoginHookInstalled
         && (!wantsStartGame || mStartGameAdapterReady.load(std::memory_order_acquire))
         && (!wantsChunkRequests || mChunkRequestAdapterReady.load(std::memory_order_acquire))
-        && (!wantsInventory || mInventoryAdapterReady.load(std::memory_order_acquire));
+        && (!wantsInventory || mInventoryAdapterReady.load(std::memory_order_acquire))
+        && (!wantsSound || mSoundAdapterReady.load(std::memory_order_acquire));
     mLoginCanaryReady.store(pipelineReady, std::memory_order_release);
     if (pipelineReady) {
         logger.info("MagicStar p1001 login canary stage=ready");
@@ -1380,7 +1523,7 @@ bool MagicStar::hasInstalledHooks() const {
     bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
-        || mInventoryBroadcastHookInstalled || mChunkRequestReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
+        || mOutboundBroadcastHookInstalled || mChunkRequestReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
         || mStageDiagnosticAuthHookInstalled || mStageDiagnosticValidationHookInstalled;
 #endif
     return hasOwnership;
@@ -1391,13 +1534,14 @@ bool MagicStar::uninstallHooks() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     mLoginCanaryReady.store(false, std::memory_order_release);
     mInventoryAdapterReady.store(false, std::memory_order_release);
+    mSoundAdapterReady.store(false, std::memory_order_release);
     mChunkRequestAdapterReady.store(false, std::memory_order_release);
     mStartGameAdapterReady.store(false, std::memory_order_release);
     mStageProbeReady.store(false, std::memory_order_release);
     mStageDiagnosticReady.store(false, std::memory_order_release);
-    if (mInventoryBroadcastHookInstalled && tryUnhook<InventoryBroadcastHook>(
-            "MagicStar p1001 inventory status=unhook_failed", "MagicStar p1001 inventory status=unhook_exception")) {
-        mInventoryBroadcastHookInstalled = false;
+    if (mOutboundBroadcastHookInstalled && tryUnhook<P1001BroadcastHook>(
+            "MagicStar p1001 outbound status=broadcast_unhook_failed", "MagicStar p1001 outbound status=broadcast_unhook_exception")) {
+        mOutboundBroadcastHookInstalled = false;
     }
     if (mChunkRequestReceiveHookInstalled && tryUnhook<ChunkRequestReceiveHook>(
             "MagicStar p1001 chunk_requests status=unhook_failed",
@@ -1455,19 +1599,20 @@ RequestDisposition MagicStar::processRequest(
     }
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    if (mInventoryAdapterReady.load(std::memory_order_acquire)
-        && !mInventorySnapshotVerified.load(std::memory_order_acquire)) {
+    if ((mInventoryAdapterReady.load(std::memory_order_acquire) || mSoundAdapterReady.load(std::memory_order_acquire))
+        && !mOutboundSnapshotVerified.load(std::memory_order_acquire)) {
         bool verified = false;
         try {
             verified = static_cast<bool>(snapshotOutboundIdentifier(source));
         } catch (...) {}
         if (verified) {
-            mInventorySnapshotVerified.store(true, std::memory_order_release);
-            logger.info("MagicStar p1001 inventory status=recipient_snapshot_verified");
+            mOutboundSnapshotVerified.store(true, std::memory_order_release);
+            logger.info("MagicStar p1001 outbound status=recipient_snapshot_verified");
         } else {
             mInventoryAdapterReady.store(false, std::memory_order_release);
+            mSoundAdapterReady.store(false, std::memory_order_release);
             mLoginCanaryReady.store(false, std::memory_order_release);
-            logger.warn("MagicStar p1001 inventory status=recipient_snapshot_rejected");
+            logger.warn("MagicStar p1001 outbound status=recipient_snapshot_rejected");
         }
     }
 #endif

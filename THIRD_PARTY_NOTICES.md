@@ -26,6 +26,8 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Inventory adapter paths: `minecraft/protocol/packet/inventory_content.go`,
   `minecraft/protocol/packet/mob_armour_equipment.go`, `minecraft/protocol/container.go`,
   `minecraft/protocol/writer.go`, and `minecraft/protocol/reader.go`
+- Sound adapter paths: `minecraft/protocol/packet/level_sound_event.go`,
+  `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -66,6 +68,11 @@ The outgoing inventory/armor adapter independently translates the legacy ItemIns
 checked signed16 item IDs, complete empty air fields, the stack-network-ID discriminator and unsigned block-ID bits.
 Opaque extra-data byte slices retain their representation. Local bounds and rejection policies are MagicStar choices;
 this does not establish target item/block registry mappings, inner NBT validation or authenticated-client compatibility.
+
+The bidirectional sound adapter independently replaces LevelSoundEvent's varuint32 ID with the p1001 string name,
+retaining the validated unchanged tail. Names/IDs come only from exact, reversible native LevelSoundEventMap entries;
+no upstream constant table is copied and no fallback mapping is used. Finite-position checks, canonical encoding and
+local size budgets are MagicStar policies. Event-specific extra-data semantics remain outside this format conversion.
 
 MIT License
 
