@@ -63,6 +63,12 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
 
 } // namespace detail
 
+[[nodiscard]] inline bool p1001RequestNeedsForwardedLogin(std::string_view frame) {
+    std::size_t offset = 0;
+    auto header = detail::readInboundVarUInt32(frame, offset);
+    return header && ((*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 175);
+}
+
 // The caller provides exactly one plaintext packet after native decryption/decompression/unbatching.
 // Preserve unrelated bodies without interpreting them, including all Login and handshake data.
 [[nodiscard]] inline P1001InboundStatus convertP1001InboundPacket(
