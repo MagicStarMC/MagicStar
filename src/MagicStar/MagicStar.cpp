@@ -202,6 +202,12 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
     if (!snapshot || !snapshot->equalsTypeData(original) || snapshot->getIPAndPort() != original.getIPAndPort()) {
         return nullptr;
     }
+    auto originalIdentity = sessionIdentity(original);
+    auto snapshotIdentity = sessionIdentity(*snapshot);
+    if (snapshotIdentity.ownerKey != originalIdentity.ownerKey
+        || snapshotIdentity.connectionToken != originalIdentity.connectionToken) {
+        return nullptr;
+    }
     return snapshot;
 }
 
