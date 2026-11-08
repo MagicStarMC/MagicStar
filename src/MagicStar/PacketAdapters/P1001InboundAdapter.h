@@ -16,6 +16,7 @@ enum class P1001InboundStatus {
     InvalidResourcePackChunkRequest,
     NegativeResourcePackChunkIndex,
     CapacityExceeded,
+    InvalidClientCacheBlobStatus,
 };
 
 // A local resource budget for selected plaintext frames, not a wire limit.
@@ -66,7 +67,7 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
 [[nodiscard]] inline bool p1001RequestNeedsForwardedLogin(std::string_view frame) {
     std::size_t offset = 0;
     auto header = detail::readInboundVarUInt32(frame, offset);
-    return header && ((*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 175);
+    return header && ((*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 175);
 }
 
 // The caller provides exactly one plaintext packet after native decryption/decompression/unbatching.
@@ -81,6 +82,32 @@ inline void appendInboundVarUInt32(std::string& frame, std::uint32_t value) {
         return P1001InboundStatus::InvalidHeader;
     }
     auto packetId = *header & 0x3ffU;
+    if (packetId == 135) {
+        if (clientFrame.size() > kChunkRequestFrameBudget) {
+            return P1001InboundStatus::CapacityExceeded;
+        }
+        auto missingCount = detail::readInboundVarUInt32(clientFrame, offset);
+        if (!missingCount || *missingCount > (clientFrame.size() - offset) / 8) {
+            return P1001InboundStatus::InvalidClientCacheBlobStatus;
+        }
+        auto missingStart = offset;
+        auto missingBytes = static_cast<std::size_t>(*missingCount) * 8;
+        auto foundCountStart = missingStart + missingBytes;
+        auto foundStart = foundCountStart;
+        auto foundCount = detail::readInboundVarUInt32(clientFrame, foundStart);
+        auto foundBytes = clientFrame.size() - foundStart;
+        if (!foundCount || foundBytes % 8 != 0 || *foundCount != foundBytes / 8) {
+            return P1001InboundStatus::InvalidClientCacheBlobStatus;
+        }
+        std::string reordered;
+        reordered.reserve(clientFrame.size());
+        reordered.append(clientFrame.substr(0, missingStart));
+        reordered.append(clientFrame.substr(foundCountStart, foundStart - foundCountStart));
+        reordered.append(clientFrame.substr(missingStart, missingBytes));
+        reordered.append(clientFrame.substr(foundStart));
+        canonicalFrame.swap(reordered);
+        return P1001InboundStatus::Converted;
+    }
     if (packetId == 84) {
         if (clientFrame.size() > kChunkRequestFrameBudget) {
             return P1001InboundStatus::CapacityExceeded;
