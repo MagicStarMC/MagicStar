@@ -34,6 +34,7 @@
 #    include "mc/network/packet/ClientToServerHandshakePacket.h"
 #    include "mc/network/MinecraftPackets.h"
 #    include "mc/network/packet/SubChunkRequestPacket.h"
+#    include "mc/network/packet/ClientCacheBlobStatusPacket.h"
 #    include "mc/network/MinecraftPacketIds.h"
 #    include "mc/network/Packet.h"
 #endif
@@ -88,7 +89,8 @@ static_assert(std::is_base_of_v<Packet, ClientToServerHandshakePacket>,
 static_assert(offsetof(NetworkConnection, mId) == 0 && sizeof(decltype(NetworkConnection::mId)) == 176,
               "MagicStar requires the LL 26.20 connection identity layout");
 static_assert(static_cast<int>(MinecraftPacketIds::SubChunkRequestPacket) == 175
-              && static_cast<int>(MinecraftPacketIds::ResourcePackChunkRequest) == 84,
+              && static_cast<int>(MinecraftPacketIds::ResourcePackChunkRequest) == 84
+              && static_cast<int>(MinecraftPacketIds::ClientCacheBlobStatusPacket) == 135,
               "MagicStar requires the pinned chunk request wire IDs");
 
 enum class StageDiagnosticStage : std::size_t {
@@ -253,6 +255,7 @@ private:
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
+    [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol);
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
@@ -660,10 +663,31 @@ bool MagicStar::validateChunkRequestAdapterAbi() {
         // Distinguish the native field order, signed varints and uint32 count using artificial values.
         constexpr std::string_view expected("\x00\x06\x03\x0a\x02\x00\x00\x00\x01\xff\x00\xfe\x00\x03", 14);
         if (stream.mBuffer == expected) {
-            return true;
+            return validateClientCacheAdapterAbi();
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateClientCacheAdapterAbi() {
+    try {
+        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ClientCacheBlobStatusPacket);
+        if (packet && packet->getId() == MinecraftPacketIds::ClientCacheBlobStatusPacket) {
+            auto& cache = static_cast<ClientCacheBlobStatusPacket&>(*packet);
+            cache.mMissingIds.get() = {0x0807060504030201ULL};
+            cache.mFoundIds.get() = {0x1817161514131211ULL};
+            BinaryStream stream;
+            packet->write(stream);
+            constexpr std::string_view expected(
+                "\x01\x01\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18", 18
+            );
+            if (stream.mBuffer == expected) {
+                return true;
+            }
+        }
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=cache_contract_rejected");
     return false;
 }
 

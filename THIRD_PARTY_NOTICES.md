@@ -21,7 +21,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/player.go`, `minecraft/protocol/experiments.go`, `minecraft/protocol/education.go`,
   `minecraft/protocol/server_join_information.go`, `minecraft/protocol/reader.go`, and `minecraft/nbt/encoding.go`
 - Inbound adapter paths: `minecraft/protocol/packet/sub_chunk_request.go`, `minecraft/protocol/sub_chunk.go`,
-  `minecraft/protocol/packet/resource_pack_chunk_request.go`, and `minecraft/protocol/packet/packet.go`
+  `minecraft/protocol/packet/resource_pack_chunk_request.go`, `minecraft/protocol/packet/client_cache_blob_status.go`,
+  and `minecraft/protocol/packet/packet.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -52,6 +53,11 @@ array followed by three fixed little-endian coordinates becomes the canonical ce
 uint32-counted array. Nonnegative resource-pack chunk indices preserve their bytes; negative indices reject.
 Its local frame budget and strict parsing are MagicStar policies. Native startup contract checks and experimental
 hook installation do not establish authenticated-client or full world/registry compatibility.
+
+ClientCacheBlobStatus uses two varuint32 counts. The canonical reference places both counts before its fixed-width
+missing/found hash groups; the p1001 reference places each count immediately before its corresponding group.
+MagicStar independently reorders these spans without interpreting or changing the uint64 hashes. This format
+conversion does not provide cache-content, block-runtime-ID or world-data mappings.
 
 MIT License
 
