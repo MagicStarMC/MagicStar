@@ -15,6 +15,7 @@ enum class ProtocolRouteInsertResult {
 };
 
 enum class ProtocolRouteState {
+    AwaitingLogin,
     Routing,
     Closing,
 };
@@ -44,8 +45,24 @@ public:
         if (mConnections.size() >= mMaxConnections) {
             return ProtocolRouteInsertResult::CapacityExceeded;
         }
-        mConnections.emplace(ownerKey, Record{connectionToken, {protocol, ProtocolRouteState::Routing}});
+        mConnections.emplace(ownerKey, Record{connectionToken, {protocol, ProtocolRouteState::AwaitingLogin}});
         return ProtocolRouteInsertResult::Inserted;
+    }
+
+    [[nodiscard]] bool activate(
+        std::string const& ownerKey,
+        std::string const& connectionToken,
+        int expectedProtocol
+    ) {
+        std::scoped_lock lock(mMutex);
+        auto entry = mConnections.find(ownerKey);
+        if (entry == mConnections.end() || entry->second.connectionToken != connectionToken
+            || entry->second.route.protocol != expectedProtocol
+            || entry->second.route.state != ProtocolRouteState::AwaitingLogin) {
+            return false;
+        }
+        entry->second.route.state = ProtocolRouteState::Routing;
+        return true;
     }
 
     [[nodiscard]] std::optional<ConnectionProtocolRoute> lookup(
@@ -83,6 +100,11 @@ public:
     void clear() {
         std::scoped_lock lock(mMutex);
         mConnections.clear();
+    }
+
+    [[nodiscard]] bool empty() const {
+        std::scoped_lock lock(mMutex);
+        return mConnections.empty();
     }
 
 private:
