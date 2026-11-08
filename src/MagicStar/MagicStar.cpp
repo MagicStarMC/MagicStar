@@ -44,10 +44,13 @@
 #    include "mc/network/packet/ClientMovementPredictionSyncPacket.h"
 #    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/BiomeDefinitionListPacket.h"
+#    include "mc/network/packet/InventoryContentPacket.h"
+#    include "mc/world/item/ItemStack.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
 #    include "mc/entity/components/PackedItemUseLegacyInventoryTransaction.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/world/inventory/transaction/ComplexInventoryTransaction.h"
+#    include "mc/world/inventory/transaction/InventoryAction.h"
 #    include "mc/world/inventory/transaction/ItemUseInventoryTransaction.h"
 #    include "mc/world/inventory/transaction/ItemUseOnActorInventoryTransaction.h"
 #    include "mc/world/inventory/transaction/ItemReleaseInventoryTransaction.h"
@@ -342,6 +345,7 @@ private:
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
+    [[nodiscard]] bool validateNonAirItemAdapterAbi();
     [[nodiscard]] bool validateSoundAdapterAbi();
     [[nodiscard]] bool validateTransactionAdapterAbi();
     [[nodiscard]] bool validatePlayerAuthInputAdapterAbi();
@@ -1127,9 +1131,136 @@ bool MagicStar::validateInventoryAdapterAbi() {
                 return false;
             }
         }
-        return true;
+        return validateNonAirItemAdapterAbi();
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 inventory status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateNonAirItemAdapterAbi() {
+    try {
+        struct ItemSample { std::string_view name; int count; int auxiliary; };
+        auto append16 = [](std::string& bytes, std::uint32_t value) {
+            bytes.push_back(static_cast<char>(value & 0xffU));
+            bytes.push_back(static_cast<char>((value >> 8) & 0xffU));
+        };
+        auto appendSigned = [](std::string& bytes, std::uint32_t bits) {
+            packet_adapters::wire::appendVarUInt32(bytes, (bits << 1) ^ (0U - (bits >> 31)));
+        };
+        for (auto sample : std::array{ItemSample{"minecraft:stone", 3, 0},
+                                     ItemSample{"minecraft:diamond_sword", 1, 7},
+                                     ItemSample{"minecraft:shield", 1, 0}}) {
+            // Base virtual ownership keeps destruction in the native object implementation.
+            std::unique_ptr<ItemStackBase> item(new ItemStack(sample.name, sample.count, sample.auxiliary, nullptr));
+            if (item->isNull() || item->getId() == 0) {
+                getSelf().getLogger().warn("MagicStar p1001 items status=named_contract_unavailable");
+                return false;
+            }
+            auto const& stack = static_cast<ItemStack const&>(*item);
+            for (int netId : {0, 17}) {
+                auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryContent);
+                if (!packet || packet->getId() != MinecraftPacketIds::InventoryContent) {
+                    return false;
+                }
+                auto& inventory = static_cast<InventoryContentPacket&>(*packet);
+                inventory.mInventoryId = static_cast<ContainerID>(0);
+                inventory.mFullContainerName.get().mName = static_cast<ContainerEnumName>(0);
+                inventory.mFullContainerName.get().mDynamicId.get().reset();
+                inventory.mSlots.get().emplace_back(stack);
+                auto& descriptor = inventory.mSlots.get().front();
+                descriptor.mIncludeNetIds = netId != 0;
+                descriptor.mNetIdVariant.get() = ItemStackNetId{netId};
+                auto idBits = static_cast<std::uint32_t>(static_cast<std::int32_t>(item->getId()));
+                auto metadata = static_cast<std::uint32_t>(static_cast<std::int32_t>(descriptor.getAuxValue()));
+                auto count = static_cast<std::uint32_t>(descriptor.mStackSize);
+                auto block = descriptor.mBlockRuntimeId;
+                auto const& extra = descriptor.mUserDataBuffer.get();
+                std::string prefix;
+                appendSigned(prefix, idBits);
+                append16(prefix, count);
+                packet_adapters::wire::appendVarUInt32(prefix, metadata);
+                // InventoryContent emits the stack-ID field even for the explicit zero-ID control.
+                prefix.push_back('\x01');
+                std::string suffix;
+                appendSigned(suffix, block);
+                packet_adapters::wire::appendVarUInt32(suffix, static_cast<std::uint32_t>(extra.size()));
+                suffix.append(extra);
+                std::string canonicalItem = prefix;
+                appendSigned(canonicalItem, static_cast<std::uint32_t>(netId));
+                canonicalItem.append(suffix);
+                BinaryStream nativeInventory;
+                packet->write(nativeInventory);
+                if (nativeInventory.mBuffer.size() < 5 || nativeInventory.mBuffer.substr(0, 2) != std::string("\x00\x01", 2)
+                    || nativeInventory.mBuffer.substr(nativeInventory.mBuffer.size() - 3) != std::string(3, '\0')) {
+                    getSelf().getLogger().warn("MagicStar p1001 items status=native_inventory_envelope_rejected");
+                    return false;
+                }
+                auto nativeItem = std::string_view(nativeInventory.mBuffer).substr(2, nativeInventory.mBuffer.size() - 5);
+                if (nativeItem != canonicalItem) {
+                    getSelf().getLogger().warn("MagicStar p1001 items status=native_inventory_prefix_rejected");
+                    return false;
+                }
+                if (nativeInventory.mBuffer != std::string("\x00\x01", 2) + canonicalItem + std::string(3, '\0')) {
+                    getSelf().getLogger().warn("MagicStar p1001 items status=native_inventory_contract_rejected");
+                    return false;
+                }
+                std::string clientItem;
+                append16(clientItem, idBits);
+                append16(clientItem, count);
+                packet_adapters::wire::appendVarUInt32(clientItem, metadata);
+                clientItem.push_back('\x01');
+                clientItem.push_back('\0');
+                appendSigned(clientItem, static_cast<std::uint32_t>(netId));
+                packet_adapters::wire::appendVarUInt32(clientItem, block);
+                packet_adapters::wire::appendVarUInt32(clientItem, static_cast<std::uint32_t>(extra.size()));
+                clientItem.append(extra);
+                std::string converted;
+                if (packet_adapters::convertP975InventoryBodyToP1001(
+                        packet_adapters::P1001InventoryPacket::InventoryContent, nativeInventory.mBuffer, converted)
+                        != packet_adapters::P1001InventoryStatus::Converted
+                    || converted != std::string("\x00\x01", 2) + clientItem + std::string(10, '\0')) {
+                    return false;
+                }
+                std::string clientTransaction("\x1e\x00\x00\x01\x00\x01\x01\x00\x01\x01\x00\x01\x00\x00", 14);
+                clientTransaction.append(clientItem);
+                clientTransaction.append(clientItem);
+                if (packet_adapters::convertP1001TransactionFrameToP975(clientTransaction, converted)
+                        != packet_adapters::P1001TransactionStatus::Converted
+                    || converted != std::string("\x1e\x00\x00\x01\x00\x00\x00", 7) + canonicalItem + canonicalItem) {
+                    return false;
+                }
+                auto transaction = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryTransaction);
+                if (!transaction || transaction->getId() != MinecraftPacketIds::InventoryTransaction) {
+                    return false;
+                }
+                auto& decoded = static_cast<InventoryTransactionPacket&>(*transaction);
+                decoded.mIsClientSide = true;
+                ReadOnlyBinaryStream input(std::string_view(converted).substr(1), false);
+                if (!transaction->_read(input) || input.mHasOverflowed || input.mReadPointer != converted.size() - 1
+                    || !decoded.mTransaction) {
+                    getSelf().getLogger().warn("MagicStar p1001 items status=native_transaction_read_rejected");
+                    return false;
+                }
+                auto const& actions = decoded.mTransaction->mTransaction.get().mActions.get();
+                if (actions.size() != 1 || actions.begin()->second.size() != 1) {
+                    return false;
+                }
+                auto const& restored = actions.begin()->second.front().mFromItemDescriptor.get();
+                auto const* restoredNetId = restored.tryGetServerNetId();
+                if (restored.getId() != item->getId() || restored.mStackSize != count
+                    || restored.getAuxValue() != descriptor.getAuxValue() || restored.mBlockRuntimeId != block
+                    || restored.mUserDataBuffer.get() != extra
+                    || restored.mNetIdVariant.get().isValid() != descriptor.mNetIdVariant.get().isValid()
+                    || (netId != 0 && (!restoredNetId || restoredNetId->mRawId != netId))) {
+                    getSelf().getLogger().warn("MagicStar p1001 items status=native_transaction_values_rejected");
+                    return false;
+                }
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 items status=native_nonair_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 items status=native_nonair_contract_rejected");
     return false;
 }
 
@@ -1274,7 +1405,7 @@ bool MagicStar::validateTransactionAdapterAbi() {
                             return false;
                         }
                     }
-                    return true;
+                    return validateNonAirItemAdapterAbi();
                 }
             }
         }
