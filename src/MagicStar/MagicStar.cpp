@@ -23,6 +23,9 @@
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001StartGamePacket.h"
+#    include "ll/api/service/Bedrock.h"
 #    include "mc/deps/identity/edu_common/MessToken.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
@@ -95,6 +98,12 @@ enum class StageDiagnosticFault {
     PlayerConnectListenerUnavailable,
     Invalid,
 };
+
+enum class StartGameDisposition {
+    PassOriginal,
+    Convert,
+    Reject,
+};
 #endif
 
 enum class RequestDisposition {
@@ -163,6 +172,8 @@ public:
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
+    [[nodiscard]] StartGameDisposition startGameDisposition(NetworkIdentifier const& source);
+    void rejectP1001StartGame(NetworkIdentifier const& source, SubClientId recipientSubId);
     void recordStage(char const* stage, NetworkIdentifier const& source);
     void recordStageDiagnostic(StageDiagnosticStage stage);
 #endif
@@ -201,6 +212,8 @@ private:
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
     bool                                                  mLoginHookInstalled = false;
+    std::atomic_bool                                      mStartGameAdapterReady{false};
+    bool                                                  mStartGameSendHookInstalled = false;
     std::array<std::atomic_uint64_t, 6>                  mStageProbeCounters{};
     std::atomic_bool                                      mStageProbeReady{false};
     bool                                                  mStageProbeInboundHookInstalled = false;
@@ -297,6 +310,54 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 LL_TYPE_INSTANCE_HOOK(
+    StartGameSendHook,
+    ll::memory::HookPriority::Normal,
+    NetworkSystem,
+    &NetworkSystem::send,
+    void,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId
+) {
+    auto& plugin = MagicStar::getInstance();
+    if (packet.getId() != MinecraftPacketIds::StartGame) {
+        origin(source, packet, recipientSubId);
+        return;
+    }
+    auto disposition = plugin.startGameDisposition(source);
+    if (disposition == StartGameDisposition::PassOriginal) {
+        origin(source, packet, recipientSubId);
+        return;
+    }
+    if (disposition == StartGameDisposition::Reject) {
+        plugin.rejectP1001StartGame(source, recipientSubId);
+        return;
+    }
+
+    std::string convertedBody;
+    auto status = packet_adapters::StartGameConversionStatus::InvalidCanonicalBody;
+    try {
+        BinaryStream canonicalStream;
+        packet.write(canonicalStream);
+        status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
+    } catch (...) {
+        // No partial body is sent when serialization or allocation fails.
+        plugin.getSelf().getLogger().warn("MagicStar p1001 start_game status=conversion_exception");
+    }
+    if (status != packet_adapters::StartGameConversionStatus::Converted) {
+        plugin.getSelf().getLogger().warn(
+            "MagicStar p1001 start_game status=conversion_rejected reason={}", static_cast<int>(status)
+        );
+        plugin.rejectP1001StartGame(source, recipientSubId);
+        return;
+    }
+
+    packet_adapters::P1001StartGamePacket converted(packet, std::move(convertedBody));
+    origin(source, converted, recipientSubId);
+    plugin.getSelf().getLogger().info("MagicStar p1001 start_game status=forwarded");
+}
+
+LL_TYPE_INSTANCE_HOOK(
     StageDiagnosticAuthHook,
     ll::memory::HookPriority::High,
     ServerNetworkHandler,
@@ -384,6 +445,19 @@ bool stageProbeEnvironmentEnabled() {
 #    endif
 }
 
+bool startGameAdapterEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_START_GAME_ADAPTER", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_START_GAME_ADAPTER");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
 bool stageDiagnosticEnvironmentEnabled() {
 #    if defined(_WIN32)
     std::array<char, 9> value{};
@@ -446,6 +520,29 @@ bool MagicStar::validateLoginCanaryAbi() {
         return false;
     }
     return true;
+}
+
+StartGameDisposition MagicStar::startGameDisposition(NetworkIdentifier const& source) {
+    if (!mStartGameAdapterReady.load(std::memory_order_acquire)) {
+        return StartGameDisposition::PassOriginal;
+    }
+    auto identity = sessionIdentity(source);
+    auto record = mSessions.lookup(identity.ownerKey);
+    if (!record || record->connectionToken != identity.connectionToken || record->protocol != kP1001Protocol) {
+        return StartGameDisposition::PassOriginal;
+    }
+    if (record->state != SessionState::LoginForwarded && record->state != SessionState::Authenticated) {
+        return StartGameDisposition::Reject;
+    }
+    return StartGameDisposition::Convert;
+}
+
+void MagicStar::rejectP1001StartGame(NetworkIdentifier const& source, SubClientId recipientSubId) {
+    auto identity = sessionIdentity(source);
+    (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken);
+    if (auto handler = ll::service::getServerNetworkHandler()) {
+        handler->disconnectClient(source, recipientSubId, Connection::DisconnectFailReason::BadPacket);
+    }
 }
 
 void MagicStar::recordStage(char const* stage, NetworkIdentifier const& source) {
@@ -758,6 +855,23 @@ bool MagicStar::installHooks() {
         }
     }
 
+    if (startGameAdapterEnvironmentEnabled() && mLoginCanaryReady.load(std::memory_order_acquire)) {
+        int startGameResult = -1;
+        try {
+            startGameResult = StartGameSendHook::hook(false);
+        } catch (...) {
+            logger.warn("MagicStar p1001 start_game status=hook_exception");
+        }
+        if (startGameResult == 0) {
+            mStartGameSendHookInstalled = true;
+            mStartGameAdapterReady.store(true, std::memory_order_release);
+            logger.info("MagicStar p1001 start_game status=ready");
+        } else {
+            mLoginCanaryReady.store(false, std::memory_order_release);
+            logger.warn("MagicStar p1001 start_game status=hook_unavailable");
+        }
+    }
+
     if (stageProbeEnvironmentEnabled() && mLoginCanaryReady.load(std::memory_order_acquire)) {
         for (auto& counter : mStageProbeCounters) {
             counter.store(0, std::memory_order_relaxed);
@@ -859,6 +973,18 @@ bool MagicStar::installHooks() {
 
 void MagicStar::uninstallHooks() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    mStartGameAdapterReady.store(false, std::memory_order_release);
+    if (mStartGameSendHookInstalled) {
+        try {
+            if (StartGameSendHook::unhook(false)) {
+                mStartGameSendHookInstalled = false;
+            } else {
+                getSelf().getLogger().warn("MagicStar p1001 start_game status=unhook_failed");
+            }
+        } catch (...) {
+            getSelf().getLogger().warn("MagicStar p1001 start_game status=unhook_exception");
+        }
+    }
     uninstallStageDiagnosticHooks();
     mStageProbeReady.store(false, std::memory_order_release);
     if (mStageProbeSendHookInstalled) {

@@ -17,6 +17,9 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Framing paths: `minecraft/protocol/packet/packet.go`,
   `minecraft/protocol/packet/encoder.go`, `minecraft/protocol/packet/decoder.go`,
   `minecraft/protocol/packet/compression.go`, `minecraft/protocol/packet/network_settings.go`
+- StartGame adapter schema paths: `minecraft/protocol/packet/start_game.go`, `minecraft/protocol/block.go`,
+  `minecraft/protocol/player.go`, `minecraft/protocol/experiments.go`, `minecraft/protocol/education.go`,
+  `minecraft/protocol/server_join_information.go`, `minecraft/protocol/reader.go`, and `minecraft/nbt/encoding.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -35,6 +38,12 @@ blob `d2fb4e1642ad4d265ad70dd65647158331cf6ac1` and p1001 blob
 `ec2191738251f2cd63c23fefbd0903262b36285c`. MagicStar records only their common wire structure and applies
 an independent strict reference policy; it does not claim implementation identity. This implementation is
 independently written under the upstream MIT terms, and no gophertunnel source code is copied.
+
+The experimental native p1001 StartGame adapter independently follows the pinned p975 body and inserts the
+three fields present in the pinned p1001 schema. The editor connection policy, anonymous editor drops and
+Education chat logging use zero/false only for non-editor, non-Education worlds. Its local size/depth budgets,
+canonical encoding checks and fail-closed policy are MagicStar constraints, not upstream wire limits or proof
+of official-client compatibility. It does not copy gophertunnel implementation source.
 
 MIT License
 
