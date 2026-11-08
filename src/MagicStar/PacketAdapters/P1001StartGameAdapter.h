@@ -309,6 +309,7 @@ private:
     cursor.string(); // GameVersion
     cursor.compound(); // PropertyData
     cursor.skip(24); // Block state checksum and template UUID
+    auto clientGenerationOffset = cursor.offset();
     cursor.booleans(3); // Client generation, block ID hashes, authoritative sound
     auto chatLoggingOffset = cursor.offset();
     cursor.joinInformation();
@@ -329,6 +330,8 @@ private:
     expanded.append(canonicalBody.substr(editorFieldsOffset, chatLoggingOffset - editorFieldsOffset));
     expanded.push_back('\0'); // Education chat logging false
     expanded.append(canonicalBody.substr(chatLoggingOffset));
+    // Cross-version terrain synthesis is unverified; use authoritative server chunks until its semantics are proven.
+    expanded[clientGenerationOffset + 2] = '\0';
     convertedBody.swap(expanded);
     return StartGameConversionStatus::Converted;
 }
