@@ -28,7 +28,7 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
     std::size_t offset = 0;
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     return header && ((*header & 0x3ffU) == 30 || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123
-                      || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 175);
+                      || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 144 || (*header & 0x3ffU) == 175);
 }
 
 // The caller provides exactly one plaintext packet after native decryption/decompression/unbatching.

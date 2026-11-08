@@ -30,6 +30,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Transaction adapter paths: `minecraft/protocol/packet/inventory_transaction.go`, `minecraft/protocol/inventory.go`,
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
+- Embedded movement interaction paths: `minecraft/protocol/packet/player_auth_input.go`,
+  `minecraft/protocol/inventory.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -83,6 +85,12 @@ MagicStar policies; this format conversion does not perform inventory balancing,
 The pinned native writer differs from the old Go reference's nonzero legacy-request condition: it emits the slot
 array only for negative even request IDs below -1. The adapter follows the measured native condition, checked with
 positive, negative odd and minimum signed IDs plus an explicit legacy-slot sample at startup.
+
+PlayerAuthInput retains its outer layout, but PlayerInventoryAction embeds changed InventoryAction/ItemInstanceNew
+representations and narrows client prediction to a byte. Its action/trigger/face encodings differ from standalone
+InventoryTransaction data and are handled separately. MagicStar independently converts only this embedded region,
+preserves unrelated suffix bytes and leaves optional stack/block-action internals to native decoding. Local finite/
+canonical/budget checks and synthetic native roundtrip gates do not establish real movement or inventory acceptance.
 
 MIT License
 
