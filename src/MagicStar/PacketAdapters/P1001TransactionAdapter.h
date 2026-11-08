@@ -6,7 +6,7 @@
 
 namespace magicstar::packet_adapters {
 
-enum class P1001TransactionStatus { Converted, Invalid, Unsupported, CapacityExceeded };
+enum class P1001TransactionStatus { Converted, Invalid, Unsupported, CapacityExceeded, Unchanged };
 inline constexpr std::size_t kTransactionFrameBudget = 1024U * 1024U;
 
 namespace transaction_detail {
@@ -29,16 +29,8 @@ public:
         if (!expectBoolean(hasLegacy)) {
             return false;
         }
-        if (hasLegacy) {
-            auto count = copyVar<std::uint32_t>();
-            if (!count || *count > remaining() / 2) {
-                return false;
-            }
-            for (std::uint32_t index = 0; index < *count; ++index) {
-                if (!copy(1) || !copyByteSlice()) {
-                    return false;
-                }
-            }
+        if (hasLegacy && !legacySlots()) {
+            return false;
         }
         if (!expectBoolean(true)) {
             return false;
@@ -50,38 +42,60 @@ public:
         if (!expectBoolean(true)) {
             return false;
         }
-        auto count = copyVar<std::uint32_t>();
-        if (!count || *count > remaining()) {
+        if (!inventoryActions()) {
             return false;
-        }
-        for (std::uint32_t index = 0; index < *count; ++index) {
-            if (!inventoryAction()) {
-                return false;
-            }
         }
         switch (*type) {
         case 0: case 1: break;
         case 2:
             if (!unsignedAction() || !byteAsVar() || !copyVar<std::uint32_t>()
                 || !copyVar<std::uint32_t>() || !copyVar<std::uint32_t>() || !faceAsVar()
-                || !copyVar<std::uint32_t>() || !itemInstance() || !vectors(2)
+                || !copyVar<std::uint32_t>() || !itemInstance() || !copyFloatScalars(6)
                 || !copyVar<std::uint32_t>() || !byteAsVar() || !copy(1)) {
                 return false;
             }
             break;
         case 3:
             if (!copyVar<std::uint64_t>() || !unsignedAction() || !copyVar<std::uint32_t>()
-                || !itemInstance() || !vectors(2)) {
+                || !itemInstance() || !copyFloatScalars(6)) {
                 return false;
             }
             break;
         case 4:
-            if (!unsignedAction() || !copyVar<std::uint32_t>() || !itemInstance() || !vectors(1)) {
+            if (!unsignedAction() || !copyVar<std::uint32_t>() || !itemInstance() || !copyFloatScalars(3)) {
                 return false;
             }
             break;
         }
         return mOffset == mFrame.size();
+    }
+
+    P1001TransactionStatus playerAuthInput() {
+        auto header = copyVar<std::uint32_t>();
+        if (!header || *header > 0x3fffU || (*header & 0x3ffU) != 144 || !copyFloatScalars(8)) {
+            return mStatus;
+        }
+        auto flags = inputFlags();
+        if (!flags || !copyVar<std::uint32_t>() || !copyVar<std::uint32_t>() || !copyVar<std::uint32_t>()
+            || !copyFloatScalars(2) || !copyVar<std::uint64_t>() || !copyFloatScalars(3)) {
+            return mStatus;
+        }
+        bool hasInteraction = (*flags & (std::uint64_t{1} << 34)) != 0;
+        if (hasInteraction && !playerInventoryAction()) {
+            return mStatus;
+        }
+        bool hasVehicle = (*flags & (std::uint64_t{1} << 45)) != 0;
+        bool hasComplexTail = (*flags & ((std::uint64_t{1} << 35) | (std::uint64_t{1} << 36))) != 0;
+        if (hasComplexTail) {
+            // These unchanged optional schemas remain the native decoder's responsibility, including exact end.
+            if (remaining() < 28 + (hasVehicle ? 9U : 0U) || !copy(remaining())) {
+                return mStatus;
+            }
+        } else if ((hasVehicle && (!copyFloatScalars(2) || !copyVar<std::uint64_t>()))
+                   || !copyFloatScalars(7) || mOffset != mFrame.size()) {
+            return mStatus;
+        }
+        return hasInteraction ? P1001TransactionStatus::Converted : P1001TransactionStatus::Unchanged;
     }
 
     P1001TransactionStatus status() const { return mStatus; }
@@ -156,8 +170,8 @@ private:
         auto action = signedValue(*bits);
         return action >= 0 ? appendVar(static_cast<std::uint32_t>(action)) : unsupported();
     }
-    bool vectors(unsigned count) {
-        auto size = static_cast<std::size_t>(count) * 12;
+    bool copyFloatScalars(unsigned count) {
+        auto size = static_cast<std::size_t>(count) * 4;
         if (size > remaining()) {
             return false;
         }
@@ -167,6 +181,67 @@ private:
             }
         }
         return copy(size);
+    }
+    std::optional<std::uint64_t> inputFlags() {
+        auto start = mOffset;
+        std::uint64_t lowFlags = 0;
+        for (unsigned shift = 0; shift < 65; shift += 7) {
+            if (remaining() == 0) {
+                return std::nullopt;
+            }
+            auto byte = static_cast<std::uint8_t>(mFrame[mOffset++]);
+            auto payload = static_cast<std::uint8_t>(byte & 0x7fU);
+            if (shift == 63 && payload > 3) {
+                return std::nullopt;
+            }
+            // Bit 64 is validated/preserved on the wire; all four routing flags are in the low 64 bits.
+            lowFlags |= static_cast<std::uint64_t>(payload) << shift;
+            if ((byte & 0x80U) == 0) {
+                if ((shift != 0 && payload == 0) || !append(mFrame.substr(start, mOffset - start))) {
+                    return std::nullopt;
+                }
+                return lowFlags;
+            }
+        }
+        return std::nullopt;
+    }
+    bool legacySlots() {
+        auto count = copyVar<std::uint32_t>();
+        if (!count || *count > remaining() / 2) {
+            return false;
+        }
+        for (std::uint32_t index = 0; index < *count; ++index) {
+            if (!copy(1) || !copyByteSlice()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    bool inventoryActions() {
+        auto count = copyVar<std::uint32_t>();
+        if (!count || *count > remaining()) {
+            return false;
+        }
+        for (std::uint32_t index = 0; index < *count; ++index) {
+            if (!inventoryAction()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    bool playerInventoryAction() {
+        auto requestBits = copyVar<std::uint32_t>();
+        if (!requestBits) {
+            return false;
+        }
+        auto request = signedValue(*requestBits);
+        if (request < -1 && (request & 1) == 0 && !legacySlots()) {
+            return false;
+        }
+        return inventoryActions() && copyVar<std::uint32_t>() && copyVar<std::uint32_t>()
+            && copyVar<std::uint32_t>() && copyVar<std::uint32_t>() && copyVar<std::uint32_t>()
+            && copyVar<std::uint32_t>() && copyVar<std::uint32_t>() && itemInstance()
+            && copyFloatScalars(6) && copyVar<std::uint32_t>() && byteAsVar() && copy(1);
     }
     bool inventoryAction() {
         auto source = copyVar<std::uint32_t>();
@@ -274,6 +349,20 @@ private:
     }
     encoder.publish(canonicalFrame);
     return P1001TransactionStatus::Converted;
+}
+
+[[nodiscard]] inline P1001TransactionStatus convertP1001PlayerAuthInputFrameToP975(
+    std::string_view clientFrame, std::string& canonicalFrame
+) {
+    if (clientFrame.size() > kTransactionFrameBudget) {
+        return P1001TransactionStatus::CapacityExceeded;
+    }
+    transaction_detail::TransactionEncoder encoder(clientFrame);
+    auto status = encoder.playerAuthInput();
+    if (status == P1001TransactionStatus::Converted) {
+        encoder.publish(canonicalFrame);
+    }
+    return status;
 }
 
 } // namespace magicstar::packet_adapters
