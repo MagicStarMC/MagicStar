@@ -23,6 +23,9 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Inbound adapter paths: `minecraft/protocol/packet/sub_chunk_request.go`, `minecraft/protocol/sub_chunk.go`,
   `minecraft/protocol/packet/resource_pack_chunk_request.go`, `minecraft/protocol/packet/client_cache_blob_status.go`,
   and `minecraft/protocol/packet/packet.go`
+- Inventory adapter paths: `minecraft/protocol/packet/inventory_content.go`,
+  `minecraft/protocol/packet/mob_armour_equipment.go`, `minecraft/protocol/container.go`,
+  `minecraft/protocol/writer.go`, and `minecraft/protocol/reader.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -58,6 +61,11 @@ ClientCacheBlobStatus uses two varuint32 counts. The canonical reference places 
 missing/found hash groups; the p1001 reference places each count immediately before its corresponding group.
 MagicStar independently reorders these spans without interpreting or changing the uint64 hashes. This format
 conversion does not provide cache-content, block-runtime-ID or world-data mappings.
+
+The outgoing inventory/armor adapter independently translates the legacy ItemInstance prefix into ItemInstanceNew:
+checked signed16 item IDs, complete empty air fields, the stack-network-ID discriminator and unsigned block-ID bits.
+Opaque extra-data byte slices retain their representation. Local bounds and rejection policies are MagicStar choices;
+this does not establish target item/block registry mappings, inner NBT validation or authenticated-client compatibility.
 
 MIT License
 
