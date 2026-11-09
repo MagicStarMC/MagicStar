@@ -2,6 +2,7 @@
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/P1001PredictionAdapter.h"
+#include "MagicStar/PacketAdapters/P1001BossAdapter.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,7 @@ enum class P1001InboundStatus {
     CapacityExceeded,
     InvalidClientCacheBlobStatus,
     InvalidMovementPrediction,
+    InvalidBossAcknowledgement,
 };
 
 // A local resource budget for selected plaintext frames, not a wire limit.
@@ -29,7 +31,8 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
 [[nodiscard]] inline bool p1001RequestNeedsForwardedLogin(std::string_view frame) {
     std::size_t offset = 0;
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
-    return header && ((*header & 0x3ffU) == 30 || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123
+    return header && ((*header & 0x3ffU) == 30 || (*header & 0x3ffU) == 74
+                      || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123
                       || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 144
                       || (*header & 0x3ffU) == 175 || (*header & 0x3ffU) == 322);
 }
@@ -46,6 +49,14 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
         return P1001InboundStatus::InvalidHeader;
     }
     auto packetId = *header & 0x3ffU;
+    if (packetId == 74) {
+        auto status = convertP1001BossAcknowledgementToP975(clientFrame, canonicalFrame);
+        if (status == P1001BossStatus::Converted) {
+            return P1001InboundStatus::Converted;
+        }
+        return status == P1001BossStatus::CapacityExceeded
+            ? P1001InboundStatus::CapacityExceeded : P1001InboundStatus::InvalidBossAcknowledgement;
+    }
     if (packetId == 322) {
         auto status = validateP1001PredictionFrame(clientFrame);
         if (status == P1001PredictionStatus::Valid) {
