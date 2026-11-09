@@ -44,6 +44,7 @@
 #    include "mc/network/packet/ClientMovementPredictionSyncPacket.h"
 #    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/BiomeDefinitionListPacket.h"
+#    include "mc/network/packet/BossEventPacket.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/world/item/ItemStack.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
@@ -340,6 +341,7 @@ private:
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateBiomeAdapterAbi();
+    [[nodiscard]] bool validateBossEventAdapterAbi();
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
@@ -497,6 +499,10 @@ LL_TYPE_INSTANCE_HOOK(
             auto status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
             success = status == packet_adapters::StartGameConversionStatus::Converted;
+        } else if (id == MinecraftPacketIds::BossEvent) {
+            auto status = packet_adapters::convertP975BossBodyToP1001(canonicalStream.mBuffer, convertedBody);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001BossStatus::Converted;
         } else if (id == MinecraftPacketIds::LevelSoundEvent) {
             std::size_t offset = 0;
             auto soundId = packet_adapters::wire::readVarUInt<std::uint32_t>(canonicalStream.mBuffer, offset);
@@ -857,7 +863,8 @@ P1001OutboundDisposition MagicStar::outboundDisposition(NetworkIdentifier const&
 }
 
 bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
-    return (id == MinecraftPacketIds::StartGame && mStartGameAdapterReady.load(std::memory_order_acquire))
+    return ((id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BossEvent)
+            && mStartGameAdapterReady.load(std::memory_order_acquire))
         || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
             && mInventoryAdapterReady.load(std::memory_order_acquire))
         || (id == MinecraftPacketIds::LevelSoundEvent && mSoundAdapterReady.load(std::memory_order_acquire));
@@ -919,11 +926,97 @@ bool MagicStar::validateStartGameAdapterAbi() {
                 && packet_adapters::convertP975StartGameToP1001(enabled.mBuffer, enabledOutput)
                        == packet_adapters::StartGameConversionStatus::Converted
                 && enabledOutput == disabledOutput) {
-                return validateBiomeAdapterAbi();
+                return validateBiomeAdapterAbi() && validateBossEventAdapterAbi();
             }
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 start_game status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateBossEventAdapterAbi() {
+    try {
+        for (unsigned type = 0; type <= 8; ++type) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::BossEvent);
+            if (!packet || packet->getId() != MinecraftPacketIds::BossEvent) {
+                return false;
+            }
+            auto& boss = static_cast<BossEventPacket&>(*packet);
+            boss.mBossID.get().rawID = -7;
+            boss.mPlayerID.get().rawID = 11;
+            boss.mEventType = static_cast<BossEventUpdateType>(type);
+            boss.mName.get().mUnredactedString = "synthetic";
+            boss.mName.get().mRedactedString = "clean";
+            boss.mHealthPercent = 0.25f;
+            boss.mColor = BossBarColor::White;
+            boss.mOverlay = BossBarOverlay::Notched12;
+            boss.mDarkenScreen = static_cast<uchar>(boss.FLAG_DARKEN);
+            boss.mCreateWorldFog = static_cast<uchar>(boss.FLAG_FOG);
+            std::string expected("\x0d\x16", 2);
+            expected.push_back(static_cast<char>(type));
+            expected.append("\x09synthetic\x05" "clean", 16);
+            expected.append("\x00\x00\x80\x3e\x07\x03", 6);
+            BinaryStream stream;
+            packet->write(stream);
+            std::string legacy(1, '\x0d');
+            std::optional<std::size_t> legacyVisualFlags;
+            legacy.push_back(static_cast<char>(type));
+            if (type == 0 || type == 5) { legacy.append(expected.substr(3, 16)); }
+            if (type == 0 || type == 4) { legacy.append("\x00\x00\x80\x3e", 4); }
+            if (type == 1 || type == 3 || type == 8) { legacy.push_back('\x16'); }
+            if (type == 0 || type == 6) {
+                legacyVisualFlags = legacy.size();
+                legacy.append(2, '\0');
+            }
+            if (type == 0 || type == 6 || type == 7) { legacy.append("\x07\x03", 2); }
+            if (legacyVisualFlags && stream.mBuffer.size() == legacy.size()) {
+                // The removed visual word is intentionally opaque; verify its position/width, not obsolete semantics.
+                legacy.replace(*legacyVisualFlags, 2, stream.mBuffer, *legacyVisualFlags, 2);
+            }
+            if (stream.mBuffer != legacy) {
+                getSelf().getLogger().warn("MagicStar p1001 bosses status=native_layout_rejected type={}", type);
+                return false;
+            }
+            std::string target(1, '\x0d');
+            target.push_back(type == 1 || type == 3 || type == 8 ? '\x16' : '\0');
+            target.push_back(static_cast<char>(type));
+            if (type == 0 || type == 5) { target.append(expected.substr(3, 16)); }
+            else { target.append(2, '\0'); }
+            if (type == 0 || type == 4) { target.append("\x00\x00\x80\x3e", 4); }
+            else { target.append(4, '\0'); }
+            if (type == 0 || type == 6 || type == 7) { target.append("\x07\x03", 2); }
+            else { target.append(2, '\0'); }
+            std::string converted;
+            if (packet_adapters::convertP975BossBodyToP1001(legacy, converted)
+                    != packet_adapters::P1001BossStatus::Converted || converted != target) {
+                return false;
+            }
+            auto frame = std::string(1, '\x4a') + converted;
+            if (packet_adapters::validateP1001BossRecord(frame) != packet_adapters::P1001BossStatus::Valid) {
+                return false;
+            }
+            if (type == 1 || type == 3 || type == 8) {
+                auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::BossEvent);
+                auto acknowledgement = std::string(1, '\x4a') + expected;
+                if (packet_adapters::convertP1001BossAcknowledgementToP975(acknowledgement, converted)
+                        != packet_adapters::P1001BossStatus::Converted
+                    || converted != std::string(1, '\x4a') + legacy) { return false; }
+                ReadOnlyBinaryStream input(std::string_view(converted).substr(1), false);
+                if (!decoded || !decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != legacy.size()) {
+                    getSelf().getLogger().warn("MagicStar p1001 bosses status=native_ack_contract_rejected");
+                    return false;
+                }
+                auto const& restored = static_cast<BossEventPacket const&>(*decoded);
+                if (restored.mBossID.get().rawID != -7 || restored.mPlayerID.get().rawID != 11
+                    || restored.mEventType != static_cast<BossEventUpdateType>(type)) {
+                    return false;
+                }
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 bosses status=native_legacy_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 bosses status=native_contract_rejected");
     return false;
 }
 

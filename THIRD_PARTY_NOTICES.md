@@ -36,6 +36,7 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/entity_metadata.go`, `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Biome schema paths: `minecraft/protocol/packet/biome_definition_list.go`, `minecraft/protocol/biome.go`,
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
+- Boss schema path: `minecraft/protocol/packet/boss_event.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -112,6 +113,12 @@ The pinned native biome builder layout matches the p1001 surface/subsurface orga
 definition/dictionary/tag/material/Mesa read/write contract. No legacy surface-field projection or biome body rewrite is
 performed. This representative native schema contract does not establish full biome semantics, target registry mappings
 or real chunk rendering, and no artificial definition is applied to a world.
+
+BossEvent's pinned native conditional layout is independently expanded into p1001's complete record; player
+acknowledgements are reduced back to native fields. Event-irrelevant fields use zero defaults. Native colour values
+already match p1001, including RebeccaPurple=6 and White=7, so old Go labels do not cause a remap. The removed
+two-byte visual word remains opaque and is omitted because the new record has no counterpart; visual semantics
+are not claimed verified. Native writers/readers, strict bounds and directional validation gate the implementation.
 
 MIT License
 
