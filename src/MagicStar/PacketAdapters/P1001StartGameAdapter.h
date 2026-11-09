@@ -14,6 +14,7 @@ enum class StartGameConversionStatus {
     InvalidCanonicalBody,
     UnsupportedWorld,
     CapacityExceeded,
+    UnsupportedPalette,
 };
 
 // A local allocation budget, not a protocol limit. This adapter is for the pinned p975/p1001 pair only.
@@ -310,7 +311,9 @@ private:
     cursor.compound(); // PropertyData
     cursor.skip(24); // Block state checksum and template UUID
     auto clientGenerationOffset = cursor.offset();
-    cursor.booleans(3); // Client generation, block ID hashes, authoritative sound
+    cursor.booleans(1); // Client generation
+    auto blockIdsAreHashes = cursor.boolean();
+    cursor.booleans(1); // Authoritative sound
     auto chatLoggingOffset = cursor.offset();
     cursor.joinInformation();
     for (unsigned index = 0; index < 4; ++index) {
@@ -322,6 +325,10 @@ private:
     // p975 has no equivalent policy/logging values. Only vanilla non-editor, non-Education defaults are safe.
     if (editorWorldType != 0 || createdInEditor || exportedFromEditor || educationOffer != 0 || educationFeatures) {
         return StartGameConversionStatus::UnsupportedWorld;
+    }
+    if (!blockIdsAreHashes) {
+        // Sequential IDs need an explicit target palette mapping; changing only this flag would corrupt chunk identity.
+        return StartGameConversionStatus::UnsupportedPalette;
     }
     std::string expanded;
     expanded.reserve(canonicalBody.size() + 3);
