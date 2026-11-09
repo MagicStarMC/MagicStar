@@ -195,6 +195,12 @@ source compatibility; only this client copy's wire fields are used. Local concre
 world commands before authorization. No upstream cache or native authentication code is changed, and no renderer
 or full-world acceptance follows from these codec controls.
 
+The diagnostic receiver's V9 storage inspector independently follows the existing Native NetworkSubChunkView
+contract and the previously cited Dragonfly network storage format. It checks padded words, canonical signed
+network palette values and all4096 indices per layer on actually received payloads before counting storage evidence.
+Suffix NBT, target membership and rendering remain unverified. An independent stdin C++ comparison used the
+existing view; no source test/fixture files or upstream/native code were changed.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
