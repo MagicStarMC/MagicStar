@@ -33,6 +33,7 @@
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001TransactionAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001GraphicsAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001AttributeLayerAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "ll/api/service/Bedrock.h"
@@ -54,6 +55,7 @@
 #    include "mc/network/packet/BiomeDefinitionListPacket.h"
 #    include "mc/network/packet/BossEventPacket.h"
 #    include "mc/network/packet/GraphicsOverrideParameterPacket.h"
+#    include "mc/network/packet/ClientboundAttributeLayerSyncPacket.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/network/packet/InventorySlotPacket.h"
 #    include "mc/world/item/ItemStack.h"
@@ -85,6 +87,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <span>
 #include <vector>
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -369,6 +372,7 @@ private:
     [[nodiscard]] bool validateBiomeAdapterAbi();
     [[nodiscard]] bool validateBossEventAdapterAbi();
     [[nodiscard]] bool validateGraphicsAdapterAbi();
+    [[nodiscard]] bool validateAttributeLayerAdapterAbi();
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateChunkDeliveryAbi();
@@ -546,6 +550,10 @@ LL_TYPE_INSTANCE_HOOK(
             success = packet_adapters::P1001InventorySlotView::read(canonicalStream.mBuffer).has_value();
             reason = success ? 0 : 1;
             if (success) { convertedBody = std::move(canonicalStream.mBuffer); }
+        } else if (id == MinecraftPacketIds::ClientboundAttributeLayerSyncPacket) {
+            auto status = packet_adapters::convertP975AttributeLayerBodyToP1001(canonicalStream.mBuffer, convertedBody);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001AttributeLayerStatus::Converted;
         } else if (id == MinecraftPacketIds::GraphicsParameterOverridePacket) {
             auto status = packet_adapters::convertP975GraphicsBodyToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
@@ -588,7 +596,7 @@ LL_TYPE_INSTANCE_HOOK(
 
     origin(source, *converted, recipientSubId);
     if (id != MinecraftPacketIds::FullChunkData && id != MinecraftPacketIds::SubChunkPacket
-        && id != MinecraftPacketIds::InventorySlot) {
+        && id != MinecraftPacketIds::InventorySlot && id != MinecraftPacketIds::ClientboundAttributeLayerSyncPacket) {
         plugin.getSelf().getLogger().info("MagicStar p1001 outbound status=forwarded packet={}", static_cast<int>(id));
     }
 }
@@ -923,7 +931,8 @@ P1001OutboundDisposition MagicStar::outboundDisposition(NetworkIdentifier const&
 
 bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
     return ((id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BossEvent
-             || id == MinecraftPacketIds::GraphicsParameterOverridePacket)
+             || id == MinecraftPacketIds::GraphicsParameterOverridePacket
+             || id == MinecraftPacketIds::ClientboundAttributeLayerSyncPacket)
             && mStartGameAdapterReady.load(std::memory_order_acquire))
         || ((id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket
              || id == MinecraftPacketIds::ClientCacheMissResponsePacket)
@@ -1000,7 +1009,7 @@ bool MagicStar::validateStartGameAdapterAbi() {
                        == packet_adapters::StartGameConversionStatus::Converted
                 && enabledOutput == disabledOutput) {
                 return validateBlockStateHashAbi() && validateBiomeAdapterAbi()
-                    && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi();
+                    && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi() && validateAttributeLayerAdapterAbi();
             }
         }
     } catch (...) {}
@@ -1041,6 +1050,130 @@ bool MagicStar::validateBlockStateHashAbi() {
         return true;
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 blocks status=native_state_hash_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateAttributeLayerAdapterAbi() {
+    try {
+        auto append32 = [](std::string& bytes, std::uint32_t value) {
+            for (unsigned index = 0; index < 4; ++index) {
+                bytes.push_back(static_cast<char>(value >> (index * 8)));
+            }
+        };
+        auto text = [](std::string& bytes, std::string_view value) {
+            packet_adapters::wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(value.size()));
+            bytes.append(value);
+        };
+        std::string settings;
+        append32(settings, 7);
+        append32(settings, std::bit_cast<std::uint32_t>(0.25f));
+        settings.append("\x01\x01", 2);
+        std::string named;
+        text(named, "synthetic");
+        named.push_back('\x02'); // Dimension 1, signed varint.
+        std::vector<std::pair<std::string, std::string>> records;
+        records.emplace_back(std::string("\0\0", 2), std::string("\0\0", 2));
+        records.emplace_back(std::string(1, '\x01') + named + settings, std::string(1, '\x01') + named + settings);
+        auto removal = std::string(1, '\x03') + named + std::string(1, '\x01');
+        text(removal, "minecraft:synthetic");
+        records.emplace_back(removal, removal);
+        constexpr std::array<std::string_view, 8> boolOperations{
+            "override", "alpha_blend", "and", "nand", "or", "nor", "xor", "xnor"
+        };
+        // The pinned native reader rewrites "minimum" to "multiply". Header enum
+        // members alone cannot establish those two operations' native semantics.
+        constexpr std::array<std::string_view, 5> floatOperations{
+            "override", "alpha_blend", "add", "subtract", "multiply"
+        };
+        constexpr std::array<std::string_view, 5> colourOperations{
+            "override", "alpha_blend", "add", "subtract", "multiply"
+        };
+        for (unsigned type = 0; type < 3; ++type) {
+            auto operations = type == 0 ? std::span<std::string_view const>(boolOperations) : type == 1
+                ? std::span<std::string_view const>(floatOperations) : std::span<std::string_view const>(colourOperations);
+            for (std::size_t operation = 0; operation < operations.size(); ++operation) {
+                for (unsigned transition = 0; transition < 2; ++transition) {
+                    std::string attribute(1, static_cast<char>(type));
+                    if (type == 0) { attribute.push_back('\x01'); }
+                    else if (type == 1) { append32(attribute, std::bit_cast<std::uint32_t>(0.5f)); }
+                    else {
+                        for (std::uint32_t channel : {0U, 64U, 128U, 255U}) {
+                            append32(attribute, channel);
+                        }
+                    }
+                    text(attribute, operations[operation]);
+                    auto targetAttribute = attribute;
+                    if (type == 1) {
+                        std::string limits(1, '\x01');
+                        append32(limits, std::bit_cast<std::uint32_t>(-1.0f));
+                        limits.push_back('\x01');
+                        append32(limits, std::bit_cast<std::uint32_t>(1.0f));
+                        attribute.append(limits);
+                        targetAttribute.append(limits);
+                    }
+                    auto environment = [&](std::string const& value) {
+                        std::string bytes;
+                        text(bytes, "minecraft:synthetic");
+                        bytes.push_back(static_cast<char>(transition));
+                        if (transition) { bytes.append(value); }
+                        bytes.append(value);
+                        bytes.push_back(static_cast<char>(transition));
+                        if (transition) { bytes.append(value); }
+                        append32(bytes, transition ? 3 : 0);
+                        append32(bytes, transition ? 9 : 0);
+                        text(bytes, "linear");
+                        return bytes;
+                    };
+                    auto nativeEnvironment = environment(attribute);
+                    auto targetEnvironment = environment(targetAttribute) + std::string(5, '\0');
+                    auto prefix = std::string(1, '\x02') + named + std::string(1, '\x01');
+                    records.emplace_back(prefix + nativeEnvironment, prefix + targetEnvironment);
+                    std::string layer("\0\x01", 2);
+                    text(layer, "synthetic");
+                    auto targetLayer = layer + std::string(1, '\0');
+                    auto tail = std::string(1, '\x02') + settings + std::string(1, '\x01');
+                    records.emplace_back(layer + tail + nativeEnvironment, targetLayer + tail + targetEnvironment);
+                }
+            }
+        }
+        auto initial = MinecraftPackets::createPacket(MinecraftPacketIds::ClientboundAttributeLayerSyncPacket);
+        if (!initial) { return false; }
+        BinaryStream initialBytes;
+        initial->write(initialBytes);
+        if (initialBytes.mBuffer != records.front().first) {
+            getSelf().getLogger().warn("MagicStar p1001 attribute_layers status=native_default_rejected");
+            return false;
+        }
+        for (std::size_t sample = 0; sample < records.size(); ++sample) {
+            auto const& [source, target] = records[sample];
+            auto native = MinecraftPackets::createPacket(MinecraftPacketIds::ClientboundAttributeLayerSyncPacket);
+            ReadOnlyBinaryStream input(std::string_view(source), false);
+            if (!native || !native->_read(input) || input.mHasOverflowed || input.mReadPointer != source.size()
+                || static_cast<ClientboundAttributeLayerSyncPacket const&>(*native).mData.get().index()
+                    != static_cast<unsigned char>(source.front())) {
+                getSelf().getLogger().warn(
+                    "MagicStar p1001 attribute_layers status=native_read_rejected case={} consumed={} bytes={} overflow={}",
+                    sample, input.mReadPointer, source.size(), input.mHasOverflowed
+                );
+                return false;
+            }
+            BinaryStream rewritten;
+            native->write(rewritten);
+            std::string converted;
+            auto status = packet_adapters::convertP975AttributeLayerBodyToP1001(rewritten.mBuffer, converted);
+            if (rewritten.mBuffer != source || status != packet_adapters::P1001AttributeLayerStatus::Converted
+                || converted != target) {
+                getSelf().getLogger().warn(
+                    "MagicStar p1001 attribute_layers status=native_roundtrip_rejected case={} native_match={} target_match={} conversion={}",
+                    sample, rewritten.mBuffer == source, converted == target, static_cast<int>(status)
+                );
+                return false;
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 attribute_layers status=native_contract_verified cases={}", records.size());
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 attribute_layers status=native_contract_rejected");
     return false;
 }
 

@@ -181,6 +181,14 @@ The isolated Login ingress inspector independently follows the same pinned gophe
 It inspects framing and changes only the outer version in place before native decoding; it does not interpret
 or copy authentication contents, alter credentials or replace BDS authentication.
 
+The environment-attribute adapter independently follows native LL26.20 ID345 serialization controls and the
+noise-transition delta in Mojang's protocol1001 change976. Public LL26.32.0 commit
+`31d23a0cb5343888a242e1287eaf3c76ef7a5d0b` corroborates the added optional-name and transition members.
+Mojang commit `74751a609684e8de7ddfd4547968e63810749bb0`, `json/Color255RGBA.json`, describes four int32
+components; its version2169 metadata is corroboration, not a protocol1001 wire oracle. Fixed gophertunnel
+primitive EAS encodings conflict with native measurements and are not used for operation or colour rewriting.
+The adapter preserves native strings/colour bytes and adds neutral noise defaults; client effects remain unverified.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
