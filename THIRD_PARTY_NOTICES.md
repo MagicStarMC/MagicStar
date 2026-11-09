@@ -134,6 +134,14 @@ body, preserves its native diagnostic prefix and omits only the unsupported prof
 native factory read/write controls gate the prefix; no unknown native telemetry storage is accessed. Finite-value,
 canonical-length and local budget policies do not prove real-client diagnostics or authenticated world entry.
 
+Network subchunk prefix inspection independently follows Dragonfly's 1.26.30 update commit
+`0f8cf2e664ae36d8fb473997ca3424f6fe252622`: `server/world/chunk/encode.go`, `decode.go`, `encoding.go`,
+`palette.go` and `server/session/chunk.go`. Its `go.mod` pins gophertunnel v1.57.0
+(`9d149f78a03283f934b34371f7dce2a17cb8ded8`, protocol 1001/1.26.30). The view validates version-9
+network palettes and packed indices, borrows unchanged bytes and preserves the following native block-entity suffix.
+Temporary native serialization/all-voxel controls establish representative layout and actual IDs; they do not
+establish complete target-state membership or authenticated rendering. Dragonfly's MIT attribution follows below.
+
 The experimental chunk path selects the supported uncached transport option through ClientCacheStatus, validates
 native LevelChunk/SubChunk outer envelopes and rejects unexpected cached output. Opaque inner storage/block-entity
 bytes are preserved. Native synthetic read/write controls and local budgets do not establish actual player cache

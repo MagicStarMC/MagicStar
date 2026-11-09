@@ -1,6 +1,9 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/NetworkSubChunkView.h"
+
+#include <bit>
 
 namespace magicstar::packet_adapters {
 
@@ -33,8 +36,11 @@ inline constexpr std::size_t kChunkDeliveryBodyBudget = 8U * 1024U * 1024U;
     if (body.empty() || static_cast<std::uint8_t>(body[0]) > 1) { return P1001ChunkDeliveryStatus::Invalid; }
     if (body[0] != 0) { return P1001ChunkDeliveryStatus::CachedUnsupported; }
     std::size_t offset = 1;
+    std::int32_t centreY = 0;
     for (unsigned field = 0; field < 4; ++field) {
-        if (!wire::readVarUInt<std::uint32_t>(body, offset)) { return P1001ChunkDeliveryStatus::Invalid; }
+        auto value = wire::readVarUInt<std::uint32_t>(body, offset);
+        if (!value) { return P1001ChunkDeliveryStatus::Invalid; }
+        if (field == 2) { centreY = std::bit_cast<std::int32_t>((*value >> 1) ^ (0U - (*value & 1U))); }
     }
     if (body.size() - offset < 4) { return P1001ChunkDeliveryStatus::Invalid; }
     auto count = wire::little32(body.substr(offset, 4));
@@ -43,10 +49,17 @@ inline constexpr std::size_t kChunkDeliveryBodyBudget = 8U * 1024U * 1024U;
     for (std::uint32_t entry = 0; entry < count; ++entry) {
         if (body.size() - offset < 4) { return P1001ChunkDeliveryStatus::Invalid; }
         auto result = static_cast<std::uint8_t>(body[offset + 3]);
+        auto relativeY = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(body[offset + 1]));
         if (result < 1 || result > 6) { return P1001ChunkDeliveryStatus::Invalid; }
         offset += 4;
         auto length = wire::readVarUInt<std::uint32_t>(body, offset);
         if (!length || *length > body.size() - offset) { return P1001ChunkDeliveryStatus::Invalid; }
+        if (result == 1) {
+            auto subchunk = NetworkSubChunkView::readPrefix(body.substr(offset, *length));
+            if (!subchunk || static_cast<std::int64_t>(centreY) + relativeY != subchunk->absoluteY()) {
+                return P1001ChunkDeliveryStatus::Invalid;
+            }
+        }
         offset += *length;
         for (unsigned map = 0; map < 2; ++map) {
             if (offset == body.size()) { return P1001ChunkDeliveryStatus::Invalid; }
