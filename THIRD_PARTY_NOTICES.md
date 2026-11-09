@@ -2,6 +2,17 @@
 
 ## Sandertv/gophertunnel
 
+The authcheck native-login build uses an isolated copy of the same pinned module below. Its builder verifies the
+module sum and original `minecraft/dial.go` / `minecraft/protocol/login/request.go` hashes, excludes test sources,
+and changes only modern online request construction: the unchanged official OIDC token, same-key client-data
+signature, verified identity/key binding and protocol-specific client version. Legacy/offline branches and the
+original module cache are retained. Generated source hashes and the local replacement are recorded in ignored
+build artifacts; tracked dependency files remain unchanged. The upstream MIT notice below covers this derivative.
+
+Modern-auth protocol context was also checked against MiNET documentation at commit
+`3fe6c52cc1edfb1b70faeab7240299930d86bef9`. No MiNET implementation or CPAL code
+is copied. Native BDS acceptance remains an observed runtime requirement, not a conclusion from those documents.
+
 MagicStar's value-free p1001 bootstrap reference packet catalog and independent reference body codec use
 protocol metadata, packet ID/name, and packet schema information from:
 
