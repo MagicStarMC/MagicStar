@@ -24,6 +24,7 @@
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/ConnectionProtocolRoutes.h"
+#    include "MagicStar/PacketAdapters/BlockStateNetworkHash.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
@@ -49,6 +50,9 @@
 #    include "mc/network/packet/GraphicsOverrideParameterPacket.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/world/item/ItemStack.h"
+#    include "mc/world/level/block/Block.h"
+#    include "mc/world/level/block/registry/BlockTypeRegistry.h"
+#    include "mc/deps/nbt/CompoundTagVariant.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
 #    include "mc/entity/components/PackedItemUseLegacyInventoryTransaction.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -344,6 +348,7 @@ private:
     ConnectionProtocolRoutes                              mProtocolRoutes;
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
+    [[nodiscard]] bool validateBlockStateHashAbi();
     [[nodiscard]] bool validateBiomeAdapterAbi();
     [[nodiscard]] bool validateBossEventAdapterAbi();
     [[nodiscard]] bool validateGraphicsAdapterAbi();
@@ -924,6 +929,15 @@ bool MagicStar::validateStartGameAdapterAbi() {
         }
         auto& startGame = static_cast<StartGamePacket&>(*canonical);
         startGame.mServerEnabledClientSideGeneration = false;
+        startGame.mBlockNetworkIdsAreHashes = false;
+        BinaryStream sequential;
+        canonical->write(sequential);
+        std::string rejected = "unchanged";
+        if (packet_adapters::convertP975StartGameToP1001(sequential.mBuffer, rejected)
+                != packet_adapters::StartGameConversionStatus::UnsupportedPalette || rejected != "unchanged") {
+            return false;
+        }
+        startGame.mBlockNetworkIdsAreHashes = true;
         BinaryStream disabled;
         canonical->write(disabled);
         std::string disabledOutput;
@@ -937,11 +951,48 @@ bool MagicStar::validateStartGameAdapterAbi() {
                 && packet_adapters::convertP975StartGameToP1001(enabled.mBuffer, enabledOutput)
                        == packet_adapters::StartGameConversionStatus::Converted
                 && enabledOutput == disabledOutput) {
-                return validateBiomeAdapterAbi() && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi();
+                return validateBlockStateHashAbi() && validateBiomeAdapterAbi()
+                    && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi();
             }
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 start_game status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateBlockStateHashAbi() {
+    try {
+        unsigned propertyKinds = 0;
+        for (auto name : {"minecraft:air", "minecraft:stone", "minecraft:oak_stairs", "minecraft:oak_log"}) {
+            auto const& block = BlockTypeRegistry::get().getDefaultBlockState(HashedString{name});
+            if (block.getTypeName() != name) { return false; }
+            auto const& state = block.getSerializationId().mTags;
+            auto nameTag = state.find("name");
+            auto statesTag = state.find("states");
+            if (nameTag == state.end() || statesTag == state.end()
+                || !nameTag->second.hold(Tag::String) || !statesTag->second.hold(Tag::Compound)) { return false; }
+            std::vector<packet_adapters::BlockStateHashProperty> properties;
+            for (auto const& [key, value] : statesTag->second.get<CompoundTag>().mTags) {
+                if (value.hold(Tag::Byte)) {
+                    properties.push_back({key, static_cast<std::uint8_t>(value.get<ByteTag>().data)});
+                    propertyKinds |= 1;
+                } else if (value.hold(Tag::Int)) {
+                    properties.push_back({key, static_cast<std::int32_t>(value.get<IntTag>().data)});
+                    propertyKinds |= 2;
+                } else if (value.hold(Tag::String)) {
+                    properties.push_back({key, std::string_view(value.get<StringTag>())});
+                    propertyKinds |= 4;
+                } else { return false; }
+            }
+            auto hash = packet_adapters::blockStateNetworkHash(nameTag->second.get<StringTag>(), properties);
+            if (!hash || *hash != block.computeRawSerializationIdHashForNetwork()
+                || *hash != block.mSerializationIdHashForNetwork) { return false; }
+        }
+        if (propertyKinds != 7) { return false; }
+        getSelf().getLogger().info("MagicStar p1001 blocks status=native_state_hash_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 blocks status=native_state_hash_contract_rejected");
     return false;
 }
 

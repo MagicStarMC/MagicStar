@@ -132,9 +132,22 @@ body, preserves its native diagnostic prefix and omits only the unsupported prof
 native factory read/write controls gate the prefix; no unknown native telemetry storage is accessed. Finite-value,
 canonical-length and local budget policies do not prove real-client diagnostics or authenticated world entry.
 
+Block-state hashing is independently implemented from the canonical named little-endian NBT/FNV-1a format in
+Dragonfly commit `0f9a3a5736267db60bf46e92d408f81be1de9a64`,
+`server/world/network_block_hash.go` (https://github.com/df-mc/dragonfly). It sorts byte/int/string state properties,
+omits version and preserves the unknown sentinel. Native representative controls verify raw/cached hashes, not
+complete target palette support. Dragonfly's MIT attribution is included below.
+
+Reference-only palette comparison used CC0 BedrockData-NG commit `da8d447279996e0c2f90b2980f7779028503d609`
+(https://github.com/kostamax27/BedrockData-NG), `canonical_block_states-1.26.20.nbt` and
+`canonical_block_states-1.26.30.nbt`. No dataset is redistributed or embedded in runtime admission. Shared
+sequential indices differ, and the old sulfur state has no exact target match; no semantic remapping is inferred.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
+
+Copyright (c) 2019 Dragonfly Tech
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
