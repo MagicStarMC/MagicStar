@@ -37,6 +37,7 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Biome schema paths: `minecraft/protocol/packet/biome_definition_list.go`, `minecraft/protocol/biome.go`,
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Boss schema path: `minecraft/protocol/packet/boss_event.go`
+- Graphics schema paths: `minecraft/protocol/packet/graphics_override_parameter.go`, `minecraft/protocol/graphics.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -119,6 +120,11 @@ acknowledgements are reduced back to native fields. Event-irrelevant fields use 
 already match p1001, including RebeccaPurple=6 and White=7, so old Go labels do not cause a remap. The removed
 two-byte visual word remains opaque and is omitted because the new record has no counterpart; visual semantics
 are not claimed verified. Native writers/readers, strict bounds and directional validation gate the implementation.
+
+GraphicsOverrideParameter adds an optional player identifier after the biome string. MagicStar independently validates
+the native body and inserts absent scope, retaining every existing byte. Native reset/keyframe/scalar/vector controls
+and read/write roundtrips gate the exact layout. Local finite/bool/count/budget policies do not establish real graphics
+effects or player-specific override support; native biome-wide scope is preserved without inventing an identity.
 
 MIT License
 
