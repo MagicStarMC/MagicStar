@@ -56,6 +56,10 @@
 #    include "mc/world/item/ItemStack.h"
 #    include "mc/world/level/block/Block.h"
 #    include "mc/world/level/block/registry/BlockTypeRegistry.h"
+#    include "mc/world/level/chunk/SubChunk.h"
+#    include "mc/platform/threading/SpinLockImpl.h"
+#    include "mc/world/level/Level.h"
+#    include "mc/world/level/BlockPalette.h"
 #    include "mc/deps/nbt/CompoundTagVariant.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
 #    include "mc/entity/components/PackedItemUseLegacyInventoryTransaction.h"
@@ -364,6 +368,7 @@ private:
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateChunkDeliveryAbi();
+    [[nodiscard]] bool validateSubChunkStorageAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
     [[nodiscard]] bool validateDiagnosticsAdapterAbi();
@@ -1321,7 +1326,14 @@ bool MagicStar::validateChunkDeliveryAbi() {
         for (unsigned sample = 0; sample < 5; ++sample) {
             std::string expected("\x00\x00\x06\x03\x0a\x01\x00\x00\x00\x01\xff\x00", 12);
             expected.push_back(sample == 0 ? '\x06' : sample == 1 ? '\x01' : '\x02');
-            if (sample == 1) { expected.append("\x03xyz", 4); } else { expected.push_back('\0'); }
+            if (sample == 1) {
+                auto const& air = BlockTypeRegistry::get().getDefaultBlockState(HashedString{"minecraft:air"});
+                std::string payload("\x09\x01\xfd\x01", 4);
+                auto id = static_cast<std::uint32_t>(air.getRuntimeId());
+                packet_adapters::wire::appendVarUInt32(payload, (id << 1) ^ (0U - (id >> 31)));
+                packet_adapters::wire::appendVarUInt32(expected, static_cast<std::uint32_t>(payload.size()));
+                expected.append(payload);
+            } else { expected.push_back('\0'); }
             for (unsigned map = 0; map < 2; ++map) {
                 auto type = sample == 2 ? 1U : sample == 3 ? map + 2U : sample == 4 ? (map == 0 ? 1U : 4U) : 0U;
                 expected.push_back(static_cast<char>(type));
@@ -1344,10 +1356,67 @@ bool MagicStar::validateChunkDeliveryAbi() {
                 getSelf().getLogger().warn("MagicStar p1001 chunks status=native_subchunk_write_rejected"); return false;
             }
         }
+        if (!validateSubChunkStorageAbi()) { return false; }
         getSelf().getLogger().info("MagicStar p1001 chunks status=native_uncached_contract_verified");
         return true;
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunks status=native_uncached_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateSubChunkStorageAbi() {
+    try {
+        std::vector<Block const*> blocks;
+        std::size_t hashMatches = 0;
+        std::uint32_t storageWidths = 0;
+        std::size_t voxels = 0;
+        for (auto name : {"minecraft:air", "minecraft:stone", "minecraft:dirt", "minecraft:grass_block",
+                          "minecraft:oak_log", "minecraft:oak_stairs", "minecraft:glass", "minecraft:water",
+                          "minecraft:lava", "minecraft:sand", "minecraft:gravel", "minecraft:bedrock",
+                          "minecraft:obsidian", "minecraft:coal_ore", "minecraft:iron_ore", "minecraft:gold_ore",
+                          "minecraft:diamond_ore", "minecraft:redstone_ore"}) {
+            auto const& block = BlockTypeRegistry::get().getDefaultBlockState(HashedString{name});
+            if (block.getTypeName() != name) { return false; }
+            blocks.push_back(&block);
+            if (block.getRuntimeId() == block.mSerializationIdHashForNetwork) { ++hashMatches; }
+        }
+        for (unsigned sample = 0; sample < 5; ++sample) {
+            SpinLockImpl lock;
+            SubChunk subchunk(blocks[sample == 1 ? 1 : 0], false, false, lock, -4);
+            if (sample >= 2) {
+                auto count = sample == 4 ? blocks.size() : sample == 3 ? 6U : 3U;
+                for (std::size_t index = 1; index < count; ++index) {
+                    subchunk.setBlock(static_cast<ushort>(index * 17), *blocks[index]);
+                }
+                subchunk.setBlock(4095, *blocks[4]);
+            }
+            if (sample == 4) { subchunk.setExtraBlock(31, *blocks[7]); }
+            auto bytes = subchunk.recalculateHashAndSerialize(true);
+            auto view = packet_adapters::NetworkSubChunkView::readPrefix(bytes);
+            if (!view || view->absoluteY() != -4 || view->consumedBytes() != bytes.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 chunk_storage status=native_prefix_rejected"); return false;
+            }
+            if ((sample != 0 && view->layerCount() < 1) || (sample == 4 && view->layerCount() != 2)) { return false; }
+            for (std::size_t layer = 0; layer < view->layerCount(); ++layer) {
+                storageWidths |= 1U << *view->bitsPerBlock(layer);
+                for (ushort position = 0; position < 4096; ++position) {
+                    auto const& block = layer == 0 ? subchunk.getBlock(position) : subchunk.getExtraBlock(position);
+                    if (view->blockNetworkId(layer, position) != std::optional<std::uint32_t>{block.getRuntimeId()}) {
+                        getSelf().getLogger().warn("MagicStar p1001 chunk_storage status=native_id_rejected"); return false;
+                    }
+                    ++voxels;
+                }
+            }
+        }
+        auto level = ll::service::getLevel();
+        auto paletteType = level ? static_cast<int>(level->getBlockPalette().getPaletteType()) : -1;
+        getSelf().getLogger().info(
+            "MagicStar p1001 chunk_storage status=native_network_contract_verified samples=5 storage_width_mask={} voxels={} palette_type={} sampled_hash_matches={}/{}",
+            storageWidths, voxels, paletteType, hashMatches, blocks.size()
+        );
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 chunk_storage status=native_contract_rejected");
     return false;
 }
 
