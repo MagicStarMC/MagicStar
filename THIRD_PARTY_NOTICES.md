@@ -189,6 +189,12 @@ components; its version2169 metadata is corroboration, not a protocol1001 wire o
 primitive EAS encodings conflict with native measurements and are not used for operation or colour rewriting.
 The adapter preserves native strings/colour bytes and adds neutral noise defaults; client effects remain unverified.
 
+The authcheck owned SDK copy also corrects the pinned `protocol/attribute_layer.go` primitive marshaler to match
+the measured native operation strings and four int32 colour components. Existing upstream fields remain for
+source compatibility; only this client copy's wire fields are used. Local concrete packet controls gate diagnostic
+world commands before authorization. No upstream cache or native authentication code is changed, and no renderer
+or full-world acceptance follows from these codec controls.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
