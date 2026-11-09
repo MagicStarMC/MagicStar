@@ -49,6 +49,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Boss schema path: `minecraft/protocol/packet/boss_event.go`
 - Graphics schema paths: `minecraft/protocol/packet/graphics_override_parameter.go`, `minecraft/protocol/graphics.go`
+- Modern slot schema paths: `minecraft/protocol/packet/inventory_slot.go`, `minecraft/protocol/writer.go`,
+  `minecraft/protocol/container.go` and `minecraft/protocol/reader.go`
 - Chunk delivery schema paths: `minecraft/protocol/packet/client_cache_status.go`,
   `minecraft/protocol/packet/level_chunk.go`, `minecraft/protocol/packet/sub_chunk.go`, `minecraft/protocol/sub_chunk.go`
 - Diagnostics schema paths: `minecraft/protocol/packet/server_bound_diagnostics.go`, `minecraft/protocol/memory_category.go`

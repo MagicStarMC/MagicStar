@@ -28,6 +28,7 @@
 #    include "MagicStar/PacketAdapters/P1001ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001InventorySlotView.h"
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001TransactionAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001GraphicsAdapter.h"
@@ -53,6 +54,7 @@
 #    include "mc/network/packet/BossEventPacket.h"
 #    include "mc/network/packet/GraphicsOverrideParameterPacket.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
+#    include "mc/network/packet/InventorySlotPacket.h"
 #    include "mc/world/item/ItemStack.h"
 #    include "mc/world/level/block/Block.h"
 #    include "mc/world/level/block/registry/BlockTypeRegistry.h"
@@ -132,6 +134,7 @@ static_assert(static_cast<int>(MinecraftPacketIds::SubChunkRequestPacket) == 175
               && static_cast<int>(MinecraftPacketIds::ClientCacheBlobStatusPacket) == 135,
               "MagicStar requires the pinned chunk request wire IDs");
 static_assert(static_cast<int>(MinecraftPacketIds::InventoryContent) == 49
+              && static_cast<int>(MinecraftPacketIds::InventorySlot) == 50
               && static_cast<int>(MinecraftPacketIds::MobArmorEquipment) == 32,
               "MagicStar requires the pinned inventory wire IDs");
 static_assert(static_cast<int>(MinecraftPacketIds::ServerboundDiagnosticsPacket) == 315,
@@ -373,6 +376,7 @@ private:
     [[nodiscard]] bool validatePredictionAdapterAbi();
     [[nodiscard]] bool validateDiagnosticsAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
+    [[nodiscard]] bool validateInventorySlotAbi();
     [[nodiscard]] bool validateNonAirItemAdapterAbi();
     [[nodiscard]] bool validateSoundAdapterAbi();
     [[nodiscard]] bool validateTransactionAdapterAbi();
@@ -537,6 +541,10 @@ LL_TYPE_INSTANCE_HOOK(
             reason = static_cast<int>(status);
             success = status == packet_adapters::P1001ChunkDeliveryStatus::Uncached;
             if (success) { convertedBody = std::move(canonicalStream.mBuffer); }
+        } else if (id == MinecraftPacketIds::InventorySlot) {
+            success = packet_adapters::P1001InventorySlotView::read(canonicalStream.mBuffer).has_value();
+            reason = success ? 0 : 1;
+            if (success) { convertedBody = std::move(canonicalStream.mBuffer); }
         } else if (id == MinecraftPacketIds::GraphicsParameterOverridePacket) {
             auto status = packet_adapters::convertP975GraphicsBodyToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
@@ -578,7 +586,8 @@ LL_TYPE_INSTANCE_HOOK(
     }
 
     origin(source, *converted, recipientSubId);
-    if (id != MinecraftPacketIds::FullChunkData && id != MinecraftPacketIds::SubChunkPacket) {
+    if (id != MinecraftPacketIds::FullChunkData && id != MinecraftPacketIds::SubChunkPacket
+        && id != MinecraftPacketIds::InventorySlot) {
         plugin.getSelf().getLogger().info("MagicStar p1001 outbound status=forwarded packet={}", static_cast<int>(id));
     }
 }
@@ -913,7 +922,8 @@ bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
         || ((id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket
              || id == MinecraftPacketIds::ClientCacheMissResponsePacket)
             && mChunkRequestAdapterReady.load(std::memory_order_acquire))
-        || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
+        || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment
+             || id == MinecraftPacketIds::InventorySlot)
             && mInventoryAdapterReady.load(std::memory_order_acquire))
         || (id == MinecraftPacketIds::LevelSoundEvent && mSoundAdapterReady.load(std::memory_order_acquire));
 }
@@ -1594,9 +1604,77 @@ bool MagicStar::validateInventoryAdapterAbi() {
                 return false;
             }
         }
-        return validateNonAirItemAdapterAbi();
+        return validateNonAirItemAdapterAbi() && validateInventorySlotAbi();
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 inventory status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateInventorySlotAbi() {
+    try {
+        struct Sample { std::string_view name; int count; int auxiliary; };
+        for (auto sample : std::array{Sample{"minecraft:air", 0, 0}, Sample{"minecraft:stone", 3, 0},
+                                     Sample{"minecraft:diamond_sword", 1, 7}, Sample{"minecraft:shield", 1, 0}}) {
+            std::unique_ptr<ItemStackBase> owned(new ItemStack(sample.name, sample.count, sample.auxiliary, nullptr));
+            auto const& stack = static_cast<ItemStack const&>(*owned);
+            for (int netId : {0, 17}) {
+                if (owned->isNull() && netId != 0) { continue; }
+                for (unsigned envelope = 0; envelope < 2; ++envelope) {
+                    auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::InventorySlot);
+                    if (!packet || packet->getId() != MinecraftPacketIds::InventorySlot) { return false; }
+                    auto& slot = static_cast<InventorySlotPacket&>(*packet);
+                    static_cast<InventorySlotPacketPayload&>(slot) = InventorySlotPacketPayload(static_cast<ContainerID>(0), 129, stack);
+                    slot.mItem.get().mIncludeNetIds = true;
+                    slot.mItem.get().mNetIdVariant.get() = ItemStackNetId{netId};
+                    slot.mFullContainerName.get().reset();
+                    slot.mStorageItem.get().reset();
+                    if (envelope != 0) {
+                        auto& container = slot.mFullContainerName.get().emplace();
+                        container.mName = static_cast<ContainerEnumName>(7);
+                        container.mDynamicId.get() = 0x01020304U;
+                        auto& storage = slot.mStorageItem.get().emplace(stack);
+                        storage.mIncludeNetIds = true;
+                        storage.mNetIdVariant.get() = ItemStackNetId{netId};
+                    }
+                    BinaryStream output;
+                    packet->write(output);
+                    auto parsed = packet_adapters::P1001InventorySlotView::read(output.mBuffer);
+                    auto matches = [&](packet_adapters::ModernSlotItemView const& item, NetworkItemStackDescriptor const& descriptor) {
+                        return item.id == owned->getId() && item.count == descriptor.mStackSize
+                            // Empty descriptor auxiliary values are sentinels; the wire uses canonical air metadata.
+                            && item.metadata == (owned->isNull() ? 0U : static_cast<std::uint32_t>(static_cast<std::int32_t>(descriptor.getAuxValue())))
+                            && item.stackId.value_or(0) == netId && item.blockId == descriptor.mBlockRuntimeId
+                            && item.extra == descriptor.mUserDataBuffer.get();
+                    };
+                    if (!parsed || parsed->window != 0 || parsed->slot != 129 || !matches(parsed->item, slot.mItem.get())
+                        || parsed->container.has_value() != (envelope != 0) || parsed->storage.has_value() != (envelope != 0)) {
+                        unsigned fields = 0;
+                        if (parsed) {
+                            fields |= parsed->item.id == owned->getId() ? 1U : 0U;
+                            fields |= parsed->item.count == slot.mItem.get().mStackSize ? 2U : 0U;
+                            fields |= parsed->item.metadata == (owned->isNull() ? 0U : static_cast<std::uint32_t>(static_cast<std::int32_t>(slot.mItem.get().getAuxValue()))) ? 4U : 0U;
+                            fields |= parsed->item.stackId.value_or(0) == netId ? 8U : 0U;
+                            fields |= parsed->item.blockId == slot.mItem.get().mBlockRuntimeId ? 16U : 0U;
+                            fields |= parsed->item.extra == slot.mItem.get().mUserDataBuffer.get() ? 32U : 0U;
+                        }
+                        getSelf().getLogger().warn("MagicStar p1001 inventory_slot status=native_fields_rejected sample={} net={} envelope={} bytes={} parsed={} fields={}", sample.name, netId, envelope, output.mBuffer.size(), parsed.has_value(), fields); return false;
+                    }
+                    if (envelope != 0 && (parsed->container->name != 7 || parsed->container->dynamicId != std::optional<std::uint32_t>{0x01020304U}
+                        || !matches(*parsed->storage, *slot.mStorageItem.get()))) { return false; }
+                    auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::InventorySlot);
+                    if (!decoded || decoded->getId() != MinecraftPacketIds::InventorySlot) { return false; }
+                    ReadOnlyBinaryStream input(std::string_view(output.mBuffer), false);
+                    if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != output.mBuffer.size()) { return false; }
+                    BinaryStream roundtrip;
+                    decoded->write(roundtrip);
+                    if (roundtrip.mBuffer != output.mBuffer) { return false; }
+                }
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 inventory_slot status=native_modern_contract_verified samples=14");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 inventory_slot status=native_contract_rejected");
     return false;
 }
 
