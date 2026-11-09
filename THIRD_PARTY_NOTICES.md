@@ -171,6 +171,11 @@ Reference-only palette comparison used CC0 BedrockData-NG commit `da8d447279996e
 `canonical_block_states-1.26.30.nbt`. No dataset is redistributed or embedded in runtime admission. Shared
 sequential indices differ, and the old sulfur state has no exact target match; no semantic remapping is inferred.
 
+The authcheck initial-world diagnostic uses the same pinned gophertunnel commit's public Protocol/Conn,
+StartGame/ItemRegistry, resource/spawn, latency and SubChunkRequest APIs. Its bounded uncached chunk-envelope
+observer independently follows protocol/packet/level_chunk.go, sub_chunk.go and protocol/sub_chunk.go.
+It observes delivery/prefixes only; it does not import terrain, bypass native authentication or establish rendering.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
