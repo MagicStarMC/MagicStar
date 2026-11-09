@@ -38,6 +38,8 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Boss schema path: `minecraft/protocol/packet/boss_event.go`
 - Graphics schema paths: `minecraft/protocol/packet/graphics_override_parameter.go`, `minecraft/protocol/graphics.go`
+- Chunk delivery schema paths: `minecraft/protocol/packet/client_cache_status.go`,
+  `minecraft/protocol/packet/level_chunk.go`, `minecraft/protocol/packet/sub_chunk.go`, `minecraft/protocol/sub_chunk.go`
 - Diagnostics schema paths: `minecraft/protocol/packet/server_bound_diagnostics.go`, `minecraft/protocol/memory_category.go`
 - License: MIT
 
@@ -131,6 +133,11 @@ ServerBoundDiagnostics appends Whisker profiler summaries in p1001. MagicStar in
 body, preserves its native diagnostic prefix and omits only the unsupported profiler extension. Empty/nonempty
 native factory read/write controls gate the prefix; no unknown native telemetry storage is accessed. Finite-value,
 canonical-length and local budget policies do not prove real-client diagnostics or authenticated world entry.
+
+The experimental chunk path selects the supported uncached transport option through ClientCacheStatus, validates
+native LevelChunk/SubChunk outer envelopes and rejects unexpected cached output. Opaque inner storage/block-entity
+bytes are preserved. Native synthetic read/write controls and local budgets do not establish actual player cache
+state, inner state mapping, client rendering or authenticated world entry.
 
 Block-state hashing is independently implemented from the canonical named little-endian NBT/FNV-1a format in
 Dragonfly commit `0f9a3a5736267db60bf46e92d408f81be1de9a64`,

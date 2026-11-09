@@ -25,6 +25,7 @@
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/ConnectionProtocolRoutes.h"
 #    include "MagicStar/PacketAdapters/BlockStateNetworkHash.h"
+#    include "MagicStar/PacketAdapters/P1001ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
@@ -39,6 +40,9 @@
 #    include "mc/network/packet/ClientToServerHandshakePacket.h"
 #    include "mc/network/MinecraftPackets.h"
 #    include "mc/network/packet/SubChunkRequestPacket.h"
+#    include "mc/network/packet/SubChunkPacket.h"
+#    include "mc/network/packet/LevelChunkPacket.h"
+#    include "mc/network/packet/ClientCacheStatusPacket.h"
 #    include "mc/network/packet/ClientCacheBlobStatusPacket.h"
 #    include "mc/network/packet/LevelSoundEventPacket.h"
 #    include "mc/network/packet/InventoryTransactionPacket.h"
@@ -128,6 +132,11 @@ static_assert(static_cast<int>(MinecraftPacketIds::InventoryContent) == 49
               "MagicStar requires the pinned inventory wire IDs");
 static_assert(static_cast<int>(MinecraftPacketIds::ServerboundDiagnosticsPacket) == 315,
               "MagicStar requires the pinned diagnostics wire ID");
+static_assert(static_cast<int>(MinecraftPacketIds::ClientCacheStatus) == 129
+              && static_cast<int>(MinecraftPacketIds::ClientCacheMissResponsePacket) == 136
+              && static_cast<int>(MinecraftPacketIds::FullChunkData) == 58
+              && static_cast<int>(MinecraftPacketIds::SubChunkPacket) == 174,
+              "MagicStar requires the pinned chunk delivery wire IDs");
 
 enum class StageDiagnosticStage : std::size_t {
     NativeAuthSuccessCallbackEntry,
@@ -354,6 +363,7 @@ private:
     [[nodiscard]] bool validateGraphicsAdapterAbi();
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
+    [[nodiscard]] bool validateChunkDeliveryAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
     [[nodiscard]] bool validateDiagnosticsAdapterAbi();
@@ -498,6 +508,11 @@ LL_TYPE_INSTANCE_HOOK(
         plugin.rejectP1001Outbound(source, recipientSubId);
         return;
     }
+    if (id == MinecraftPacketIds::ClientCacheMissResponsePacket) {
+        plugin.getSelf().getLogger().warn("MagicStar p1001 chunks status=cached_response_rejected");
+        plugin.rejectP1001Outbound(source, recipientSubId);
+        return;
+    }
 
     std::optional<packet_adapters::P1001BodyPacket> converted;
     int reason = -1;
@@ -510,6 +525,13 @@ LL_TYPE_INSTANCE_HOOK(
             auto status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
             success = status == packet_adapters::StartGameConversionStatus::Converted;
+        } else if (id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket) {
+            auto status = id == MinecraftPacketIds::FullChunkData
+                ? packet_adapters::validateUncachedLevelChunkBody(canonicalStream.mBuffer)
+                : packet_adapters::validateUncachedSubChunkBody(canonicalStream.mBuffer);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001ChunkDeliveryStatus::Uncached;
+            if (success) { convertedBody = std::move(canonicalStream.mBuffer); }
         } else if (id == MinecraftPacketIds::GraphicsParameterOverridePacket) {
             auto status = packet_adapters::convertP975GraphicsBodyToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
@@ -551,7 +573,9 @@ LL_TYPE_INSTANCE_HOOK(
     }
 
     origin(source, *converted, recipientSubId);
-    plugin.getSelf().getLogger().info("MagicStar p1001 outbound status=forwarded packet={}", static_cast<int>(id));
+    if (id != MinecraftPacketIds::FullChunkData && id != MinecraftPacketIds::SubChunkPacket) {
+        plugin.getSelf().getLogger().info("MagicStar p1001 outbound status=forwarded packet={}", static_cast<int>(id));
+    }
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -881,6 +905,9 @@ bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
     return ((id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BossEvent
              || id == MinecraftPacketIds::GraphicsParameterOverridePacket)
             && mStartGameAdapterReady.load(std::memory_order_acquire))
+        || ((id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket
+             || id == MinecraftPacketIds::ClientCacheMissResponsePacket)
+            && mChunkRequestAdapterReady.load(std::memory_order_acquire))
         || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
             && mInventoryAdapterReady.load(std::memory_order_acquire))
         || (id == MinecraftPacketIds::LevelSoundEvent && mSoundAdapterReady.load(std::memory_order_acquire));
@@ -1237,10 +1264,90 @@ bool MagicStar::validateChunkRequestAdapterAbi() {
         // Distinguish the native field order, signed varints and uint32 count using artificial values.
         constexpr std::string_view expected("\x00\x06\x03\x0a\x02\x00\x00\x00\x01\xff\x00\xfe\x00\x03", 14);
         if (stream.mBuffer == expected) {
-            return validateClientCacheAdapterAbi() && validatePredictionAdapterAbi() && validateDiagnosticsAdapterAbi();
+            return validateClientCacheAdapterAbi() && validatePredictionAdapterAbi() && validateDiagnosticsAdapterAbi()
+                && validateChunkDeliveryAbi();
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateChunkDeliveryAbi() {
+    try {
+        for (unsigned enabled = 0; enabled < 2; ++enabled) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ClientCacheStatus);
+            if (!packet || packet->getId() != MinecraftPacketIds::ClientCacheStatus) { return false; }
+            auto& cache = static_cast<ClientCacheStatusPacket&>(*packet);
+            cache.mEnabled = enabled != 0;
+            BinaryStream output;
+            packet->write(output);
+            std::string expected(1, static_cast<char>(enabled));
+            if (output.mBuffer != expected) { return false; }
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::ClientCacheStatus);
+            if (!decoded || decoded->getId() != MinecraftPacketIds::ClientCacheStatus) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()
+                || static_cast<ClientCacheStatusPacket const&>(*decoded).mEnabled != (enabled != 0)) { return false; }
+            std::string frame;
+            packet_adapters::wire::appendVarUInt32(frame, 129U | (1U << 10) | (2U << 12));
+            frame.append(expected);
+            std::string converted = "unchanged";
+            auto status = packet_adapters::convertP1001InboundPacket(frame, converted);
+            if (enabled == 0) {
+                if (status != packet_adapters::P1001InboundStatus::Unchanged || converted != "unchanged") { return false; }
+            } else {
+                frame.back() = '\0';
+                if (status != packet_adapters::P1001InboundStatus::Converted || converted != frame) { return false; }
+            }
+        }
+        for (unsigned sample = 0; sample < 4; ++sample) {
+            std::string expected("\x06\x0a\x00", 3);
+            packet_adapters::wire::appendVarUInt32(expected, sample == 2 ? 0xfffffffeU : sample == 3 ? 0xffffffffU : sample * 2U);
+            if (sample == 2) { expected.append("\x05\x00", 2); }
+            expected.append("\x00\x03xyz", 5);
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::FullChunkData);
+            if (!packet || packet->getId() != MinecraftPacketIds::FullChunkData) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 chunks status=native_level_read_rejected"); return false;
+            }
+            BinaryStream output;
+            packet->write(output);
+            if (output.mBuffer != expected || packet_adapters::validateUncachedLevelChunkBody(expected)
+                    != packet_adapters::P1001ChunkDeliveryStatus::Uncached) {
+                getSelf().getLogger().warn("MagicStar p1001 chunks status=native_level_write_rejected"); return false;
+            }
+        }
+        for (unsigned sample = 0; sample < 5; ++sample) {
+            std::string expected("\x00\x00\x06\x03\x0a\x01\x00\x00\x00\x01\xff\x00", 12);
+            expected.push_back(sample == 0 ? '\x06' : sample == 1 ? '\x01' : '\x02');
+            if (sample == 1) { expected.append("\x03xyz", 4); } else { expected.push_back('\0'); }
+            for (unsigned map = 0; map < 2; ++map) {
+                auto type = sample == 2 ? 1U : sample == 3 ? map + 2U : sample == 4 ? (map == 0 ? 1U : 4U) : 0U;
+                expected.push_back(static_cast<char>(type));
+                if (type == 1) {
+                    for (unsigned column = 0; column < 256; ++column) {
+                        expected.push_back(static_cast<char>(column + map));
+                    }
+                }
+            }
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::SubChunkPacket);
+            if (!packet || packet->getId() != MinecraftPacketIds::SubChunkPacket) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 chunks status=native_subchunk_read_rejected"); return false;
+            }
+            BinaryStream output;
+            packet->write(output);
+            if (output.mBuffer != expected || packet_adapters::validateUncachedSubChunkBody(expected)
+                    != packet_adapters::P1001ChunkDeliveryStatus::Uncached) {
+                getSelf().getLogger().warn("MagicStar p1001 chunks status=native_subchunk_write_rejected"); return false;
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 chunks status=native_uncached_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 chunks status=native_uncached_contract_rejected");
     return false;
 }
 
