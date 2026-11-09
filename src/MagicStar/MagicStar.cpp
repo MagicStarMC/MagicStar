@@ -28,6 +28,7 @@
 #    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001TransactionAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001GraphicsAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "ll/api/service/Bedrock.h"
@@ -45,6 +46,7 @@
 #    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/BiomeDefinitionListPacket.h"
 #    include "mc/network/packet/BossEventPacket.h"
+#    include "mc/network/packet/GraphicsOverrideParameterPacket.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/world/item/ItemStack.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
@@ -342,6 +344,7 @@ private:
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateBiomeAdapterAbi();
     [[nodiscard]] bool validateBossEventAdapterAbi();
+    [[nodiscard]] bool validateGraphicsAdapterAbi();
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
@@ -499,6 +502,10 @@ LL_TYPE_INSTANCE_HOOK(
             auto status = packet_adapters::convertP975StartGameToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
             success = status == packet_adapters::StartGameConversionStatus::Converted;
+        } else if (id == MinecraftPacketIds::GraphicsParameterOverridePacket) {
+            auto status = packet_adapters::convertP975GraphicsBodyToP1001(canonicalStream.mBuffer, convertedBody);
+            reason = static_cast<int>(status);
+            success = status == packet_adapters::P1001GraphicsStatus::Converted;
         } else if (id == MinecraftPacketIds::BossEvent) {
             auto status = packet_adapters::convertP975BossBodyToP1001(canonicalStream.mBuffer, convertedBody);
             reason = static_cast<int>(status);
@@ -863,7 +870,8 @@ P1001OutboundDisposition MagicStar::outboundDisposition(NetworkIdentifier const&
 }
 
 bool MagicStar::shouldAdaptOutbound(MinecraftPacketIds id) const {
-    return ((id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BossEvent)
+    return ((id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BossEvent
+             || id == MinecraftPacketIds::GraphicsParameterOverridePacket)
             && mStartGameAdapterReady.load(std::memory_order_acquire))
         || ((id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::MobArmorEquipment)
             && mInventoryAdapterReady.load(std::memory_order_acquire))
@@ -926,11 +934,80 @@ bool MagicStar::validateStartGameAdapterAbi() {
                 && packet_adapters::convertP975StartGameToP1001(enabled.mBuffer, enabledOutput)
                        == packet_adapters::StartGameConversionStatus::Converted
                 && enabledOutput == disabledOutput) {
-                return validateBiomeAdapterAbi() && validateBossEventAdapterAbi();
+                return validateBiomeAdapterAbi() && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi();
             }
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 start_game status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateGraphicsAdapterAbi() {
+    try {
+        for (unsigned sample = 0; sample < 4; ++sample) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::GraphicsParameterOverridePacket);
+            if (!packet || packet->getId() != MinecraftPacketIds::GraphicsParameterOverridePacket) { return false; }
+            auto& graphics = static_cast<GraphicsOverrideParameterPacket&>(*packet);
+            graphics.mKeyframes.get().clear();
+            graphics.mFloatValue.get().reset();
+            graphics.mVec3Value.get().reset();
+            graphics.mBiomeID.get() = sample == 0 ? "" : "minecraft:synthetic";
+            graphics.mParameterId = sample == 1 ? GraphicsOverrideParameterType::SkyZenithColor
+                : sample == 3 ? GraphicsOverrideParameterType::SunColor : GraphicsOverrideParameterType::HorizonBlendMin;
+            graphics.mResetParameter = sample == 0;
+            std::string expected;
+            if (sample == 1) {
+                graphics.mKeyframes.get().emplace(2.5f, Vec3{1.25f, -3.5f, 4.75f});
+                expected.append("\x01\x00\x00\x20\x40\x00\x00\xa0\x3f\x00\x00\x60\xc0\x00\x00\x98\x40", 17);
+            } else { expected.push_back('\0'); }
+            expected.push_back(sample == 2 ? '\x01' : '\0');
+            if (sample == 2) {
+                graphics.mFloatValue.get() = 0.5f;
+                expected.append("\x00\x00\x00\x3f", 4);
+            }
+            expected.push_back(sample == 3 ? '\x01' : '\0');
+            if (sample == 3) {
+                graphics.mVec3Value.get() = Vec3{6, 7, 8};
+                expected.append("\x00\x00\xc0\x40\x00\x00\xe0\x40\x00\x00\x00\x41", 12);
+            }
+            packet_adapters::wire::appendVarUInt32(expected, static_cast<std::uint32_t>(graphics.mBiomeID.get().size()));
+            expected.append(graphics.mBiomeID.get());
+            expected.push_back(static_cast<char>(graphics.mParameterId));
+            expected.push_back(sample == 0 ? '\x01' : '\0');
+            BinaryStream stream;
+            packet->write(stream);
+            if (stream.mBuffer != expected) {
+                getSelf().getLogger().warn("MagicStar p1001 graphics status=native_write_contract_rejected");
+                return false;
+            }
+            auto target = expected;
+            target.insert(target.size() - 2, 1, '\0');
+            std::string converted;
+            if (packet_adapters::convertP975GraphicsBodyToP1001(expected, converted)
+                    != packet_adapters::P1001GraphicsStatus::Converted || converted != target) { return false; }
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::GraphicsParameterOverridePacket);
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!decoded || !decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 graphics status=native_read_contract_rejected");
+                return false;
+            }
+            auto const& restored = static_cast<GraphicsOverrideParameterPacket const&>(*decoded);
+            if (restored.mParameterId != graphics.mParameterId || restored.mResetParameter != graphics.mResetParameter
+                || restored.mBiomeID.get() != graphics.mBiomeID.get()
+                || restored.mKeyframes.get().size() != graphics.mKeyframes.get().size()
+                || restored.mFloatValue.get() != graphics.mFloatValue.get()
+                || restored.mVec3Value.get().has_value() != graphics.mVec3Value.get().has_value()) { return false; }
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            if (roundtrip.mBuffer != expected) {
+                getSelf().getLogger().warn("MagicStar p1001 graphics status=native_roundtrip_contract_rejected");
+                return false;
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 graphics status=native_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 graphics status=native_contract_rejected");
     return false;
 }
 
