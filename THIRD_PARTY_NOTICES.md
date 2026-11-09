@@ -176,6 +176,11 @@ StartGame/ItemRegistry, resource/spawn, latency and SubChunkRequest APIs. Its bo
 observer independently follows protocol/packet/level_chunk.go, sub_chunk.go and protocol/sub_chunk.go.
 It observes delivery/prefixes only; it does not import terrain, bypass native authentication or establish rendering.
 
+The isolated Login ingress inspector independently follows the same pinned gophertunnel commit's
+`minecraft/protocol/packet/login.go`: a big-endian protocol number followed by an opaque byte slice.
+It inspects framing and changes only the outer version in place before native decoding; it does not interpret
+or copy authentication contents, alter credentials or replace BDS authentication.
+
 MIT License
 
 Copyright (c) 2019 Sandertv

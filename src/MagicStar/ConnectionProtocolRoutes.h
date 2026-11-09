@@ -16,6 +16,7 @@ enum class ProtocolRouteInsertResult {
 
 enum class ProtocolRouteState {
     AwaitingLogin,
+    LoginPrepared,
     Routing,
     Closing,
 };
@@ -58,10 +59,25 @@ public:
         auto entry = mConnections.find(ownerKey);
         if (entry == mConnections.end() || entry->second.connectionToken != connectionToken
             || entry->second.route.protocol != expectedProtocol
-            || entry->second.route.state != ProtocolRouteState::AwaitingLogin) {
+            || (entry->second.route.state != ProtocolRouteState::AwaitingLogin
+                && entry->second.route.state != ProtocolRouteState::LoginPrepared)) {
             return false;
         }
         entry->second.route.state = ProtocolRouteState::Routing;
+        return true;
+    }
+
+    [[nodiscard]] bool prepareLogin(
+        std::string const& ownerKey,
+        std::string const& connectionToken,
+        int expectedProtocol
+    ) {
+        std::scoped_lock lock(mMutex);
+        auto entry = mConnections.find(ownerKey);
+        if (entry == mConnections.end() || entry->second.connectionToken != connectionToken
+            || entry->second.route.protocol != expectedProtocol
+            || entry->second.route.state != ProtocolRouteState::AwaitingLogin) { return false; }
+        entry->second.route.state = ProtocolRouteState::LoginPrepared;
         return true;
     }
 
