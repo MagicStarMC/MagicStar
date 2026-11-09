@@ -25,6 +25,7 @@ enum class P1001InboundStatus {
     InvalidMovementPrediction,
     InvalidBossAcknowledgement,
     InvalidDiagnostics,
+    InvalidClientCacheStatus,
 };
 
 // A local resource budget for selected plaintext frames, not a wire limit.
@@ -34,7 +35,7 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
     std::size_t offset = 0;
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     return header && ((*header & 0x3ffU) == 30 || (*header & 0x3ffU) == 74
-                      || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123
+                      || (*header & 0x3ffU) == 84 || (*header & 0x3ffU) == 123 || (*header & 0x3ffU) == 129
                       || (*header & 0x3ffU) == 135 || (*header & 0x3ffU) == 144
                       || (*header & 0x3ffU) == 175 || (*header & 0x3ffU) == 315
                       || (*header & 0x3ffU) == 322);
@@ -52,6 +53,17 @@ inline constexpr std::size_t kChunkRequestFrameBudget = 1024U * 1024U;
         return P1001InboundStatus::InvalidHeader;
     }
     auto packetId = *header & 0x3ffU;
+    if (packetId == 129) {
+        if (clientFrame.size() - offset != 1 || static_cast<std::uint8_t>(clientFrame[offset]) > 1) {
+            return P1001InboundStatus::InvalidClientCacheStatus;
+        }
+        if (clientFrame[offset] == 0) { return P1001InboundStatus::Unchanged; }
+        // Blob translation is not ready; negotiate the protocol's uncached delivery option for this connection.
+        std::string uncached(clientFrame);
+        uncached.back() = '\0';
+        canonicalFrame.swap(uncached);
+        return P1001InboundStatus::Converted;
+    }
     if (packetId == 315) {
         auto status = convertP1001DiagnosticsFrameToP975(clientFrame, canonicalFrame);
         if (status == P1001DiagnosticsStatus::Converted) { return P1001InboundStatus::Converted; }
