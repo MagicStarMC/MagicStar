@@ -122,6 +122,8 @@ static_assert(static_cast<int>(MinecraftPacketIds::SubChunkRequestPacket) == 175
 static_assert(static_cast<int>(MinecraftPacketIds::InventoryContent) == 49
               && static_cast<int>(MinecraftPacketIds::MobArmorEquipment) == 32,
               "MagicStar requires the pinned inventory wire IDs");
+static_assert(static_cast<int>(MinecraftPacketIds::ServerboundDiagnosticsPacket) == 315,
+              "MagicStar requires the pinned diagnostics wire ID");
 
 enum class StageDiagnosticStage : std::size_t {
     NativeAuthSuccessCallbackEntry,
@@ -349,6 +351,7 @@ private:
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateClientCacheAdapterAbi();
     [[nodiscard]] bool validatePredictionAdapterAbi();
+    [[nodiscard]] bool validateDiagnosticsAdapterAbi();
     [[nodiscard]] bool validateInventoryAdapterAbi();
     [[nodiscard]] bool validateNonAirItemAdapterAbi();
     [[nodiscard]] bool validateSoundAdapterAbi();
@@ -1183,7 +1186,7 @@ bool MagicStar::validateChunkRequestAdapterAbi() {
         // Distinguish the native field order, signed varints and uint32 count using artificial values.
         constexpr std::string_view expected("\x00\x06\x03\x0a\x02\x00\x00\x00\x01\xff\x00\xfe\x00\x03", 14);
         if (stream.mBuffer == expected) {
-            return validateClientCacheAdapterAbi() && validatePredictionAdapterAbi();
+            return validateClientCacheAdapterAbi() && validatePredictionAdapterAbi() && validateDiagnosticsAdapterAbi();
         }
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 chunk_requests status=native_contract_rejected");
@@ -1279,6 +1282,69 @@ bool MagicStar::validatePredictionAdapterAbi() {
         return true;
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar p1001 prediction status=native_contract_rejected");
+    return false;
+}
+
+bool MagicStar::validateDiagnosticsAdapterAbi() {
+    try {
+        for (unsigned sample = 0; sample < 2; ++sample) {
+            std::string expected;
+            auto appendFixed = [&](std::uint64_t value, unsigned width) {
+                for (unsigned byte = 0; byte < width; ++byte) {
+                    expected.push_back(static_cast<char>((value >> (byte * 8)) & 0xffU));
+                }
+            };
+            auto appendString = [&](std::string_view text) {
+                packet_adapters::wire::appendVarUInt32(expected, static_cast<std::uint32_t>(text.size()));
+                expected.append(text);
+            };
+            for (float value = 1; value <= 9; value += 1) { appendFixed(std::bit_cast<std::uint32_t>(value), 4); }
+            packet_adapters::wire::appendVarUInt32(expected, sample * 2);
+            for (unsigned counter = 0; counter < sample * 2; ++counter) {
+                expected.push_back(static_cast<char>(counter + 1));
+                appendFixed(0x0807060504030201ULL + counter, 8);
+            }
+            packet_adapters::wire::appendVarUInt32(expected, sample);
+            if (sample != 0) {
+                appendString("entity timing"); appendString("minecraft:pig");
+                appendFixed(0x1817161514131211ULL, 8); expected.push_back('\x35');
+            }
+            packet_adapters::wire::appendVarUInt32(expected, sample);
+            if (sample != 0) {
+                appendString("system timing"); appendFixed(0x2827262524232221ULL, 8);
+                appendFixed(0x3837363534333231ULL, 8); expected.push_back('\x49');
+            }
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ServerboundDiagnosticsPacket);
+            if (!packet || packet->getId() != MinecraftPacketIds::ServerboundDiagnosticsPacket) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(expected), false);
+            if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                getSelf().getLogger().warn("MagicStar p1001 diagnostics status=native_read_contract_rejected");
+                return false;
+            }
+            BinaryStream stream;
+            packet->write(stream);
+            if (stream.mBuffer != expected) {
+                getSelf().getLogger().warn("MagicStar p1001 diagnostics status=native_write_contract_rejected");
+                return false;
+            }
+            std::string header;
+            packet_adapters::wire::appendVarUInt32(header, 315U | (1U << 10) | (2U << 12));
+            std::string client = header + expected;
+            client.push_back(static_cast<char>(sample));
+            if (sample != 0) {
+                client.append("\x05scope\x02  ", 9);
+                for (unsigned byte = 0; byte < 24; ++byte) { client.push_back(static_cast<char>(byte + 1)); }
+            }
+            std::string converted;
+            if (packet_adapters::convertP1001DiagnosticsFrameToP975(client, converted)
+                    != packet_adapters::P1001DiagnosticsStatus::Converted || converted != header + expected) {
+                return false;
+            }
+        }
+        getSelf().getLogger().info("MagicStar p1001 diagnostics status=native_prefix_contract_verified");
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar p1001 diagnostics status=native_contract_rejected");
     return false;
 }
 

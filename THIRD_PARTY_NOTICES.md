@@ -38,6 +38,7 @@ protocol metadata, packet ID/name, and packet schema information from:
   `minecraft/protocol/reader.go`, and `minecraft/protocol/writer.go`
 - Boss schema path: `minecraft/protocol/packet/boss_event.go`
 - Graphics schema paths: `minecraft/protocol/packet/graphics_override_parameter.go`, `minecraft/protocol/graphics.go`
+- Diagnostics schema paths: `minecraft/protocol/packet/server_bound_diagnostics.go`, `minecraft/protocol/memory_category.go`
 - License: MIT
 
 The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
@@ -125,6 +126,11 @@ GraphicsOverrideParameter adds an optional player identifier after the biome str
 the native body and inserts absent scope, retaining every existing byte. Native reset/keyframe/scalar/vector controls
 and read/write roundtrips gate the exact layout. Local finite/bool/count/budget policies do not establish real graphics
 effects or player-specific override support; native biome-wide scope is preserved without inventing an identity.
+
+ServerBoundDiagnostics appends Whisker profiler summaries in p1001. MagicStar independently validates the complete
+body, preserves its native diagnostic prefix and omits only the unsupported profiler extension. Empty/nonempty
+native factory read/write controls gate the prefix; no unknown native telemetry storage is accessed. Finite-value,
+canonical-length and local budget policies do not prove real-client diagnostics or authenticated world entry.
 
 MIT License
 
