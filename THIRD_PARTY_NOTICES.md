@@ -206,6 +206,11 @@ It sends bounded normal input and compares two positions obtained through the pl
 Local wire checks and diagnostic counters do not establish native movement acceptance or official-client rendering.
 The coordinator keeps credentials out of receipts and leaves BDS online authentication authoritative.
 
+The isolated p2168 selected packet identity metadata uses gophertunnel commit
+`b36ddade9b46092f7520c4bc5d0cf0ae00c69e31`, protocol2168/version1.26.40. Its info/ID paths and concrete packet
+source paths pin thirteen reference-only rows; no packet bodies are copied, no complete coverage is inferred,
+and runtime admission remains unchanged. The same upstream MIT attribution applies.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
