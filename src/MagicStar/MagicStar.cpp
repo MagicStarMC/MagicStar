@@ -379,6 +379,7 @@ private:
     bool                                                 mConnectionClosedHookInstalled = false;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     ConnectionProtocolRoutes                              mProtocolRoutes;
+    std::mutex                                            mRouteAdmissionMutex;
     [[nodiscard]] bool validateLoginCanaryAbi();
     [[nodiscard]] bool validateStartGameAdapterAbi();
     [[nodiscard]] bool validateBlockStateHashAbi();
@@ -2363,24 +2364,33 @@ bool MagicStar::processP1001InboundFrame(NetworkIdentifier const& source, std::s
 
 bool MagicStar::bindNegotiatedProtocol(SessionIdentity const& identity, int protocol) {
     ProtocolRouteInsertResult binding = ProtocolRouteInsertResult::Duplicate;
-    try {
-        binding = mProtocolRoutes.bind(identity.ownerKey, identity.connectionToken, protocol);
-        if (binding == ProtocolRouteInsertResult::Inserted) {
-            // Close/disable can intervene between admission and insertion; never recreate a closed binding.
-            auto admitted = mSessions.lookup(identity.ownerKey);
-            if (admitted && admitted->connectionToken == identity.connectionToken
-                && admitted->protocol == protocol && admitted->state == SessionState::Pending
-                && mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
-                return true;
+    bool failedWithException = false;
+    {
+        // Disable must not observe an empty map and then remove hooks beneath a new route.
+        std::scoped_lock lock(mRouteAdmissionMutex);
+        try {
+            if (mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
+                binding = mProtocolRoutes.bind(identity.ownerKey, identity.connectionToken, protocol);
+                if (binding == ProtocolRouteInsertResult::Inserted) {
+                    auto admitted = mSessions.lookup(identity.ownerKey);
+                    if (admitted && admitted->connectionToken == identity.connectionToken
+                        && admitted->protocol == protocol && admitted->state == SessionState::Pending
+                        && mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
+                        return true;
+                    }
+                }
             }
+        } catch (...) {
+            failedWithException = true;
         }
-    } catch (...) {
+        if (binding == ProtocolRouteInsertResult::Inserted) {
+            (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+        }
+        (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+    }
+    if (failedWithException) {
         getSelf().getLogger().warn("MagicStar p1001 login canary stage=route_exception");
     }
-    if (binding == ProtocolRouteInsertResult::Inserted) {
-        (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
-    }
-    (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
     getSelf().getLogger().warn("MagicStar p1001 login canary stage=route_rejected");
     return false;
 }
@@ -3199,7 +3209,15 @@ bool MagicStar::enable() {
 
 bool MagicStar::disable() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    if (!mProtocolRoutes.empty()) {
+    bool connectionsActive;
+    {
+        std::scoped_lock lock(mRouteAdmissionMutex);
+        connectionsActive = !mProtocolRoutes.empty();
+        if (!connectionsActive) {
+            mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
+        }
+    }
+    if (connectionsActive) {
         getSelf().getLogger().warn("MagicStar p1001 lifecycle status=disable_refused_connections_active");
         return false;
     }
