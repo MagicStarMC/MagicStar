@@ -37,6 +37,7 @@
 #    include "MagicStar/PacketAdapters/P1001AttributeLayerAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/PacketWire.h"
 #    include "ll/api/service/Bedrock.h"
 #    include "mc/deps/identity/edu_common/MessToken.h"
 #    include "mc/network/packet/LoginPacket.h"
@@ -98,6 +99,7 @@
 #    include <mutex>
 #    include <string_view>
 #    include <type_traits>
+#    include <unordered_map>
 #    if !defined(_WIN32)
 #        include <cstdlib>
 #    endif
@@ -246,6 +248,60 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
     return snapshot;
 }
 
+// Temporary samples describe one recipient connection; none of these scalar values are logged.
+struct RespawnBindingSample {
+    std::uint64_t runtimeId = 0;
+    std::array<float, 3> position{};
+};
+
+bool bindingPositionFinite(std::array<float, 3> const& position) {
+    for (auto value : position) {
+        if (!std::isfinite(value) || std::abs(value) > 30000000.0F) { return false; }
+    }
+    return true;
+}
+
+bool bindingPositionRequestable(std::array<float, 3> const& position) {
+    if (!bindingPositionFinite(position)) { return false; }
+    auto y = std::floor(static_cast<double>(position[1]) / 16.0);
+    return y >= -127.0 && y <= 126.0;
+}
+
+unsigned bindingPositionRelation(std::array<float, 3> const& a, std::array<float, 3> const& b) {
+    if (!bindingPositionFinite(a) || !bindingPositionFinite(b)) { return 0; }
+    if (a == b) { return 1; }
+    auto horizontal = std::abs(a[0] - b[0]) <= 0.001F && std::abs(a[2] - b[2]) <= 0.001F;
+    if (horizontal && std::abs(a[1] - b[1]) <= 0.001F) { return 2; }
+    return horizontal ? 3 : 4;
+}
+
+std::optional<RespawnBindingSample> readRespawnBindingSample(MinecraftPacketIds id, std::string_view body) {
+    if ((id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::Respawn)
+        || body.size() > (id == MinecraftPacketIds::StartGame ? packet_adapters::kStartGameBodyBudget : 23U)) {
+        return std::nullopt;
+    }
+    std::size_t offset = 0;
+    RespawnBindingSample sample;
+    if (id == MinecraftPacketIds::StartGame) {
+        if (!packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset)) { return std::nullopt; }
+        auto runtime = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
+        if (!runtime || !packet_adapters::wire::readVarUInt<std::uint32_t>(body, offset)) { return std::nullopt; }
+        sample.runtimeId = *runtime;
+    }
+    if (body.size() - offset < 12) { return std::nullopt; }
+    for (auto& value : sample.position) {
+        value = std::bit_cast<float>(packet_adapters::wire::little32(body.substr(offset, 4)));
+        offset += 4;
+    }
+    if (id == MinecraftPacketIds::Respawn) {
+        if (offset >= body.size() || static_cast<std::uint8_t>(body[offset++]) != 1) { return std::nullopt; }
+        auto runtime = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
+        if (!runtime || offset != body.size()) { return std::nullopt; }
+        sample.runtimeId = *runtime;
+    }
+    return sample;
+}
+
 std::optional<packet_adapters::SoundEventIdentity> soundIdentityFromId(std::uint32_t id) {
     auto const& mapping = LevelSoundEventMap::map();
     auto entry = mapping.mLeft.find(static_cast<SharedTypes::Legacy::LevelSoundEvent>(id));
@@ -306,6 +362,8 @@ public:
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
+    void noteRespawnBinding(NetworkIdentifier const&, MinecraftPacketIds, std::string_view, SubClientId) noexcept;
+    void observeRespawnReady(NetworkIdentifier const&, Packet const&, SubClientId) noexcept;
     [[nodiscard]] P1001OutboundDisposition outboundDisposition(NetworkIdentifier const& source);
     void rejectP1001Outbound(NetworkIdentifier const& source, SubClientId recipientSubId);
     [[nodiscard]] bool shouldAdaptOutbound(MinecraftPacketIds id) const;
@@ -319,6 +377,7 @@ public:
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
         mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+        eraseRespawnBinding(identity);
 #endif
         (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
     }
@@ -335,6 +394,7 @@ public:
     void onServerTick(ll::event::ServerLevelTickEvent& event) {
         (void)mSessions.purgeExpired();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        sampleRespawnBindings(event.level());
         sampleMovementPositions(event.level());
 #else
         (void)event;
@@ -346,6 +406,7 @@ public:
         mProtocolRoutes.clear();
         mMovementProbeEnabled.store(false, std::memory_order_release);
         mMovementProbe.clear();
+        clearRespawnBindings();
 #endif
         mSessions.clear();
     }
@@ -412,6 +473,21 @@ private:
     std::atomic_bool                                      mSoundAdapterReady{false};
     std::atomic_bool                                      mTransactionAdapterReady{false};
     std::atomic_bool                                      mPlayerAuthInputAdapterReady{false};
+    struct RespawnBindingRecord {
+        std::string connectionToken;
+        std::uint64_t sequence = 0;
+        std::optional<RespawnBindingSample> startGame;
+        std::optional<RespawnBindingSample> ready;
+        bool reported = false;
+    };
+    std::mutex mRespawnBindingMutex;
+    std::unordered_map<std::string, RespawnBindingRecord> mRespawnBindings;
+    std::uint64_t mRespawnBindingSequence = 0;
+    void sampleRespawnBindings(Level& level) noexcept;
+    std::atomic_bool mRespawnBindingReady{false};
+    void clearRespawnBindings();
+    void eraseRespawnBinding(SessionIdentity const& identity);
+    bool validateRespawnBindingAbi();
     MovementPositionProbe                                 mMovementProbe;
     std::atomic_bool                                      mMovementProbeEnabled{false};
     std::atomic_uint64_t                                  mMovementProbeTick{0};
@@ -528,6 +604,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     auto& plugin = MagicStar::getInstance();
     auto id = packet.getId();
+    if (id == MinecraftPacketIds::Respawn) { plugin.observeRespawnReady(source, packet, recipientSubId); }
     if (!plugin.shouldAdaptOutbound(id)) {
         origin(source, packet, recipientSubId);
         return;
@@ -599,6 +676,9 @@ LL_TYPE_INSTANCE_HOOK(
             success = status == packet_adapters::P1001InventoryStatus::Converted;
         }
         if (success) {
+            if (id == MinecraftPacketIds::StartGame) {
+                plugin.noteRespawnBinding(source, id, canonicalStream.mBuffer, recipientSubId);
+            }
             converted.emplace(packet, std::move(convertedBody));
         }
     } catch (...) {
@@ -2205,6 +2285,205 @@ bool MagicStar::validatePlayerAuthInputAdapterAbi() {
     return false;
 }
 
+void MagicStar::noteRespawnBinding(
+    NetworkIdentifier const& source, MinecraftPacketIds id, std::string_view body, SubClientId recipientSubId
+) noexcept {
+    if (!mRespawnBindingReady.load(std::memory_order_acquire)
+        || !mMovementProbeEnabled.load(std::memory_order_acquire)
+        || recipientSubId != SubClientId::PrimaryClient) { return; }
+    try {
+        if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::Respawn) { return; }
+        auto identity = sessionIdentity(source);
+        auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+        if (!route || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing) { return; }
+        {
+            std::scoped_lock lock(mRespawnBindingMutex);
+            auto entry = mRespawnBindings.find(identity.ownerKey);
+            if (entry != mRespawnBindings.end()
+                && (entry->second.connectionToken != identity.connectionToken || entry->second.reported
+                    || (id == MinecraftPacketIds::StartGame ? entry->second.startGame.has_value()
+                                                          : entry->second.ready.has_value()))) { return; }
+            if (entry == mRespawnBindings.end() && mRespawnBindings.size() >= 128) { return; }
+        }
+        auto decoded = readRespawnBindingSample(id, body);
+        if (!decoded) { return; }
+        auto const& sample = *decoded;
+        // Close removes the route before taking this mutex; disable clears after publishing false.
+        // Recheck inside the lock so an in-flight serializer cannot recreate cleared connection state.
+        std::scoped_lock lock(mRespawnBindingMutex);
+        route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+        if (!mMovementProbeEnabled.load(std::memory_order_acquire) || !route
+            || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing) { return; }
+        auto entry = mRespawnBindings.find(identity.ownerKey);
+        if (entry == mRespawnBindings.end()) {
+            if (mRespawnBindings.size() >= 128) { return; }
+            RespawnBindingRecord record;
+            record.connectionToken = identity.connectionToken;
+            record.sequence = ++mRespawnBindingSequence;
+            entry = mRespawnBindings.emplace(identity.ownerKey, std::move(record)).first;
+        }
+        auto& record = entry->second;
+        if (record.connectionToken != identity.connectionToken || record.reported) { return; }
+        auto& slot = id == MinecraftPacketIds::StartGame ? record.startGame : record.ready;
+        if (!slot) { slot = sample; }
+    } catch (...) {
+        // An unavailable observation must not affect the original send or its conversion policy.
+    }
+}
+
+
+void MagicStar::sampleRespawnBindings(Level& level) noexcept {
+    if (!mRespawnBindingReady.load(std::memory_order_acquire) || !mMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
+    try {
+        struct PendingBinding { SessionIdentity identity; RespawnBindingRecord record; };
+        std::vector<PendingBinding> pending;
+        {
+            std::scoped_lock lock(mRespawnBindingMutex);
+            for (auto const& [owner, record] : mRespawnBindings) {
+                if (!record.reported && record.startGame && record.ready) {
+                    pending.push_back({{owner, record.connectionToken}, record});
+                }
+            }
+        }
+        if (pending.empty()) { return; }
+        level.forEachPlayer([&](Player& player) {
+            if (player.getClientSubId() != SubClientId::PrimaryClient) { return true; }
+            auto identity = sessionIdentity(player.getNetworkIdentifier());
+            for (auto const& sample : pending) {
+                if (sample.identity.ownerKey != identity.ownerKey
+                    || sample.identity.connectionToken != identity.connectionToken) { continue; }
+                auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+                auto session = mSessions.lookup(identity.ownerKey);
+                if (!route || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing
+                    || !session || session->connectionToken != identity.connectionToken
+                    || session->protocol != kP1001Protocol || session->state != SessionState::Authenticated) { continue; }
+                // Actor access is confined to this level callback, outside all probe locks.
+                auto runtimeId = player.getRuntimeID().rawID;
+                auto position = player.getPosition();
+                std::array<float, 3> playerPosition{position.x, position.y, position.z};
+                {
+                    std::scoped_lock lock(mRespawnBindingMutex);
+                    auto entry = mRespawnBindings.find(identity.ownerKey);
+                    route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+                    session = mSessions.lookup(identity.ownerKey);
+                    if (!mMovementProbeEnabled.load(std::memory_order_acquire) || entry == mRespawnBindings.end()
+                        || entry->second.connectionToken != identity.connectionToken
+                        || entry->second.sequence != sample.record.sequence || entry->second.reported
+                        || !route || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing
+                        || !session || session->connectionToken != identity.connectionToken
+                        || session->protocol != kP1001Protocol || session->state != SessionState::Authenticated) { continue; }
+                    entry->second.reported = true;
+                    entry->second.startGame.reset();
+                    entry->second.ready.reset();
+                }
+                // Fixed categories only. A tombstone prevents later Ready packets from repeating this report.
+                auto const& start = *sample.record.startGame;
+                auto const& ready = *sample.record.ready;
+                getSelf().getLogger().info(
+                    "MagicStar p1001 respawn_binding status=correlated sample={} startgame_owner_match={} "
+                    "respawn_owner_zero={} respawn_owner_match={} state_ready=1 startgame_requestable={} "
+                    "respawn_requestable={} player_requestable={} startgame_respawn_relation={} "
+                    "startgame_player_relation={} respawn_player_relation={}",
+                    sample.record.sequence, runtimeId != 0 && start.runtimeId == runtimeId,
+                    ready.runtimeId == 0, runtimeId != 0 && ready.runtimeId == runtimeId,
+                    bindingPositionRequestable(start.position), bindingPositionRequestable(ready.position),
+                    bindingPositionRequestable(playerPosition), bindingPositionRelation(start.position, ready.position),
+                    bindingPositionRelation(start.position, playerPosition), bindingPositionRelation(ready.position, playerPosition)
+                );
+            }
+            return true;
+        });
+    } catch (...) {
+        // Lack of a report is unobserved, not a successful binding or a reason to broaden hooks.
+    }
+}
+
+void MagicStar::clearRespawnBindings() {
+    std::scoped_lock lock(mRespawnBindingMutex);
+    mRespawnBindings.clear();
+}
+
+void MagicStar::eraseRespawnBinding(SessionIdentity const& identity) {
+    std::scoped_lock lock(mRespawnBindingMutex);
+    auto entry = mRespawnBindings.find(identity.ownerKey);
+    if (entry != mRespawnBindings.end() && entry->second.connectionToken == identity.connectionToken) {
+        mRespawnBindings.erase(entry);
+    }
+}
+
+bool MagicStar::validateRespawnBindingAbi() {
+    auto rejected = [&](char const* phase, int mode) {
+        getSelf().getLogger().warn("MagicStar p1001 respawn_binding status=contract_rejected phase={} mode={}", phase, mode);
+        return false;
+    };
+    try {
+        for (auto state : {0U, 1U, 2U}) {
+            for (auto runtime : {std::uint64_t{0}, std::uint64_t{300}, UINT64_MAX}) {
+                std::string expected("\x00\x00\xa0\x3f\x00\x00\x20\x40\x00\x00\x70\xc0", 12);
+                expected.push_back(static_cast<char>(state));
+                auto value = runtime;
+                while (value >= 128) {
+                    expected.push_back(static_cast<char>((value & 127U) | 128U));
+                    value >>= 7;
+                }
+                expected.push_back(static_cast<char>(value));
+                auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::Respawn);
+                if (!packet || packet->getId() != MinecraftPacketIds::Respawn) { return rejected("factory", -1); }
+                auto mode = static_cast<int>(packet->getSerializationMode());
+                if (packet->getSerializationMode() != SerializationMode::ManualOnly
+                    && packet->getSerializationMode() != SerializationMode::SideBySideLogOnMismatch) {
+                    return rejected("mode", mode);
+                }
+                ReadOnlyBinaryStream input(std::string_view(expected), false);
+                if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                    return rejected("read", mode);
+                }
+                BinaryStream first;
+                BinaryStream second;
+                packet->write(first);
+                packet->write(second);
+                if (first.mBuffer != expected || second.mBuffer != expected) { return rejected("write", mode); }
+                auto decoded = readRespawnBindingSample(MinecraftPacketIds::Respawn, expected);
+                if ((state == 1) != decoded.has_value()) { return rejected("parse_state", mode); }
+                if (decoded && (decoded->runtimeId != runtime
+                    || decoded->position != std::array<float, 3>{1.25F, 2.5F, -3.75F})) { return rejected("parse_fields", mode); }
+            }
+        }
+        return true;
+    } catch (...) { return rejected("exception", -1); }
+}
+
+void MagicStar::observeRespawnReady(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId
+) noexcept {
+    if (!mRespawnBindingReady.load(std::memory_order_acquire)
+        || !mMovementProbeEnabled.load(std::memory_order_acquire)
+        || recipientSubId != SubClientId::PrimaryClient) { return; }
+    try {
+        auto identity = sessionIdentity(source);
+        auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+        if (!route || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing) { return; }
+        {
+            std::scoped_lock lock(mRespawnBindingMutex);
+            auto entry = mRespawnBindings.find(identity.ownerKey);
+            if (entry != mRespawnBindings.end()
+                && (entry->second.connectionToken != identity.connectionToken || entry->second.reported
+                    || entry->second.ready.has_value())) { return; }
+            if (entry == mRespawnBindings.end() && mRespawnBindings.size() >= 128) { return; }
+        }
+        static thread_local bool observing = false;
+        if (observing || (packet.getSerializationMode() != SerializationMode::ManualOnly
+                          && packet.getSerializationMode() != SerializationMode::SideBySideLogOnMismatch)) { return; }
+        observing = true;
+        struct ResetObservation { bool& active; ~ResetObservation() { active = false; } } reset{observing};
+        BinaryStream stream;
+        packet.write(stream);
+        noteRespawnBinding(source, MinecraftPacketIds::Respawn, stream.mBuffer, recipientSubId);
+    } catch (...) {
+        // Probe failure never changes whether the original packet is forwarded.
+    }
+}
+
 void MagicStar::noteMovementInput(SessionIdentity const& identity) {
     if (!mMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
     try {
@@ -2219,11 +2498,13 @@ void MagicStar::noteMovementInput(SessionIdentity const& identity) {
         if (!mMovementProbeEnabled.load(std::memory_order_acquire) || !route || route->protocol != kP1001Protocol
             || route->state != ProtocolRouteState::Routing) {
             mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+            eraseRespawnBinding(identity);
         }
     } catch (...) {
         // Diagnostics must not change whether native input is forwarded.
         mMovementProbeEnabled.store(false, std::memory_order_release);
         mMovementProbe.clear();
+        clearRespawnBindings();
     }
 }
 
@@ -2259,6 +2540,7 @@ void MagicStar::sampleMovementPositions(Level& level) {
     } catch (...) {
         mMovementProbeEnabled.store(false, std::memory_order_release);
         mMovementProbe.clear();
+        clearRespawnBindings();
         getSelf().getLogger().warn("MagicStar p1001 movement_probe status=unavailable");
     }
 }
@@ -2837,6 +3119,7 @@ bool MagicStar::installHooks() {
     mLoginCanaryReady.store(pipelineReady, std::memory_order_release);
     mMovementProbeTick.store(0, std::memory_order_relaxed);
     mMovementProbe.clear();
+    clearRespawnBindings();
     bool probeReady = pipelineReady && mPlayerAuthInputAdapterReady.load(std::memory_order_acquire)
         && movementProbeEnvironmentEnabled();
     if (probeReady) {
@@ -2847,7 +3130,10 @@ bool MagicStar::installHooks() {
         } catch (...) { probeReady = false; }
     }
     mMovementProbeEnabled.store(probeReady, std::memory_order_release);
+    auto bindingReady = probeReady && validateRespawnBindingAbi();
+    mRespawnBindingReady.store(bindingReady, std::memory_order_release);
     if (movementProbeEnvironmentEnabled()) {
+        logger.info("MagicStar p1001 respawn_binding status={}", bindingReady ? "ready" : "unavailable");
         logger.info("MagicStar p1001 movement_probe status={}", probeReady ? "ready" : "prerequisite_unavailable");
     }
     if (pipelineReady) {
@@ -2973,6 +3259,7 @@ bool MagicStar::uninstallHooks() {
     mPlayerAuthInputAdapterReady.store(false, std::memory_order_release);
     mMovementProbeEnabled.store(false, std::memory_order_release);
     mMovementProbe.clear();
+    clearRespawnBindings();
     mChunkRequestAdapterReady.store(false, std::memory_order_release);
     mStartGameAdapterReady.store(false, std::memory_order_release);
     mStageProbeReady.store(false, std::memory_order_release);
