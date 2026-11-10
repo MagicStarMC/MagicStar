@@ -360,7 +360,7 @@ private:
     template <typename NativeHook>
     bool tryUnhook(char const* failureToken, char const* exceptionToken) {
         try {
-            if (NativeHook::unhook(false)) {
+            if (NativeHook::unhook()) {
                 return true;
             }
             getSelf().getLogger().warn("{}", failureToken);
@@ -2644,6 +2644,7 @@ bool MagicStar::validateAbi() {
 }
 
 bool MagicStar::installHooks() {
+    // Use LL's suspension policy for code patches; it does not drain in-flight callbacks.
     auto& logger = getSelf().getLogger();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     mStageDiagnosticFault = StageDiagnosticFault::Unset;
@@ -2651,14 +2652,14 @@ bool MagicStar::installHooks() {
 #endif
 
     try {
-        int requestResult = RequestNetworkSettingsHook::hook(false);
+        int requestResult = RequestNetworkSettingsHook::hook();
         if (requestResult != 0) {
             logger.error("MagicStar disabled: RequestNetworkSettings hook failed ({})", requestResult);
             return false;
         }
         mRequestHookInstalled = true;
 
-        int closeResult = ConnectionClosedHook::hook(false);
+        int closeResult = ConnectionClosedHook::hook();
         if (closeResult != 0) {
             logger.error("MagicStar disabled: connection-close hook failed ({})", closeResult);
             (void)uninstallHooks();
@@ -2686,7 +2687,7 @@ bool MagicStar::installHooks() {
     } else if (validateLoginCanaryAbi()) {
         int loginResult = -1;
         try {
-            loginResult = LoginHook::hook(false);
+            loginResult = LoginHook::hook();
         } catch (...) {
             logger.warn("MagicStar p1001 login canary stage=hook_exception");
         }
@@ -2702,7 +2703,7 @@ bool MagicStar::installHooks() {
         int startGameResult = -1;
         try {
             if (validateStartGameAdapterAbi()) {
-                startGameResult = P1001OutboundSendHook::hook(false);
+                startGameResult = P1001OutboundSendHook::hook();
             }
         } catch (...) {
             logger.warn("MagicStar p1001 start_game status=hook_exception");
@@ -2718,7 +2719,7 @@ bool MagicStar::installHooks() {
 
     if (mLoginHookInstalled) {
         int receiveResult = -1;
-        try { receiveResult = P1001InboundReceiveHook::hook(false); }
+        try { receiveResult = P1001InboundReceiveHook::hook(); }
         catch (...) { logger.warn("MagicStar p1001 login canary stage=receive_hook_exception"); }
         if (receiveResult == 0) {
             mInboundReceiveHookInstalled = true;
@@ -2774,7 +2775,7 @@ bool MagicStar::installHooks() {
     if (mStartGameAdapterReady.load(std::memory_order_acquire)) {
         int broadcastResult = -1;
         try {
-            broadcastResult = P1001BroadcastHook::hook(false);
+            broadcastResult = P1001BroadcastHook::hook();
         } catch (...) {
             logger.warn("MagicStar p1001 outbound status=broadcast_hook_exception");
         }
@@ -2859,7 +2860,7 @@ bool MagicStar::installHooks() {
         }
         int inboundResult = -1;
         try {
-            inboundResult = StageProbeInboundHook::hook(false);
+            inboundResult = StageProbeInboundHook::hook();
         } catch (...) {
             logger.warn("MagicStar p1001 stage_probe status=inbound_hook_exception");
         }
@@ -2869,7 +2870,7 @@ bool MagicStar::installHooks() {
 
             int sendResult = -1;
             try {
-                sendResult = StageProbeSendHook::hook(false);
+                sendResult = StageProbeSendHook::hook();
             } catch (...) {
                 logger.warn("MagicStar p1001 stage_probe status=send_hook_exception");
             }
@@ -2907,7 +2908,7 @@ bool MagicStar::installHooks() {
         } else {
             int authResult = -1;
             try {
-                authResult = StageDiagnosticAuthHook::hook(false);
+                authResult = StageDiagnosticAuthHook::hook();
             } catch (...) {
                 logger.warn("MagicStar stage_diagnostic status=auth_hook_exception");
             }
@@ -2926,7 +2927,7 @@ bool MagicStar::installHooks() {
                 } else {
                     int validationResult = -1;
                     try {
-                        validationResult = StageDiagnosticValidationHook::hook(false);
+                        validationResult = StageDiagnosticValidationHook::hook();
                     } catch (...) {
                         logger.warn(
                             "MagicStar stage_diagnostic status=validation_hook_exception"
