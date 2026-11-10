@@ -201,6 +201,11 @@ network palette values and all4096 indices per layer on actually received payloa
 Suffix NBT, target membership and rendering remain unverified. An independent stdin C++ comparison used the
 existing view; no source test/fixture files or upstream/native code were changed.
 
+The movement diagnostic uses the pinned gophertunnel PlayerAuthInput packet and public bitset/movement APIs.
+It sends bounded normal input and compares two positions obtained through the plugin's isolated native observer.
+Local wire checks and diagnostic counters do not establish native movement acceptance or official-client rendering.
+The coordinator keeps credentials out of receipts and leaves BDS online authentication authoritative.
+
 MIT License
 
 Copyright (c) 2019 Sandertv
