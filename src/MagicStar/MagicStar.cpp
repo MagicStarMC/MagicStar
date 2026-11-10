@@ -488,6 +488,7 @@ private:
     void clearRespawnBindings();
     void eraseRespawnBinding(SessionIdentity const& identity);
     bool validateRespawnBindingAbi();
+    bool validateInitialLoadingAbi();
     MovementPositionProbe                                 mMovementProbe;
     std::atomic_bool                                      mMovementProbeEnabled{false};
     std::atomic_uint64_t                                  mMovementProbeTick{0};
@@ -2453,6 +2454,38 @@ bool MagicStar::validateRespawnBindingAbi() {
     } catch (...) { return rejected("exception", -1); }
 }
 
+bool MagicStar::validateInitialLoadingAbi() {
+    int mode = -1;
+    auto rejected = [&](char const* phase) {
+        getSelf().getLogger().warn("MagicStar p1001 loading_end_contract status=contract_rejected phase={} mode={}", phase, mode);
+        return false;
+    };
+    try {
+        constexpr std::array<std::string_view, 3> bodies{
+            std::string_view("\x04\x00", 2),
+            std::string_view("\x04\x01\x00\x00\x00\x00", 6),
+            std::string_view("\x04\x01\x2c\x01\x00\x00", 6),
+        };
+        for (auto expected : bodies) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ServerboundLoadingScreenPacket);
+            if (!packet) { return rejected("factory"); }
+            mode = static_cast<int>(packet->getSerializationMode());
+            if (packet->getId() != MinecraftPacketIds::ServerboundLoadingScreenPacket) { return rejected("id"); }
+            ReadOnlyBinaryStream input(expected, false);
+            if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != expected.size()) {
+                return rejected("read");
+            }
+            BinaryStream first;
+            BinaryStream second;
+            packet->write(first);
+            packet->write(second);
+            if (first.mBuffer != expected || second.mBuffer != expected) { return rejected("write"); }
+            getSelf().getLogger().info("MagicStar p1001 loading_end_contract status=sample_verified mode={}", mode);
+        }
+        return true;
+    } catch (...) { return rejected("exception"); }
+}
+
 void MagicStar::observeRespawnReady(
     NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId
 ) noexcept {
@@ -3132,8 +3165,10 @@ bool MagicStar::installHooks() {
     mMovementProbeEnabled.store(probeReady, std::memory_order_release);
     auto bindingReady = probeReady && validateRespawnBindingAbi();
     mRespawnBindingReady.store(bindingReady, std::memory_order_release);
+    auto loadingReady = probeReady && validateInitialLoadingAbi();
     if (movementProbeEnvironmentEnabled()) {
         logger.info("MagicStar p1001 respawn_binding status={}", bindingReady ? "ready" : "unavailable");
+        logger.info("MagicStar p1001 loading_end_contract status={}", loadingReady ? "verified" : "unavailable");
         logger.info("MagicStar p1001 movement_probe status={}", probeReady ? "ready" : "prerequisite_unavailable");
     }
     if (pipelineReady) {
