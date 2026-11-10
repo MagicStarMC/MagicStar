@@ -24,6 +24,7 @@
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/ConnectionProtocolRoutes.h"
+#    include "MagicStar/MovementPositionProbe.h"
 #    include "MagicStar/PacketAdapters/BlockStateNetworkHash.h"
 #    include "MagicStar/PacketAdapters/P1001ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
@@ -64,6 +65,7 @@
 #    include "mc/world/level/chunk/SubChunk.h"
 #    include "mc/platform/threading/SpinLockImpl.h"
 #    include "mc/world/level/Level.h"
+#    include "mc/world/actor/player/Player.h"
 #    include "mc/world/level/BlockPalette.h"
 #    include "mc/deps/nbt/CompoundTagVariant.h"
 #    include "mc/world/level/biome/serialization/BiomeDefinitionData.h"
@@ -82,6 +84,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -315,6 +318,7 @@ public:
         auto identity = sessionIdentity(source);
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+        mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
 #endif
         (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
     }
@@ -328,11 +332,20 @@ public:
         (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
     }
 
-    void onServerTick() { (void)mSessions.purgeExpired(); }
+    void onServerTick(ll::event::ServerLevelTickEvent& event) {
+        (void)mSessions.purgeExpired();
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+        sampleMovementPositions(event.level());
+#else
+        (void)event;
+#endif
+    }
 
     void onServerStopping() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         mProtocolRoutes.clear();
+        mMovementProbeEnabled.store(false, std::memory_order_release);
+        mMovementProbe.clear();
 #endif
         mSessions.clear();
     }
@@ -374,6 +387,8 @@ private:
     [[nodiscard]] bool validateGraphicsAdapterAbi();
     [[nodiscard]] bool validateAttributeLayerAdapterAbi();
     void verifyOutboundSnapshot(NetworkIdentifier const& source);
+    void noteMovementInput(SessionIdentity const& identity);
+    void sampleMovementPositions(Level& level);
     [[nodiscard]] bool validateChunkRequestAdapterAbi();
     [[nodiscard]] bool validateChunkDeliveryAbi();
     [[nodiscard]] bool validateSubChunkStorageAbi();
@@ -396,6 +411,9 @@ private:
     std::atomic_bool                                      mSoundAdapterReady{false};
     std::atomic_bool                                      mTransactionAdapterReady{false};
     std::atomic_bool                                      mPlayerAuthInputAdapterReady{false};
+    MovementPositionProbe                                 mMovementProbe;
+    std::atomic_bool                                      mMovementProbeEnabled{false};
+    std::atomic_uint64_t                                  mMovementProbeTick{0};
     std::atomic_bool                                      mOutboundSnapshotVerified{false};
     std::mutex                                            mOutboundSnapshotMutex;
     bool                                                  mOutboundBroadcastHookInstalled = false;
@@ -841,6 +859,19 @@ bool playerAuthInputAdapterEnvironmentEnabled() {
     return length == 8 && std::string_view(value.data(), length) == "isolated";
 #    else
     auto const* value = std::getenv("MAGICSTAR_P1001_PLAYER_AUTH_INPUT_ADAPTER");
+    return value != nullptr && std::string_view(value) == "isolated";
+#    endif
+}
+
+bool movementProbeEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    DWORD length = GetEnvironmentVariableA(
+        "MAGICSTAR_P1001_MOVEMENT_PROBE", value.data(), static_cast<DWORD>(value.size())
+    );
+    return length == 8 && std::string_view(value.data(), length) == "isolated";
+#    else
+    auto const* value = std::getenv("MAGICSTAR_P1001_MOVEMENT_PROBE");
     return value != nullptr && std::string_view(value) == "isolated";
 #    endif
 }
@@ -2173,6 +2204,64 @@ bool MagicStar::validatePlayerAuthInputAdapterAbi() {
     return false;
 }
 
+void MagicStar::noteMovementInput(SessionIdentity const& identity) {
+    if (!mMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
+    try {
+        auto session = mSessions.lookup(identity.ownerKey);
+        if (!session || session->connectionToken != identity.connectionToken || session->protocol != kP1001Protocol
+            || session->state != SessionState::Authenticated) { return; }
+        (void)mMovementProbe.noteInput(identity.ownerKey, identity.connectionToken,
+                                     mMovementProbeTick.load(std::memory_order_relaxed));
+        // A close/disable can intervene after the authenticated lookup. Do not
+        // recreate a closed probe record or replace a newer connection's metadata.
+        auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+        if (!mMovementProbeEnabled.load(std::memory_order_acquire) || !route || route->protocol != kP1001Protocol
+            || route->state != ProtocolRouteState::Routing) {
+            mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+        }
+    } catch (...) {
+        // Diagnostics must not change whether native input is forwarded.
+        mMovementProbeEnabled.store(false, std::memory_order_release);
+        mMovementProbe.clear();
+    }
+}
+
+void MagicStar::sampleMovementPositions(Level& level) {
+    if (!mMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
+    auto tick = mMovementProbeTick.fetch_add(1, std::memory_order_relaxed) + 1;
+    try {
+        auto pending = mMovementProbe.pending(tick);
+        if (pending.empty()) { return; }
+        level.forEachPlayer([&](Player& player) {
+            auto identity = sessionIdentity(player.getNetworkIdentifier());
+            for (auto const& sample : pending) {
+                if (sample.ownerKey != identity.ownerKey || sample.connectionToken != identity.connectionToken) { continue; }
+                auto route = mProtocolRoutes.lookup(identity.ownerKey, identity.connectionToken);
+                auto session = mSessions.lookup(identity.ownerKey);
+                if (!route || route->protocol != kP1001Protocol || route->state != ProtocolRouteState::Routing
+                    || !session || session->connectionToken != identity.connectionToken
+                    || session->state != SessionState::Authenticated) { continue; }
+                auto position = player.getPosition();
+                if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
+                    || std::abs(position.x) > 30000000 || std::abs(position.y) > 30000000
+                    || std::abs(position.z) > 30000000) { continue; }
+                if (mMovementProbe.commit(sample, tick)) {
+                    // The sequence identifies only this temporary probe, never the player or network address.
+                    getSelf().getLogger().info(
+                        "MagicStar p1001 movement_probe status=position_sample sample={} inputs={} tick={} x={} y={} z={}",
+                        sample.sequence, sample.inputs, tick, position.x, position.y, position.z
+                    );
+                }
+            }
+            return true;
+        });
+    } catch (...) {
+        mMovementProbeEnabled.store(false, std::memory_order_release);
+        mMovementProbe.clear();
+        getSelf().getLogger().warn("MagicStar p1001 movement_probe status=unavailable");
+    }
+}
+
 bool MagicStar::processP1001InboundFrame(NetworkIdentifier const& source, std::string& packetFrame) {
     if (!mLoginCanaryReady.load(std::memory_order_acquire)) { return true; }
     // This fixed request contains no credentials and establishes the plaintext
@@ -2222,11 +2311,13 @@ bool MagicStar::processP1001InboundFrame(NetworkIdentifier const& source, std::s
     if (header && (*header & 0x3ffU) == 144) {
         auto status = packet_adapters::convertP1001PlayerAuthInputFrameToP975(packetFrame, converted);
         if (status == packet_adapters::P1001TransactionStatus::Unchanged) {
+            noteMovementInput(identity);
             return true;
         }
         if (status == packet_adapters::P1001TransactionStatus::Converted
             && mPlayerAuthInputAdapterReady.load(std::memory_order_acquire)) {
             packetFrame.swap(converted);
+            noteMovementInput(identity);
             return true;
         }
         (void)mProtocolRoutes.markClosing(identity.ownerKey, identity.connectionToken);
@@ -2733,6 +2824,21 @@ bool MagicStar::installHooks() {
         && (!wantsTransactions || mTransactionAdapterReady.load(std::memory_order_acquire))
         && (!wantsPlayerAuthInput || mPlayerAuthInputAdapterReady.load(std::memory_order_acquire));
     mLoginCanaryReady.store(pipelineReady, std::memory_order_release);
+    mMovementProbeTick.store(0, std::memory_order_relaxed);
+    mMovementProbe.clear();
+    bool probeReady = pipelineReady && mPlayerAuthInputAdapterReady.load(std::memory_order_acquire)
+        && movementProbeEnvironmentEnabled();
+    if (probeReady) {
+        try {
+            auto level = ll::service::getLevel();
+            if (level) { level->forEachPlayer([](Player&) { return true; }); }
+            else { probeReady = false; }
+        } catch (...) { probeReady = false; }
+    }
+    mMovementProbeEnabled.store(probeReady, std::memory_order_release);
+    if (movementProbeEnvironmentEnabled()) {
+        logger.info("MagicStar p1001 movement_probe status={}", probeReady ? "ready" : "prerequisite_unavailable");
+    }
     if (pipelineReady) {
         logger.info("MagicStar p1001 login canary stage=ready");
     }
@@ -2854,6 +2960,8 @@ bool MagicStar::uninstallHooks() {
     mSoundAdapterReady.store(false, std::memory_order_release);
     mTransactionAdapterReady.store(false, std::memory_order_release);
     mPlayerAuthInputAdapterReady.store(false, std::memory_order_release);
+    mMovementProbeEnabled.store(false, std::memory_order_release);
+    mMovementProbe.clear();
     mChunkRequestAdapterReady.store(false, std::memory_order_release);
     mStartGameAdapterReady.store(false, std::memory_order_release);
     mStageProbeReady.store(false, std::memory_order_release);
@@ -3042,7 +3150,7 @@ bool MagicStar::enable() {
     );
     mListeners.push_back(playerConnectListener);
     mListeners.push_back(eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
-        [this](ll::event::ServerLevelTickEvent&) { onServerTick(); }
+        [this](ll::event::ServerLevelTickEvent& event) { onServerTick(event); }
     ));
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
