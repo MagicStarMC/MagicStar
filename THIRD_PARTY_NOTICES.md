@@ -2,6 +2,18 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest inventory-response adapter independently compares the same fixed p1001 and
+canonical2225 commits below: `minecraft/protocol/writer.go`, `reader.go`, `item_stack.go`,
+`container.go`, and `packet/inventory_content.go`, `inventory_slot.go`, `item_stack_response.go`.
+It preserves native nonempty item data, restores the old network-ID zero tag and translates optional
+response framing. Official protocol2225 `InventorySlotPacketPayload.json` declares a uint8 container ID;
+actual pinned BDS factory serialization confirms a fixed byte, overriding the public reference helper
+for that one field. It is widened to the old varuint32 without clamping. The adapter rejects
+unrepresentable containers and filtered-name overrides. Native stone
+serialization checks, when observed, establish only the local codec branch; actual inventory actions,
+registry membership, client rendering and signed world acceptance remain separate. No upstream source
+implementation is copied.
+
 The isolated latest uncached terrain adapter independently compares the same fixed p1001 and
 canonical2225 commits below: `minecraft/protocol/packet/level_chunk.go`, `sub_chunk.go`,
 `sub_chunk_request.go`, `minecraft/protocol/sub_chunk.go`, and the primitive reader/writer helpers.
