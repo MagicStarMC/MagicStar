@@ -2,6 +2,21 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest-backend StartGame adapter independently compares p1001 commit
+`6353c49baf32edb06fb6af7a3c9c29baff9e2f6f` with canonical2225 commit
+`312cf3a12c0ec148d86a29e38f4dbf585e366974`: `minecraft/protocol/packet/start_game.go`,
+`minecraft/protocol/writer.go`, `minecraft/protocol/player.go`, `minecraft/protocol/block.go`,
+`minecraft/protocol/education.go`, `minecraft/protocol/experiments.go` and
+`minecraft/protocol/server_join_information.go`. It removes a zero editor migration byte,
+converts integer rule and permission encodings, accepts only ordinary non-Education worlds,
+and supplies the obsolete p1001 Education logging false. Other native spans, including the
+registry checksum and template UUID, remain unchanged. This is an independent implementation;
+upstream implementation code is not copied. The MIT notice below also covers this reference.
+Official Mojang protocol2225 metadata was checked at stable v1.26.60 commit
+`0879ab5c4c70be1bd520e32a8c49ea4a155616d6`, `json/StartGamePacket.json` and
+`json/StartGamePacketPayload.json`. Source agreement and a native factory guard do not prove
+authenticated target-client world rendering or complete registry compatibility.
+
 The authcheck native-login build uses an isolated copy of the same pinned module below. Its builder verifies the
 module sum and original `minecraft/dial.go` / `minecraft/protocol/login/request.go` hashes, excludes test sources,
 and changes only modern online request construction: the unchanged official OIDC token, same-key client-data

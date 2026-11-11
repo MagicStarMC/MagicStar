@@ -32,6 +32,9 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
+#    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
+#    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
 #endif
@@ -220,6 +223,7 @@ struct SessionIdentity {
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
+enum class LatestStartGameDisposition { PassOriginal, Convert, Reject };
 
 bool latestLoginEnvironmentEnabled() {
 #    if defined(_WIN32)
@@ -238,6 +242,15 @@ bool latestLoginEnvironmentEnabled() {
         if (!((digit >= L'0' && digit <= L'9') || (digit >= L'a' && digit <= L'f'))) { return false; }
     }
     return true;
+#    else
+    return false;
+#    endif
+}
+bool latestStartGameEnvironmentEnabled() {
+#    if defined(_WIN32)
+    std::array<char, 9> value{};
+    auto length = GetEnvironmentVariableA("MAGICSTAR_LATEST_P1001_START_GAME", value.data(), static_cast<DWORD>(value.size()));
+    return length == 8 && std::string_view(value.data(), length) == "isolated" && latestLoginEnvironmentEnabled();
 #    else
     return false;
 #    endif
@@ -414,6 +427,8 @@ public:
     bool processLatestLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet) noexcept;
     bool closeLatestLogin(BatchedNetworkPeer const* peer) noexcept;
     bool closeLatestLoginSource(NetworkIdentifier const& source) noexcept;
+    LatestStartGameDisposition latestStartGameDisposition(NetworkIdentifier const&, std::shared_ptr<BatchedNetworkPeer>&);
+    void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, std::shared_ptr<BatchedNetworkPeer> const&) noexcept;
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -518,6 +533,9 @@ private:
     bool armLatestLogin(SessionIdentity const& identity, std::shared_ptr<BatchedNetworkPeer> const& peer);
     std::atomic_bool mLatestLoginReady{false};
     bool mLatestLoginHookInstalled = false;
+    bool validateLatestStartGameAbi();
+    std::atomic_bool mLatestStartGameReady{false};
+    bool mLatestStartGameHookInstalled = false;
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     ConnectionProtocolRoutes                              mProtocolRoutes;
@@ -687,6 +705,7 @@ void MagicStar::clearIngress() noexcept {
             mIngressBindings.clear();
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             mLatestLoginReady.store(false, std::memory_order_release);
+            mLatestStartGameReady.store(false, std::memory_order_release);
 #endif
         }
         getSelf().getLogger().info("MagicStar ingress status=stop count={}", count);
@@ -941,6 +960,142 @@ LL_STATIC_HOOK(
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+LatestStartGameDisposition MagicStar::latestStartGameDisposition(
+    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer>& selected
+) {
+    auto identity = sessionIdentity(source);
+    std::scoped_lock lock(mIngressMutex);
+    IngressRecord const* match = nullptr;
+    std::shared_ptr<BatchedNetworkPeer> candidate;
+    for (auto const& [peer, record] : mIngressBindings) {
+        if (record.protocol != 1001
+            || record.identity.ownerKey != identity.ownerKey || record.identity.connectionToken != identity.connectionToken) { continue; }
+        auto retained = record.peer.lock();
+        if (!retained || retained.get() != peer || record.peer.owner_before(retained)
+            || retained.owner_before(record.peer)) { return LatestStartGameDisposition::Reject; }
+        if (match) { return LatestStartGameDisposition::Reject; }
+        match = &record;
+        candidate = std::move(retained);
+    }
+    if (!match) { return LatestStartGameDisposition::PassOriginal; }
+    selected = std::move(candidate);
+    // This selects wire metadata only; native authentication remains the sole authority.
+    return match->loginState == LatestLoginState::Forwarded
+        && mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active
+        && mLatestLoginReady.load(std::memory_order_acquire)
+        && mLatestStartGameReady.load(std::memory_order_acquire)
+        ? LatestStartGameDisposition::Convert : LatestStartGameDisposition::Reject;
+}
+
+void MagicStar::rejectLatestStartGame(
+    NetworkIdentifier const& source, SubClientId recipientSubId, std::shared_ptr<BatchedNetworkPeer> const& expected
+) noexcept {
+    if (!expected) { return; }
+    try {
+        auto identity = sessionIdentity(source);
+        bool matched = false;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            for (auto& [peer, record] : mIngressBindings) {
+                if (record.protocol == 1001
+                    && record.identity.ownerKey == identity.ownerKey && record.identity.connectionToken == identity.connectionToken
+                    && peer == expected.get() && !record.peer.owner_before(expected) && !expected.owner_before(record.peer)) {
+                    record.loginState = LatestLoginState::Closing;
+                    matched = true;
+                }
+            }
+            if (matched) { (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken); }
+        }
+        // A close during serialization can remove the original route. Never
+        // disconnect a later connection merely because its identifier matches.
+        if (matched) {
+            if (auto handler = ll::service::getServerNetworkHandler()) {
+                handler->disconnectClient(source, recipientSubId, Connection::DisconnectFailReason::BadPacket);
+            }
+        }
+    } catch (...) {}
+}
+
+bool MagicStar::validateLatestStartGameAbi() {
+    try {
+        auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
+        if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
+        auto& startGame = static_cast<StartGamePacket&>(*canonical);
+        startGame.mBlockNetworkIdsAreHashes = true;
+        startGame.mServerEnabledClientSideGeneration = false;
+        BinaryStream disabled;
+        canonical->write(disabled);
+        std::string disabledOutput;
+        auto disabledStatus = packet_adapters::convertP2225StartGameToP1001(disabled.mBuffer, disabledOutput);
+        startGame.mServerEnabledClientSideGeneration = true;
+        BinaryStream enabled;
+        canonical->write(enabled);
+        std::string enabledOutput;
+        auto enabledStatus = packet_adapters::convertP2225StartGameToP1001(enabled.mBuffer, enabledOutput);
+        if (disabledStatus != packet_adapters::StartGameConversionStatus::Converted
+            || enabledStatus != packet_adapters::StartGameConversionStatus::Converted
+            || disabled.mBuffer == enabled.mBuffer || disabledOutput != enabledOutput) {
+            getSelf().getLogger().warn("MagicStar latest_start_game stage=factory_conversion_rejected status={} bytes={}",
+                static_cast<int>(disabledStatus), disabled.mBuffer.size());
+            return false;
+        }
+        packet_adapters::P1001BodyPacket wrapper(*canonical, disabledOutput);
+        BinaryStream wrapped;
+        wrapper.write(wrapped);
+        if (wrapped.mBuffer != disabledOutput || wrapper.getId() != canonical->getId()
+            || wrapper.getName() != canonical->getName() || wrapper.mPriority != canonical->mPriority
+            || wrapper.mReliability != canonical->mReliability || wrapper.mSenderSubId != canonical->mSenderSubId
+            || wrapper.mIsHandled != canonical->mIsHandled || wrapper.mReceiveTimepoint != canonical->mReceiveTimepoint
+            || wrapper.mHandler != canonical->mHandler || wrapper.mCompressible != canonical->mCompressible) { return false; }
+        getSelf().getLogger().info("MagicStar latest_start_game stage=native_factory_verified bytes={} target_bytes={}",
+            disabled.mBuffer.size(), disabledOutput.size());
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar latest_start_game stage=native_factory_rejected");
+    return false;
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    LatestStartGameSendHook,
+    ll::memory::HookPriority::Normal,
+    NetworkSystem,
+    &NetworkSystem::send,
+    void,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId
+) {
+    if (packet.getId() != MinecraftPacketIds::StartGame) { origin(source, packet, recipientSubId); return; }
+    auto& plugin = MagicStar::getInstance();
+    std::optional<packet_adapters::P1001BodyPacket> converted;
+    std::shared_ptr<BatchedNetworkPeer> selected;
+    auto disposition = LatestStartGameDisposition::Reject;
+    try { disposition = plugin.latestStartGameDisposition(source, selected); } catch (...) {}
+    if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
+    try {
+        if (disposition == LatestStartGameDisposition::Convert) {
+            BinaryStream stream;
+            packet.write(stream);
+            std::string target;
+            auto status = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target);
+            if (status == packet_adapters::StartGameConversionStatus::Converted) {
+                converted.emplace(packet, std::move(target));
+            } else {
+                plugin.getSelf().getLogger().warn("MagicStar latest_start_game stage=conversion_rejected status={} bytes={}",
+                    static_cast<int>(status), stream.mBuffer.size());
+            }
+        }
+        std::shared_ptr<BatchedNetworkPeer> rechecked;
+        if (converted && (plugin.latestStartGameDisposition(source, rechecked) != LatestStartGameDisposition::Convert
+            || rechecked.get() != selected.get() || rechecked.owner_before(selected) || selected.owner_before(rechecked))) {
+            converted.reset();
+        }
+    } catch (...) { converted.reset(); }
+    if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
+    origin(source, *converted, recipientSubId);
+    plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded");
+}
+
 LL_TYPE_INSTANCE_HOOK(
     LatestLoginHook,
     ll::memory::HookPriority::High,
@@ -3369,7 +3524,11 @@ bool MagicStar::installHooks() {
     // Use LL's suspension policy for code patches; it does not drain in-flight callbacks.
     auto& logger = getSelf().getLogger();
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    mLatestLoginReady.store(false, std::memory_order_release);
+    {
+        std::scoped_lock lock(mIngressMutex);
+        mLatestLoginReady.store(false, std::memory_order_release);
+        mLatestStartGameReady.store(false, std::memory_order_release);
+    }
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     mStageDiagnosticFault = StageDiagnosticFault::Unset;
@@ -3427,6 +3586,14 @@ bool MagicStar::installHooks() {
                 return false;
             }
             mLatestLoginHookInstalled = true;
+            if (latestStartGameEnvironmentEnabled()) {
+                if (!validateLatestStartGameAbi() || LatestStartGameSendHook::hook() != 0) {
+                    logger.error("MagicStar latest_start_game stage=install_rejected");
+                    (void)uninstallHooks();
+                    return false;
+                }
+                mLatestStartGameHookInstalled = true;
+            }
         }
 #endif
     } catch (...) {
@@ -3440,11 +3607,13 @@ bool MagicStar::installHooks() {
         mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mLatestLoginReady.store(mLatestLoginHookInstalled, std::memory_order_release);
+        mLatestStartGameReady.store(mLatestStartGameHookInstalled, std::memory_order_release);
 #endif
     }
     logger.info("MagicStar F001 hooks installed: request-settings, connection-close, ingress-receive");
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     logger.info("MagicStar latest_login stage={}", mLatestLoginHookInstalled ? "ready" : "environment_disabled");
+    logger.info("MagicStar latest_start_game stage={}", mLatestStartGameHookInstalled ? "ready" : "environment_disabled");
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -3735,7 +3904,7 @@ bool MagicStar::hasInstalledHooks() const {
     bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled
         || mIngressReceiveHookInstalled;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    hasOwnership = hasOwnership || mLatestLoginHookInstalled;
+    hasOwnership = hasOwnership || mLatestLoginHookInstalled || mLatestStartGameHookInstalled;
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
@@ -3751,9 +3920,14 @@ bool MagicStar::uninstallHooks() {
         mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mLatestLoginReady.store(false, std::memory_order_release);
+        mLatestStartGameReady.store(false, std::memory_order_release);
 #endif
     }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    if (mLatestStartGameHookInstalled && tryUnhook<LatestStartGameSendHook>(
+            "MagicStar latest_start_game stage=unhook_failed", "MagicStar latest_start_game stage=unhook_exception")) {
+        mLatestStartGameHookInstalled = false;
+    }
     if (mLatestLoginHookInstalled && tryUnhook<LatestLoginHook>(
             "MagicStar latest_login stage=unhook_failed", "MagicStar latest_login stage=unhook_exception")) {
         mLatestLoginHookInstalled = false;
@@ -4053,6 +4227,7 @@ bool MagicStar::disable() {
         if (!latestConnectionsActive) {
             mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
             mLatestLoginReady.store(false, std::memory_order_release);
+            mLatestStartGameReady.store(false, std::memory_order_release);
         }
     }
     if (latestConnectionsActive) {
