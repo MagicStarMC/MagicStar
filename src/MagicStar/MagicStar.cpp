@@ -9,10 +9,11 @@
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/mod/RegisterHelper.h"
 
-#include "mc/common/SharedConstants.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
+#include "mc/network/IPacketHandlerDispatcher.h"
+#include "mc/network/MinecraftPackets.h"
 #include "mc/network/ServerNetworkHandler.h"
 #include "mc/network/connection/DisconnectFailReason.h"
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
@@ -117,14 +118,22 @@ namespace {
 constexpr int kCanonicalProtocol = ProtocolRegistry::kCanonicalProtocol;
 constexpr int kNativeRejectProtocol = 0;
 constexpr char kTargetBdsSha256[] =
-    "6E87A27FFB89EA178F257C39D0718A763930366DF991DFE0A6561C19109FF7A8";
+    "D7B26D6C5E8F3E910F66E8CBF7E1DFDE06E570032349BF7ABDD070DEB6E9D884";
 
 static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
-              "MagicStar requires the LL 26.20 RequestNetworkSettings payload layout");
+              "MagicStar requires the LL 26.60 RequestNetworkSettings payload layout");
 static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) == 0,
               "MagicStar requires the protocol field at payload offset zero");
 static_assert(sizeof(NetworkIdentifier) == 176,
-              "MagicStar requires the LL 26.20 NetworkIdentifier layout");
+              "MagicStar requires the LL 26.60 NetworkIdentifier layout");
+static_assert(sizeof(IPacketHandlerDispatcher) == sizeof(void*),
+              "MagicStar requires the Windows x64 dispatcher interface layout");
+
+// The public interface declares the virtual destructor before handle. Our
+// Windows x64 compiler emits vcall{8}; LL's slot helper misses this short thunk.
+constexpr std::size_t kRequestDispatcherHandleSlot = 1;
+
+std::uintptr_t gRequestDispatcherTarget = 0;
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 constexpr int kP1001Protocol = 1001;
@@ -200,8 +209,8 @@ struct SessionIdentity {
 
 SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
     auto endpoint = source.getIPAndPort();
-    if (source.getType() == NetworkIdentifier::Type::RakNet) {
-        auto guid = source.getRakNetGUID();
+    if (source.mType == NetworkIdentifier::Type::RakNet) {
+        auto const& guid = source.mGuid;
         return {
             "raknet:" + std::to_string(guid.g),
             endpoint + "#" + std::to_string(guid.systemIndex),
@@ -213,7 +222,7 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
         endpoint = serialized;
     }
     return {
-        "type:" + std::to_string(static_cast<int>(source.getType())) + ":" + serialized,
+        "type:" + std::to_string(static_cast<int>(source.mType)) + ":" + serialized,
         endpoint,
     };
 }
@@ -514,32 +523,51 @@ private:
 #endif
 };
 
-LL_TYPE_INSTANCE_HOOK(
+LL_STATIC_HOOK(
     RequestNetworkSettingsHook,
     ll::memory::HookPriority::High,
-    ServerNetworkHandler,
-    &ServerNetworkHandler::$handle,
+    gRequestDispatcherTarget,
     void,
+    IPacketHandlerDispatcher const* dispatcher,
     NetworkIdentifier const& source,
-    RequestNetworkSettingsPacket const& packet
+    NetEventCallback& callback,
+    std::shared_ptr<Packet>& packet
 ) {
-    auto disposition = MagicStar::getInstance().processRequest(source, packet);
-    if (disposition == RequestDisposition::PassOriginal) {
-        origin(source, packet);
+    if (!packet) {
         return;
     }
+    if (packet->getId() != MinecraftPacketIds::RequestNetworkSettings) {
+        origin(dispatcher, source, callback, packet);
+        return;
+    }
+    auto& request = static_cast<RequestNetworkSettingsPacket&>(*packet);
+    auto disposition = MagicStar::getInstance().processRequest(source, request);
+    if (disposition == RequestDisposition::PassOriginal) {
+        origin(dispatcher, source, callback, packet);
+        return;
+    }
+    if (disposition == RequestDisposition::Drop) {
+        return;
+    }
+
+    // The latest SDK exposes the dispatcher but cannot construct this packet's
+    // native vtable. Reuse its payload for native rejection and restore it even
+    // if dispatch throws; no packet escapes with a substituted protocol.
+    auto const requestOwner = packet;
+    struct RestoreClientVersion {
+        RequestNetworkSettingsPacketPayload& payload;
+        int original;
+        ~RestoreClientVersion() { payload.mClientNetworkVersion = original; }
+    } restore{request, request.mClientNetworkVersion};
     if (disposition == RequestDisposition::NativeVersionReject) {
-        RequestNetworkSettingsPacket rejected;
-        rejected.mClientNetworkVersion = kNativeRejectProtocol;
-        origin(source, rejected);
+        request.mClientNetworkVersion = kNativeRejectProtocol;
     }
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     if (disposition == RequestDisposition::ForwardCanonicalCanary) {
-        RequestNetworkSettingsPacket canonical;
-        canonical.mClientNetworkVersion = kCanonicalProtocol;
-        origin(source, canonical);
+        request.mClientNetworkVersion = kCanonicalProtocol;
     }
 #endif
+    origin(dispatcher, source, callback, packet);
 }
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -2920,33 +2948,22 @@ bool MagicStar::validateBdsImage() {
 
 bool MagicStar::validateAbi() {
     auto& logger = getSelf().getLogger();
-    auto bdsProtocol = SharedConstants::NetworkProtocolVersion();
     auto llProtocol  = ll::getNetworkProtocolVersion();
 
     logger.info(
-        "MagicStar ABI target: bds_protocol={}, ll_reported_protocol={}, bds_sha256={}",
-        bdsProtocol,
+        "MagicStar ABI target: canonical_protocol={}, ll_reported_protocol={}, bds_sha256={}",
+        kCanonicalProtocol,
         llProtocol,
         kTargetBdsSha256
     );
 
-    if (bdsProtocol != kCanonicalProtocol) {
+    if (llProtocol != kCanonicalProtocol) {
         logger.error(
-            "MagicStar disabled: BDS protocol {} does not match canonical protocol {}",
-            bdsProtocol,
+            "MagicStar disabled: LeviLamina target protocol {} does not match canonical protocol {}",
+            llProtocol,
             kCanonicalProtocol
         );
         return false;
-    }
-
-    if (llProtocol != kCanonicalProtocol) {
-        // LeviLamina 26.20's generated banner value is known to report 944. It is
-        // informational only; the official BDS SharedConstants value is authoritative.
-        logger.warn(
-            "LeviLamina reported protocol {} (known banner mismatch); using BDS protocol {}",
-            llProtocol,
-            bdsProtocol
-        );
     }
 
     if (sizeof(RequestNetworkSettingsPacketPayload) != sizeof(int)
@@ -2967,6 +2984,23 @@ bool MagicStar::installHooks() {
 #endif
 
     try {
+        // Resolve the implementation from the public native factory: this
+        // packet's named dispatcher specialization is absent in current SDKs.
+        auto request = MinecraftPackets::createPacket(MinecraftPacketIds::RequestNetworkSettings);
+        if (!request || request->getId() != MinecraftPacketIds::RequestNetworkSettings
+            || !request->mHandler) {
+            logger.error(
+                "MagicStar disabled: native request dispatcher unavailable packet={} handler={}",
+                static_cast<bool>(request), request && request->mHandler
+            );
+            return false;
+        }
+        auto table = *reinterpret_cast<void* const* const*>(request->mHandler);
+        gRequestDispatcherTarget = reinterpret_cast<std::uintptr_t>(table[kRequestDispatcherHandleSlot]);
+        if (!gRequestDispatcherTarget) {
+            logger.error("MagicStar disabled: native request dispatcher target missing");
+            return false;
+        }
         int requestResult = RequestNetworkSettingsHook::hook();
         if (requestResult != 0) {
             logger.error("MagicStar disabled: RequestNetworkSettings hook failed ({})", requestResult);
@@ -3353,7 +3387,8 @@ RequestDisposition MagicStar::processRequest(
     }
     int protocol = packet.mClientNetworkVersion;
     auto& logger = getSelf().getLogger();
-    if (source.isUnassigned()) {
+    if (source.mType == NetworkIdentifier::Type::Invalid
+        || (source.mType == NetworkIdentifier::Type::NetherNet && !source.mNetherNetId.isValid())) {
         logger.warn("MagicStar dropped unassigned network identity (protocol={})", protocol);
         return RequestDisposition::Drop;
     }
@@ -3414,7 +3449,7 @@ RequestDisposition MagicStar::processRequest(
         return RequestDisposition::NativeVersionReject;
     }
 
-    // Protocol 975 is already the BDS canonical protocol. No packet or Ping mutation
+    // The enabled protocol is already the BDS canonical protocol. No packet or Ping mutation
     // is needed in F001; the original handler continues with native online auth.
     return RequestDisposition::PassOriginal;
 }
@@ -3469,7 +3504,7 @@ bool MagicStar::enable() {
     if (!validateAbi() || !installHooks()) {
         onServerStopping();
         getSelf().getLogger().error(
-            "MagicStar F001 extension disabled; BDS remains on native p975 pass-through"
+            "MagicStar extension disabled; BDS retains its native protocol"
         );
         return true;
     }
@@ -3525,7 +3560,7 @@ bool MagicStar::enable() {
 #endif
 
     getSelf().getLogger().info(
-        "MagicStar F001 enabled: canonical p975, 944/1001/766 disabled, Ping untouched"
+        "MagicStar enabled: canonical p{}, cross-version adapters pending, Ping untouched", kCanonicalProtocol
     );
     return true;
 }

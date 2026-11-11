@@ -1,42 +1,39 @@
 # MagicStar Protocol Plugin
 
-MagicStar 是面向 LeviLamina / Bedrock Dedicated Server 的单端口多协议插件。
-后端目标是 Minecraft Bedrock `1.26.20.5`，network protocol `975`。当前 F001 只对 `975`
-做原生透传；历史版本先完成协议捕获和受控拒绝，后续 adapter 切片通过后才会声明支持：
+MagicStar 是面向 LeviLamina / Bedrock Dedicated Server 的多版本协议插件，当前正在开发。
+当前构建目标已迁移到官方稳定版 **LeviLamina 26.60.6 / BDS 1.26.60.6 / protocol 2225**，
+安装目录为 `mods/MagicStar/`。仅允许精确匹配的原生协议，旧客户端适配正在迁移。
 
-- `1.26.10` / protocol `944`
-- `1.26.20` / protocol `975`
-- `1.26.30` / protocol `1001`
+| 客户端协议 | 当前最新后端状态 |
+| --- | --- |
+| 2225 / 1.26.60 | 原生路径；构建、加载及 RakNet 登录前网络设置响应已实测 |
+| 2168 / 1.26.40 | 未启用，等待迁移 |
+| 1001 / 1.26.30 | 未启用，旧后端实验保留；地形、回弹、移动和断线验收仍待完成 |
+| 975 / 1.26.20、944 / 1.26.10 | 未启用，等待迁移与回归 |
+| 766 / 1.21.50 | 研究队列 |
 
-`1.21.50` / `766` 只列入研究队列，尚未支持。
+## 最新后端与验证范围
 
-## 当前架构
+插件使用最新版 SDK 的原生包工厂获取请求分发入口，按连接记录 `RequestNetworkSettings` 的
+协议号，并保留 BDS 原生认证和版本拒绝逻辑。运行时核对 LL 目标协议、公开布局及精确 BDS
+镜像 SHA-256；不匹配时停用扩展。连接关闭和停服会清理记录。
 
-MagicStar 使用锁定 BDS/LeviLamina ABI 的原生 hook，在 `RequestNetworkSettings` 边界记录协议，
-并让 canonical p975 继续走 BDS 原生在线认证。F001 尚未安装 Packet read/write 或历史 schema
-转换 hook；944/1001/766/未知协议通过 BDS 原生 VersionMismatch 路径受控拒绝。
+BDS 1.26.60.6 默认使用 **NetherNet**。默认传输下，插件加载、镜像校验、两个 hook 安装及
+正常停服已实测。另在独占实例显式设置 `transport=raknet` 后，2225 返回网络设置，
+2224/2226 和旧协议返回版本不匹配，全部没有发送 Login。
+但该 BDS 启动时明确提示正式玩家连接只支持 NetherNet；RakNet 登录前响应不能证明玩家可进服。
+最新版客户端的 NetherNet 在线登录、世界、移动与正常断线，以及旧客户端的传输兼容，仍需实测。
 
-```mermaid
-flowchart LR
-    C["Client 944 / 975 / 1001"] -->|"one UDP endpoint"| R["RakNet + RequestNetworkSettings"]
-    R --> H["MagicStar private hooks"]
-    H -->|"p975 native pass-through"| W["World / gameplay"]
-```
+## 构建
 
-这不是纯公开 LeviLamina API 方案。它依赖 BDS 私有符号和精确 ABI，因此每个 BDS patch 必须有
-独立构建、启动自检和真实客户端验收。Go/gophertunnel 保留为抓包、codec 对照和未来侧车备选，
-不作为当前首版运行时依赖。
+安装最新官方 xmake 包配方后执行 `xmake f -c -y --tests=n --p1001_login_canary=n`、
+`xmake build MagicStar` 和 `xmake package MagicStar`。LL 依赖固定为 26.60.6，
+BDS 镜像固定为 1.26.60.6，运行时数据固定为 26.60.6-server.13。
 
-F001 的自动化负向矩阵和 p975 Login 阶段探针已通过；真实 Xbox 在线客户端的 StartGame、移动、
-聊天和断开仍是发布门槛。
+`p1001_login_canary=y` 在当前最新 SDK 下会明确拒绝配置。以下实验说明属于旧 p975 后端的
+历史实现，不能用于当前构建，也不代表最新版后端已支持旧客户端。不会以构建或登录前探测替代实机世界验收。
 
-## 单端口行为
-
-服务器列表 Ping 保持原始 p975 数据，不按版本修改。客户端真正连接后，在
-`RequestNetworkSettingsPacket::mClientNetworkVersion` 中报告协议；MagicStar 用这个值做精确
-allowlist 和每连接状态绑定。无法识别的协议会受控断开，不会选择“最近版本”。
-
-## p1001 StartGame 实验转换
+## 历史 p975 后端的 p1001 实验转换
 
 canary 构建现已包含按连接发送的 `StartGame` 格式转换。它在 p975 原始序列化结果的两个位置
 补入 p1001 新增的三个字段，保留其余字段字节及发送优先级、可靠性、压缩属性和 subclient，
