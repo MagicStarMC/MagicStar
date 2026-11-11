@@ -34,8 +34,10 @@
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "mc/network/packet/ResourcePackClientResponsePacket.h"
+#    include "mc/network/packet/PlayerAuthInputPacket.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/LoginPacket.h"
@@ -527,6 +529,7 @@ private:
         bool firstFrameObserved = false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
+        bool movementFrameObserved = false;
 #endif
     };
     std::mutex mIngressMutex;
@@ -538,6 +541,7 @@ private:
     bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
     bool validateLatestResourcePacksAbi();
+    bool validateLatestPlayerAuthInputAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -772,6 +776,9 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
         bool prepared = false;
         bool accepted = false;
         bool resourceResponse = false;
+        bool firstMovement = false;
+        bool movementRejected = false;
+        auto movementStatus = packet_adapters::PlayerAuthInputConversionStatus::Malformed;
         auto originalSize = frame.size();
         {
             std::scoped_lock lock(mIngressMutex);
@@ -795,6 +802,17 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                             && packet_adapters::convertP1001ResourcePackResponseToP2225(frame, converted)
                                 == packet_adapters::ResourcePackConversionStatus::Converted;
                         if (accepted) { frame.swap(converted); }
+                    } else if (packetId == 144) {
+                        std::string converted;
+                        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
+                            movementStatus = packet_adapters::convertP1001PlayerAuthInputToP2225(frame, converted);
+                        }
+                        accepted = movementStatus == packet_adapters::PlayerAuthInputConversionStatus::Converted;
+                        if (accepted) {
+                            frame.swap(converted);
+                            firstMovement = !record.movementFrameObserved;
+                            record.movementFrameObserved = true;
+                        } else { movementRejected = true; }
                     }
                 } else if (record.loginState == LatestLoginState::AwaitingLogin && *header == 1) {
                     auto prefix = packet_adapters::inspectP1001LoginPrefix(frame);
@@ -811,6 +829,13 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 }
             }
             if (!accepted) { record.loginState = LatestLoginState::Closing; }
+        }
+        if (firstMovement) {
+            getSelf().getLogger().info("MagicStar latest_player_input stage=format_converted sequence={} count=1 bytes={} target_bytes={}",
+                sequence, originalSize, frame.size());
+        } else if (movementRejected) {
+            getSelf().getLogger().warn("MagicStar latest_player_input stage=format_rejected sequence={} status={} bytes={}",
+                sequence, static_cast<int>(movementStatus), originalSize);
         }
         if (resourceResponse) {
             getSelf().getLogger().info("MagicStar latest_resource_packs stage=response packet_id=8 bytes={} target_bytes={} status={}",
@@ -1080,8 +1105,63 @@ bool MagicStar::validateLatestResourcePacksAbi() {
     return false;
 }
 
+bool MagicStar::validateLatestPlayerAuthInputAbi() {
+    static_assert(static_cast<int>(PlayerAuthInputPacketPayload::InputData::InputNum) == 66);
+    static_assert(static_cast<int>(NewInteractionModel::Count) == 3);
+    try {
+        auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::PlayerAuthInputPacket);
+        if (!canonical || canonical->getId() != MinecraftPacketIds::PlayerAuthInputPacket) { return false; }
+        BinaryStream body;
+        canonical->write(body);
+        auto layout = packet_adapters::validateP2225OrdinaryPlayerAuthInputBody(body.mBuffer);
+        if (!layout) {
+            auto const& payload = static_cast<PlayerAuthInputPacket const&>(*canonical);
+            getSelf().getLogger().warn(
+                "MagicStar latest_player_input stage=native_format_rejected bytes={} serialization_mode={} input_mode={} play_mode={} interaction_model={}",
+                body.mBuffer.size(), static_cast<int>(canonical->getSerializationMode()),
+                static_cast<int>(payload.mInputMode), static_cast<int>(payload.mPlayMode),
+                static_cast<int>(payload.mNewInteractionModel)
+            );
+            return false;
+        }
+        auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::PlayerAuthInputPacket);
+        if (!decoded || decoded->getId() != MinecraftPacketIds::PlayerAuthInputPacket) { return false; }
+        ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+        if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != body.mBuffer.size()) {
+            getSelf().getLogger().warn("MagicStar latest_player_input stage=native_read_rejected bytes={} consumed={} overflow={}",
+                body.mBuffer.size(), input.mReadPointer, input.mHasOverflowed);
+            return false;
+        }
+        auto const& originalFlags = static_cast<PlayerAuthInputPacket const&>(*canonical).mInputData.get().mContainer;
+        auto const& decodedFlags = static_cast<PlayerAuthInputPacket const&>(*decoded).mInputData.get().mContainer;
+        if (layout->interactionModel != static_cast<std::uint32_t>(static_cast<PlayerAuthInputPacket const&>(*canonical).mNewInteractionModel)
+            || layout->interactionModel != static_cast<std::uint32_t>(static_cast<PlayerAuthInputPacket const&>(*decoded).mNewInteractionModel)) {
+            getSelf().getLogger().warn("MagicStar latest_player_input stage=native_model_rejected");
+            return false;
+        }
+        for (std::size_t index = 0; index < layout->flags.size(); ++index) {
+            if (originalFlags.test(index) != layout->flags[index]
+                || decodedFlags.test(index) != layout->flags[index]) {
+                getSelf().getLogger().warn("MagicStar latest_player_input stage=native_flags_rejected");
+                return false;
+            }
+        }
+        BinaryStream roundtrip;
+        decoded->write(roundtrip);
+        if (roundtrip.mBuffer != body.mBuffer) {
+            getSelf().getLogger().warn("MagicStar latest_player_input stage=native_roundtrip_rejected");
+            return false;
+        }
+        getSelf().getLogger().info("MagicStar latest_player_input stage=native_factory_verified bytes={} flags_count={} interaction_model={}",
+            body.mBuffer.size(), layout->flagsCount, layout->interactionModel);
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar latest_player_input stage=native_factory_rejected");
+    return false;
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
-    if (!validateLatestResourcePacksAbi()) { return false; }
+    if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }

@@ -2,6 +2,16 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest authoritative movement-input adapter independently compares the same fixed p1001
+and canonical2225 commits below, using `minecraft/protocol/packet/player_auth_input.go`, latest
+`minecraft/protocol/input_flags.go`, and actor-ID primitive declarations in `minecraft/protocol/writer.go`.
+The first 65 semantic input flag IDs are unchanged; canonical2225 adds InternalUpdate at65 and encodes
+the set as a count followed by signed-varint IDs. The adapter translates that representation, the signed
+interaction model and optional-field presence framing while preserving the original finite movement
+scalars, tick and header/subclients. Ordinary and known vehicle input are handled; item, stack and block
+action tails are rejected until separately implemented. This does not change native anti-cheat or prove
+that actual player movement was accepted. No upstream implementation source is copied.
+
 The isolated latest resource-pack bootstrap adapter independently follows the same fixed p1001 and
 canonical2225 commits listed below, using `minecraft/protocol/packet/resource_packs_info.go`,
 `resource_pack_stack.go`, `resource_pack_client_response.go`, and the shared
