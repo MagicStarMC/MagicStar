@@ -1,4 +1,5 @@
 #include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/PacketAdapters/PacketWire.h"
 
 #include "ll/api/Versions.h"
 #include "ll/api/event/EventBus.h"
@@ -8,8 +9,10 @@
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/mod/RegisterHelper.h"
+#include "ll/api/service/Bedrock.h"
 
 #include "mc/network/NetworkConnection.h"
+#include "mc/network/BatchedNetworkPeer.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
 #include "mc/network/IPacketHandlerDispatcher.h"
@@ -38,8 +41,6 @@
 #    include "MagicStar/PacketAdapters/P1001AttributeLayerAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#    include "MagicStar/PacketAdapters/PacketWire.h"
-#    include "ll/api/service/Bedrock.h"
 #    include "mc/deps/identity/edu_common/MessToken.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
@@ -90,17 +91,17 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include <bit>
-#    include <mutex>
-#    include <string_view>
 #    include <type_traits>
-#    include <unordered_map>
 #    if !defined(_WIN32)
 #        include <cstdlib>
 #    endif
@@ -369,6 +370,9 @@ public:
         RequestNetworkSettingsPacket const& packet
     );
 
+    void bindIngress(NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer, int protocol) noexcept;
+    void observeIngress(BatchedNetworkPeer const* peer, std::string_view frame) noexcept;
+
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
     void noteRespawnBinding(NetworkIdentifier const&, MinecraftPacketIds, std::string_view, SubClientId) noexcept;
@@ -383,6 +387,7 @@ public:
 
     void onConnectionClosed(NetworkIdentifier const& source) {
         auto identity = sessionIdentity(source);
+        eraseIngress(identity);
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
         mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
@@ -411,6 +416,7 @@ public:
     }
 
     void onServerStopping() {
+        clearIngress();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         mProtocolRoutes.clear();
         mMovementProbeEnabled.store(false, std::memory_order_release);
@@ -426,6 +432,9 @@ private:
     bool installHooks();
     bool uninstallHooks();
     [[nodiscard]] bool hasInstalledHooks() const;
+    void purgeIngressExpired();
+    void eraseIngress(SessionIdentity const& identity) noexcept;
+    void clearIngress() noexcept;
 
     template <typename NativeHook>
     bool tryUnhook(char const* failureToken, char const* exceptionToken) {
@@ -447,6 +456,18 @@ private:
     std::atomic<NativeHookLifecycle>                     mHookLifecycle{NativeHookLifecycle::Inactive};
     bool                                                 mRequestHookInstalled = false;
     bool                                                 mConnectionClosedHookInstalled = false;
+    bool                                                 mIngressReceiveHookInstalled = false;
+    struct IngressRecord {
+        std::weak_ptr<BatchedNetworkPeer> peer;
+        SessionIdentity identity;
+        std::uint64_t sequence;
+        NetworkIdentifier::Type transport;
+        int protocol;
+        bool firstFrameObserved = false;
+    };
+    std::mutex mIngressMutex;
+    std::unordered_map<BatchedNetworkPeer const*, IngressRecord> mIngressBindings;
+    std::uint64_t mIngressSequence = 0;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     ConnectionProtocolRoutes                              mProtocolRoutes;
     std::mutex                                            mRouteAdmissionMutex;
@@ -522,6 +543,117 @@ private:
         StageDiagnosticFault::Unset;
 #endif
 };
+
+void MagicStar::purgeIngressExpired() {
+    for (auto entry = mIngressBindings.begin(); entry != mIngressBindings.end();) {
+        auto peer = entry->second.peer.lock();
+        if (!peer || peer.get() != entry->first) { entry = mIngressBindings.erase(entry); }
+        else { ++entry; }
+    }
+}
+
+void MagicStar::bindIngress(
+    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer, int protocol
+) noexcept {
+    try {
+        auto identity = sessionIdentity(source);
+        std::uint64_t sequence;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active || !peer) { return; }
+            purgeIngressExpired();
+            if (mIngressBindings.contains(peer.get()) || mIngressBindings.size() >= 128) { return; }
+            sequence = ++mIngressSequence;
+            mIngressBindings.emplace(peer.get(), IngressRecord{peer, std::move(identity), sequence, source.mType, protocol});
+        }
+        getSelf().getLogger().info(
+            "MagicStar ingress status=bind sequence={} protocol={} transport={}",
+            sequence, protocol, static_cast<int>(source.mType)
+        );
+    } catch (...) {
+        // Observation failure must preserve the native request result.
+    }
+}
+
+void MagicStar::observeIngress(BatchedNetworkPeer const* peer, std::string_view frame) noexcept {
+    try {
+        std::size_t offset = 0;
+        auto header = packet_adapters::wire::readVarUInt<std::uint32_t>(frame, offset);
+        if (!header || (*header >> 10) != 0) { return; }
+        std::uint64_t sequence;
+        int protocol;
+        NetworkIdentifier::Type transport;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) { return; }
+            purgeIngressExpired();
+            auto entry = mIngressBindings.find(peer);
+            if (entry == mIngressBindings.end()) { return; }
+            auto retained = entry->second.peer.lock();
+            if (!retained || retained.get() != peer || entry->second.firstFrameObserved) { return; }
+            auto& record = entry->second;
+            record.firstFrameObserved = true;
+            sequence = record.sequence;
+            protocol = record.protocol;
+            transport = record.transport;
+        }
+        getSelf().getLogger().info(
+            "MagicStar ingress status=frame sequence={} protocol={} packet_id={} transport={}",
+            sequence, protocol, *header & 0x3ffU, static_cast<int>(transport)
+        );
+    } catch (...) {
+        // Packet bodies and native frame delivery remain entirely unchanged.
+    }
+}
+
+void MagicStar::eraseIngress(SessionIdentity const& identity) noexcept {
+    try {
+        std::size_t removed = 0;
+        std::array<std::uint64_t, 128> sequences{};
+        {
+            std::scoped_lock lock(mIngressMutex);
+            for (auto entry = mIngressBindings.begin(); entry != mIngressBindings.end();) {
+                if (entry->second.identity.ownerKey == identity.ownerKey
+                    && entry->second.identity.connectionToken == identity.connectionToken) {
+                    sequences[removed++] = entry->second.sequence;
+                    entry = mIngressBindings.erase(entry);
+                } else { ++entry; }
+            }
+            purgeIngressExpired();
+        }
+        for (std::size_t index = 0; index < removed; ++index) {
+            getSelf().getLogger().info("MagicStar ingress status=close sequence={}", sequences[index]);
+        }
+    } catch (...) {}
+}
+
+void MagicStar::clearIngress() noexcept {
+    try {
+        std::size_t count;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            count = mIngressBindings.size();
+            mIngressBindings.clear();
+        }
+        getSelf().getLogger().info("MagicStar ingress status=stop count={}", count);
+    } catch (...) {}
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    IngressReceiveHook,
+    ll::memory::HookPriority::Normal,
+    BatchedNetworkPeer,
+    &BatchedNetworkPeer::$_receivePacket,
+    NetworkPeer::DataStatus,
+    std::string& outData,
+    std::shared_ptr<std::chrono::steady_clock::time_point> const& timepointPtr
+) {
+    auto status = origin(outData, timepointPtr);
+    if (status == NetworkPeer::DataStatus::HasData) {
+        MagicStar::getInstance().observeIngress(this, outData);
+    }
+    return status;
+}
 
 LL_STATIC_HOOK(
     RequestNetworkSettingsHook,
@@ -3015,6 +3147,14 @@ bool MagicStar::installHooks() {
             return false;
         }
         mConnectionClosedHookInstalled = true;
+
+        int receiveResult = IngressReceiveHook::hook();
+        if (receiveResult != 0) {
+            logger.error("MagicStar disabled: ingress receive hook failed ({})", receiveResult);
+            (void)uninstallHooks();
+            return false;
+        }
+        mIngressReceiveHookInstalled = true;
     } catch (...) {
         logger.error("MagicStar disabled: exception while installing ABI hooks");
         (void)uninstallHooks();
@@ -3022,7 +3162,7 @@ bool MagicStar::installHooks() {
     }
 
     mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
-    logger.info("MagicStar F001 hooks installed: request-settings, connection-close");
+    logger.info("MagicStar F001 hooks installed: request-settings, connection-close, ingress-receive");
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool const wantsStartGame = startGameAdapterEnvironmentEnabled();
@@ -3309,7 +3449,8 @@ bool MagicStar::installHooks() {
 }
 
 bool MagicStar::hasInstalledHooks() const {
-    bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled;
+    bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled
+        || mIngressReceiveHookInstalled;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
         || mOutboundBroadcastHookInstalled || mInboundReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
@@ -3364,6 +3505,10 @@ bool MagicStar::uninstallHooks() {
         mLoginHookInstalled = false;
     }
 #endif
+    if (mIngressReceiveHookInstalled && tryUnhook<IngressReceiveHook>(
+            "MagicStar ingress status=receive_unhook_failed", "MagicStar ingress status=receive_unhook_exception")) {
+        mIngressReceiveHookInstalled = false;
+    }
     if (mConnectionClosedHookInstalled && tryUnhook<ConnectionClosedHook>(
             "MagicStar F001 status=close_unhook_failed", "MagicStar F001 status=close_unhook_exception")) {
         mConnectionClosedHookInstalled = false;
@@ -3400,6 +3545,16 @@ RequestDisposition MagicStar::processRequest(
         verifyOutboundSnapshot(source);
     }
 #endif
+
+    try {
+        // The decoded network-settings source identifies a real native connection.
+        // Bind before Login arrives; do not intercept WebKey ownership to observe acceptance.
+        if (auto network = ll::service::getNetworkSystem()) {
+            if (auto connection = network->getConnectionFromId(source)) {
+                if (auto peer = connection->mBatchedPeer.lock()) { bindIngress(source, peer, protocol); }
+            }
+        }
+    } catch (...) {}
 
     auto descriptor = mRegistry.find(protocol);
     if (!descriptor.has_value()) {
