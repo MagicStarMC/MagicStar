@@ -38,7 +38,10 @@
 #    include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
 #    include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
+#    include "MagicStar/PacketAdapters/P2225PlayerList.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "mc/network/packet/PlayerListPacket.h"
+#    include "mc/world/actor/player/PlayerListEntry.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/network/packet/InventorySlotPacket.h"
 #    include "mc/network/packet/ItemStackResponseContainerInfo.h"
@@ -559,6 +562,7 @@ private:
     bool validateLatestPlayerMovementAbi();
     bool validateLatestChunkAbi();
     bool validateLatestInventoryAbi();
+    bool validateLatestPlayerListAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -1406,9 +1410,112 @@ bool MagicStar::validateLatestPlayerMovementAbi() {
     } catch (...) { return rejected(); }
 }
 
+bool MagicStar::validateLatestPlayerListAbi() {
+    using Status = packet_adapters::PlayerListConversionStatus;
+    using AddEntry = PlayerListPacketPayload::AddEntry;
+    using RemoveEntry = PlayerListPacketPayload::RemoveEntry;
+    static_assert(static_cast<int>(MinecraftPacketIds::PlayerList) == 63);
+    std::size_t bodySize = 0;
+    std::size_t targetSize = 0;
+    auto status = Status::Malformed;
+    char const* phase = "factory";
+    auto rejected = [&] {
+        getSelf().getLogger().warn(
+            "MagicStar latest_player_list stage=native_factory_rejected phase={} status={} bytes={} target_bytes={}",
+            phase, static_cast<int>(status), bodySize, targetSize);
+        return false;
+    };
+    try {
+        auto native = MinecraftPackets::createPacket(MinecraftPacketIds::PlayerList);
+        if (!native || native->getId() != MinecraftPacketIds::PlayerList) { return rejected(); }
+        auto& entries = static_cast<PlayerListPacket&>(*native).mEntries.get();
+        auto verify = [&](std::span<std::uint8_t const> actions) {
+            phase = "write";
+            BinaryStream body;
+            native->write(body);
+            bodySize = body.mBuffer.size();
+            phase = "read_factory";
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::PlayerList);
+            if (!decoded || decoded->getId() != MinecraftPacketIds::PlayerList) { return false; }
+            phase = "read";
+            ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != bodySize) { return false; }
+            phase = "roundtrip";
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            if (roundtrip.mBuffer != body.mBuffer) { return false; }
+            phase = "conversion";
+            std::vector<std::string> legacy;
+            status = packet_adapters::convertP2225PlayerListToP1001(body.mBuffer, legacy);
+            targetSize = 0;
+            for (auto const& run : legacy) { targetSize += run.size(); }
+            if (status != Status::Converted || legacy.size() != actions.size()) { return false; }
+            phase = "layout";
+            if (entries.empty()) { return legacy.size() == 1 && legacy.front() == std::string(2, '\0'); }
+            // Read the actual native trust text; the guard never assigns trust or creates player identities.
+            packet_adapters::detail::P2225RosterCursor source(body.mBuffer);
+            if (source.var32() != entries.size()) { return false; }
+            for (std::size_t i = 0; i < actions.size(); ++i) {
+                auto variant = source.var32();
+                auto action = source.byte();
+                if (action != actions[i] || variant != (action == 0 ? 1U : 0U)) { return false; }
+                (void)source.take(16);
+                bool trusted = false;
+                if (action == 0) {
+                    (void)source.var<std::uint64_t>();
+                    (void)source.slice();
+                    (void)source.slice();
+                    auto playFab = source.slice();
+                    (void)source.slice();
+                    (void)source.take(4);
+                    packet_adapters::detail::P2225RosterBudget allowance{0};
+                    packet_adapters::detail::P2225RosterWriter skin(allowance);
+                    bool unsupported = false;
+                    if (!packet_adapters::detail::copyP2225RosterSkin(source, skin, playFab, trusted, unsupported)
+                        || unsupported || allowance.exceeded) { return false; }
+                    for (unsigned b = 0; b < 3; ++b) { (void)source.boolean(); }
+                    (void)source.take(4);
+                }
+                std::size_t offset = 1;
+                auto count = packet_adapters::wire::readVarUInt<std::uint32_t>(legacy[i], offset);
+                if (legacy[i].empty() || static_cast<std::uint8_t>(legacy[i][0]) != action || !count || *count != 1
+                    || (action == 0 && (legacy[i].size() <= 2
+                        || static_cast<std::uint8_t>(legacy[i].back()) != static_cast<unsigned>(trusted)))) { return false; }
+            }
+            return source.finished();
+        };
+        constexpr std::array<std::uint8_t, 1> add{0};
+        if (!entries.empty() || !verify(add)) { return rejected(); }
+        getSelf().getLogger().info(
+            "MagicStar latest_player_list stage=native_factory_verified entries=0 groups=1 bytes={} target_bytes={}",
+            bodySize, targetSize);
+        PlayerListEntry entry;
+        entry.mSkin = SerializedSkinRef::createTrustedDefaultSerializedSkin();
+        auto factorySkinValid = entry.mSkin.get().isValid();
+        entries.emplace_back(std::in_place_type<AddEntry>, entry);
+        std::get<AddEntry>(entries.back()).mPlayFabId = entry.mPlayFabId;
+        if (!verify(add)) { return rejected(); }
+        getSelf().getLogger().info(
+            "MagicStar latest_player_list stage=native_skin_verified entries=1 groups=1 bytes={} target_bytes={} skin_valid={}",
+            bodySize, targetSize, factorySkinValid);
+        RemoveEntry remove;
+        remove.mAction = PlayerListPacketType::Remove;
+        remove.mUUID = entry.mUUID;
+        entries.emplace_back(std::in_place_type<RemoveEntry>, remove);
+        entries.emplace_back(std::in_place_type<AddEntry>, entry);
+        std::get<AddEntry>(entries.back()).mPlayFabId = entry.mPlayFabId;
+        constexpr std::array<std::uint8_t, 3> mixed{0, 1, 0};
+        if (!verify(mixed)) { return rejected(); }
+        getSelf().getLogger().info(
+            "MagicStar latest_player_list stage=native_mixed_verified entries=3 groups=3 bytes={} target_bytes={}",
+            bodySize, targetSize);
+        return true;
+    } catch (...) { return rejected(); }
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
     if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()
-        || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi()) { return false; }
+        || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1462,7 +1569,8 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::ResourcePackStack && id != MinecraftPacketIds::FullChunkData
         && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket
         && id != MinecraftPacketIds::InventoryContent && id != MinecraftPacketIds::InventorySlot
-        && id != MinecraftPacketIds::ItemStackResponse && id != MinecraftPacketIds::MovePlayer) {
+        && id != MinecraftPacketIds::ItemStackResponse && id != MinecraftPacketIds::MovePlayer
+        && id != MinecraftPacketIds::PlayerList) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -1471,6 +1579,39 @@ LL_TYPE_INSTANCE_HOOK(
     auto disposition = LatestStartGameDisposition::Reject;
     try { disposition = plugin.latestStartGameDisposition(source, selected); } catch (...) {}
     if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
+    if (id == MinecraftPacketIds::PlayerList) {
+        std::vector<packet_adapters::P1001BodyPacket> groups;
+        bool prepared = false;
+        try {
+            if (disposition == LatestStartGameDisposition::Convert) {
+                BinaryStream stream;
+                packet.write(stream);
+                std::vector<std::string> bodies;
+                auto status = packet_adapters::convertP2225PlayerListToP1001(stream.mBuffer, bodies);
+                if (status == packet_adapters::PlayerListConversionStatus::Converted) {
+                    groups.reserve(bodies.size());
+                    for (auto& body : bodies) { groups.emplace_back(packet, std::move(body)); }
+                    prepared = true;
+                } else {
+                    plugin.getSelf().getLogger().warn(
+                        "MagicStar latest_player_list stage=conversion_rejected status={} bytes={}",
+                        static_cast<int>(status), stream.mBuffer.size());
+                }
+            }
+        } catch (...) { prepared = false; }
+        if (!prepared) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
+        for (auto const& group : groups) {
+            bool current = false;
+            try {
+                std::shared_ptr<BatchedNetworkPeer> rechecked;
+                current = plugin.latestStartGameDisposition(source, rechecked) == LatestStartGameDisposition::Convert
+                    && rechecked.get() == selected.get() && !rechecked.owner_before(selected) && !selected.owner_before(rechecked);
+            } catch (...) {}
+            if (!current) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
+            origin(source, group, recipientSubId);
+        }
+        return;
+    }
     if (id == MinecraftPacketIds::ClientCacheMissResponsePacket) {
         plugin.getSelf().getLogger().warn("MagicStar latest_chunks stage=conversion_rejected packet_id=136 status={}",
             static_cast<int>(packet_adapters::P2225ChunkConversionStatus::Unsupported));
