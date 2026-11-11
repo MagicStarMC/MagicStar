@@ -41,6 +41,12 @@ option("p1001_login_canary")
     set_description("Build the isolated p1001 login canary runtime path")
 option_end()
 
+option("latest_p1001_login_canary")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the isolated latest-backend p1001 Login path")
+option_end()
+
 add_requires("levilamina 26.60.6", {configs = {target_type = "server"}})
 add_requires("levibuildscript 0.6.1")
 
@@ -69,6 +75,9 @@ target("MagicStar")
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_CANONICAL_PROTOCOL=2225")
     if has_config("p1001_login_canary") then
         add_defines("MAGICSTAR_P1001_LOGIN_CANARY_BUILD=1")
+    end
+    if has_config("latest_p1001_login_canary") then
+        add_defines("MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
     end
 
     if is_plat("windows") then
