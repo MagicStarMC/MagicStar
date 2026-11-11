@@ -1099,6 +1099,7 @@ bool MagicStar::validateStartGameAdapterAbi() {
         }
         auto& startGame = static_cast<StartGamePacket&>(*canonical);
         startGame.mServerEnabledClientSideGeneration = false;
+        startGame.mServerBlockTypeRegistryChecksum = 0;
         startGame.mBlockNetworkIdsAreHashes = false;
         BinaryStream sequential;
         canonical->write(sequential);
@@ -1121,6 +1122,17 @@ bool MagicStar::validateStartGameAdapterAbi() {
                 && packet_adapters::convertP975StartGameToP1001(enabled.mBuffer, enabledOutput)
                        == packet_adapters::StartGameConversionStatus::Converted
                 && enabledOutput == disabledOutput) {
+                for (auto checksum : {std::uint64_t{1}, std::uint64_t{0x0123456789abcdef}, UINT64_MAX}) {
+                    startGame.mServerBlockTypeRegistryChecksum = checksum;
+                    BinaryStream source;
+                    canonical->write(source);
+                    auto unchangedSource = source.mBuffer;
+                    std::string converted;
+                    if (packet_adapters::convertP975StartGameToP1001(source.mBuffer, converted)
+                            != packet_adapters::StartGameConversionStatus::Converted
+                        || converted != disabledOutput || source.mBuffer != unchangedSource) { return false; }
+                }
+                getSelf().getLogger().info("MagicStar p1001 blocks status=optional_registry_checksum_contract_verified");
                 return validateBlockStateHashAbi() && validateBiomeAdapterAbi()
                     && validateBossEventAdapterAbi() && validateGraphicsAdapterAbi() && validateAttributeLayerAdapterAbi();
             }
