@@ -19,7 +19,7 @@ struct ProtocolDescriptor {
 
 class ProtocolRegistry {
 public:
-    static constexpr int kCanonicalProtocol = 975;
+    static constexpr int kCanonicalProtocol = 2225;
 
     [[nodiscard]] std::optional<ProtocolDescriptor> find(int protocol) const noexcept;
     [[nodiscard]] bool isKnown(int protocol) const noexcept;

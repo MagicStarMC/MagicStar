@@ -9,7 +9,7 @@
     "tags": [
       "platform:levilamina",
       "type:mod",
-      "protocol:975"
+      "protocol:2225"
     ],
     "avatar_url": ""
   },
@@ -18,9 +18,9 @@
       "label": "server",
       "platform": "win-x64",
       "dependencies": {
-        "github.com/LiteLDev/LeviLamina": "26.20.0",
-          "github.com/LiteLDev/bds": "1.26.20.5",
-        "github.com/LiteLDev/bedrock-runtime-data": "26.20.5-server.4"
+        "github.com/LiteLDev/LeviLamina": "26.60.6",
+        "github.com/LiteLDev/bds": "1.26.60",
+        "github.com/LiteLDev/bedrock-runtime-data": "26.60.6-server.13"
       },
       "assets": [
         {
@@ -32,7 +32,7 @@
             {
               "type": "dir",
               "src": "MagicStar/",
-              "dest": "plugins/MagicStar/"
+              "dest": "mods/MagicStar/"
             }
           ]
         }
