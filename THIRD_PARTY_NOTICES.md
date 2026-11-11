@@ -1,5 +1,18 @@
 # Third-Party Notices
 
+## Player-list and skin protocol references
+
+The latest PlayerList adapter is independently implemented from protocol facts. CloudburstMC/Protocol
+commit `f2d5463de3de01b70b679bd789861dd09850c68d` (Apache-2.0) supplies the v2225/v2168
+PlayerList layouts, old v800 colour encoding, inherited skin property placement and explicit persona
+names. PocketMine BedrockProtocol commit `8eb5a390a8d913ee54b97ac71f42899ecbb5c419`
+(LGPL-3.0-or-later), `src/PlayerListPacket.php` and `src/ProtocolInfo.php`, independently confirms
+protocol1001 roster colour encoding. pmmp/Color commit `469b29b63e463767a3e90efb4f3d3defc3c3da2e`
+defines the referenced ARGB integer layout. No Java/PHP implementation source is copied or linked.
+Go ARGB naming alone is not
+used to reverse roster colour bytes. Native authentication and skin trust remain authoritative;
+serializer guards do not prove real skin rendering or signed player initialization.
+
 ## Sandertv/gophertunnel
 
 The isolated latest MovePlayer adapter independently compares the same fixed p1001 and canonical2225
