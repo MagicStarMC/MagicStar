@@ -2,6 +2,17 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest uncached terrain adapter independently compares the same fixed p1001 and
+canonical2225 commits below: `minecraft/protocol/packet/level_chunk.go`, `sub_chunk.go`,
+`sub_chunk_request.go`, `minecraft/protocol/sub_chunk.go`, and the primitive reader/writer helpers.
+It translates request-mode framing, center coordinates, entry counts and optional height-map rows while
+preserving serialized terrain bytes. It negotiates uncached delivery and rejects cached output or
+unrepresentable optional fields. Mojang's bedrock-protocol-docs commit
+`0879ab5c4c70be1bd520e32a8c49ea4a155616d6`, `json/LevelChunkPacketPayload.json`,
+`json/SubChunkPacketData.json` and `additional_docs/SubChunk Request System v1.18.10.md`
+corroborate request-mode limits and uncached payload requirements. No upstream implementation source is
+copied. Native factory controls do not establish palette compatibility, actual terrain or rendering.
+
 The isolated latest authoritative movement-input adapter independently compares the same fixed p1001
 and canonical2225 commits below, using `minecraft/protocol/packet/player_auth_input.go`, latest
 `minecraft/protocol/input_flags.go`, and actor-ID primitive declarations in `minecraft/protocol/writer.go`.

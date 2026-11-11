@@ -35,7 +35,12 @@
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
+#    include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "mc/network/packet/ClientCacheStatusPacket.h"
+#    include "mc/network/packet/LevelChunkPacket.h"
+#    include "mc/network/packet/SubChunkPacket.h"
+#    include "mc/network/packet/SubChunkRequestPacket.h"
 #    include "mc/network/packet/ResourcePackClientResponsePacket.h"
 #    include "mc/network/packet/PlayerAuthInputPacket.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -542,6 +547,7 @@ private:
     bool validateLatestStartGameAbi();
     bool validateLatestResourcePacksAbi();
     bool validateLatestPlayerAuthInputAbi();
+    bool validateLatestChunkAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -778,6 +784,9 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
         bool resourceResponse = false;
         bool firstMovement = false;
         bool movementRejected = false;
+        bool chunkRejected = false;
+        std::uint32_t chunkPacketId = 0;
+        auto chunkStatus = packet_adapters::P2225ChunkConversionStatus::Malformed;
         auto movementStatus = packet_adapters::PlayerAuthInputConversionStatus::Malformed;
         auto originalSize = frame.size();
         {
@@ -802,6 +811,14 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                             && packet_adapters::convertP1001ResourcePackResponseToP2225(frame, converted)
                                 == packet_adapters::ResourcePackConversionStatus::Converted;
                         if (accepted) { frame.swap(converted); }
+                    } else if (packetId == 129 || packetId == 135 || packetId == 175) {
+                        std::string converted;
+                        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
+                            chunkStatus = packet_adapters::convertP1001ChunkControlToP2225(frame, converted);
+                        }
+                        accepted = chunkStatus == packet_adapters::P2225ChunkConversionStatus::Converted;
+                        if (accepted) { frame.swap(converted); }
+                        else { chunkRejected = true; chunkPacketId = packetId; }
                     } else if (packetId == 144) {
                         std::string converted;
                         if (mLatestStartGameReady.load(std::memory_order_acquire)) {
@@ -829,6 +846,10 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 }
             }
             if (!accepted) { record.loginState = LatestLoginState::Closing; }
+        }
+        if (chunkRejected) {
+            getSelf().getLogger().warn("MagicStar latest_chunks stage=control_rejected packet_id={} status={} bytes={}",
+                chunkPacketId, static_cast<int>(chunkStatus), originalSize);
         }
         if (firstMovement) {
             getSelf().getLogger().info("MagicStar latest_player_input stage=format_converted sequence={} count=1 bytes={} target_bytes={}",
@@ -1160,8 +1181,72 @@ bool MagicStar::validateLatestPlayerAuthInputAbi() {
     return false;
 }
 
+bool MagicStar::validateLatestChunkAbi() {
+    auto& logger = getSelf().getLogger();
+    for (auto id : {MinecraftPacketIds::FullChunkData, MinecraftPacketIds::SubChunkPacket,
+                    MinecraftPacketIds::SubChunkRequestPacket, MinecraftPacketIds::ClientCacheStatus}) {
+        std::size_t bodySize = 0;
+        std::size_t targetSize = 0;
+        auto status = packet_adapters::P2225ChunkConversionStatus::Malformed;
+        auto rejected = [&](char const* phase) {
+            logger.warn("MagicStar latest_chunks stage=native_factory_rejected packet_id={} phase={} status={} bytes={} target_bytes={}",
+                static_cast<int>(id), phase, static_cast<int>(status), bodySize, targetSize);
+            return false;
+        };
+        try {
+            auto native = MinecraftPackets::createPacket(id);
+            if (!native || native->getId() != id) { return rejected("factory"); }
+            BinaryStream body;
+            native->write(body);
+            bodySize = body.mBuffer.size();
+            auto decoded = MinecraftPackets::createPacket(id);
+            if (!decoded || decoded->getId() != id) { return rejected("read_factory"); }
+            ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != bodySize) { return rejected("read"); }
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            if (roundtrip.mBuffer != body.mBuffer) { return rejected("roundtrip"); }
+            std::string target;
+            if (id == MinecraftPacketIds::FullChunkData) {
+                status = packet_adapters::convertP2225LevelChunkToP1001(body.mBuffer, target);
+            } else if (id == MinecraftPacketIds::SubChunkPacket) {
+                status = packet_adapters::convertP2225SubChunkToP1001(body.mBuffer, target);
+            } else {
+                if (id == MinecraftPacketIds::ClientCacheStatus
+                    && (bodySize != 1 || static_cast<unsigned char>(body.mBuffer[0]) > 1
+                        || (body.mBuffer[0] != 0) != static_cast<bool>(static_cast<ClientCacheStatusPacket const&>(*native).mEnabled))) {
+                    return rejected("cache_framing");
+                }
+                std::string frame;
+                packet_adapters::wire::appendVarUInt32(frame, static_cast<std::uint32_t>(id));
+                auto headerSize = frame.size();
+                frame.append(body.mBuffer);
+                status = packet_adapters::convertP1001ChunkControlToP2225(frame, target);
+                if (status != packet_adapters::P2225ChunkConversionStatus::Converted) { return rejected("control"); }
+                if (id == MinecraftPacketIds::SubChunkRequestPacket) {
+                    if (target != frame) { return rejected("request_bytes"); }
+                } else {
+                    if (target.size() != headerSize + 1 || target.back() != 0) { return rejected("cache_false"); }
+                    ReadOnlyBinaryStream uncached(std::string_view(target).substr(headerSize), false);
+                    if (!decoded->_read(uncached) || uncached.mHasOverflowed || uncached.mReadPointer != 1
+                        || static_cast<ClientCacheStatusPacket const&>(*decoded).mEnabled) { return rejected("cache_read"); }
+                    BinaryStream falseRoundtrip;
+                    decoded->write(falseRoundtrip);
+                    if (falseRoundtrip.mBuffer != std::string(1, '\0')) { return rejected("cache_write"); }
+                }
+                target.erase(0, headerSize);
+            }
+            targetSize = target.size();
+            if (status != packet_adapters::P2225ChunkConversionStatus::Converted) { return rejected("conversion"); }
+            logger.info("MagicStar latest_chunks stage=native_factory_verified packet_id={} bytes={} target_bytes={}",
+                static_cast<int>(id), bodySize, targetSize);
+        } catch (...) { return rejected("exception"); }
+    }
+    return true;
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
-    if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi()) { return false; }
+    if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1212,13 +1297,22 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     auto id = packet.getId();
     if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::ResourcePacksInfo
-        && id != MinecraftPacketIds::ResourcePackStack) { origin(source, packet, recipientSubId); return; }
+        && id != MinecraftPacketIds::ResourcePackStack && id != MinecraftPacketIds::FullChunkData
+        && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket) {
+        origin(source, packet, recipientSubId); return;
+    }
     auto& plugin = MagicStar::getInstance();
     std::optional<packet_adapters::P1001BodyPacket> converted;
     std::shared_ptr<BatchedNetworkPeer> selected;
     auto disposition = LatestStartGameDisposition::Reject;
     try { disposition = plugin.latestStartGameDisposition(source, selected); } catch (...) {}
     if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
+    if (id == MinecraftPacketIds::ClientCacheMissResponsePacket) {
+        plugin.getSelf().getLogger().warn("MagicStar latest_chunks stage=conversion_rejected packet_id=136 status={}",
+            static_cast<int>(packet_adapters::P2225ChunkConversionStatus::Unsupported));
+        plugin.rejectLatestStartGame(source, recipientSubId, selected);
+        return;
+    }
     try {
         if (disposition == LatestStartGameDisposition::Convert) {
             BinaryStream stream;
@@ -1234,6 +1328,12 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225ResourcePacksInfoToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::ResourcePackConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket) {
+                auto conversion = id == MinecraftPacketIds::FullChunkData
+                    ? packet_adapters::convertP2225LevelChunkToP1001(stream.mBuffer, target)
+                    : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225ChunkConversionStatus::Converted;
             } else {
                 success = packet_adapters::validateP2225ResourcePackStack(stream.mBuffer);
                 status = success ? 0 : 1;
@@ -1254,7 +1354,10 @@ LL_TYPE_INSTANCE_HOOK(
     } catch (...) { converted.reset(); }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
     origin(source, *converted, recipientSubId);
-    plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
+    if (id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::ResourcePacksInfo
+        || id == MinecraftPacketIds::ResourcePackStack) {
+        plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
+    }
 }
 
 LL_TYPE_INSTANCE_HOOK(
