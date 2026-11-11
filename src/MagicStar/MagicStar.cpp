@@ -36,7 +36,14 @@
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
 #    include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P2225Inventory.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "mc/network/packet/InventoryContentPacket.h"
+#    include "mc/network/packet/InventorySlotPacket.h"
+#    include "mc/network/packet/ItemStackResponseContainerInfo.h"
+#    include "mc/network/packet/ItemStackResponseInfo.h"
+#    include "mc/network/packet/ItemStackResponsePacket.h"
+#    include "mc/world/item/ItemStack.h"
 #    include "mc/network/packet/ClientCacheStatusPacket.h"
 #    include "mc/network/packet/LevelChunkPacket.h"
 #    include "mc/network/packet/SubChunkPacket.h"
@@ -548,6 +555,7 @@ private:
     bool validateLatestResourcePacksAbi();
     bool validateLatestPlayerAuthInputAbi();
     bool validateLatestChunkAbi();
+    bool validateLatestInventoryAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -1245,8 +1253,87 @@ bool MagicStar::validateLatestChunkAbi() {
     return true;
 }
 
+bool MagicStar::validateLatestInventoryAbi() {
+    auto& logger = getSelf().getLogger();
+    for (auto id : {MinecraftPacketIds::InventoryContent, MinecraftPacketIds::InventorySlot,
+                    MinecraftPacketIds::ItemStackResponse}) {
+        std::size_t bodySize = 0;
+        std::size_t targetSize = 0;
+        auto status = packet_adapters::P2225InventoryConversionStatus::Malformed;
+        char const* phase = "factory";
+        auto rejected = [&] {
+            logger.warn("MagicStar latest_inventory stage=native_factory_rejected packet_id={} phase={} status={} bytes={} target_bytes={}",
+                static_cast<int>(id), phase, static_cast<int>(status), bodySize, targetSize);
+            return false;
+        };
+        try {
+            auto native = MinecraftPackets::createPacket(id);
+            if (!native || native->getId() != id) { return rejected(); }
+            auto verify = [&] {
+                phase = "write";
+                BinaryStream body;
+                native->write(body);
+                bodySize = body.mBuffer.size();
+                targetSize = 0;
+                if (id == MinecraftPacketIds::InventorySlot) {
+                    phase = "slot_container_byte";
+                    auto window = static_cast<std::uint8_t>(static_cast<InventorySlotPacket const&>(*native).mInventoryId);
+                    if (body.mBuffer.empty() || static_cast<std::uint8_t>(body.mBuffer.front()) != window) { return false; }
+                }
+                phase = "read_factory";
+                auto decoded = MinecraftPackets::createPacket(id);
+                if (!decoded || decoded->getId() != id) { return false; }
+                phase = "read";
+                ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+                if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != bodySize) { return false; }
+                phase = "roundtrip";
+                BinaryStream roundtrip;
+                decoded->write(roundtrip);
+                if (roundtrip.mBuffer != body.mBuffer) { return false; }
+                phase = "conversion";
+                std::string target;
+                if (id == MinecraftPacketIds::InventoryContent) {
+                    status = packet_adapters::convertP2225InventoryContentToP1001(body.mBuffer, target);
+                } else if (id == MinecraftPacketIds::InventorySlot) {
+                    status = packet_adapters::convertP2225InventorySlotToP1001(body.mBuffer, target);
+                } else {
+                    status = packet_adapters::convertP2225ItemStackResponseToP1001(body.mBuffer, target);
+                }
+                targetSize = target.size();
+                if (status != packet_adapters::P2225InventoryConversionStatus::Converted) { return false; }
+                if (id == MinecraftPacketIds::InventoryContent
+                    && !static_cast<InventoryContentPacket const&>(*native).mSlots.get().empty()) {
+                    phase = "nonempty_net_id";
+                    auto const& slots = static_cast<InventoryContentPacket const&>(*decoded).mSlots.get();
+                    if (slots.size() != 1 || slots.front().isNull() || slots.front().mStackSize != 2
+                        || targetSize != bodySize + 1) { return false; }
+                }
+                return true;
+            };
+            if (!verify()) { return rejected(); }
+            logger.info("MagicStar latest_inventory stage=native_factory_verified packet_id={} bytes={} target_bytes={}",
+                static_cast<int>(id), bodySize, targetSize);
+            if (id == MinecraftPacketIds::InventoryContent) {
+                phase = "stone_init";
+                ItemStack item;
+                item.reinit(std::string_view{"minecraft:stone"}, 2, 0);
+                if (item.isNull()) { return rejected(); }
+                item.serverInitNetId();
+                auto& content = static_cast<InventoryContentPacket&>(*native);
+                content.mFullContainerName->mName = ContainerEnumName::InventoryContainer;
+                content.mSlots.get().emplace_back(item);
+                if (!verify()) { return rejected(); }
+                logger.info("MagicStar latest_inventory stage=native_nonempty_verified packet_id={} bytes={} target_bytes={}",
+                    static_cast<int>(id), bodySize, targetSize);
+            }
+        } catch (...) { return rejected(); }
+    }
+    return true;
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
-    if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()) { return false; }
+    if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()
+        || !validateLatestInventoryAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1298,7 +1385,9 @@ LL_TYPE_INSTANCE_HOOK(
     auto id = packet.getId();
     if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::ResourcePacksInfo
         && id != MinecraftPacketIds::ResourcePackStack && id != MinecraftPacketIds::FullChunkData
-        && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket) {
+        && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket
+        && id != MinecraftPacketIds::InventoryContent && id != MinecraftPacketIds::InventorySlot
+        && id != MinecraftPacketIds::ItemStackResponse) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -1334,6 +1423,15 @@ LL_TYPE_INSTANCE_HOOK(
                     : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ChunkConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::InventorySlot
+                       || id == MinecraftPacketIds::ItemStackResponse) {
+                auto conversion = id == MinecraftPacketIds::InventoryContent
+                    ? packet_adapters::convertP2225InventoryContentToP1001(stream.mBuffer, target)
+                    : id == MinecraftPacketIds::InventorySlot
+                        ? packet_adapters::convertP2225InventorySlotToP1001(stream.mBuffer, target)
+                        : packet_adapters::convertP2225ItemStackResponseToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
             } else {
                 success = packet_adapters::validateP2225ResourcePackStack(stream.mBuffer);
                 status = success ? 0 : 1;
