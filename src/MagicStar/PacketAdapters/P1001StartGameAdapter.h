@@ -309,7 +309,6 @@ private:
     cursor.booleans(1); // ServerAuthoritativeInventory
     cursor.string(); // GameVersion
     cursor.compound(); // PropertyData
-    auto blockRegistryChecksumOffset = cursor.offset();
     cursor.skip(24); // Block state checksum and template UUID
     auto clientGenerationOffset = cursor.offset();
     cursor.booleans(1); // Client generation
@@ -338,9 +337,6 @@ private:
     expanded.append(canonicalBody.substr(editorFieldsOffset, chatLoggingOffset - editorFieldsOffset));
     expanded.push_back('\0'); // Education chat logging false
     expanded.append(canonicalBody.substr(chatLoggingOffset));
-    // The registries differ across versions. Hash IDs retain state identity;
-    // zero omits the optional whole-registry comparison, as documented by the public protocol implementations.
-    expanded.replace(blockRegistryChecksumOffset + 2, 8, 8, '\0');
     // Cross-version terrain synthesis is unverified; use authoritative server chunks until its semantics are proven.
     expanded[clientGenerationOffset + 2] = '\0';
     convertedBody.swap(expanded);
