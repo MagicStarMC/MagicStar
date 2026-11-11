@@ -2,6 +2,17 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest resource-pack bootstrap adapter independently follows the same fixed p1001 and
+canonical2225 commits listed below, using `minecraft/protocol/packet/resource_packs_info.go`,
+`resource_pack_stack.go`, `resource_pack_client_response.go`, and the shared
+`minecraft/protocol/resource_pack.go` / `minecraft/protocol/io.go` framing contracts.
+The info list count changes from varuint32 to the target fixed little-endian uint16. The client response
+changes from the target byte enum and unconditional uint16 list to the native variant index, variant
+name and conditional varuint list. Other pack metadata remains opaque and byte-preserved. Native policy
+still decides whether each response is appropriate; the adapter does not manufacture resource completion.
+No upstream implementation source is copied. Local native factory agreement does not prove an actual
+authenticated resource-pack handshake, downloaded pack compatibility or world entry.
+
 The isolated latest-backend StartGame adapter independently compares p1001 commit
 `6353c49baf32edb06fb6af7a3c9c29baff9e2f6f` with canonical2225 commit
 `312cf3a12c0ec148d86a29e38f4dbf585e366974`: `minecraft/protocol/packet/start_game.go`,

@@ -33,7 +33,10 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
+#    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "mc/network/packet/ResourcePackClientResponsePacket.h"
+#    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/network/packet/StartGamePacket.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
@@ -534,6 +537,7 @@ private:
     std::atomic_bool mLatestLoginReady{false};
     bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
+    bool validateLatestResourcePacksAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -767,6 +771,8 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
         std::uint64_t sequence = 0;
         bool prepared = false;
         bool accepted = false;
+        bool resourceResponse = false;
+        auto originalSize = frame.size();
         {
             std::scoped_lock lock(mIngressMutex);
             auto entry = mIngressBindings.find(peer);
@@ -782,6 +788,14 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 if (record.loginState == LatestLoginState::Forwarded) {
                     auto packetId = *header & 0x3ffU;
                     accepted = packetId != 1 && packetId != 193;
+                    if (packetId == 8) {
+                        resourceResponse = true;
+                        std::string converted;
+                        accepted = mLatestStartGameReady.load(std::memory_order_acquire)
+                            && packet_adapters::convertP1001ResourcePackResponseToP2225(frame, converted)
+                                == packet_adapters::ResourcePackConversionStatus::Converted;
+                        if (accepted) { frame.swap(converted); }
+                    }
                 } else if (record.loginState == LatestLoginState::AwaitingLogin && *header == 1) {
                     auto prefix = packet_adapters::inspectP1001LoginPrefix(frame);
                     if (prefix.status == packet_adapters::P1001LoginFrameStatus::Ready) {
@@ -797,6 +811,10 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 }
             }
             if (!accepted) { record.loginState = LatestLoginState::Closing; }
+        }
+        if (resourceResponse) {
+            getSelf().getLogger().info("MagicStar latest_resource_packs stage=response packet_id=8 bytes={} target_bytes={} status={}",
+                originalSize, frame.size(), accepted ? "converted" : "rejected");
         }
         if (prepared) {
             getSelf().getLogger().info("MagicStar latest_login stage=prepared sequence={} protocol=1001 native_protocol={}", sequence, kCanonicalProtocol);
@@ -1016,7 +1034,54 @@ void MagicStar::rejectLatestStartGame(
     } catch (...) {}
 }
 
+bool MagicStar::validateLatestResourcePacksAbi() {
+    try {
+        auto info = MinecraftPackets::createPacket(MinecraftPacketIds::ResourcePacksInfo);
+        auto stack = MinecraftPackets::createPacket(MinecraftPacketIds::ResourcePackStack);
+        auto response = MinecraftPackets::createPacket(MinecraftPacketIds::ResourcePackClientResponse);
+        if (!info || info->getId() != MinecraftPacketIds::ResourcePacksInfo
+            || !stack || stack->getId() != MinecraftPacketIds::ResourcePackStack
+            || !response || response->getId() != MinecraftPacketIds::ResourcePackClientResponse) { return false; }
+        BinaryStream infoBytes;
+        info->write(infoBytes);
+        std::string legacyInfo;
+        if (packet_adapters::convertP2225ResourcePacksInfoToP1001(infoBytes.mBuffer, legacyInfo)
+            != packet_adapters::ResourcePackConversionStatus::Converted) { return false; }
+        packet_adapters::detail::ResourcePackCursor cursor(infoBytes.mBuffer);
+        cursor.skip(20);
+        cursor.string();
+        auto countOffset = cursor.offset();
+        auto count = cursor.var32();
+        auto countWidth = cursor.offset() - countOffset;
+        if (!cursor.valid() || legacyInfo.size() + countWidth != infoBytes.mBuffer.size() + 2
+            || (count == 0 && legacyInfo.size() != infoBytes.mBuffer.size() + 1)) { return false; }
+        BinaryStream stackBytes;
+        stack->write(stackBytes);
+        if (!packet_adapters::validateP2225ResourcePackStack(stackBytes.mBuffer)) { return false; }
+        BinaryStream responseBytes;
+        response->write(responseBytes);
+        auto index = packet_adapters::validateP2225ResourcePackResponse(responseBytes.mBuffer);
+        if (!index || static_cast<ResourcePackClientResponsePacket const&>(*response).mResponse.get().index() != *index) {
+            return false;
+        }
+        auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::ResourcePackClientResponse);
+        if (!decoded || decoded->getId() != MinecraftPacketIds::ResourcePackClientResponse) { return false; }
+        ReadOnlyBinaryStream input(std::string_view(responseBytes.mBuffer), false);
+        if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != responseBytes.mBuffer.size()
+            || static_cast<ResourcePackClientResponsePacket const&>(*decoded).mResponse.get().index() != *index) { return false; }
+        BinaryStream roundtrip;
+        decoded->write(roundtrip);
+        if (roundtrip.mBuffer != responseBytes.mBuffer) { return false; }
+        getSelf().getLogger().info("MagicStar latest_resource_packs stage=native_resource_packs_verified packet_id=6 bytes={} target_bytes={} stack_bytes={} response_bytes={} default_index={}",
+            infoBytes.mBuffer.size(), legacyInfo.size(), stackBytes.mBuffer.size(), responseBytes.mBuffer.size(), *index);
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn("MagicStar latest_resource_packs stage=native_resource_packs_rejected");
+    return false;
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
+    if (!validateLatestResourcePacksAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1065,7 +1130,9 @@ LL_TYPE_INSTANCE_HOOK(
     Packet const& packet,
     SubClientId recipientSubId
 ) {
-    if (packet.getId() != MinecraftPacketIds::StartGame) { origin(source, packet, recipientSubId); return; }
+    auto id = packet.getId();
+    if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::ResourcePacksInfo
+        && id != MinecraftPacketIds::ResourcePackStack) { origin(source, packet, recipientSubId); return; }
     auto& plugin = MagicStar::getInstance();
     std::optional<packet_adapters::P1001BodyPacket> converted;
     std::shared_ptr<BatchedNetworkPeer> selected;
@@ -1077,12 +1144,26 @@ LL_TYPE_INSTANCE_HOOK(
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            auto status = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target);
-            if (status == packet_adapters::StartGameConversionStatus::Converted) {
+            bool success = false;
+            int status = 0;
+            if (id == MinecraftPacketIds::StartGame) {
+                auto conversion = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::StartGameConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::ResourcePacksInfo) {
+                auto conversion = packet_adapters::convertP2225ResourcePacksInfoToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::ResourcePackConversionStatus::Converted;
+            } else {
+                success = packet_adapters::validateP2225ResourcePackStack(stream.mBuffer);
+                status = success ? 0 : 1;
+                if (success) { target = std::move(stream.mBuffer); }
+            }
+            if (success) {
                 converted.emplace(packet, std::move(target));
             } else {
-                plugin.getSelf().getLogger().warn("MagicStar latest_start_game stage=conversion_rejected status={} bytes={}",
-                    static_cast<int>(status), stream.mBuffer.size());
+                plugin.getSelf().getLogger().warn("MagicStar latest_start_game stage=conversion_rejected packet_id={} status={} bytes={}",
+                    static_cast<int>(id), status, stream.mBuffer.size());
             }
         }
         std::shared_ptr<BatchedNetworkPeer> rechecked;
@@ -1093,7 +1174,7 @@ LL_TYPE_INSTANCE_HOOK(
     } catch (...) { converted.reset(); }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
     origin(source, *converted, recipientSubId);
-    plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded");
+    plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
 }
 
 LL_TYPE_INSTANCE_HOOK(
