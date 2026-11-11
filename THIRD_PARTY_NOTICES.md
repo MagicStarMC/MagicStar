@@ -2,6 +2,14 @@
 
 ## Sandertv/gophertunnel
 
+The isolated latest MovePlayer adapter independently compares the same fixed p1001 and canonical2225
+commits below: `minecraft/protocol/packet/move_player.go`, the `TeleportData` declaration in `player.go`,
+and ActorRuntimeID primitive aliases. Mojang protocol2225 `MovePlayerPacketPayload.json` confirms that
+teleport details are present only in teleport mode. The adapter inserts/removes only the optional-field
+presence byte, preserving position, rotation, actor IDs, modes, tick and reason fields. Native factory
+roundtrips do not prove a real player's position, accepted movement or client rendering. No upstream
+implementation source is copied.
+
 The isolated latest inventory-response adapter independently compares the same fixed p1001 and
 canonical2225 commits below: `minecraft/protocol/writer.go`, `reader.go`, `item_stack.go`,
 `container.go`, and `packet/inventory_content.go`, `inventory_slot.go`, `item_stack_response.go`.
