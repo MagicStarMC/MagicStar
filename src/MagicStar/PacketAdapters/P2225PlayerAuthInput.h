@@ -1,0 +1,150 @@
+#pragma once
+
+#include "MagicStar/PacketAdapters/PacketWire.h"
+
+#include <array>
+#include <bit>
+#include <cmath>
+
+namespace magicstar::packet_adapters {
+
+inline constexpr std::size_t kPlayerAuthInputFrameBudget = 1024 * 1024;
+enum class PlayerAuthInputConversionStatus { Converted, Malformed, Unsupported, TooLarge };
+
+struct P2225OrdinaryPlayerAuthInputLayout {
+    std::array<bool, 66> flags{};
+    std::uint32_t flagsCount = 0;
+    std::uint32_t interactionModel = 0;
+};
+
+namespace detail {
+class PlayerAuthInputCursor {
+public:
+    explicit PlayerAuthInputCursor(std::string_view bytes) : mBytes(bytes) {}
+    bool floats(unsigned count) {
+        for (unsigned index = 0; index < count; ++index) {
+            if (mBytes.size() - mOffset < 4
+                || !std::isfinite(std::bit_cast<float>(wire::little32(mBytes.substr(mOffset, 4))))) { return false; }
+            mOffset += 4;
+        }
+        return true;
+    }
+    std::optional<std::uint32_t> var32() { return wire::readVarUInt<std::uint32_t>(mBytes, mOffset); }
+    bool var64() { return wire::readVarUInt<std::uint64_t>(mBytes, mOffset).has_value(); }
+    std::optional<bool> presence() {
+        if (mOffset == mBytes.size()) { return std::nullopt; }
+        auto value = static_cast<std::uint8_t>(mBytes[mOffset++]);
+        return value <= 1 ? std::optional<bool>{value != 0} : std::nullopt;
+    }
+    std::size_t offset() const { return mOffset; }
+    bool end() const { return mOffset == mBytes.size(); }
+    std::optional<std::string_view> legacyFlags() { return wire::readBitset<65>(mBytes, mOffset); }
+private:
+    std::string_view mBytes;
+    std::size_t mOffset = 0;
+};
+} // namespace detail
+
+[[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
+validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
+    if (body.size() > kPlayerAuthInputFrameBudget) { return std::nullopt; }
+    detail::PlayerAuthInputCursor cursor(body);
+    P2225OrdinaryPlayerAuthInputLayout layout;
+    if (!cursor.floats(8)) { return std::nullopt; }
+    auto count = cursor.var32();
+    if (!count || *count > layout.flags.size()) { return std::nullopt; }
+    layout.flagsCount = *count;
+    for (std::uint32_t index = 0; index < *count; ++index) {
+        auto encoded = cursor.var32();
+        if (!encoded || (*encoded & 1U) != 0 || *encoded / 2 >= layout.flags.size()
+            || layout.flags[*encoded / 2]) { return std::nullopt; }
+        layout.flags[*encoded / 2] = true;
+    }
+    auto inputMode = cursor.var32();
+    auto playMode = cursor.var32();
+    auto interactionModel = cursor.var32();
+    if (!inputMode || *inputMode > 4 || !playMode || *playMode > 8
+        || !interactionModel || (*interactionModel & 1U) != 0 || *interactionModel > 6
+        || !cursor.floats(2) || !cursor.var64() || !cursor.floats(3)) { return std::nullopt; }
+    // The native factory emits Count(3). Retain that sentinel for its guard;
+    // actual legacy clients are restricted to models 0..2 by the converter.
+    layout.interactionModel = *interactionModel / 2;
+    for (unsigned index = 0; index < 3; ++index) {
+        auto present = cursor.presence();
+        if (!present || *present) { return std::nullopt; }
+    }
+    auto rotation = cursor.presence();
+    if (!rotation || (*rotation && !cursor.floats(2))) { return std::nullopt; }
+    auto vehicle = cursor.presence();
+    if (!vehicle || (*vehicle && !cursor.var64()) || !cursor.floats(7) || !cursor.end()) { return std::nullopt; }
+    return layout;
+}
+
+[[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
+    std::string_view frame, std::string& output
+) {
+    using Status = PlayerAuthInputConversionStatus;
+    if (frame.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
+    std::size_t headerSize = 0;
+    auto header = wire::readVarUInt<std::uint32_t>(frame, headerSize);
+    if (!header || *header > 0x3fffU || (*header & 0x3ffU) != 144) { return Status::Malformed; }
+    auto body = frame.substr(headerSize);
+    detail::PlayerAuthInputCursor cursor(body);
+    if (!cursor.floats(8)) { return Status::Malformed; }
+    auto flagsStart = cursor.offset();
+    auto bits = cursor.legacyFlags();
+    if (!bits) { return Status::Malformed; }
+    std::array<bool, 65> flags{};
+    std::uint32_t flagCount = 0;
+    std::size_t encodedFlagBytes = 0;
+    for (unsigned index = 0; index < flags.size(); ++index) {
+        // Each wire byte carries seven bits, including the final bit 64.
+        flags[index] = index / 7 < bits->size()
+            && (static_cast<std::uint8_t>((*bits)[index / 7]) & (1U << (index % 7))) != 0;
+        flagCount += flags[index] ? 1U : 0U;
+        if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
+    }
+    if (flags[34] || flags[35] || flags[36]) { return Status::Unsupported; }
+    auto modesStart = cursor.offset();
+    auto inputMode = cursor.var32();
+    auto playMode = cursor.var32();
+    auto interactionStart = cursor.offset();
+    auto interactionModel = cursor.var32();
+    auto interactionEnd = cursor.offset();
+    if (!inputMode || *inputMode < 1 || *inputMode > 3 || !playMode || *playMode > 8
+        || !interactionModel || *interactionModel > 2 || !cursor.floats(2)
+        || !cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
+    auto deltaEnd = cursor.offset();
+    auto vehicleRotationEnd = deltaEnd;
+    if (flags[45]) {
+        if (!cursor.floats(2)) { return Status::Malformed; }
+        vehicleRotationEnd = cursor.offset();
+        if (!cursor.var64()) { return Status::Malformed; }
+    }
+    auto tailStart = cursor.offset();
+    if (!cursor.floats(7) || !cursor.end()) { return Status::Malformed; }
+    // Count, interaction model and five presence bytes replace the old fields.
+    auto targetSize = frame.size() - bits->size() - (interactionEnd - interactionStart) + encodedFlagBytes + 7;
+    if (targetSize > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
+    std::string converted(frame.substr(0, headerSize));
+    converted.reserve(targetSize);
+    converted.append(body.substr(0, flagsStart));
+    wire::appendVarUInt32(converted, flagCount);
+    for (std::uint32_t index = 0; index < flags.size(); ++index) {
+        if (flags[index]) { wire::appendVarUInt32(converted, index << 1); }
+    }
+    converted.append(body.substr(modesStart, interactionStart - modesStart));
+    wire::appendVarUInt32(converted, *interactionModel << 1);
+    converted.append(body.substr(interactionEnd, deltaEnd - interactionEnd));
+    converted.append(3, '\0');
+    converted.push_back(flags[45] ? '\x01' : '\0');
+    converted.append(body.substr(deltaEnd, vehicleRotationEnd - deltaEnd));
+    converted.push_back(flags[45] ? '\x01' : '\0');
+    converted.append(body.substr(vehicleRotationEnd, tailStart - vehicleRotationEnd));
+    converted.append(body.substr(tailStart));
+    if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
+    output.swap(converted);
+    return Status::Converted;
+}
+
+} // namespace magicstar::packet_adapters
