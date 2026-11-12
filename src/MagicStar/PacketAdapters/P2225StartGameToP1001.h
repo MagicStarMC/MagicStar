@@ -5,9 +5,15 @@
 
 namespace magicstar::packet_adapters {
 
+struct P2225StartGameRegistryFields {
+    std::uint64_t checksum = 0;
+    std::uint32_t blockProperties = 0;
+    bool hashes = false;
+};
+
 // Latest-only schema. Unchanged fields retain their exact native bytes, including NBT and checksum.
 [[nodiscard]] inline StartGameConversionStatus convertP2225StartGameToP1001(
-    std::string_view body, std::string& output
+    std::string_view body, std::string& output, P2225StartGameRegistryFields& registry
 ) {
     if (body.size() > kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
     detail::StartGameCursor cursor(body);
@@ -111,7 +117,11 @@ namespace magicstar::packet_adapters {
     cursor.booleans(1);
     cursor.string();
     cursor.compound();
-    cursor.skip(24);
+    std::uint64_t checksum = 0;
+    for (unsigned shift = 0; shift < 64; shift += 8) {
+        checksum |= static_cast<std::uint64_t>(cursor.byte()) << shift;
+    }
+    cursor.skip(16);
     auto generationOffset = cursor.offset();
     cursor.booleans(1);
     auto hashes = cursor.boolean();
@@ -132,6 +142,7 @@ namespace magicstar::packet_adapters {
     if (!hashes) { return StartGameConversionStatus::UnsupportedPalette; }
     if (!copyThrough(body.size())) { return StartGameConversionStatus::CapacityExceeded; }
     output.swap(converted);
+    registry = {checksum, blocks, hashes};
     return StartGameConversionStatus::Converted;
 }
 
