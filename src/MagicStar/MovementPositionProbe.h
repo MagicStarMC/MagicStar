@@ -29,8 +29,13 @@ public:
             if (mRecords.size() >= mCapacity) { return false; }
             entry = mRecords.emplace(owner, Record{token, ++mSequence, 0, 0, tick}).first;
         } else if (entry->second.token != token) { return false; }
-        ++entry->second.inputs;
-        entry->second.lastInputTick = tick;
+        auto& record = entry->second;
+        if (record.inputs == record.reported && quiet(record, tick)) {
+            record.inputs = 0;
+            record.reported = 0;
+        }
+        ++record.inputs;
+        record.lastInputTick = tick;
         return true;
     }
 
