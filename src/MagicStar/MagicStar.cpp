@@ -31,6 +31,7 @@
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/NativeBlockRegistrySnapshot.h"
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
@@ -57,6 +58,7 @@
 #    include "mc/network/packet/MovePlayerPacket.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/network/packet/StartGamePacket.h"
+#    include "mc/world/level/block/definition/ServerBlockProperty.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
 #endif
@@ -563,6 +565,7 @@ private:
     bool validateLatestChunkAbi();
     bool validateLatestInventoryAbi();
     bool validateLatestPlayerListAbi();
+    bool validateLatestBlockRegistryAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
 #endif
@@ -1513,9 +1516,31 @@ bool MagicStar::validateLatestPlayerListAbi() {
     } catch (...) { return rejected(); }
 }
 
+bool MagicStar::validateLatestBlockRegistryAbi() {
+    NativeBlockRegistryFailure failure;
+    try {
+        auto level = ll::service::getLevel();
+        if (level) {
+            auto snapshot = captureNativeBlockRegistry(*level, getSelf().getDataDir() / "latest-block-registry.bin", failure);
+            if (snapshot) {
+                getSelf().getLogger().info(
+                    "MagicStar latest_block_registry stage=native_registry_verified types={} states={} palette={} bytes={}",
+                    snapshot->blockTypes, snapshot->states, snapshot->paletteType, snapshot->bytes);
+                return true;
+            }
+        }
+    } catch (...) {}
+    getSelf().getLogger().warn(
+        "MagicStar latest_block_registry stage=native_registry_rejected phase={} states={} block_type={} network_id={} canonical_hash={} computed_hash={} cached_hash={}",
+        failure.phase, failure.states, failure.blockType, failure.networkId,
+        failure.canonicalHash, failure.computedHash, failure.cachedHash);
+    return false;
+}
+
 bool MagicStar::validateLatestStartGameAbi() {
     if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()
-        || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()) { return false; }
+        || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()
+        || !validateLatestBlockRegistryAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1525,15 +1550,21 @@ bool MagicStar::validateLatestStartGameAbi() {
         BinaryStream disabled;
         canonical->write(disabled);
         std::string disabledOutput;
-        auto disabledStatus = packet_adapters::convertP2225StartGameToP1001(disabled.mBuffer, disabledOutput);
+        packet_adapters::P2225StartGameRegistryFields disabledRegistry;
+        auto disabledStatus = packet_adapters::convertP2225StartGameToP1001(disabled.mBuffer, disabledOutput, disabledRegistry);
         startGame.mServerEnabledClientSideGeneration = true;
         BinaryStream enabled;
         canonical->write(enabled);
         std::string enabledOutput;
-        auto enabledStatus = packet_adapters::convertP2225StartGameToP1001(enabled.mBuffer, enabledOutput);
+        packet_adapters::P2225StartGameRegistryFields enabledRegistry;
+        auto enabledStatus = packet_adapters::convertP2225StartGameToP1001(enabled.mBuffer, enabledOutput, enabledRegistry);
         if (disabledStatus != packet_adapters::StartGameConversionStatus::Converted
             || enabledStatus != packet_adapters::StartGameConversionStatus::Converted
-            || disabled.mBuffer == enabled.mBuffer || disabledOutput != enabledOutput) {
+            || disabled.mBuffer == enabled.mBuffer || disabledOutput != enabledOutput
+            || disabledRegistry.checksum != static_cast<std::uint64_t>(startGame.mServerBlockTypeRegistryChecksum)
+            || disabledRegistry.blockProperties != startGame.mBlockProperties.get().size() || !disabledRegistry.hashes
+            || enabledRegistry.checksum != disabledRegistry.checksum
+            || enabledRegistry.blockProperties != disabledRegistry.blockProperties || !enabledRegistry.hashes) {
             getSelf().getLogger().warn("MagicStar latest_start_game stage=factory_conversion_rejected status={} bytes={}",
                 static_cast<int>(disabledStatus), disabled.mBuffer.size());
             return false;
@@ -1626,9 +1657,21 @@ LL_TYPE_INSTANCE_HOOK(
             bool success = false;
             int status = 0;
             if (id == MinecraftPacketIds::StartGame) {
-                auto conversion = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target);
+                packet_adapters::P2225StartGameRegistryFields registry;
+                auto conversion = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target, registry);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::StartGameConversionStatus::Converted;
+                if (success) {
+                    auto const& native = static_cast<StartGamePacket const&>(packet);
+                    success = registry.checksum == static_cast<std::uint64_t>(native.mServerBlockTypeRegistryChecksum)
+                        && registry.blockProperties == native.mBlockProperties.get().size()
+                        && registry.hashes == static_cast<bool>(native.mBlockNetworkIdsAreHashes);
+                    if (success) {
+                        plugin.getSelf().getLogger().info(
+                            "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
+                            registry.checksum, registry.blockProperties, registry.hashes);
+                    } else { status = static_cast<int>(packet_adapters::StartGameConversionStatus::InvalidCanonicalBody); }
+                }
             } else if (id == MinecraftPacketIds::MovePlayer) {
                 auto conversion = packet_adapters::convertP2225MovePlayerToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);

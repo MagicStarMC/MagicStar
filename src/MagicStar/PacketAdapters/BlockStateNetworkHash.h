@@ -19,7 +19,7 @@ struct BlockStateHashProperty {
 inline constexpr std::size_t kBlockStateHashBudget = 1024U * 1024U;
 inline constexpr std::size_t kBlockStatePropertyBudget = 1024;
 
-[[nodiscard]] inline std::optional<std::uint32_t> blockStateNetworkHash(
+[[nodiscard]] inline std::optional<std::uint32_t> blockStateNbtHash(
     std::string_view name,
     std::span<BlockStateHashProperty const> properties
 ) {
@@ -61,8 +61,17 @@ inline constexpr std::size_t kBlockStatePropertyBudget = 1024;
     }
     byte(0); byte(0);
     if (!valid) { return std::nullopt; }
-    // Bedrock reserves -2 for unknown independently of its ordinary canonical NBT hash.
-    return name == "minecraft:unknown" ? 0xfffffffeU : hash;
+    return hash;
+}
+
+[[nodiscard]] inline std::optional<std::uint32_t> blockStateNetworkHash(
+    std::string_view name,
+    std::span<BlockStateHashProperty const> properties
+) {
+    auto hash = blockStateNbtHash(name, properties);
+    if (!hash) { return std::nullopt; }
+    // The reserved network ID differs from unknown's raw serialization hash.
+    return name == "minecraft:unknown" ? 0xfffffffeU : *hash;
 }
 
 } // namespace magicstar::packet_adapters
