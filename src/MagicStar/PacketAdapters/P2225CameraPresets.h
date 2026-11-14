@@ -22,7 +22,7 @@ public:
     }
     unsigned byte() { auto span = take(1); return span.empty() ? 0 : static_cast<unsigned char>(span[0]); }
     bool boolean() { auto value = byte(); if (value > 1) { valid = false; } return value != 0; }
-    void text() { auto count = var32(); (void)take(count); }
+    std::string_view text() { auto count = var32(); return take(count); }
     void floats(unsigned count) {
         for (unsigned i = 0; i < count && valid; ++i) {
             auto span = take(4);
@@ -48,7 +48,8 @@ inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view bod
     bool unsupported = false;
     for (std::uint32_t i = 0; i < count && c.valid; ++i) {
         auto start = c.offset;
-        c.text(); c.text();
+        (void)c.text();
+        auto parent = c.text();
         for (unsigned field = 0; field < 6; ++field) { c.optionalFloats(1); }
         c.optionalBool();
         c.optionalFloats(2); c.optionalFloats(2); c.optionalBool();
@@ -63,8 +64,8 @@ inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view bod
         c.optionalEnum(4);
         if (!c.valid) { return Status::Malformed; }
         converted.append(body.substr(start, c.offset - start));
-        // Older presets cannot express inherited or explicit starting rotations.
-        if (c.boolean()) { unsupported = true; }
+        // With no parent, the default inheritance switch has no rotation to inherit.
+        if (c.boolean() && !parent.empty()) { unsupported = true; }
         if (c.boolean()) { c.floats(2); unsupported = true; }
     }
     if (!c.valid || c.offset != body.size()) { return Status::Malformed; }

@@ -2030,6 +2030,8 @@ bool MagicStar::validateLatestStartGameAbi() {
                             == packet_adapters::CameraPresetsStatus::Converted || preserved != "unchanged") { return false; }
                 }
                 auto inherited = body.mBuffer;
+                inherited[2] = '\1';
+                inherited.insert(3, 1, 'p');
                 inherited[inherited.size() - 2] = '\1';
                 std::string preserved = "unchanged";
                 if (packet_adapters::convertP2225CameraPresetsToP1001(inherited, preserved)
