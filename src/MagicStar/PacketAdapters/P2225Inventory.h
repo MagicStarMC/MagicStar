@@ -59,6 +59,7 @@ public:
         mBytes.append(bytes);
     }
     void zero() { append(std::string_view("\0", 1)); }
+    void one() { append(std::string_view("\1", 1)); }
     void var32(std::uint32_t value) {
         std::string encoded;
         wire::appendVarUInt32(encoded, value);
@@ -107,6 +108,65 @@ inline bool copyP2225FullContainerName(
     return true;
 }
 } // namespace detail
+
+[[nodiscard]] inline P2225InventoryConversionStatus convertP2225InventoryTransactionToP1001(
+    std::string_view body, std::string& output
+) {
+    using Status = P2225InventoryConversionStatus;
+    if (body.size() > kP2225InventoryBodyBudget) { return Status::TooLarge; }
+    detail::P2225InventoryCursor cursor(body);
+    detail::P2225InventoryWriter writer;
+    auto request = cursor.signed32();
+    auto hasLegacy = cursor.boolean();
+    bool unsupported = hasLegacy != (request < -1 && request % 2 == 0);
+    if (hasLegacy) {
+        auto count = cursor.var32();
+        if (!cursor.countFits(count, 2)) { return Status::Malformed; }
+        for (std::uint32_t index = 0; index < count; ++index) {
+            (void)cursor.byte();
+            (void)cursor.slice();
+        }
+    }
+    if (!cursor.valid()) { return Status::Malformed; }
+    writer.append(cursor.since(0));
+    auto start = cursor.offset();
+    auto variant = cursor.var32();
+    if (!cursor.valid() || variant > 4) { return Status::Malformed; }
+    if (variant > 1) { return Status::Unsupported; }
+    // The legacy native grammar retains presence tags around the variant and action list.
+    writer.one();
+    writer.append(cursor.since(start));
+    start = cursor.offset();
+    auto actions = cursor.var32();
+    if (!cursor.countFits(actions, 20)) { return Status::Malformed; }
+    writer.one();
+    writer.append(cursor.since(start));
+    for (std::uint32_t index = 0; index < actions; ++index) {
+        start = cursor.offset();
+        auto source = cursor.var32();
+        writer.append(cursor.since(start));
+        start = cursor.offset();
+        auto hasWindow = cursor.boolean();
+        if (hasWindow) { (void)cursor.byte(); }
+        writer.one();
+        writer.append(cursor.since(start));
+        start = cursor.offset();
+        auto hasFlags = cursor.boolean();
+        if (hasFlags) { (void)cursor.var32(); }
+        writer.one();
+        writer.append(cursor.since(start));
+        if ((source != 0 && source != 2 && source != 3 && source != 99999)
+            || hasWindow != (source == 0 || source == 99999) || hasFlags != (source == 2)) {
+            unsupported = true;
+        }
+        start = cursor.offset();
+        (void)cursor.var32();
+        writer.append(cursor.since(start));
+        if (!detail::copyP2225InventoryItem(cursor, writer)
+            || !detail::copyP2225InventoryItem(cursor, writer)) { return Status::Malformed; }
+    }
+    return writer.finish(cursor, unsupported, output);
+}
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP2225InventoryContentToP1001(
     std::string_view body, std::string& output
