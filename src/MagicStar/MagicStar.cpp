@@ -41,11 +41,14 @@
 #    include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerList.h"
+#    include "MagicStar/PacketAdapters/P2225CameraPresets.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
 #    include "mc/world/actor/player/Player.h"
 #    include "mc/network/packet/PlayerListPacket.h"
+#    include "mc/network/packet/CameraPresetsPacket.h"
+#    include "mc/deps/shared_types/v1_26_50/camera/CameraPreset.h"
 #    include "mc/network/LoopbackPacketSender.h"
 #    include "mc/network/NetworkIdentifierWithSubId.h"
 #    include "mc/world/actor/player/PlayerListEntry.h"
@@ -1983,6 +1986,46 @@ bool MagicStar::validateLatestStartGameAbi() {
         || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()
         || !validateLatestInventoryTransactionAbi() || !validateLatestBlockRegistryAbi()) { return false; }
     try {
+        auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
+        if (!native) { return false; }
+        for (unsigned count = 0; count < 2; ++count) {
+            if (count != 0) {
+                std::string fixture(25, '\0');
+                fixture[0] = '\1';
+                ReadOnlyBinaryStream seeded(std::string_view(fixture), false);
+                if (!native->_read(seeded) || seeded.mHasOverflowed || seeded.mReadPointer != fixture.size()) { return false; }
+            }
+            BinaryStream body;
+            native->write(body);
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
+            ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+            if (!decoded || !decoded->_read(input) || input.mHasOverflowed
+                || input.mReadPointer != body.mBuffer.size()) { return false; }
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            std::string target;
+            if (roundtrip.mBuffer != body.mBuffer
+                || packet_adapters::convertP2225CameraPresetsToP1001(body.mBuffer, target)
+                    != packet_adapters::CameraPresetsStatus::Converted
+                || target.size() + 2 * count != body.mBuffer.size()) { return false; }
+            if (count != 0) {
+                for (std::size_t length = 0; length < body.mBuffer.size(); ++length) {
+                    std::string preserved = "unchanged";
+                    if (packet_adapters::convertP2225CameraPresetsToP1001(
+                            std::string_view(body.mBuffer).substr(0, length), preserved)
+                            == packet_adapters::CameraPresetsStatus::Converted || preserved != "unchanged") { return false; }
+                }
+                auto inherited = body.mBuffer;
+                inherited[inherited.size() - 2] = '\1';
+                std::string preserved = "unchanged";
+                if (packet_adapters::convertP2225CameraPresetsToP1001(inherited, preserved)
+                        != packet_adapters::CameraPresetsStatus::Unsupported || preserved != "unchanged") { return false; }
+            }
+            getSelf().getLogger().info("MagicStar latest_camera stage=native_verified presets={} bytes={} target_bytes={}",
+                                      count, body.mBuffer.size(), target.size());
+        }
+    } catch (...) { return false; }
+    try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
         auto& startGame = static_cast<StartGamePacket&>(*canonical);
@@ -2091,7 +2134,7 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::ItemStackResponse && id != MinecraftPacketIds::MovePlayer
         && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
-        && id != MinecraftPacketIds::UpdateSubChunkBlocks) {
+        && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -2169,6 +2212,10 @@ LL_TYPE_INSTANCE_HOOK(
                     static_cast<std::uint32_t>(id), stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ChunkConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::CameraPresets) {
+                auto conversion = packet_adapters::convertP2225CameraPresetsToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::CameraPresetsStatus::Converted;
             } else if (id == MinecraftPacketIds::InventoryTransaction) {
                 auto conversion = packet_adapters::convertP2225InventoryTransactionToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
