@@ -46,6 +46,8 @@
 #    include "mc/world/level/Level.h"
 #    include "mc/world/actor/player/Player.h"
 #    include "mc/network/packet/PlayerListPacket.h"
+#    include "mc/network/LoopbackPacketSender.h"
+#    include "mc/network/NetworkIdentifierWithSubId.h"
 #    include "mc/world/actor/player/PlayerListEntry.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/network/packet/InventorySlotPacket.h"
@@ -324,9 +326,12 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
     };
 }
 
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier const& original) {
     std::unique_ptr<NetworkIdentifier> snapshot;
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    snapshot = std::make_unique<NetworkIdentifier>(original);
+#else
     switch (original.getType()) {
     case NetworkIdentifier::Type::RakNet:
         snapshot = std::make_unique<NetworkIdentifier>(original.getRakNetGUID());
@@ -342,6 +347,7 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
         break;
     default: break;
     }
+#endif
     if (!snapshot || !snapshot->equalsTypeData(original) || snapshot->getIPAndPort() != original.getIPAndPort()) {
         return nullptr;
     }
@@ -353,6 +359,9 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
     }
     return snapshot;
 }
+#endif
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 
 // Temporary samples describe one recipient connection; none of these scalar values are logged.
 struct RespawnBindingSample {
@@ -612,6 +621,7 @@ private:
     bool validateLatestBlockRegistryAbi();
     std::atomic_bool mLatestStartGameReady{false};
     bool mLatestStartGameHookInstalled = false;
+    bool mLatestRosterBroadcastHookInstalled = false;
     MovementPositionProbe mLatestMovementProbe;
     std::atomic_bool mLatestMovementProbeEnabled{false};
     std::atomic_uint64_t mLatestMovementProbeTick{0};
@@ -2023,6 +2033,43 @@ bool MagicStar::validateLatestStartGameAbi() {
     } catch (...) {}
     getSelf().getLogger().warn("MagicStar latest_start_game stage=native_factory_rejected");
     return false;
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    LatestRosterBroadcastHook,
+    ll::memory::HookPriority::Normal,
+    LoopbackPacketSender,
+    &LoopbackPacketSender::$sendToClients,
+    void,
+    std::vector<NetworkIdentifierWithSubId> const& recipients,
+    Packet const& packet
+) {
+    if (packet.getId() != MinecraftPacketIds::PlayerList) { origin(recipients, packet); return; }
+    auto& plugin = MagicStar::getInstance();
+    bool selected = false;
+    for (auto const& recipient : recipients) {
+        std::shared_ptr<BatchedNetworkPeer> peer;
+        if (plugin.latestStartGameDisposition(recipient.id, peer) != LatestStartGameDisposition::PassOriginal) {
+            selected = true;
+            break;
+        }
+    }
+    if (!selected) { origin(recipients, packet); return; }
+    struct Target { std::unique_ptr<NetworkIdentifier> id; SubClientId subId; };
+    std::vector<Target> targets;
+    try {
+        // Native sends can reenter disconnect and invalidate the original recipient storage.
+        targets.reserve(recipients.size());
+        for (auto const& recipient : recipients) {
+            auto id = snapshotOutboundIdentifier(recipient.id);
+            if (!id) { return; }
+            targets.push_back({std::move(id), recipient.subClientId});
+        }
+    } catch (...) { return; }
+    plugin.getSelf().getLogger().info("MagicStar latest_player_list stage=broadcast_split recipients={}", targets.size());
+    for (auto const& target : targets) {
+        sendToClient(*target.id, packet, target.subId);
+    }
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -4681,6 +4728,12 @@ bool MagicStar::installHooks() {
                     return false;
                 }
                 mLatestStartGameHookInstalled = true;
+                if (LatestRosterBroadcastHook::hook() != 0) {
+                    logger.error("MagicStar latest_player_list stage=broadcast_install_rejected");
+                    (void)uninstallHooks();
+                    return false;
+                }
+                mLatestRosterBroadcastHookInstalled = true;
             }
         }
 #endif
@@ -4695,7 +4748,7 @@ bool MagicStar::installHooks() {
         mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mLatestLoginReady.store(mLatestLoginHookInstalled, std::memory_order_release);
-        mLatestStartGameReady.store(mLatestStartGameHookInstalled, std::memory_order_release);
+        mLatestStartGameReady.store(mLatestStartGameHookInstalled && mLatestRosterBroadcastHookInstalled, std::memory_order_release);
 #endif
     }
     logger.info("MagicStar F001 hooks installed: request-settings, connection-close, ingress-receive");
@@ -5008,7 +5061,7 @@ bool MagicStar::hasInstalledHooks() const {
     bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled
         || mIngressReceiveHookInstalled;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    hasOwnership = hasOwnership || mLatestLoginHookInstalled || mLatestStartGameHookInstalled;
+    hasOwnership = hasOwnership || mLatestLoginHookInstalled || mLatestStartGameHookInstalled || mLatestRosterBroadcastHookInstalled;
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
@@ -5028,6 +5081,10 @@ bool MagicStar::uninstallHooks() {
 #endif
     }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    if (mLatestRosterBroadcastHookInstalled && tryUnhook<LatestRosterBroadcastHook>(
+            "MagicStar latest_player_list stage=broadcast_unhook_failed", "MagicStar latest_player_list stage=broadcast_unhook_exception")) {
+        mLatestRosterBroadcastHookInstalled = false;
+    }
     if (mLatestStartGameHookInstalled && tryUnhook<LatestStartGameSendHook>(
             "MagicStar latest_start_game stage=unhook_failed", "MagicStar latest_start_game stage=unhook_exception")) {
         mLatestStartGameHookInstalled = false;
