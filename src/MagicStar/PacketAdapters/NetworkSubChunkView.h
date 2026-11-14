@@ -17,6 +17,7 @@ public:
             return std::nullopt;
         }
         NetworkSubChunkView view;
+        view.mPayload = payload;
         view.mLayerCount = static_cast<std::uint8_t>(payload[1]);
         if (view.mLayerCount > view.mLayers.size()) { return std::nullopt; }
         view.mAbsoluteY = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(payload[2]));
@@ -68,6 +69,39 @@ public:
         return layer < mLayerCount ? std::optional<unsigned>{mLayers[layer].bits} : std::nullopt;
     }
 
+    // Keep palette slots even when IDs coalesce: voxel words and their padding stay native.
+    // The callback returns optional<uint32_t>; missing entries must not silently retain a source ID.
+    template <typename Mapping>
+    [[nodiscard]] bool rewritePalettes(Mapping&& mapping, std::string& output) const {
+        std::string converted;
+        converted.reserve(mPayload.size());
+        auto append = [&](std::string_view bytes) {
+            if (bytes.size() > kNetworkSubChunkPayloadBudget - converted.size()) { return false; }
+            converted.append(bytes);
+            return true;
+        };
+        std::size_t copied = 0;
+        for (std::size_t index = 0; index < mLayerCount; ++index) {
+            auto const& layer = mLayers[index];
+            auto start = static_cast<std::size_t>(layer.palette.data() - mPayload.data());
+            if (!append(mPayload.substr(copied, start - copied))) { return false; }
+            std::size_t offset = 0;
+            for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {
+                auto encoded = *wire::readVarUInt<std::uint32_t>(layer.palette, offset);
+                auto source = (encoded >> 1) ^ (0U - (encoded & 1U));
+                std::optional<std::uint32_t> target = mapping(source);
+                if (!target) { return false; }
+                std::string value;
+                wire::appendVarUInt32(value, (*target << 1) ^ (0U - (*target >> 31)));
+                if (!append(value)) { return false; }
+            }
+            copied = start + layer.palette.size();
+        }
+        if (!append(mPayload.substr(copied))) { return false; }
+        output.swap(converted);
+        return true;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> blockNetworkId(std::size_t layerIndex, std::size_t position) const {
         if (layerIndex >= mLayerCount || position >= 4096) { return std::nullopt; }
         auto const& layer = mLayers[layerIndex];
@@ -93,6 +127,7 @@ private:
         std::string_view palette;
     };
     std::array<Layer, 2> mLayers{};
+    std::string_view mPayload;
     std::size_t mLayerCount = 0;
     std::int8_t mAbsoluteY = 0;
     std::size_t mConsumed = 0;
