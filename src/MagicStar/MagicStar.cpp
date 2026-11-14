@@ -1869,6 +1869,8 @@ bool MagicStar::validateLatestBlockRegistryAbi() {
                 getSelf().getLogger().info(
                     "MagicStar latest_block_registry stage=native_registry_verified types={} states={} palette={} bytes={}",
                     snapshot->blockTypes, snapshot->states, snapshot->paletteType, snapshot->bytes);
+                getSelf().getLogger().info(
+                    "MagicStar latest_block_projection stage=native_source_verified states={}", snapshot->states);
                 return true;
             }
         }
