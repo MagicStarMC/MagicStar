@@ -1,5 +1,18 @@
 # Third-Party Notices
 
+## Candidate block-state projection data
+
+`P2225BlockProjectionData.h` contains generated network-ID facts from the native BDS1.26.60.6
+registry observation and pmmp/BedrockData commit `bdb44a48fb6beffb6e9f6864f06d2232eb62b6a3`,
+`canonical_block_states.nbt` (CC0-1.0 Universal):
+https://github.com/pmmp/BedrockData/blob/bdb44a48fb6beffb6e9f6864f06d2232eb62b6a3/LICENSE
+https://creativecommons.org/publicdomain/zero/1.0/
+The generator pins both raw input hashes, independently calculates typed state hashes, and preserves
+missing target names as unavailable. The target data reports build1.26.30.31/protocol1001;1198 actual
+1.26.30.5 state-ID observations corroborate a subset, not complete exact-build equivalence. The table
+and lookup are not connected to runtime admission or packet conversion in this slice. No upstream
+implementation code is copied.
+
 ## Player-list and skin protocol references
 
 The latest PlayerList adapter is independently implemented from protocol facts. CloudburstMC/Protocol
