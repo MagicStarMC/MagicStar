@@ -132,6 +132,7 @@
 #include <cstdint>
 #include <cmath>
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -470,6 +471,7 @@ public:
     bool closeLatestLoginSource(NetworkIdentifier const& source) noexcept;
     LatestStartGameDisposition latestStartGameDisposition(NetworkIdentifier const&, std::shared_ptr<BatchedNetworkPeer>&);
     void observeLatestJoinSend(NetworkIdentifier const&, MinecraftPacketIds) noexcept;
+    void observeLatestBlockDefinitions(NetworkIdentifier const&, std::shared_ptr<BatchedNetworkPeer> const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, std::shared_ptr<BatchedNetworkPeer> const&) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected
@@ -582,6 +584,7 @@ private:
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
         std::uint8_t joinSendObservations = 0;
+        bool blockDefinitionsObserved = false;
 #endif
     };
     std::mutex mIngressMutex;
@@ -1150,6 +1153,70 @@ void MagicStar::observeLatestJoinSend(NetworkIdentifier const& source, Minecraft
         getSelf().getLogger().info(
             "MagicStar latest_join stage=send_enter sequence={} ordinal={} packet_id={}",
             sequence, ordinal, static_cast<int>(id));
+    } catch (...) {}
+}
+
+void MagicStar::observeLatestBlockDefinitions(
+    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected, StartGamePacket const& packet
+) noexcept {
+    if (!expected) { return; }
+    try {
+        auto identity = sessionIdentity(source);
+        std::uint64_t sequence;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            auto entry = mIngressBindings.find(expected.get());
+            if (entry == mIngressBindings.end()) { return; }
+            auto& record = entry->second;
+            if (record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
+                || record.identity.ownerKey != identity.ownerKey || record.identity.connectionToken != identity.connectionToken
+                || record.peer.owner_before(expected) || expected.owner_before(record.peer)
+                || mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active
+                || record.blockDefinitionsObserved) { return; }
+            record.blockDefinitionsObserved = true;
+            sequence = record.sequence;
+        }
+        // Names and root keys distinguish advertised definitions without retaining tag values.
+        constexpr std::size_t maxEntries = 128;
+        constexpr std::size_t maxBytes = 16U * 1024U;
+        auto safeToken = [](std::string_view token) {
+            return !token.empty() && token.size() <= 256 && std::all_of(token.begin(), token.end(), [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '_' || c == ':' || c == '.' || c == '/' || c == '-';
+            });
+        };
+        std::string entries;
+        std::size_t observed = 0;
+        auto const& definitions = packet.mBlockProperties.get();
+        for (auto const& definition : definitions) {
+            if (observed == maxEntries) { break; }
+            std::string_view name = definition.mName.get();
+            auto const& tags = definition.mTag->mTags;
+            if (!safeToken(name) || tags.size() > 128) { break; }
+            std::vector<std::string_view> keys;
+            for (auto const& tag : tags) {
+                if (!safeToken(tag.first)) { break; }
+                keys.emplace_back(tag.first);
+            }
+            if (keys.size() != tags.size()) { break; }
+            std::sort(keys.begin(), keys.end());
+            std::size_t entryBytes = name.size() + 3;
+            for (auto key : keys) { entryBytes += key.size() + 1; }
+            if (entryBytes > maxBytes - entries.size()) { break; }
+            std::string entry(name);
+            entry.push_back('[');
+            for (auto key : keys) {
+                entry.append(key);
+                entry.push_back(',');
+            }
+            entry.append("];");
+            if (entry.size() > maxBytes - entries.size()) { break; }
+            entries.append(entry);
+            ++observed;
+        }
+        getSelf().getLogger().info(
+            "MagicStar latest_block_definitions sequence={} total={} observed={} truncated={} entries={}",
+            sequence, definitions.size(), observed, observed != definitions.size(), entries);
     } catch (...) {}
 }
 
@@ -1944,6 +2011,7 @@ LL_TYPE_INSTANCE_HOOK(
                         && registry.blockProperties == native.mBlockProperties.get().size()
                         && registry.hashes == static_cast<bool>(native.mBlockNetworkIdsAreHashes);
                     if (success) {
+                        plugin.observeLatestBlockDefinitions(source, selected, native);
                         plugin.getSelf().getLogger().info(
                             "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
                             registry.checksum, registry.blockProperties, registry.hashes);
