@@ -10,8 +10,15 @@ https://creativecommons.org/publicdomain/zero/1.0/
 The generator pins both raw input hashes, independently calculates typed state hashes, and preserves
 missing target names as unavailable. The target data reports build1.26.30.31/protocol1001;1198 actual
 1.26.30.5 state-ID observations corroborate a subset, not complete exact-build equivalence. The table
-and lookup are not connected to runtime admission or packet conversion in this slice. No upstream
-implementation code is copied.
+and lookup are used only by the isolated latest1001 canary for selected terrain/update/item fields.
+Production admission stays unchanged. No upstream implementation code is copied.
+
+The block-update adapter independently follows fixed gophertunnel1001 commit6353c49b and Mojang2225
+commit0879ab5c4c70be1bd520e32a8c49ea4a155616d6: UpdateBlockPacketPayload,
+UpdateBlockSyncedPacketPayload, UpdateSubChunkBlocksChangedInfo/UpdateSubChunkNetworkBlockInfo and
+BlockPos JSON. It preserves positions, flags and sync identities while projecting only block IDs.
+The existing inventory ItemInstance uses the same unsigned block-ID field; zero stays a non-block sentinel.
+Native populated guards and reference agreement do not prove signed client world/rendering compatibility.
 
 ## Player-list and skin protocol references
 
