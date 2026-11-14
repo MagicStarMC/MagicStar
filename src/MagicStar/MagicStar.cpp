@@ -42,6 +42,7 @@
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerList.h"
 #    include "MagicStar/PacketAdapters/P2225CameraPresets.h"
+#    include "MagicStar/PacketAdapters/P2225CreativeContent.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
@@ -2042,6 +2043,43 @@ bool MagicStar::validateLatestStartGameAbi() {
         }
     } catch (...) { return false; }
     try {
+        auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CreativeContent);
+        if (!native) { return false; }
+        for (unsigned populated = 0; populated < 2; ++populated) {
+            if (populated) {
+                // Air must retain its native fields before conversion to the legacy short form.
+                std::string fixture(18, '\0');
+                fixture[0] = fixture[1] = fixture[9] = fixture[10] = '\1';
+                ReadOnlyBinaryStream seeded(std::string_view(fixture), false);
+                auto read = native->_read(seeded);
+                if (!read || seeded.mHasOverflowed || seeded.mReadPointer != fixture.size()) {
+                    getSelf().getLogger().warn("MagicStar latest_creative stage=seed_rejected consumed={} bytes={} overflow={}",
+                                              seeded.mReadPointer, fixture.size(), seeded.mHasOverflowed);
+                    return false;
+                }
+            }
+            BinaryStream body;
+            native->write(body);
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::CreativeContent);
+            ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+            if (!decoded || !decoded->_read(input) || input.mHasOverflowed
+                || input.mReadPointer != body.mBuffer.size()) { return false; }
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            std::string target;
+            if (roundtrip.mBuffer != body.mBuffer
+                || packet_adapters::convertP2225CreativeContentToP1001(body.mBuffer, target)
+                    != packet_adapters::P2225InventoryConversionStatus::Converted
+                || target.size() != (populated ? 11U : 2U)) {
+                getSelf().getLogger().warn("MagicStar latest_creative stage=conversion_rejected bytes={} target_bytes={}",
+                                          body.mBuffer.size(), target.size());
+                return false;
+            }
+            getSelf().getLogger().info("MagicStar latest_creative stage=native_verified populated={} bytes={} target_bytes={}",
+                                      populated, body.mBuffer.size(), target.size());
+        }
+    } catch (...) { return false; }
+    try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
         auto& startGame = static_cast<StartGamePacket&>(*canonical);
@@ -2150,7 +2188,8 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::ItemStackResponse && id != MinecraftPacketIds::MovePlayer
         && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
-        && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets) {
+        && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
+        && id != MinecraftPacketIds::CreativeContent) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -2232,6 +2271,10 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225CameraPresetsToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::CameraPresetsStatus::Converted;
+            } else if (id == MinecraftPacketIds::CreativeContent) {
+                auto conversion = packet_adapters::convertP2225CreativeContentToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::InventoryTransaction) {
                 auto conversion = packet_adapters::convertP2225InventoryTransactionToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
