@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P1001ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>
 
@@ -22,6 +23,12 @@ public:
     std::int32_t signed32() {
         auto value = var32();
         return std::bit_cast<std::int32_t>((value >> 1) ^ (0U - (value & 1U)));
+    }
+    std::uint64_t var64() {
+        if (!mValid) { return 0; }
+        auto value = wire::readVarUInt<std::uint64_t>(mBytes, mOffset);
+        if (!value) { mValid = false; return 0; }
+        return *value;
     }
     std::string_view take(std::size_t count) {
         if (!mValid || count > mBytes.size() - mOffset) { mValid = false; return {}; }
@@ -111,7 +118,8 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
     if (!cursor.finished() || count > 64 || (hasLimit && (limit < -1 || limit > 64))) {
         return Status::Malformed;
     }
-    if (cached || hashCount != 0 || biomeUpdate || (hasLimit && count != 0)) { return Status::Unsupported; }
+    // Inline storage needs its own section/biome parser; never forward unmapped source palettes.
+    if (cached || hashCount != 0 || biomeUpdate || count != 0) { return Status::Unsupported; }
     std::string converted(body.substr(0, positionSize));
     wire::appendVarUInt32(converted, !hasLimit ? count : limit == -1 ? 0xffffffffU : 0xfffffffeU);
     if (hasLimit && limit >= 0) {
@@ -154,6 +162,13 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
         // Only cached AllAir entries may omit serialized data in the native protocol.
         if (!hasPayload) { unsupported = true; }
         if (!cursor.valid()) { return Status::Malformed; }
+        std::string mappedPayload;
+        if (result == 1) {
+            auto view = NetworkSubChunkView::readPrefix(payload);
+            if (!view) { return Status::Malformed; }
+            if (!view->rewritePalettes(projectP2225BlockNetworkIdToP1001, mappedPayload)) { return Status::Unsupported; }
+            payload = mappedPayload;
+        }
         converted.append(offsets);
         converted.push_back(static_cast<char>(result));
         wire::appendVarUInt32(converted, static_cast<std::uint32_t>(payload.size()));

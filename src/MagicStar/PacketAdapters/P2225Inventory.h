@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>
 
@@ -60,6 +61,7 @@ public:
     }
     void zero() { append(std::string_view("\0", 1)); }
     void one() { append(std::string_view("\1", 1)); }
+    void unsupported() { mUnsupported = true; }
     void var32(std::uint32_t value) {
         std::string encoded;
         wire::appendVarUInt32(encoded, value);
@@ -68,7 +70,7 @@ public:
     P2225InventoryConversionStatus finish(P2225InventoryCursor const& cursor, bool unsupported, std::string& output) {
         using Status = P2225InventoryConversionStatus;
         if (!cursor.finished()) { return Status::Malformed; }
-        if (unsupported) { return Status::Unsupported; }
+        if (unsupported || mUnsupported) { return Status::Unsupported; }
         if (mTooLarge) { return Status::TooLarge; }
         output.swap(mBytes);
         return Status::Converted;
@@ -76,6 +78,7 @@ public:
 private:
     std::string mBytes;
     bool mTooLarge = false;
+    bool mUnsupported = false;
 };
 
 inline bool copyP2225InventoryItem(P2225InventoryCursor& cursor, P2225InventoryWriter& writer) {
@@ -90,7 +93,12 @@ inline bool copyP2225InventoryItem(P2225InventoryCursor& cursor, P2225InventoryW
         writer.zero();
         (void)cursor.signed32();
     }
-    (void)cursor.var32();
+    writer.append(cursor.since(start));
+    auto blockId = cursor.var32();
+    auto mapped = blockId == 0 ? std::optional<std::uint32_t>{0} : projectP2225BlockNetworkIdToP1001(blockId);
+    if (!mapped) { writer.unsupported(); }
+    writer.var32(mapped.value_or(0));
+    start = cursor.offset();
     (void)cursor.slice();
     writer.append(cursor.since(start));
     return cursor.valid();

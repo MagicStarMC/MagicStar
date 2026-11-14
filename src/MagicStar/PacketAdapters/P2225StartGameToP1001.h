@@ -10,8 +10,9 @@ struct P2225StartGameRegistryFields {
     std::uint32_t blockProperties = 0;
     bool hashes = false;
 };
+inline constexpr std::uint64_t kP1001BlockStateChecksum = 17428865979533043624ULL;
 
-// Latest-only schema. Unchanged fields retain their exact native bytes, including NBT and checksum.
+// Registry output describes the source; target metadata comes from the exact native1001 oracle.
 [[nodiscard]] inline StartGameConversionStatus convertP2225StartGameToP1001(
     std::string_view body, std::string& output, P2225StartGameRegistryFields& registry
 ) {
@@ -108,19 +109,31 @@ struct P2225StartGameRegistryFields {
     cursor.booleans(1);
     cursor.skip(8);
     cursor.vars(1);
+    auto blocksOffset = cursor.offset();
     auto blocks = cursor.count(cursor.var32(), 4);
     for (std::uint32_t index = 0; index < blocks && cursor.valid(); ++index) {
         cursor.string();
         cursor.compound();
     }
+    if (!copyThrough(blocksOffset)) { return StartGameConversionStatus::CapacityExceeded; }
+    if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
+    converted.push_back('\0');
+    copied = cursor.offset();
     cursor.string();
     cursor.booleans(1);
     cursor.string();
     cursor.compound();
+    auto checksumOffset = cursor.offset();
     std::uint64_t checksum = 0;
     for (unsigned shift = 0; shift < 64; shift += 8) {
         checksum |= static_cast<std::uint64_t>(cursor.byte()) << shift;
     }
+    if (!copyThrough(checksumOffset)) { return StartGameConversionStatus::CapacityExceeded; }
+    if (converted.size() > kStartGameBodyBudget - 8) { return StartGameConversionStatus::CapacityExceeded; }
+    for (unsigned shift = 0; shift < 64; shift += 8) {
+        converted.push_back(static_cast<char>(kP1001BlockStateChecksum >> shift));
+    }
+    copied = cursor.offset();
     cursor.skip(16);
     auto generationOffset = cursor.offset();
     cursor.booleans(1);
