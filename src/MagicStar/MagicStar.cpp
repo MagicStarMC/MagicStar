@@ -1986,6 +1986,20 @@ bool MagicStar::validateLatestStartGameAbi() {
         || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()
         || !validateLatestInventoryTransactionAbi() || !validateLatestBlockRegistryAbi()) { return false; }
     try {
+        // Latest ingress forwards LoadingScreenEnd unchanged; verify the native codec.
+        for (auto body : {std::string_view("\x04\x00", 2),
+                          std::string_view("\x04\x01\x2c\x01\x00\x00", 6)}) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ServerboundLoadingScreenPacket);
+            if (!packet) { return false; }
+            ReadOnlyBinaryStream input(body, false);
+            if (!packet->_read(input) || input.mHasOverflowed || input.mReadPointer != body.size()) { return false; }
+            BinaryStream encoded;
+            packet->write(encoded);
+            if (encoded.mBuffer != body) { return false; }
+        }
+        getSelf().getLogger().info("MagicStar latest_loading_end stage=native_verified");
+    } catch (...) { return false; }
+    try {
         auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
         if (!native) { return false; }
         for (unsigned count = 0; count < 2; ++count) {
