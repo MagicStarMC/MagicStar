@@ -466,6 +466,7 @@ public:
     bool closeLatestLogin(BatchedNetworkPeer const* peer) noexcept;
     bool closeLatestLoginSource(NetworkIdentifier const& source) noexcept;
     LatestStartGameDisposition latestStartGameDisposition(NetworkIdentifier const&, std::shared_ptr<BatchedNetworkPeer>&);
+    void observeLatestJoinSend(NetworkIdentifier const&, MinecraftPacketIds) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, std::shared_ptr<BatchedNetworkPeer> const&) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected
@@ -577,6 +578,7 @@ private:
         LatestLoginState loginState = LatestLoginState::None;
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
+        std::uint8_t joinSendObservations = 0;
 #endif
     };
     std::mutex mIngressMutex;
@@ -1117,6 +1119,34 @@ LatestStartGameDisposition MagicStar::latestStartGameDisposition(
         && mLatestLoginReady.load(std::memory_order_acquire)
         && mLatestStartGameReady.load(std::memory_order_acquire)
         ? LatestStartGameDisposition::Convert : LatestStartGameDisposition::Reject;
+}
+
+void MagicStar::observeLatestJoinSend(NetworkIdentifier const& source, MinecraftPacketIds id) noexcept {
+    try {
+        std::shared_ptr<BatchedNetworkPeer> selected;
+        if (latestStartGameDisposition(source, selected) != LatestStartGameDisposition::Convert) { return; }
+        auto identity = sessionIdentity(source);
+        std::uint64_t sequence;
+        unsigned ordinal;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            auto entry = mIngressBindings.find(selected.get());
+            if (entry == mIngressBindings.end()) { return; }
+            auto& record = entry->second;
+            if (record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
+                || record.identity.ownerKey != identity.ownerKey || record.identity.connectionToken != identity.connectionToken
+                || record.peer.owner_before(selected) || selected.owner_before(record.peer)
+                || mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active
+                || !mLatestLoginReady.load(std::memory_order_acquire)
+                || !mLatestStartGameReady.load(std::memory_order_acquire) || record.joinSendObservations >= 64) { return; }
+            sequence = record.sequence;
+            ordinal = ++record.joinSendObservations;
+        }
+        // Observe send entry only: an adapter or the native send can still reject this packet.
+        getSelf().getLogger().info(
+            "MagicStar latest_join stage=send_enter sequence={} ordinal={} packet_id={}",
+            sequence, ordinal, static_cast<int>(id));
+    } catch (...) {}
 }
 
 void MagicStar::rejectLatestStartGame(
@@ -1761,6 +1791,7 @@ LL_TYPE_INSTANCE_HOOK(
     SubClientId recipientSubId
 ) {
     auto id = packet.getId();
+    MagicStar::getInstance().observeLatestJoinSend(source, id);
     if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::ResourcePacksInfo
         && id != MinecraftPacketIds::ResourcePackStack && id != MinecraftPacketIds::FullChunkData
         && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket
