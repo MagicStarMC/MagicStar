@@ -48,6 +48,9 @@
 #    include "mc/world/actor/player/PlayerListEntry.h"
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/network/packet/InventorySlotPacket.h"
+#    include "mc/network/packet/InventoryTransactionPacket.h"
+#    include "mc/world/inventory/transaction/InventoryAction.h"
+#    include "mc/world/inventory/transaction/InventoryTransactionItemGroup.h"
 #    include "mc/network/packet/ItemStackResponseContainerInfo.h"
 #    include "mc/network/packet/ItemStackResponseInfo.h"
 #    include "mc/network/packet/ItemStackResponsePacket.h"
@@ -596,6 +599,7 @@ private:
     bool validateLatestPlayerMovementAbi();
     bool validateLatestChunkAbi();
     bool validateLatestInventoryAbi();
+    bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
     std::atomic_bool mLatestStartGameReady{false};
@@ -1550,6 +1554,83 @@ bool MagicStar::validateLatestInventoryAbi() {
     return true;
 }
 
+bool MagicStar::validateLatestInventoryTransactionAbi() {
+    using Status = packet_adapters::P2225InventoryConversionStatus;
+    char const* phase = "factory";
+    std::size_t bytes = 0;
+    std::size_t targetBytes = 0;
+    try {
+        auto native = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryTransaction);
+        if (!native || native->getId() != MinecraftPacketIds::InventoryTransaction) { return false; }
+        auto& transaction = static_cast<InventoryTransactionPacket&>(*native);
+        auto verify = [&](unsigned expectedVariant, unsigned expectedActions) {
+            phase = "native_roundtrip";
+            BinaryStream body;
+            native->write(body);
+            bytes = body.mBuffer.size();
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryTransaction);
+            if (!decoded) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != bytes) { return false; }
+            BinaryStream roundtrip;
+            decoded->write(roundtrip);
+            if (body.mBuffer != roundtrip.mBuffer) { return false; }
+            phase = "conversion";
+            std::string target;
+            if (packet_adapters::convertP2225InventoryTransactionToP1001(body.mBuffer, target) != Status::Converted) { return false; }
+            targetBytes = target.size();
+            packet_adapters::detail::P2225InventoryCursor old(target);
+            auto request = old.signed32();
+            auto legacy = old.boolean();
+            auto hasType = old.boolean();
+            auto variant = old.var32();
+            auto hasActions = old.boolean();
+            auto actions = old.var32();
+            if (request != 0 || legacy || !hasType || variant != expectedVariant || !hasActions || actions != expectedActions) {
+                getSelf().getLogger().warn(
+                    "MagicStar latest_transaction stage=guard_mismatch variant={} expected_variant={} actions={} expected_actions={} native_variant={} native_type={}",
+                    variant, expectedVariant, actions, expectedActions, transaction.mVariantTransaction.get().index(),
+                    transaction.mTransaction.get() ? static_cast<int>(transaction.mTransaction.get()->mType) : -1);
+                return false;
+            }
+            if (!old.valid() || (expectedActions == 0 && !old.finished())) { return false; }
+            if (targetBytes < bytes + 2 + expectedActions * 2) { return false; }
+            getSelf().getLogger().info(
+                "MagicStar latest_transaction stage=native_verified variant={} actions={} bytes={} target_bytes={}",
+                expectedVariant, expectedActions, bytes, targetBytes);
+            return true;
+        };
+        if (!verify(0, 0)) { throw 0; }
+        transaction.mTransaction = ComplexInventoryTransaction::fromType(
+            ComplexInventoryTransaction::Type::InventoryMismatch,
+            std::get<NormalTransactionData>(transaction.mVariantTransaction.get()).mTransaction.get());
+        transaction.mVariantTransaction.get().emplace<InventoryMismatchData>();
+        if (!transaction.mTransaction.get()) { throw 0; }
+        if (!verify(1, 0)) { throw 0; }
+        transaction.mTransaction = ComplexInventoryTransaction::fromType(
+            ComplexInventoryTransaction::Type::NormalTransaction, transaction.mTransaction.get()->mTransaction.get());
+        transaction.mVariantTransaction.get().emplace<NormalTransactionData>();
+        if (!transaction.mTransaction.get()) { throw 0; }
+        ItemStack stone;
+        stone.reinit(std::string_view{"minecraft:stone"}, 2, 0);
+        if (stone.isNull()) { throw 0; }
+        stone.serverInitNetId();
+        ItemStack air;
+        InventorySource source;
+        source.mType = InventorySourceType::ContainerInventory;
+        source.mContainerId = ContainerID::Inventory;
+        source.mFlags = InventorySource::InventorySourceFlags::NoFlag;
+        InventoryAction action(source, 0, stone, air);
+        transaction.mTransaction.get()->mTransaction->addAction(action);
+        if (!verify(0, 1)) { throw 0; }
+        return true;
+    } catch (...) {}
+    getSelf().getLogger().warn(
+        "MagicStar latest_transaction stage=native_rejected phase={} bytes={} target_bytes={}",
+        phase, bytes, targetBytes);
+    return false;
+}
+
 bool MagicStar::validateLatestPlayerMovementAbi() {
     static_assert(static_cast<int>(MinecraftPacketIds::MovePlayer) == 19);
     static_assert(static_cast<int>(PlayerPositionModeComponent::PositionMode::Normal) == 0);
@@ -1735,7 +1816,7 @@ bool MagicStar::validateLatestBlockRegistryAbi() {
 bool MagicStar::validateLatestStartGameAbi() {
     if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()
         || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()
-        || !validateLatestBlockRegistryAbi()) { return false; }
+        || !validateLatestInventoryTransactionAbi() || !validateLatestBlockRegistryAbi()) { return false; }
     try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
@@ -1797,7 +1878,7 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket
         && id != MinecraftPacketIds::InventoryContent && id != MinecraftPacketIds::InventorySlot
         && id != MinecraftPacketIds::ItemStackResponse && id != MinecraftPacketIds::MovePlayer
-        && id != MinecraftPacketIds::PlayerList) {
+        && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -1868,6 +1949,10 @@ LL_TYPE_INSTANCE_HOOK(
                             registry.checksum, registry.blockProperties, registry.hashes);
                     } else { status = static_cast<int>(packet_adapters::StartGameConversionStatus::InvalidCanonicalBody); }
                 }
+            } else if (id == MinecraftPacketIds::InventoryTransaction) {
+                auto conversion = packet_adapters::convertP2225InventoryTransactionToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::MovePlayer) {
                 auto conversion = packet_adapters::convertP2225MovePlayerToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
