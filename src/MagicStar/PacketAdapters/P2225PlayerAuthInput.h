@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 
 #include <array>
 #include <bit>
@@ -38,6 +39,11 @@ public:
     }
     std::size_t offset() const { return mOffset; }
     bool end() const { return mOffset == mBytes.size(); }
+    bool advance(std::size_t count) {
+        if (count > mBytes.size() - mOffset) { return false; }
+        mOffset += count;
+        return true;
+    }
     std::optional<std::string_view> legacyFlags() { return wire::readBitset<65>(mBytes, mOffset); }
 private:
     std::string_view mBytes;
@@ -81,7 +87,7 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
 }
 
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
-    std::string_view frame, std::string& output
+    std::string_view frame, std::string& output, P1001TransactionResolvers const& resolve = {}
 ) {
     using Status = PlayerAuthInputConversionStatus;
     if (frame.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
@@ -104,7 +110,6 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
         flagCount += flags[index] ? 1U : 0U;
         if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
     }
-    if (flags[34] || flags[36]) { return Status::Unsupported; }
     auto modesStart = cursor.offset();
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
@@ -115,6 +120,20 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
         || !interactionModel || *interactionModel > 2 || !cursor.floats(2)
         || !cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
     auto deltaEnd = cursor.offset();
+    std::string interaction;
+    std::string stackRequest;
+    if (flags[34]) {
+        std::size_t consumed = 0;
+        auto status = convertP1001ItemInteractionPrefixToP2225(body.substr(cursor.offset()), consumed, interaction, resolve);
+        if (status != P2225InventoryConversionStatus::Converted) { return static_cast<Status>(status); }
+        if (!cursor.advance(consumed)) { return Status::Malformed; }
+    }
+    if (flags[36]) {
+        std::size_t consumed = 0;
+        auto status = convertP1001SingleItemStackRequestPrefixToP2225(body.substr(cursor.offset()), consumed, stackRequest, resolve.item);
+        if (status != ItemStackRequestConversionStatus::Converted) { return static_cast<Status>(status); }
+        if (!cursor.advance(consumed)) { return Status::Malformed; }
+    }
     std::string blockActions;
     if (flags[35]) {
         auto count = cursor.var32();
@@ -147,7 +166,7 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     if (!cursor.floats(7) || !cursor.end()) { return Status::Malformed; }
     // Count, interaction model and five presence bytes replace the old fields.
     auto targetSize = frame.size() - bits->size() - (interactionEnd - interactionStart)
-        - (actionsEnd - deltaEnd) + blockActions.size() + encodedFlagBytes + 7;
+        - (actionsEnd - deltaEnd) + interaction.size() + stackRequest.size() + blockActions.size() + encodedFlagBytes + 7;
     if (targetSize > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     std::string converted(frame.substr(0, headerSize));
     converted.reserve(targetSize);
@@ -159,7 +178,10 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     converted.append(body.substr(modesStart, interactionStart - modesStart));
     wire::appendVarUInt32(converted, *interactionModel << 1);
     converted.append(body.substr(interactionEnd, deltaEnd - interactionEnd));
-    converted.append(2, '\0');
+    converted.push_back(flags[34] ? '\x01' : '\0');
+    converted.append(interaction);
+    converted.push_back(flags[36] ? '\x01' : '\0');
+    converted.append(stackRequest);
     converted.push_back(flags[35] ? '\x01' : '\0');
     converted.append(blockActions);
     converted.push_back(flags[45] ? '\x01' : '\0');
