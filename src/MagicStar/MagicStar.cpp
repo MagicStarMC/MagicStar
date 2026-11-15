@@ -44,6 +44,7 @@
 #    include "MagicStar/PacketAdapters/P2225CameraPresets.h"
 #    include "MagicStar/PacketAdapters/P2225CreativeContent.h"
 #    include "MagicStar/PacketAdapters/P2225CraftingData.h"
+#    include "MagicStar/PacketAdapters/P2225ActorData.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
@@ -2081,6 +2082,20 @@ bool MagicStar::validateLatestStartGameAbi() {
         }
     } catch (...) { return false; }
     try {
+        auto actor = MinecraftPackets::createPacket(MinecraftPacketIds::SetActorData);
+        std::string fixture("\1\1\2\2\2\x0a\0\0\5", 9);
+        ReadOnlyBinaryStream input(std::string_view(fixture), false);
+        if (!actor || !actor->_read(input) || input.mHasOverflowed || input.mReadPointer != fixture.size()) { return false; }
+        BinaryStream encoded;
+        actor->write(encoded);
+        std::string target;
+        if (encoded.mBuffer != fixture
+            || packet_adapters::convertP2225ActorDataToP1001(encoded.mBuffer, target)
+                != packet_adapters::P2225ActorDataConversionStatus::Converted
+            || target != std::string("\1\1\2\2\x0a\0\0\5", 8)) { return false; }
+        getSelf().getLogger().info("MagicStar latest_actor_data stage=native_verified bytes=9 target_bytes=8");
+    } catch (...) { return false; }
+    try {
         // Distinguish public ingredient grammars against the installed native reader.
         for (unsigned candidate = 0; candidate < 2; ++candidate) {
             std::string fixture;
@@ -2178,7 +2193,8 @@ LL_TYPE_INSTANCE_HOOK(
     std::vector<NetworkIdentifierWithSubId> const& recipients,
     Packet const& packet
 ) {
-    if (packet.getId() != MinecraftPacketIds::PlayerList) { origin(recipients, packet); return; }
+    if (packet.getId() != MinecraftPacketIds::PlayerList
+        && packet.getId() != MinecraftPacketIds::SetActorData) { origin(recipients, packet); return; }
     auto& plugin = MagicStar::getInstance();
     bool selected = false;
     for (auto const& recipient : recipients) {
@@ -2226,7 +2242,8 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
-        && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData) {
+        && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData
+        && id != MinecraftPacketIds::SetActorData) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -2308,6 +2325,10 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225CameraPresetsToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::CameraPresetsStatus::Converted;
+            } else if (id == MinecraftPacketIds::SetActorData) {
+                auto conversion = packet_adapters::convertP2225ActorDataToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::CraftingData) {
                 packet_adapters::P2225CraftingDataDiagnostics diagnostics;
                 auto conversion = packet_adapters::convertP2225CraftingDataToP1001(stream.mBuffer, target, &diagnostics);
