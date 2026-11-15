@@ -1,7 +1,9 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
+#include <bit>
 #include <utility>
 
 namespace magicstar::packet_adapters {
@@ -18,6 +20,12 @@ struct P1001ItemStackRequestDiagnostics {
 inline constexpr std::size_t kItemStackRequestFrameBudget = 64U * 1024U;
 // Reserve the largest valid subclient header even for callers supplying only a body.
 inline constexpr std::size_t kItemStackRequestBodyBudget = kItemStackRequestFrameBudget - 3;
+
+struct P1001StackRequestItemIdentity {
+    std::string identifier;
+    std::uint32_t blockNetworkId = 0;
+};
+using P1001StackRequestItemResolver = std::optional<P1001StackRequestItemIdentity>(*)(std::int16_t, std::uint32_t);
 
 namespace detail {
 struct P1001StackRequestCursor {
@@ -101,21 +109,46 @@ struct P1001StackRequestCursor {
         (void)var32();
         return true;
     }
-    void legacyItem() {
-        if (var32() == 0 || !valid) { return; }
-        (void)take(2);
-        (void)var32();
-        (void)var32();
-        auto size = var32();
-        // User data is length-delimited and never forwarded from this unsupported action.
-        (void)take(size);
+    bool resultItem(P1001StackRequestItemResolver resolveItem) {
+        auto encodedId = var32();
+        auto id = std::bit_cast<std::int32_t>((encodedId >> 1) ^ (0U - (encodedId & 1U)));
+        if (!valid) { return false; }
+        if (id == 0) {
+            // The old short air form is parseable, but native craft results require actual items.
+            return false;
+        }
+        auto stackSize = take(2);
+        auto aux = var32();
+        auto encodedBlock = var32();
+        auto block = (encodedBlock >> 1) ^ (0U - (encodedBlock & 1U));
+        auto userDataStart = offset;
+        auto userDataSize = var32();
+        (void)take(userDataSize);
+        if (!valid || id < -32768 || id > 32767 || aux > 32767 || !resolveItem) { return false; }
+        auto identity = resolveItem(static_cast<std::int16_t>(id), aux);
+        if (!identity || identity->identifier.empty() || identity->identifier.size() > 256
+            || identity->identifier.find('\0') != std::string::npos) { return false; }
+        if (block != 0) {
+            // The actual item's block is authoritative. A lossy terrain alias is never inverted.
+            auto projected = projectP2225BlockNetworkIdToP1001(identity->blockNetworkId);
+            if (!projected || *projected != block) { return false; }
+        }
+        converted.append("\1\1", 2); // Name descriptor variant and its legacy type selector.
+        wire::appendVarUInt32(converted, static_cast<std::uint32_t>(identity->identifier.size()));
+        converted.append(identity->identifier);
+        wire::appendVarUInt32(converted, aux << 1); // Native descriptor aux is signed.
+        converted.append(stackSize);
+        wire::appendVarUInt32(converted, block == 0 ? 0 : identity->blockNetworkId);
+        converted.append(bytes.substr(userDataStart, offset - userDataStart));
+        return true;
     }
 };
 } // namespace detail
 
 // Fixed schemas: s6h-public-schemas.json, gophertunnel 6353c49 (1001) and 312cf3a (2225).
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001ItemStackRequestBodyToP2225(
-    std::string_view body, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr
+    std::string_view body, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr,
+    P1001StackRequestItemResolver resolveItem = nullptr
 ) {
     using Status = ItemStackRequestConversionStatus;
     P1001ItemStackRequestDiagnostics counts;
@@ -178,10 +211,13 @@ struct P1001StackRequestCursor {
             }
             case 17: cursor.string(); cursor.copy(1); break;
             case 19: {
-                rejectAction(id);
                 auto items = cursor.count(512);
-                for (std::uint32_t index = 0; index < items && cursor.valid; ++index) { cursor.legacyItem(); }
-                (void)cursor.byte();
+                if (items == 0) { rejectAction(id); }
+                for (std::uint32_t index = 0; index < items && cursor.valid; ++index) {
+                    if (!cursor.resultItem(resolveItem)) { rejectAction(id); }
+                    if (cursor.converted.size() > kItemStackRequestBodyBudget) { return finish(Status::TooLarge); }
+                }
+                cursor.copy(1);
                 break;
             }
             }
@@ -200,7 +236,8 @@ struct P1001StackRequestCursor {
 }
 
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001ItemStackRequestFrameToP2225(
-    std::string_view frame, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr
+    std::string_view frame, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr,
+    P1001StackRequestItemResolver resolveItem = nullptr
 ) {
     using Status = ItemStackRequestConversionStatus;
     if (diagnostics) { *diagnostics = {}; }
@@ -209,7 +246,7 @@ struct P1001StackRequestCursor {
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     if (!header || *header > 0x3fffU || (*header & 0x3ffU) != 147) { return Status::Malformed; }
     std::string convertedBody;
-    auto status = convertP1001ItemStackRequestBodyToP2225(frame.substr(offset), convertedBody, diagnostics);
+    auto status = convertP1001ItemStackRequestBodyToP2225(frame.substr(offset), convertedBody, diagnostics, resolveItem);
     if (status != Status::Converted) { return status; }
     std::string converted(frame.substr(0, offset));
     converted.append(convertedBody);

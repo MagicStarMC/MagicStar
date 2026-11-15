@@ -68,6 +68,9 @@
 #    include "mc/network/packet/ItemStackResponseInfo.h"
 #    include "mc/network/packet/ItemStackResponsePacket.h"
 #    include "mc/world/item/ItemStack.h"
+#    include "mc/world/item/Item.h"
+#    include "mc/common/SharedPtr.h"
+#    include "mc/world/item/registry/ItemRegistryRef.h"
 #    include "mc/network/packet/ClientCacheStatusPacket.h"
 #    include "mc/network/packet/LevelChunkPacket.h"
 #    include "mc/network/packet/SubChunkPacket.h"
@@ -197,6 +200,23 @@ static_assert(sizeof(IPacketHandlerDispatcher) == sizeof(void*),
 constexpr std::size_t kRequestDispatcherHandleSlot = 1;
 
 std::uintptr_t gRequestDispatcherTarget = 0;
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+std::optional<packet_adapters::P1001StackRequestItemIdentity> resolveLatestStackRequestItem(
+    std::int16_t itemId, std::uint32_t aux
+) {
+    auto level = ll::service::getLevel();
+    if (!level || aux > 32767) { return std::nullopt; }
+    auto definition = level->getItemRegistry().getItem(itemId).lock();
+    if (!definition.get()) { return std::nullopt; }
+    ItemStack item;
+    item.reinit(*definition.get(), 1, static_cast<int>(aux));
+    if (item.isNull() || item.getId() != itemId) { return std::nullopt; }
+    return packet_adapters::P1001StackRequestItemIdentity{
+        item.getTypeName(), item.mBlock ? static_cast<std::uint32_t>(item.mBlock->mNetworkId) : 0
+    };
+}
+#endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 constexpr int kP1001Protocol = 1001;
@@ -960,7 +980,7 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                         std::string converted;
                         if (mLatestStartGameReady.load(std::memory_order_acquire)) {
                             inventoryStatus = packet_adapters::convertP1001ItemStackRequestFrameToP2225(
-                                frame, converted, &inventoryCounts);
+                                frame, converted, &inventoryCounts, resolveLatestStackRequestItem);
                         }
                         accepted = inventoryStatus == packet_adapters::ItemStackRequestConversionStatus::Converted;
                         if (accepted) { frame.swap(converted); }
@@ -1869,6 +1889,77 @@ bool MagicStar::validateLatestInventoryAbi() {
         }
         logger.info("MagicStar latest_inventory_request stage=native_verified requests=1 actions=2 bytes={} target_bytes={}",
             source.size(), target.size());
+        ItemStack stone;
+        stone.reinit(std::string_view{"minecraft:stone"}, 2, 0);
+        if (stone.isNull()) { return false; }
+        auto identity = resolveLatestStackRequestItem(stone.getId(), 0);
+        if (!identity || identity->identifier != "minecraft:stone") {
+            logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=item_identity resolved={} named={} item_id={}",
+                identity.has_value(), identity && identity->identifier == "minecraft:stone", stone.getId());
+            return false;
+        }
+        auto oldBlock = packet_adapters::projectP2225BlockNetworkIdToP1001(identity->blockNetworkId);
+        if (!oldBlock) {
+            logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=block_identity block_id={}", identity->blockNetworkId);
+            return false;
+        }
+        auto signedVar = [](std::string& bytes, std::uint32_t bits) {
+            packet_adapters::wire::appendVarUInt32(bytes, (bits << 1) ^ (0U - (bits >> 31)));
+        };
+        for (unsigned itemCount : {0U, 1U, 2U}) {
+            std::string results("\1\1\1\x13", 4);
+            packet_adapters::wire::appendVarUInt32(results, itemCount);
+            std::string expectedResults("\1\1\1\x12\x14", 5);
+            packet_adapters::wire::appendVarUInt32(expectedResults, itemCount);
+            for (unsigned index = 0; index < itemCount; ++index) {
+                signedVar(results, static_cast<std::uint32_t>(static_cast<std::int32_t>(stone.getId())));
+                results.append("\2\0\0", 3);
+                signedVar(results, *oldBlock);
+                results.push_back(10); results.append(10, '\0');
+                expectedResults.append("\1\1", 2);
+                packet_adapters::wire::appendVarUInt32(expectedResults, 15);
+                expectedResults.append("minecraft:stone");
+                expectedResults.append("\0\2\0", 3);
+                packet_adapters::wire::appendVarUInt32(expectedResults, identity->blockNetworkId);
+                expectedResults.push_back(10); expectedResults.append(10, '\0');
+            }
+            results.append("\1\0\0\0\0\0", 6);
+            expectedResults.append("\1\0\0\0\0\0", 6);
+            auto resultStatus = packet_adapters::convertP1001ItemStackRequestBodyToP2225(
+                results, target, nullptr, resolveLatestStackRequestItem);
+            if (itemCount == 0) {
+                if (resultStatus != packet_adapters::ItemStackRequestConversionStatus::Unsupported) { return false; }
+                continue;
+            }
+            if (resultStatus != packet_adapters::ItemStackRequestConversionStatus::Converted || target != expectedResults) {
+                logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=conversion items={} status={} bytes={} target_bytes={} expected_bytes={}",
+                    itemCount, static_cast<int>(resultStatus), results.size(), target.size(), expectedResults.size());
+                return false;
+            }
+            auto native = MinecraftPackets::createPacket(MinecraftPacketIds::ItemStackRequest);
+            if (!native) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(target), false);
+            if (!native->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size()) {
+                logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=native_read items={} consumed={} bytes={}",
+                    itemCount, input.mReadPointer, target.size());
+                return false;
+            }
+            BinaryStream written;
+            native->write(written);
+            if (written.mBuffer != expectedResults) {
+                auto mismatch = std::mismatch(written.mBuffer.begin(), written.mBuffer.end(), expectedResults.begin(), expectedResults.end());
+                logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=native_write items={} bytes={} expected_bytes={} common_prefix={}",
+                    itemCount, written.mBuffer.size(), expectedResults.size(), static_cast<std::size_t>(mismatch.first - written.mBuffer.begin()));
+                return false;
+            }
+            for (std::size_t end = 0; end < results.size(); ++end) {
+                if (packet_adapters::convertP1001ItemStackRequestBodyToP2225(
+                        std::string_view(results).substr(0, end), target, nullptr, resolveLatestStackRequestItem)
+                        == packet_adapters::ItemStackRequestConversionStatus::Converted || target != expectedResults) { return false; }
+            }
+            logger.info("MagicStar latest_inventory_request stage=native_results_verified items={} bytes={} target_bytes={}",
+                itemCount, results.size(), target.size());
+        }
     } catch (...) {
         logger.warn("MagicStar latest_inventory_request stage=native_rejected");
         return false;
