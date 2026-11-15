@@ -104,7 +104,7 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
         flagCount += flags[index] ? 1U : 0U;
         if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
     }
-    if (flags[34] || flags[35] || flags[36]) { return Status::Unsupported; }
+    if (flags[34] || flags[36]) { return Status::Unsupported; }
     auto modesStart = cursor.offset();
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
@@ -115,7 +115,29 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
         || !interactionModel || *interactionModel > 2 || !cursor.floats(2)
         || !cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
     auto deltaEnd = cursor.offset();
-    auto vehicleRotationEnd = deltaEnd;
+    std::string blockActions;
+    if (flags[35]) {
+        auto count = cursor.var32();
+        if (!count || (*count & 1U) != 0) { return Status::Malformed; }
+        auto actionCount = *count >> 1;
+        if (actionCount > 512) { return Status::TooLarge; }
+        wire::appendVarUInt32(blockActions, actionCount);
+        for (std::uint32_t index = 0; index < actionCount; ++index) {
+            auto start = cursor.offset();
+            auto action = cursor.var32();
+            if (!action) { return Status::Malformed; }
+            // Other old actions omit position/face; never invent native action coordinates.
+            if (*action != 0 && *action != 2 && *action != 36 && *action != 52 && *action != 54) {
+                return Status::Unsupported;
+            }
+            for (unsigned field = 0; field < 4; ++field) {
+                if (!cursor.var32()) { return Status::Malformed; }
+            }
+            blockActions.append(body.substr(start, cursor.offset() - start));
+        }
+    }
+    auto actionsEnd = cursor.offset();
+    auto vehicleRotationEnd = actionsEnd;
     if (flags[45]) {
         if (!cursor.floats(2)) { return Status::Malformed; }
         vehicleRotationEnd = cursor.offset();
@@ -124,7 +146,8 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     auto tailStart = cursor.offset();
     if (!cursor.floats(7) || !cursor.end()) { return Status::Malformed; }
     // Count, interaction model and five presence bytes replace the old fields.
-    auto targetSize = frame.size() - bits->size() - (interactionEnd - interactionStart) + encodedFlagBytes + 7;
+    auto targetSize = frame.size() - bits->size() - (interactionEnd - interactionStart)
+        - (actionsEnd - deltaEnd) + blockActions.size() + encodedFlagBytes + 7;
     if (targetSize > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     std::string converted(frame.substr(0, headerSize));
     converted.reserve(targetSize);
@@ -136,9 +159,11 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     converted.append(body.substr(modesStart, interactionStart - modesStart));
     wire::appendVarUInt32(converted, *interactionModel << 1);
     converted.append(body.substr(interactionEnd, deltaEnd - interactionEnd));
-    converted.append(3, '\0');
+    converted.append(2, '\0');
+    converted.push_back(flags[35] ? '\x01' : '\0');
+    converted.append(blockActions);
     converted.push_back(flags[45] ? '\x01' : '\0');
-    converted.append(body.substr(deltaEnd, vehicleRotationEnd - deltaEnd));
+    converted.append(body.substr(actionsEnd, vehicleRotationEnd - actionsEnd));
     converted.push_back(flags[45] ? '\x01' : '\0');
     converted.append(body.substr(vehicleRotationEnd, tailStart - vehicleRotationEnd));
     converted.append(body.substr(tailStart));

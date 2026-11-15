@@ -40,6 +40,8 @@
 #    include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
+#    include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
+#    include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerList.h"
 #    include "MagicStar/PacketAdapters/P2225CameraPresets.h"
 #    include "MagicStar/PacketAdapters/P2225CreativeContent.h"
@@ -612,6 +614,7 @@ private:
         bool initialPositionReported = false;
         std::uint8_t joinSendObservations = 0;
         bool blockDefinitionsObserved = false;
+        std::uint8_t inventoryObservations = 0;
 #endif
     };
     std::mutex mIngressMutex;
@@ -875,6 +878,11 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
         bool movementRejected = false;
         bool positionRejected = false;
         bool chunkRejected = false;
+        bool inventoryObserved = false;
+        std::uint32_t inventoryPacketId = 0;
+        auto inventoryStatus = packet_adapters::ItemStackRequestConversionStatus::Unsupported;
+        packet_adapters::P1001ItemStackRequestDiagnostics inventoryCounts;
+        auto transactionStatus = packet_adapters::P2225InventoryConversionStatus::Unsupported;
         std::uint32_t chunkPacketId = 0;
         auto chunkStatus = packet_adapters::P2225ChunkConversionStatus::Malformed;
         auto movementStatus = packet_adapters::PlayerAuthInputConversionStatus::Malformed;
@@ -895,6 +903,11 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 if (record.loginState == LatestLoginState::Forwarded) {
                     auto packetId = *header & 0x3ffU;
                     accepted = packetId != 1 && packetId != 193;
+                    if ((packetId == 147 || packetId == 30) && record.inventoryObservations < 16) {
+                        ++record.inventoryObservations;
+                        inventoryObserved = true;
+                        inventoryPacketId = packetId;
+                    }
                     // Observe only the complete primary-client End with no optional ID.
                     // Unknown forms keep the existing native delivery path.
                     if (*header == static_cast<std::uint32_t>(MinecraftPacketIds::ServerboundLoadingScreenPacket)
@@ -934,6 +947,23 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                         accepted = positionStatus == packet_adapters::PlayerMovementConversionStatus::Converted;
                         if (accepted) { frame.swap(converted); }
                         else { positionRejected = true; }
+                    } else if (packetId == 30) {
+                        std::string converted;
+                        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
+                            transactionStatus = packet_adapters::convertP1001InventoryTransactionFrameToP2225(frame, converted);
+                        }
+                        accepted = transactionStatus == packet_adapters::P2225InventoryConversionStatus::Converted;
+                        if (accepted) { frame.swap(converted); }
+                        else { inventoryObserved = true; inventoryPacketId = packetId; }
+                    } else if (packetId == 147) {
+                        std::string converted;
+                        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
+                            inventoryStatus = packet_adapters::convertP1001ItemStackRequestFrameToP2225(
+                                frame, converted, &inventoryCounts);
+                        }
+                        accepted = inventoryStatus == packet_adapters::ItemStackRequestConversionStatus::Converted;
+                        if (accepted) { frame.swap(converted); }
+                        else { inventoryObserved = true; inventoryPacketId = packetId; }
                     } else if (packetId == 144) {
                         std::string converted;
                         if (mLatestStartGameReady.load(std::memory_order_acquire)) {
@@ -964,6 +994,13 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
             if (!accepted) { record.loginState = LatestLoginState::Closing; }
         }
         if (movementConverted) { noteLatestMovementInput(peer, sequence); }
+        if (inventoryObserved) {
+            getSelf().getLogger().info(
+                "MagicStar latest_inventory_request stage=ingress sequence={} packet_id={} disposition={} status={} bytes={} target_bytes={} requests={} actions={} first_action={} unsupported_action={}",
+                sequence, inventoryPacketId, accepted ? "converted" : "rejected",
+                inventoryPacketId == 30 ? static_cast<int>(transactionStatus) : static_cast<int>(inventoryStatus), originalSize, frame.size(), inventoryCounts.requests,
+                inventoryCounts.actions, inventoryCounts.firstAction, inventoryCounts.unsupportedAction);
+        }
         if (positionRejected) {
             getSelf().getLogger().warn("MagicStar latest_move_player stage=format_rejected phase=c2s status={} bytes={}",
                 static_cast<int>(positionStatus), originalSize);
@@ -1561,6 +1598,40 @@ bool MagicStar::validateLatestPlayerAuthInputAbi() {
             getSelf().getLogger().warn("MagicStar latest_player_input stage=native_roundtrip_rejected");
             return false;
         }
+        std::string blockFrame;
+        packet_adapters::wire::appendVarUInt32(blockFrame, 144);
+        blockFrame.append(32, char{0});
+        auto flags = std::uint64_t{1} << 35;
+        do {
+            auto octet = static_cast<std::uint8_t>(flags & 127);
+            flags >>= 7;
+            blockFrame.push_back(static_cast<char>(octet | (flags ? 128 : 0)));
+        } while (flags);
+        blockFrame.append({1, 0, 1});
+        blockFrame.append(8, char{0});
+        blockFrame.push_back(1);
+        blockFrame.append(12, char{0});
+        packet_adapters::wire::appendVarUInt32(blockFrame, 10);
+        for (auto action : {0U, 2U, 36U, 52U, 54U}) {
+            for (auto field : {action, 2U, 128U, 4U, 2U}) {
+                packet_adapters::wire::appendVarUInt32(blockFrame, field);
+            }
+        }
+        blockFrame.append(28, char{0});
+        std::string blockTarget;
+        if (packet_adapters::convertP1001PlayerAuthInputToP2225(blockFrame, blockTarget)
+            != packet_adapters::PlayerAuthInputConversionStatus::Converted) { return false; }
+        std::size_t blockHeader = 0;
+        if (packet_adapters::wire::readVarUInt<std::uint32_t>(blockTarget, blockHeader) != 144) { return false; }
+        auto blockNative = MinecraftPackets::createPacket(MinecraftPacketIds::PlayerAuthInputPacket);
+        if (!blockNative) { return false; }
+        ReadOnlyBinaryStream blockInput(std::string_view(blockTarget).substr(blockHeader), false);
+        if (!blockNative->_read(blockInput) || blockInput.mHasOverflowed
+            || blockInput.mReadPointer != blockTarget.size() - blockHeader) { return false; }
+        BinaryStream blockWritten;
+        blockNative->write(blockWritten);
+        if (blockWritten.mBuffer != std::string_view(blockTarget).substr(blockHeader)) { return false; }
+        getSelf().getLogger().info("MagicStar latest_player_input stage=native_block_actions_verified actions=5");
         getSelf().getLogger().info("MagicStar latest_player_input stage=native_factory_verified bytes={} flags_count={} interaction_model={}",
             body.mBuffer.size(), layout->flagsCount, layout->interactionModel);
         return true;
@@ -1770,6 +1841,37 @@ bool MagicStar::validateLatestChunkAbi() {
 
 bool MagicStar::validateLatestInventoryAbi() {
     auto& logger = getSelf().getLogger();
+    try {
+        static_assert(static_cast<int>(MinecraftPacketIds::ItemStackRequest) == 147);
+        auto hex = [](std::string_view digits) {
+            std::string bytes;
+            auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+            for (std::size_t index = 0; index < digits.size(); index += 2) {
+                bytes.push_back(static_cast<char>((nibble(digits[index]) << 4) | nibble(digits[index + 1])));
+            }
+            return bytes;
+        };
+        auto source = hex("0101020e96010101403c0000011d017856341202000000000000");
+        auto expected = hex("0101020c0e9601010101403c0000ffffffff1d017856341202000000000000000000");
+        std::string target;
+        if (packet_adapters::convertP1001ItemStackRequestBodyToP2225(source, target)
+                != packet_adapters::ItemStackRequestConversionStatus::Converted || target != expected) { return false; }
+        for (unsigned iteration = 0; iteration < 2; ++iteration) {
+            auto native = MinecraftPackets::createPacket(MinecraftPacketIds::ItemStackRequest);
+            if (!native) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(target), false);
+            if (!native->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size()) { return false; }
+            BinaryStream written;
+            native->write(written);
+            if (written.mBuffer != expected) { return false; }
+            target = written.mBuffer;
+        }
+        logger.info("MagicStar latest_inventory_request stage=native_verified requests=1 actions=2 bytes={} target_bytes={}",
+            source.size(), target.size());
+    } catch (...) {
+        logger.warn("MagicStar latest_inventory_request stage=native_rejected");
+        return false;
+    }
     for (auto id : {MinecraftPacketIds::InventoryContent, MinecraftPacketIds::InventorySlot,
                     MinecraftPacketIds::ItemStackResponse}) {
         std::size_t bodySize = 0;
@@ -1870,6 +1972,11 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
             phase = "conversion";
             std::string target;
             if (packet_adapters::convertP2225InventoryTransactionToP1001(body.mBuffer, target) != Status::Converted) { return false; }
+            if (expectedActions == 0) {
+                std::string inbound;
+                if (packet_adapters::convertP1001InventoryTransactionBodyToP2225(target, inbound) != Status::Converted
+                    || inbound != body.mBuffer) { return false; }
+            }
             targetBytes = target.size();
             packet_adapters::detail::P2225InventoryCursor old(target);
             auto request = old.signed32();
@@ -2594,11 +2701,18 @@ LL_TYPE_INSTANCE_HOOK(
                 success = conversion == packet_adapters::ResourcePackConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket) {
                 std::uint32_t rejectionReasons = 0;
+                packet_adapters::P2225ChunkDiagnostics diagnostics;
                 auto conversion = id == MinecraftPacketIds::FullChunkData
                     ? packet_adapters::convertP2225LevelChunkToP1001(stream.mBuffer, target)
-                    : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target, &rejectionReasons);
-                if (rejectionReasons != 0) {
-                    plugin.getSelf().getLogger().warn("MagicStar latest_chunks stage=unsupported reasons={}", rejectionReasons);
+                    : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target, &rejectionReasons, &diagnostics);
+                if (conversion != packet_adapters::P2225ChunkConversionStatus::Converted) {
+                    auto const& rewrite = diagnostics.rewrite;
+                    plugin.getSelf().getLogger().warn(
+                        "MagicStar latest_chunks stage=projection_rejected reasons={} failure={} bytes={} entry={} entries={} payload_bytes={} layer={} bits={} palette_index={} palette_size={} source_id={} referenced_voxels={} failed_slots={} referenced_failed_slots={}",
+                        rejectionReasons, static_cast<int>(diagnostics.failure), stream.mBuffer.size(),
+                        diagnostics.entryIndex, diagnostics.entryCount, diagnostics.payloadBytes, rewrite.layerIndex,
+                        rewrite.bitsPerBlock, rewrite.paletteIndex, rewrite.paletteSize, rewrite.sourceId,
+                        rewrite.referencedVoxelCount, rewrite.failedSlots, rewrite.referencedFailedSlots);
                 }
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ChunkConversionStatus::Converted;

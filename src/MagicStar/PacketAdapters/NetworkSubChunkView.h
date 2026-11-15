@@ -4,10 +4,29 @@
 
 #include <array>
 #include <bit>
+#include <vector>
 
 namespace magicstar::packet_adapters {
 
 inline constexpr std::size_t kNetworkSubChunkPayloadBudget = 8U * 1024U * 1024U;
+
+enum class NetworkSubChunkRewriteFailure { None, MappingUnavailable, OutputBudget };
+struct NetworkSubChunkRewriteDiagnostics {
+    NetworkSubChunkRewriteFailure failure = NetworkSubChunkRewriteFailure::None;
+    std::size_t layerIndex = 0;
+    std::uint32_t paletteIndex = 0;
+    std::uint32_t paletteSize = 0;
+    unsigned bitsPerBlock = 0;
+    std::uint32_t sourceId = 0;
+    std::uint32_t referencedVoxelCount = 0;
+    // Counts cover visited layers, including the entire layer containing a mapping failure.
+    std::size_t repairedUnusedSlots = 0;
+    std::size_t failedSlots = 0;
+    std::size_t referencedFailedSlots = 0;
+    std::size_t inputBytes = 0;
+    // On failure this is the private prefix built so far; output itself remains untouched.
+    std::size_t outputBytes = 0;
+};
 
 // Views borrow the serialized body, including any native-owned block-entity suffix after the consumed prefix.
 class NetworkSubChunkView {
@@ -72,7 +91,17 @@ public:
     // Keep palette slots even when IDs coalesce: voxel words and their padding stay native.
     // The callback returns optional<uint32_t>; missing entries must not silently retain a source ID.
     template <typename Mapping>
-    [[nodiscard]] bool rewritePalettes(Mapping&& mapping, std::string& output) const {
+    [[nodiscard]] bool rewritePalettes(
+        Mapping&& mapping, std::string& output, NetworkSubChunkRewriteDiagnostics* diagnostics = nullptr
+    ) const {
+        NetworkSubChunkRewriteDiagnostics details;
+        details.inputBytes = mPayload.size();
+        auto finish = [&](NetworkSubChunkRewriteFailure failure, std::size_t bytes) {
+            details.failure = failure;
+            details.outputBytes = bytes;
+            if (diagnostics) { *diagnostics = details; }
+            return failure == NetworkSubChunkRewriteFailure::None;
+        };
         std::string converted;
         converted.reserve(mPayload.size());
         auto append = [&](std::string_view bytes) {
@@ -83,23 +112,71 @@ public:
         std::size_t copied = 0;
         for (std::size_t index = 0; index < mLayerCount; ++index) {
             auto const& layer = mLayers[index];
-            auto start = static_cast<std::size_t>(layer.palette.data() - mPayload.data());
-            if (!append(mPayload.substr(copied, start - copied))) { return false; }
+            details.layerIndex = index;
+            details.paletteSize = layer.paletteSize;
+            details.bitsPerBlock = layer.bits;
+            std::vector<std::uint32_t> references(layer.paletteSize, 0);
+            if (layer.bits == 0) {
+                references[0] = 4096;
+            } else {
+                auto perWord = 32U / layer.bits;
+                auto mask = (1U << layer.bits) - 1U;
+                for (std::size_t position = 0; position < 4096; ++position) {
+                    auto word = wire::little32(layer.words.substr((position / perWord) * 4, 4));
+                    ++references[(word >> ((position % perWord) * layer.bits)) & mask];
+                }
+            }
+            std::vector<std::optional<std::uint32_t>> targets(layer.paletteSize);
+            std::optional<std::uint32_t> replacement;
+            bool referencedFailure = false;
             std::size_t offset = 0;
             for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {
                 auto encoded = *wire::readVarUInt<std::uint32_t>(layer.palette, offset);
                 auto source = (encoded >> 1) ^ (0U - (encoded & 1U));
-                std::optional<std::uint32_t> target = mapping(source);
-                if (!target) { return false; }
+                targets[entry] = mapping(source);
+                if (targets[entry]) {
+                    if (references[entry] != 0 && !replacement) { replacement = targets[entry]; }
+                } else {
+                    ++details.failedSlots;
+                    if (references[entry] != 0) {
+                        ++details.referencedFailedSlots;
+                        if (!referencedFailure) {
+                            details.paletteIndex = entry;
+                            details.sourceId = source;
+                            details.referencedVoxelCount = references[entry];
+                            referencedFailure = true;
+                        }
+                    }
+                }
+            }
+            // Only unreachable slots may borrow a target; every voxel keeps its mapped block.
+            if (referencedFailure) {
+                return finish(NetworkSubChunkRewriteFailure::MappingUnavailable, converted.size());
+            }
+            auto start = static_cast<std::size_t>(layer.palette.data() - mPayload.data());
+            if (!append(mPayload.substr(copied, start - copied))) {
+                return finish(NetworkSubChunkRewriteFailure::OutputBudget, converted.size());
+            }
+            for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {
+                auto target = targets[entry];
+                if (!target) {
+                    target = replacement;
+                    ++details.repairedUnusedSlots;
+                }
                 std::string value;
                 wire::appendVarUInt32(value, (*target << 1) ^ (0U - (*target >> 31)));
-                if (!append(value)) { return false; }
+                if (!append(value)) {
+                    details.paletteIndex = entry;
+                    return finish(NetworkSubChunkRewriteFailure::OutputBudget, converted.size());
+                }
             }
             copied = start + layer.palette.size();
         }
-        if (!append(mPayload.substr(copied))) { return false; }
+        if (!append(mPayload.substr(copied))) {
+            return finish(NetworkSubChunkRewriteFailure::OutputBudget, converted.size());
+        }
         output.swap(converted);
-        return true;
+        return finish(NetworkSubChunkRewriteFailure::None, output.size());
     }
 
     [[nodiscard]] std::optional<std::uint32_t> blockNetworkId(std::size_t layerIndex, std::size_t position) const {

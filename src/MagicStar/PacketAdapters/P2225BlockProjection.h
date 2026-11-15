@@ -32,4 +32,15 @@ namespace detail {
     return static_cast<std::uint32_t>(row->target);
 }
 
+// Only world rendering uses aliases: they do not make the original item representable.
+[[nodiscard]] inline std::optional<std::uint32_t> projectP2225TerrainBlockToP1001(std::uint32_t source) {
+    if (auto target = projectP2225BlockNetworkIdToP1001(source)) { return target; }
+    auto const& aliases = detail::kP2225TerrainAliasRows;
+    auto found = std::lower_bound(aliases.begin(), aliases.end(), source, [](auto const& row, std::uint32_t id) {
+        return row.source < id;
+    });
+    if (found == aliases.end() || found->source != source) { return std::nullopt; }
+    return found->target;
+}
+
 } // namespace magicstar::packet_adapters

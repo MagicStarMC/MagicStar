@@ -8,6 +8,14 @@
 namespace magicstar::packet_adapters {
 
 enum class P2225ChunkConversionStatus { Converted, Malformed, Unsupported, TooLarge };
+enum class P2225ChunkFailure { None, MissingSource, UnrepresentableTarget, Budget, Malformed, UnsupportedEnvelope };
+struct P2225ChunkDiagnostics {
+    P2225ChunkFailure failure = P2225ChunkFailure::None;
+    std::uint32_t entryIndex = 0;
+    std::uint32_t entryCount = 0;
+    std::size_t payloadBytes = 0;
+    NetworkSubChunkRewriteDiagnostics rewrite;
+};
 inline constexpr std::size_t kP2225ChunkBodyBudget = 8U * 1024U * 1024U;
 
 namespace detail {
@@ -136,18 +144,28 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
 }
 
 [[nodiscard]] inline P2225ChunkConversionStatus convertP2225SubChunkToP1001(
-    std::string_view body, std::string& output, std::uint32_t* rejectionReasons = nullptr
+    std::string_view body, std::string& output, std::uint32_t* rejectionReasons = nullptr,
+    P2225ChunkDiagnostics* diagnostics = nullptr
 ) {
     using Status = P2225ChunkConversionStatus;
+    P2225ChunkDiagnostics details;
+    std::uint32_t reasons = 0;
+    auto finish = [&](Status status, P2225ChunkFailure failure) {
+        details.failure = failure;
+        if (diagnostics) { *diagnostics = details; }
+        if (rejectionReasons) { *rejectionReasons = reasons; }
+        return status;
+    };
     if (rejectionReasons) { *rejectionReasons = 0; }
-    if (body.size() > kP2225ChunkBodyBudget) { return Status::TooLarge; }
+    if (body.size() > kP2225ChunkBodyBudget) { return finish(Status::TooLarge, P2225ChunkFailure::Budget); }
     detail::P2225ChunkCursor cursor(body);
     bool unsupported = cursor.boolean();
-    std::uint32_t reasons = unsupported ? 1U : 0U;
+    reasons = unsupported ? 1U : 0U;
     auto dimension = cursor.signed32();
     auto center = cursor.take(12);
     auto count = cursor.var32();
-    if (!cursor.valid() || count > cursor.remaining() / 10) { return Status::Malformed; }
+    details.entryCount = count;
+    if (!cursor.valid() || count > cursor.remaining() / 10) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
     std::string converted(1, '\0');
     detail::appendP2225ChunkSigned(converted, dimension);
     for (unsigned axis = 0; axis < 3; ++axis) {
@@ -155,23 +173,32 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
     }
     detail::appendP2225ChunkFixed32(converted, count);
     for (std::uint32_t index = 0; index < count; ++index) {
+        details.entryIndex = index;
+        details.payloadBytes = 0;
+        details.rewrite = {};
         auto offsets = cursor.take(3);
         auto result = cursor.byte();
-        if (result > 6) { return Status::Malformed; }
+        if (result > 6) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
         if (result == 0) { unsupported = true; reasons |= 2U; }
         auto hasPayload = cursor.boolean();
         auto payload = hasPayload ? cursor.slice() : std::string_view{};
+        details.payloadBytes = payload.size();
         // Native optional data may be absent for all-air or failed entries. Legacy
         // uncached entries still require a zero-length byte slice in these cases.
         if (!hasPayload && result == 1) { unsupported = true; reasons |= 4U; }
-        if (!cursor.valid()) { return Status::Malformed; }
+        if (!cursor.valid()) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
         std::string mappedPayload;
         if (result == 1 && hasPayload) {
             auto view = NetworkSubChunkView::readPrefix(payload);
-            if (!view) { return Status::Malformed; }
-            if (!view->rewritePalettes(projectP2225BlockNetworkIdToP1001, mappedPayload)) {
-                if (rejectionReasons) { *rejectionReasons = reasons | 8U; }
-                return Status::Unsupported;
+            if (!view) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
+            if (!view->rewritePalettes(projectP2225TerrainBlockToP1001, mappedPayload, &details.rewrite)) {
+                if (details.rewrite.failure == NetworkSubChunkRewriteFailure::OutputBudget) {
+                    return finish(Status::TooLarge, P2225ChunkFailure::Budget);
+                }
+                reasons |= 8U;
+                auto row = detail::findP2225BlockProjectionRow(details.rewrite.sourceId);
+                return finish(Status::Unsupported, row ? P2225ChunkFailure::UnrepresentableTarget
+                                                       : P2225ChunkFailure::MissingSource);
             }
             payload = mappedPayload;
         }
@@ -179,36 +206,36 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
         converted.push_back(static_cast<char>(result));
         wire::appendVarUInt32(converted, static_cast<std::uint32_t>(payload.size()));
         if (converted.size() > kP2225ChunkBodyBudget || payload.size() > kP2225ChunkBodyBudget - converted.size()) {
-            return Status::TooLarge;
+            return finish(Status::TooLarge, P2225ChunkFailure::Budget);
         }
         converted.append(payload);
         for (unsigned map = 0; map < 2; ++map) {
             auto type = cursor.byte();
             auto present = cursor.boolean();
-            if (type > 4) { return Status::Malformed; }
+            if (type > 4) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
             if (present != (type == 1)) { unsupported = true; reasons |= 16U; }
             converted.push_back(static_cast<char>(type));
             if (present) {
                 for (unsigned row = 0; row < 16; ++row) {
-                    if (cursor.var32() != 16 || !cursor.valid()) { return Status::Malformed; }
+                    if (cursor.var32() != 16 || !cursor.valid()) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
                     auto columns = cursor.take(16);
-                    if (!cursor.valid()) { return Status::Malformed; }
-                    if (converted.size() > kP2225ChunkBodyBudget - columns.size()) { return Status::TooLarge; }
+                    if (!cursor.valid()) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
+                    if (converted.size() > kP2225ChunkBodyBudget - columns.size()) { return finish(Status::TooLarge, P2225ChunkFailure::Budget); }
                     converted.append(columns);
                 }
             }
         }
         auto hasBlob = cursor.boolean();
         if (hasBlob) { (void)cursor.take(8); unsupported = true; reasons |= 32U; }
-        if (!cursor.valid()) { return Status::Malformed; }
-        if (converted.size() > kP2225ChunkBodyBudget) { return Status::TooLarge; }
+        if (!cursor.valid()) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
+        if (converted.size() > kP2225ChunkBodyBudget) { return finish(Status::TooLarge, P2225ChunkFailure::Budget); }
     }
-    if (!cursor.finished()) { return Status::Malformed; }
+    if (!cursor.finished()) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
     if (rejectionReasons) { *rejectionReasons = reasons; }
-    if (unsupported) { return Status::Unsupported; }
-    if (validateUncachedSubChunkBody(converted) != P1001ChunkDeliveryStatus::Uncached) { return Status::Malformed; }
+    if (unsupported) { return finish(Status::Unsupported, P2225ChunkFailure::UnsupportedEnvelope); }
+    if (validateUncachedSubChunkBody(converted) != P1001ChunkDeliveryStatus::Uncached) { return finish(Status::Malformed, P2225ChunkFailure::Malformed); }
     output.swap(converted);
-    return Status::Converted;
+    return finish(Status::Converted, P2225ChunkFailure::None);
 }
 
 } // namespace magicstar::packet_adapters

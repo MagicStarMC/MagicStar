@@ -23,7 +23,7 @@ namespace magicstar::packet_adapters {
         auto prefixSize = start - copied;
         if (prefixSize > kP2225ChunkBodyBudget - converted.size()) { tooLarge = true; return; }
         converted.append(body.substr(copied, start - copied));
-        auto target = projectP2225BlockNetworkIdToP1001(source);
+        auto target = projectP2225TerrainBlockToP1001(source);
         if (!target) { unavailable = true; }
         std::string encoded;
         wire::appendVarUInt32(encoded, target.value_or(0));
