@@ -117,6 +117,21 @@ inline bool copyP2225FullContainerName(
 }
 } // namespace detail
 
+[[nodiscard]] inline P2225InventoryConversionStatus convertP2225MobEquipmentToP1001(
+    std::string_view body, std::string& output
+) {
+    using Status = P2225InventoryConversionStatus;
+    if (body.size() > kP2225InventoryBodyBudget) { return Status::TooLarge; }
+    std::size_t offset = 0;
+    if (!wire::readVarUInt<std::uint64_t>(body, offset)) { return Status::Malformed; }
+    detail::P2225InventoryCursor cursor(body.substr(offset));
+    detail::P2225InventoryWriter writer;
+    writer.append(body.substr(0, offset));
+    if (!detail::copyP2225InventoryItem(cursor, writer)) { return Status::Malformed; }
+    writer.append(cursor.take(3));
+    return writer.finish(cursor, false, output);
+}
+
 [[nodiscard]] inline P2225InventoryConversionStatus convertP2225InventoryTransactionToP1001(
     std::string_view body, std::string& output
 ) {

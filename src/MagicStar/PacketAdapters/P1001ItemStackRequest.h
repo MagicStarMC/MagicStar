@@ -143,7 +143,99 @@ struct P1001StackRequestCursor {
         return true;
     }
 };
+
+inline ItemStackRequestConversionStatus copyP1001StackRequest(
+    P1001StackRequestCursor& cursor, P1001ItemStackRequestDiagnostics& counts, P1001StackRequestItemResolver resolveItem
+) {
+    using Status = ItemStackRequestConversionStatus;
+    auto rejectAction = [&](std::uint8_t id) {
+        if (counts.unsupportedAction == 256) { counts.unsupportedAction = id; }
+    };
+    (void)cursor.copyVar32(); // Request IDs retain their canonical zigzag representation.
+    auto actions = cursor.count(512 - counts.actions);
+    counts.actions += actions;
+    for (std::uint32_t action = 0; action < actions && cursor.valid; ++action) {
+        auto id = cursor.byte();
+        if (!cursor.valid) { break; }
+        if (counts.firstAction == 256) { counts.firstAction = id; }
+        if (id > 19) { rejectAction(id); return Status::Unsupported; }
+        auto targetId = static_cast<std::uint8_t>(id >= 18 ? id + 1 : id);
+        // stackRequestActionVariant omits container actions 7/8; reserved action was inserted at 18.
+        wire::appendVarUInt32(cursor.converted, targetId > 8 ? targetId - 2 : targetId);
+        cursor.converted.push_back(static_cast<char>(targetId));
+        switch (id) {
+        case 7: case 8: rejectAction(id); [[fallthrough]];
+        case 0: case 1: cursor.copy(1); cursor.slot(); cursor.slot(); break;
+        case 2: cursor.slot(); cursor.slot(); break;
+        case 3: {
+            cursor.copy(1); cursor.slot();
+            auto randomly = cursor.boolean();
+            cursor.converted.push_back(static_cast<char>(randomly));
+            break;
+        }
+        case 4: case 5: cursor.copy(1); cursor.slot(); break;
+        case 6: cursor.copy(1); break;
+        case 9: case 18: break;
+        case 10: (void)cursor.copyVar32(); (void)cursor.copyVar32(); break;
+        case 11:
+            (void)cursor.copyVar32(); (void)cursor.copyVar32(); cursor.signedVarToFixed32(); break;
+        case 12: case 14: (void)cursor.copyVar32(); cursor.copy(1); break;
+        case 13: {
+            rejectAction(id);
+            (void)cursor.var32(); (void)cursor.take(2);
+            auto ingredients = cursor.count(512);
+            for (std::uint32_t index = 0; index < ingredients && cursor.valid; ++index) {
+                if (!cursor.descriptor()) { return Status::Unsupported; }
+            }
+            break;
+        }
+        case 15: (void)cursor.copyVar32(); cursor.copy(4); break;
+        case 16: {
+            auto recipe = cursor.var32();
+            cursor.fixed32(recipe);
+            cursor.copy(1); (void)cursor.copyVar32();
+            break;
+        }
+        case 17: cursor.string(); cursor.copy(1); break;
+        case 19: {
+            auto items = cursor.count(512);
+            if (items == 0) { rejectAction(id); }
+            for (std::uint32_t index = 0; index < items && cursor.valid; ++index) {
+                if (!cursor.resultItem(resolveItem)) { rejectAction(id); }
+                if (cursor.converted.size() > kItemStackRequestBodyBudget) { return Status::TooLarge; }
+            }
+            cursor.copy(1);
+            break;
+        }
+        }
+        if (cursor.converted.size() > kItemStackRequestBodyBudget) { return Status::TooLarge; }
+    }
+    auto filters = cursor.count(128);
+    for (std::uint32_t index = 0; index < filters && cursor.valid; ++index) { cursor.string(); }
+    cursor.copy(4);
+    if (cursor.tooLarge) { return Status::TooLarge; }
+    return cursor.valid ? Status::Converted : Status::Malformed;
+}
 } // namespace detail
+
+// PlayerAuthInput embeds one request, followed immediately by block actions.
+[[nodiscard]] inline ItemStackRequestConversionStatus convertP1001SingleItemStackRequestPrefixToP2225(
+    std::string_view bytes, std::size_t& consumed, std::string& output,
+    P1001StackRequestItemResolver resolveItem = nullptr
+) {
+    using Status = ItemStackRequestConversionStatus;
+    detail::P1001StackRequestCursor cursor(bytes);
+    P1001ItemStackRequestDiagnostics counts;
+    auto status = detail::copyP1001StackRequest(cursor, counts, resolveItem);
+    if (status != Status::Converted) { return status; }
+    if (cursor.offset > kItemStackRequestBodyBudget || cursor.converted.size() > kItemStackRequestBodyBudget) {
+        return Status::TooLarge;
+    }
+    if (counts.unsupportedAction != 256) { return Status::Unsupported; }
+    output = std::move(cursor.converted);
+    consumed = cursor.offset;
+    return Status::Converted;
+}
 
 // Fixed schemas: s6h-public-schemas.json, gophertunnel 6353c49 (1001) and 312cf3a (2225).
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001ItemStackRequestBodyToP2225(
@@ -155,77 +247,14 @@ struct P1001StackRequestCursor {
     if (diagnostics) { *diagnostics = counts; }
     if (body.size() > kItemStackRequestBodyBudget) { return Status::TooLarge; }
     detail::P1001StackRequestCursor cursor{body};
-    auto rejectAction = [&](std::uint8_t id) {
-        if (counts.unsupportedAction == 256) { counts.unsupportedAction = id; }
-    };
     auto finish = [&](Status status) {
         if (diagnostics) { *diagnostics = counts; }
         return status;
     };
     counts.requests = cursor.count(128);
     for (std::uint32_t request = 0; request < counts.requests && cursor.valid; ++request) {
-        (void)cursor.copyVar32(); // Request IDs retain their canonical zigzag representation.
-        auto actions = cursor.count(512 - counts.actions);
-        counts.actions += actions;
-        for (std::uint32_t action = 0; action < actions && cursor.valid; ++action) {
-            auto id = cursor.byte();
-            if (!cursor.valid) { break; }
-            if (counts.firstAction == 256) { counts.firstAction = id; }
-            if (id > 19) { rejectAction(id); return finish(Status::Unsupported); }
-            auto targetId = static_cast<std::uint8_t>(id >= 18 ? id + 1 : id);
-            // stackRequestActionVariant omits container actions 7/8; reserved action was inserted at 18.
-            wire::appendVarUInt32(cursor.converted, targetId > 8 ? targetId - 2 : targetId);
-            cursor.converted.push_back(static_cast<char>(targetId));
-            switch (id) {
-            case 7: case 8: rejectAction(id); [[fallthrough]];
-            case 0: case 1: cursor.copy(1); cursor.slot(); cursor.slot(); break;
-            case 2: cursor.slot(); cursor.slot(); break;
-            case 3: {
-                cursor.copy(1); cursor.slot();
-                auto randomly = cursor.boolean();
-                cursor.converted.push_back(static_cast<char>(randomly));
-                break;
-            }
-            case 4: case 5: cursor.copy(1); cursor.slot(); break;
-            case 6: cursor.copy(1); break;
-            case 9: case 18: break;
-            case 10: (void)cursor.copyVar32(); (void)cursor.copyVar32(); break;
-            case 11:
-                (void)cursor.copyVar32(); (void)cursor.copyVar32(); cursor.signedVarToFixed32(); break;
-            case 12: case 14: (void)cursor.copyVar32(); cursor.copy(1); break;
-            case 13: {
-                rejectAction(id);
-                (void)cursor.var32(); (void)cursor.take(2);
-                auto ingredients = cursor.count(512);
-                for (std::uint32_t index = 0; index < ingredients && cursor.valid; ++index) {
-                    if (!cursor.descriptor()) { return finish(Status::Unsupported); }
-                }
-                break;
-            }
-            case 15: (void)cursor.copyVar32(); cursor.copy(4); break;
-            case 16: {
-                auto recipe = cursor.var32();
-                cursor.fixed32(recipe);
-                cursor.copy(1); (void)cursor.copyVar32();
-                break;
-            }
-            case 17: cursor.string(); cursor.copy(1); break;
-            case 19: {
-                auto items = cursor.count(512);
-                if (items == 0) { rejectAction(id); }
-                for (std::uint32_t index = 0; index < items && cursor.valid; ++index) {
-                    if (!cursor.resultItem(resolveItem)) { rejectAction(id); }
-                    if (cursor.converted.size() > kItemStackRequestBodyBudget) { return finish(Status::TooLarge); }
-                }
-                cursor.copy(1);
-                break;
-            }
-            }
-            if (cursor.converted.size() > kItemStackRequestBodyBudget) { return finish(Status::TooLarge); }
-        }
-        auto filters = cursor.count(128);
-        for (std::uint32_t index = 0; index < filters && cursor.valid; ++index) { cursor.string(); }
-        cursor.copy(4);
+        auto status = detail::copyP1001StackRequest(cursor, counts, resolveItem);
+        if (status != Status::Converted) { return finish(status); }
     }
     if (cursor.tooLarge) { return finish(Status::TooLarge); }
     if (!cursor.valid || cursor.offset != body.size()) { return finish(Status::Malformed); }
