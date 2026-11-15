@@ -45,6 +45,7 @@
 #    include "MagicStar/PacketAdapters/P2225CreativeContent.h"
 #    include "MagicStar/PacketAdapters/P2225CraftingData.h"
 #    include "MagicStar/PacketAdapters/P2225ActorData.h"
+#    include "MagicStar/PacketAdapters/P2225AddActor.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
@@ -2150,6 +2151,43 @@ bool MagicStar::validateLatestStartGameAbi() {
         getSelf().getLogger().info("MagicStar latest_actor_data stage=native_verified bytes=9 target_bytes=8");
     } catch (...) { return false; }
     try {
+        auto actor = MinecraftPackets::createPacket(MinecraftPacketIds::AddActor);
+        if (!actor) { return false; }
+        std::string prefix(2, '\1');
+        auto text = [&](std::string_view value) {
+            packet_adapters::wire::appendVarUInt32(prefix, static_cast<std::uint32_t>(value.size()));
+            prefix.append(value);
+        };
+        text("minecraft:pig");
+        prefix.append(40, '\0');
+        prefix.push_back(1);
+        text("minecraft:health");
+        prefix.append(12, '\0');
+        std::string metadata("\1\2\2\2\x0a\0\0", 7);
+        std::string links("\1\2\4\1\0\0", 6);
+        links.append(4, '\0');
+        auto fixture = prefix + metadata + links + '\0';
+        auto expected = prefix + std::string("\1\2\2\x0a\0\0", 6) + links;
+        ReadOnlyBinaryStream seeded(std::string_view(fixture), false);
+        if (!actor->_read(seeded) || seeded.mHasOverflowed || seeded.mReadPointer != fixture.size()) {
+            getSelf().getLogger().warn("MagicStar latest_add_actor stage=seed_rejected consumed={} bytes={}",
+                seeded.mReadPointer, fixture.size());
+            return false;
+        }
+        BinaryStream encoded;
+        actor->write(encoded);
+        std::string target;
+        if (encoded.mBuffer != fixture
+            || packet_adapters::convertP2225AddActorToP1001(encoded.mBuffer, target)
+                != packet_adapters::P2225ActorDataConversionStatus::Converted || target != expected) { return false; }
+        for (std::size_t end = 0; end < fixture.size(); ++end) {
+            if (packet_adapters::convertP2225AddActorToP1001(std::string_view(fixture).substr(0, end), target)
+                    == packet_adapters::P2225ActorDataConversionStatus::Converted || target != expected) { return false; }
+        }
+        getSelf().getLogger().info("MagicStar latest_add_actor stage=native_verified bytes={} target_bytes={}",
+            fixture.size(), target.size());
+    } catch (...) { return false; }
+    try {
         // Distinguish public ingredient grammars against the installed native reader.
         for (unsigned candidate = 0; candidate < 2; ++candidate) {
             std::string fixture;
@@ -2248,7 +2286,8 @@ LL_TYPE_INSTANCE_HOOK(
     Packet const& packet
 ) {
     if (packet.getId() != MinecraftPacketIds::PlayerList
-        && packet.getId() != MinecraftPacketIds::SetActorData) { origin(recipients, packet); return; }
+        && packet.getId() != MinecraftPacketIds::SetActorData
+        && packet.getId() != MinecraftPacketIds::AddActor) { origin(recipients, packet); return; }
     auto& plugin = MagicStar::getInstance();
     bool selected = false;
     for (auto const& recipient : recipients) {
@@ -2297,7 +2336,7 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
         && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData
-        && id != MinecraftPacketIds::SetActorData) {
+        && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -2379,6 +2418,10 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225CameraPresetsToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::CameraPresetsStatus::Converted;
+            } else if (id == MinecraftPacketIds::AddActor) {
+                auto conversion = packet_adapters::convertP2225AddActorToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::SetActorData) {
                 auto conversion = packet_adapters::convertP2225ActorDataToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
