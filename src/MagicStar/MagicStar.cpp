@@ -43,6 +43,7 @@
 #    include "MagicStar/PacketAdapters/P2225PlayerList.h"
 #    include "MagicStar/PacketAdapters/P2225CameraPresets.h"
 #    include "MagicStar/PacketAdapters/P2225CreativeContent.h"
+#    include "MagicStar/PacketAdapters/P2225CraftingData.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
@@ -2080,6 +2081,42 @@ bool MagicStar::validateLatestStartGameAbi() {
         }
     } catch (...) { return false; }
     try {
+        // Distinguish public ingredient grammars against the installed native reader.
+        for (unsigned candidate = 0; candidate < 2; ++candidate) {
+            std::string fixture;
+            fixture.push_back(0); // shaped vector
+            fixture.push_back(1); // one shapeless recipe
+            fixture.push_back(1); fixture.push_back('x');
+            fixture.push_back(1); // one ingredient
+            if (candidate == 0) {
+                fixture.append("\0\xfe\xff\3\2", 5); // Go empty/aux/count
+            } else {
+                fixture.append("\0\0\1\0", 4); // variant/type/u16 stack
+            }
+            fixture.push_back(0); // results
+            fixture.append(16, '\0');
+            fixture.push_back(0); fixture.push_back(0); // tag/priority
+            fixture.push_back(0); fixture.push_back(1); // absent unlock/net ID
+            fixture.append(10, '\0'); // remaining vectors/clear
+            auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CraftingData);
+            if (!native) { return false; }
+            ReadOnlyBinaryStream input(std::string_view(fixture), false);
+            auto read = native->_read(input);
+            BinaryStream encoded;
+            if (read && !input.mHasOverflowed && input.mReadPointer == fixture.size()) { native->write(encoded); }
+            std::string target;
+            packet_adapters::P2225CraftingDataDiagnostics diagnostics;
+            auto converted = encoded.mBuffer == fixture
+                && packet_adapters::convertP2225CraftingDataToP1001(encoded.mBuffer, target, &diagnostics)
+                    == packet_adapters::P2225InventoryConversionStatus::Converted;
+            if (candidate == 0 && (!converted || diagnostics.filteredAbsentUnlockCount != 1
+                || target != std::string(5, '\0'))) { return false; }
+            getSelf().getLogger().info(
+                "MagicStar latest_crafting stage=ingredient_probe candidate={} consumed={} bytes={} overflow={} roundtrip={}",
+                candidate, input.mReadPointer, fixture.size(), input.mHasOverflowed, encoded.mBuffer == fixture);
+        }
+    } catch (...) { return false; }
+    try {
         auto canonical = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
         if (!canonical || canonical->getId() != MinecraftPacketIds::StartGame) { return false; }
         auto& startGame = static_cast<StartGamePacket&>(*canonical);
@@ -2189,7 +2226,7 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
-        && id != MinecraftPacketIds::CreativeContent) {
+        && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
@@ -2271,6 +2308,15 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225CameraPresetsToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::CameraPresetsStatus::Converted;
+            } else if (id == MinecraftPacketIds::CraftingData) {
+                packet_adapters::P2225CraftingDataDiagnostics diagnostics;
+                auto conversion = packet_adapters::convertP2225CraftingDataToP1001(stream.mBuffer, target, &diagnostics);
+                plugin.getSelf().getLogger().info(
+                    "MagicStar latest_crafting stage=conversion status={} source={} retained={} absent_unlock={} unavailable={}",
+                    static_cast<int>(conversion), diagnostics.sourceRecipeCount, diagnostics.retainedRecipeCount,
+                    diagnostics.filteredAbsentUnlockCount, diagnostics.filteredUnavailableCount);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::CreativeContent) {
                 packet_adapters::P2225CreativeContentDiagnostics diagnostics;
                 auto conversion = packet_adapters::convertP2225CreativeContentToP1001(stream.mBuffer, target, &diagnostics);
