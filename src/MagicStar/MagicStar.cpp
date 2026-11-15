@@ -1600,6 +1600,60 @@ bool MagicStar::validateLatestChunkAbi() {
         logger.info("MagicStar latest_block_projection stage=native_subchunk_verified bytes={} target_bytes={}",
             body.mBuffer.size(), target.size());
     } catch (...) { return false; }
+    try {
+        auto rejected = [&](char const* phase) {
+            logger.warn("MagicStar latest_chunks stage=native_optional_data_rejected phase={}", phase);
+            return false;
+        };
+        auto native = MinecraftPackets::createPacket(MinecraftPacketIds::SubChunkPacket);
+        if (!native) { return rejected("factory"); }
+        auto& subchunk = static_cast<SubChunkPacket&>(*native);
+        subchunk.mCacheEnabled = false;
+        subchunk.mDimensionType = DimensionType{0};
+        subchunk.mCenterPos = SubChunkPos{0, 4, 0};
+        // Empty optional data is valid for failure and all-air results, while a
+        // successful storage response must still contain a readable V9 prefix.
+        std::string expected{"\0\0\0\x08\0\x05\0\0\0", 9};
+        for (unsigned result = 2; result <= 6; ++result) {
+            SubChunkPacketPayload::SubChunkPacketData entry;
+            entry.mResult = static_cast<SubChunkPacketPayload::SubChunkRequestResult>(result);
+            auto y = static_cast<schar>(static_cast<int>(result) - 4);
+            entry.mSubChunkPosOffset->mY = y;
+            entry.mBlobId.get().reset();
+            subchunk.mSubChunkData.get().push_back(entry);
+            expected.append({'\0', static_cast<char>(y), '\0', static_cast<char>(result), '\0', '\0', '\0'});
+        }
+        BinaryStream body;
+        native->write(body);
+        auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::SubChunkPacket);
+        if (!decoded) { return rejected("read_factory"); }
+        ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+        if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != body.mBuffer.size()) { return rejected("read"); }
+        BinaryStream roundtrip;
+        decoded->write(roundtrip);
+        if (roundtrip.mBuffer != body.mBuffer) { return rejected("roundtrip"); }
+        std::string target;
+        std::uint32_t reasons = 0;
+        auto conversion = packet_adapters::convertP2225SubChunkToP1001(body.mBuffer, target, &reasons);
+        if (conversion != packet_adapters::P2225ChunkConversionStatus::Converted || reasons != 0 || target != expected) {
+            auto mismatch = std::mismatch(target.begin(), target.end(), expected.begin(), expected.end());
+            logger.warn("MagicStar latest_chunks stage=native_optional_data_mismatch status={} reasons={} bytes={} target_bytes={} expected_bytes={} prefix_bytes={}",
+                static_cast<int>(conversion), reasons, body.mBuffer.size(), target.size(), expected.size(),
+                static_cast<std::size_t>(mismatch.first - target.begin()));
+            return rejected("conversion");
+        }
+        for (std::size_t end = 0; end < body.mBuffer.size(); ++end) {
+            if (packet_adapters::convertP2225SubChunkToP1001(std::string_view(body.mBuffer).substr(0, end), target)
+                    == packet_adapters::P2225ChunkConversionStatus::Converted || target != expected) { return rejected("truncation"); }
+        }
+        subchunk.mSubChunkData.get().front().mResult = SubChunkPacketPayload::SubChunkRequestResult::Success;
+        BinaryStream missingStorage;
+        native->write(missingStorage);
+        if (packet_adapters::convertP2225SubChunkToP1001(missingStorage.mBuffer, target, &reasons)
+                != packet_adapters::P2225ChunkConversionStatus::Unsupported || reasons != 4 || target != expected) { return rejected("missing_storage"); }
+        logger.info("MagicStar latest_chunks stage=native_optional_data_verified entries=5 bytes={} target_bytes={}",
+            body.mBuffer.size(), expected.size());
+    } catch (...) { return false; }
     for (auto id : {MinecraftPacketIds::UpdateBlock, MinecraftPacketIds::UpdateBlockSynced,
                     MinecraftPacketIds::UpdateSubChunkBlocks}) {
         try {
@@ -2363,9 +2417,13 @@ LL_TYPE_INSTANCE_HOOK(
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::ResourcePackConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::FullChunkData || id == MinecraftPacketIds::SubChunkPacket) {
+                std::uint32_t rejectionReasons = 0;
                 auto conversion = id == MinecraftPacketIds::FullChunkData
                     ? packet_adapters::convertP2225LevelChunkToP1001(stream.mBuffer, target)
-                    : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target);
+                    : packet_adapters::convertP2225SubChunkToP1001(stream.mBuffer, target, &rejectionReasons);
+                if (rejectionReasons != 0) {
+                    plugin.getSelf().getLogger().warn("MagicStar latest_chunks stage=unsupported reasons={}", rejectionReasons);
+                }
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ChunkConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::InventorySlot
