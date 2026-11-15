@@ -14,6 +14,11 @@ struct P1001TransactionResolvers {
     std::function<std::optional<std::uint32_t>(std::array<std::int32_t, 3> const&)> block;
 };
 
+struct P1001ActorInteraction {
+    std::uint64_t runtimeId = 0;
+    std::int32_t action = 0;
+};
+
 namespace detail {
 inline void copyP1001TransactionItem(
     P2225InventoryCursor& cursor, P2225InventoryWriter& writer, P1001TransactionResolvers const& resolve
@@ -177,6 +182,38 @@ inline P2225InventoryConversionStatus copyP1001LegacySlots(
     writer.append(cursor.since(start));
     return cursor.valid() ? Status::Converted : Status::Malformed;
 }
+
+inline P2225InventoryConversionStatus copyP1001ActorInteraction(
+    P2225InventoryCursor& cursor, P2225InventoryWriter& writer,
+    P1001TransactionResolvers const& resolve, P1001ActorInteraction& interaction
+) {
+    using Status = P2225InventoryConversionStatus;
+    auto start = cursor.offset();
+    for (unsigned index = 0; index < 10; ++index) {
+        auto byte = cursor.byte();
+        if (!cursor.valid() || (index == 9 && byte > 1)) { return Status::Malformed; }
+        interaction.runtimeId |= static_cast<std::uint64_t>(byte & 0x7fU) << (index * 7);
+        if ((byte & 0x80U) == 0) { break; }
+    }
+    interaction.action = cursor.signed32();
+    auto slot = cursor.signed32();
+    writer.append(cursor.since(start));
+    // Legacy actor interactions address the selected hotbar item in the main hand.
+    writer.zero();
+    copyP1001TransactionItem(cursor, writer, resolve);
+    start = cursor.offset();
+    for (unsigned index = 0; index < 6; ++index) {
+        auto value = cursor.take(4);
+        if (value.size() != 4 || !std::isfinite(std::bit_cast<float>(wire::little32(value)))) {
+            return Status::Malformed;
+        }
+    }
+    writer.append(cursor.since(start));
+    if (interaction.runtimeId == 0 || interaction.action < 0 || interaction.action > 1 || slot < 0 || slot > 8) {
+        writer.unsupported();
+    }
+    return cursor.valid() ? Status::Converted : Status::Malformed;
+}
 } // namespace detail
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP1001MobEquipmentFrameToP2225(
@@ -226,7 +263,8 @@ inline P2225InventoryConversionStatus copyP1001LegacySlots(
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP1001InventoryTransactionBodyToP2225(
-    std::string_view body, std::string& output, P1001TransactionResolvers const& resolve = {}
+    std::string_view body, std::string& output, P1001TransactionResolvers const& resolve = {},
+    P1001ActorInteraction* observedActor = nullptr
 ) {
     using Status = P2225InventoryConversionStatus;
     if (body.size() > kP2225InventoryBodyBudget) { return Status::TooLarge; }
@@ -246,21 +284,28 @@ inline P2225InventoryConversionStatus copyP1001LegacySlots(
     auto start = cursor.offset();
     auto variant = cursor.var32();
     if (!cursor.valid() || variant > 4) { return Status::Malformed; }
-    if (variant > 2) { return Status::Unsupported; }
+    if (variant > 3) { return Status::Unsupported; }
     writer.append(cursor.since(start));
     if (!cursor.boolean() || !cursor.valid()) { return Status::Malformed; }
     auto status = detail::copyP1001TransactionActions(cursor, writer, resolve);
     if (status != Status::Converted) { return status; }
+    P1001ActorInteraction interaction;
     if (variant == 2) {
         auto header = detail::readP1001StandaloneUseItemHeader(cursor);
         status = detail::copyP1001UseItemTail(cursor, writer, header, resolve);
         if (status != Status::Converted) { return status; }
+    } else if (variant == 3) {
+        status = detail::copyP1001ActorInteraction(cursor, writer, resolve, interaction);
+        if (status != Status::Converted) { return status; }
     }
-    return writer.finish(cursor, unsupported, output);
+    status = writer.finish(cursor, unsupported, output);
+    if (status == Status::Converted && observedActor) { *observedActor = interaction; }
+    return status;
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP1001InventoryTransactionFrameToP2225(
-    std::string_view frame, std::string& output, P1001TransactionResolvers const& resolve = {}
+    std::string_view frame, std::string& output, P1001TransactionResolvers const& resolve = {},
+    P1001ActorInteraction* observedActor = nullptr
 ) {
     using Status = P2225InventoryConversionStatus;
     if (frame.size() > kP2225InventoryBodyBudget) { return Status::TooLarge; }
@@ -268,12 +313,14 @@ inline P2225InventoryConversionStatus copyP1001LegacySlots(
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     if (!header || *header > 0x3fffU || (*header & 0x3ffU) != 30) { return Status::Malformed; }
     std::string body;
-    auto status = convertP1001InventoryTransactionBodyToP2225(frame.substr(offset), body, resolve);
+    P1001ActorInteraction interaction;
+    auto status = convertP1001InventoryTransactionBodyToP2225(frame.substr(offset), body, resolve, &interaction);
     if (status != Status::Converted) { return status; }
     std::string converted(frame.substr(0, offset));
     converted.append(body);
     if (converted.size() > kP2225InventoryBodyBudget) { return Status::TooLarge; }
     output.swap(converted);
+    if (observedActor) { *observedActor = interaction; }
     return Status::Converted;
 }
 
