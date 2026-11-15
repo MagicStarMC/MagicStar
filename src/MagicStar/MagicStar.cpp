@@ -31,6 +31,7 @@
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "MagicStar/NativeBlockRegistrySnapshot.h"
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
@@ -643,6 +644,16 @@ private:
         std::uint8_t joinSendObservations = 0;
         bool blockDefinitionsObserved = false;
         std::uint8_t inventoryObservations = 0;
+        struct AttackHealth {
+            std::uint64_t runtimeId;
+            std::int64_t uniqueId;
+            std::uint64_t tick;
+            int health;
+        };
+        std::uint64_t attackRuntimeId = 0;
+        std::uint64_t attackInputTick = 0;
+        std::optional<AttackHealth> attackHealth;
+        std::uint8_t attackObservations = 0;
 #endif
     };
     std::mutex mIngressMutex;
@@ -652,6 +663,7 @@ private:
     bool armLatestLogin(SessionIdentity const& identity, std::shared_ptr<BatchedNetworkPeer> const& peer);
     void noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept;
     void sampleLatestPositions(Level& level, std::uint64_t tick) noexcept;
+    void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
@@ -1010,13 +1022,25 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                         }
                     } else if (packetId == 30 || packetId == 31) {
                         std::string converted;
+                        packet_adapters::P1001ActorInteraction interaction;
                         if (mLatestStartGameReady.load(std::memory_order_acquire)) {
                             transactionStatus = packetId == 30
-                                ? packet_adapters::convertP1001InventoryTransactionFrameToP2225(frame, converted, transactionResolvers)
+                                ? packet_adapters::convertP1001InventoryTransactionFrameToP2225(frame, converted, transactionResolvers, &interaction)
                                 : packet_adapters::convertP1001MobEquipmentFrameToP2225(frame, converted, transactionResolvers);
                         }
                         accepted = transactionStatus == packet_adapters::P2225InventoryConversionStatus::Converted;
-                        if (accepted) { frame.swap(converted); }
+                        if (accepted) {
+                            frame.swap(converted);
+                            // Queue only scalar identity; native actor reads belong to the attack event.
+                            if (interaction.runtimeId != 0 && interaction.action == 1 && record.attackObservations < 16
+                                && (*header >> 10) == 0 && record.startGameForwarded && record.startGameRuntimeId != 0
+                                && mLatestMovementProbeEnabled.load(std::memory_order_acquire)) {
+                                record.attackRuntimeId = interaction.runtimeId;
+                                record.attackInputTick = mLatestPositionTick.load(std::memory_order_relaxed);
+                                ++record.attackObservations;
+                                getSelf().getLogger().info("MagicStar p1001 attack_probe status=input_observed connection={} target={} tick={}", record.sequence, interaction.runtimeId, record.attackInputTick);
+                            }
+                        }
                         else { inventoryObserved = true; inventoryPacketId = packetId; }
                     } else if (packetId == 147) {
                         std::string converted;
@@ -1468,6 +1492,38 @@ void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uin
     }
 }
 
+void MagicStar::observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept {
+    if (!mLatestMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
+    try {
+        auto& player = event.self();
+        auto& target = event.target();
+        if (player.getClientSubId() != SubClientId::PrimaryClient || !target.isInWorld() || !target.hasUniqueID()
+            || player.getDimensionId() != target.getDimensionId()) { return; }
+        auto identity = sessionIdentity(player.getNetworkIdentifier());
+        auto session = mSessions.lookup(identity.ownerKey);
+        if (!session || session->protocol != 1001 || session->state != SessionState::Authenticated
+            || session->connectionToken != identity.connectionToken) { return; }
+        auto playerRuntime = player.getRuntimeID().rawID;
+        auto targetRuntime = target.getRuntimeID().rawID;
+        auto tick = mLatestPositionTick.load(std::memory_order_relaxed);
+        std::scoped_lock lock(mIngressMutex);
+        for (auto& [peer, record] : mIngressBindings) {
+            auto retained = record.peer.lock();
+            if (!retained || retained.get() != peer || record.protocol != 1001
+                || record.loginState != LatestLoginState::Forwarded || !record.startGameForwarded
+                || record.startGameRuntimeId != playerRuntime || record.identity.ownerKey != identity.ownerKey
+                || record.identity.connectionToken != identity.connectionToken
+                || record.attackRuntimeId != targetRuntime || tick < record.attackInputTick
+                || tick - record.attackInputTick > 4 || record.attackHealth
+                || record.peer.owner_before(retained) || retained.owner_before(record.peer)) { continue; }
+            // LL publishes this event before Player::attack; observe, never cancel or change it.
+            record.attackHealth = IngressRecord::AttackHealth{targetRuntime, target.getOrCreateUniqueID().rawID, tick, target.getHealth()};
+            record.attackRuntimeId = 0;
+            return;
+        }
+    } catch (...) {}
+}
+
 void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept {
     try {
         auto ready = [&] {
@@ -1499,6 +1555,7 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
             std::uint64_t runtimeId = 0;
             std::optional<std::uint64_t> loadingEndTick;
             bool initialPending = false;
+            std::optional<IngressRecord::AttackHealth> attackHealth;
             {
                 std::scoped_lock lock(mIngressMutex);
                 for (auto const& [peer, record] : mIngressBindings) {
@@ -1516,10 +1573,21 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
                         loadingEndTick = record.loadingEndTick;
                         initialPending = !record.initialPositionReported && loadingEndTick
                             && tick >= *loadingEndTick && tick - *loadingEndTick >= 2;
+                        if (mLatestMovementProbeEnabled.load(std::memory_order_acquire) && record.attackHealth
+                            && tick > record.attackHealth->tick) { attackHealth = record.attackHealth; }
                     }
                 }
             }
-            if (!selected || (!initialPending && !hasPending) || player.getRuntimeID().rawID != runtimeId) { return true; }
+            if (!selected || (!initialPending && !hasPending && !attackHealth)
+                || player.getRuntimeID().rawID != runtimeId) { return true; }
+
+            std::optional<int> targetHealth;
+            if (attackHealth && tick - attackHealth->tick <= 4) {
+                auto target = level.getRuntimeEntity(ActorRuntimeID{attackHealth->runtimeId}, false);
+                if (target && target->isInWorld() && target->hasUniqueID()
+                    && target->getOrCreateUniqueID().rawID == attackHealth->uniqueId
+                    && target->getDimensionId() == player.getDimensionId()) { targetHealth = target->getHealth(); }
+            }
 
             auto position = player.getPosition();
             if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
@@ -1550,6 +1618,15 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
                     sequence, tick, position.x, position.y, position.z);
             }
             if (!mLatestMovementProbeEnabled.load(std::memory_order_acquire)) { return true; }
+            if (attackHealth && record.attackHealth && record.attackHealth->tick == attackHealth->tick
+                && record.attackHealth->runtimeId == attackHealth->runtimeId) {
+                record.attackHealth.reset();
+                if (targetHealth) {
+                    getSelf().getLogger().info(
+                        "MagicStar p1001 attack_probe status=health_sample connection={} sample={} tick={} before={} after={}",
+                        sequence, record.attackObservations, tick, attackHealth->health, *targetHealth);
+                }
+            }
             for (auto const& sample : pending) {
                 if (sample.ownerKey != identity.ownerKey || sample.connectionToken != identity.connectionToken) { continue; }
                 if (mLatestMovementProbe.commit(sample, tick)) {
@@ -2190,6 +2267,32 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
             if (written.mBuffer != converted) { throw 0; }
             getSelf().getLogger().info("MagicStar latest_transaction stage=native_use_verified sample={} bytes={} target_bytes={}",
                 index, fixtures[index].size(), converted.size());
+        }
+
+        phase = "actor_interaction";
+        std::array actorFixtures{
+            std::string_view("\x00\x00\x01\x03\x01\x00\xc1\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x40\x00\x00\x40\x40\x00\x00\x00\x3f\x00\x00\x80\x3e\x00\x00\x00\xbf", 42),
+            std::string_view("\x00\x00\x01\x03\x01\x00\xc1\x02\x02\x10\x01\x00\x40\x00\x00\x01\x00\x0e\xa1\x9c\xc4\x81\x08\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x40\x00\x00\x40\x40\x00\x00\x00\x3f\x00\x00\x80\x3e\x00\x00\x00\xbf", 58)
+        };
+        for (std::size_t index = 0; index < actorFixtures.size(); ++index) {
+            std::string converted;
+            packet_adapters::P1001ActorInteraction observed;
+            if (packet_adapters::convertP1001InventoryTransactionBodyToP2225(actorFixtures[index], converted, resolvers, &observed)
+                != Status::Converted || observed.runtimeId != 321 || observed.action != static_cast<int>(index)) { throw 0; }
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryTransaction);
+            if (!decoded) { throw 0; }
+            ReadOnlyBinaryStream input(std::string_view(converted), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != converted.size()) { throw 0; }
+            auto const& payload = static_cast<InventoryTransactionPacket const&>(*decoded);
+            if (payload.mVariantTransaction.get().index() != 3) { throw 0; }
+            auto const& actor = std::get<ItemUseOnActorInventoryTransaction>(payload.mVariantTransaction.get());
+            if (actor.mRuntimeId->rawID != 321 || static_cast<int>(actor.mActionType) != static_cast<int>(index)
+                || static_cast<int>(actor.mHand) != 0 || actor.mSlot != (index == 0 ? 0 : 8)) { throw 0; }
+            BinaryStream written;
+            decoded->write(written);
+            if (written.mBuffer != converted) { throw 0; }
+            getSelf().getLogger().info("MagicStar latest_transaction stage=native_actor_verified action={} bytes={} target_bytes={}",
+                index, actorFixtures[index].size(), converted.size());
         }
 
         phase = "held_equipment";
@@ -6141,6 +6244,13 @@ bool MagicStar::enable() {
     mListeners.push_back(eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
         [this](ll::event::ServerLevelTickEvent& event) { onServerTick(event); }
     ));
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    if (mLatestMovementProbeEnabled.load(std::memory_order_acquire)) {
+        mListeners.push_back(eventBus.emplaceListener<ll::event::PlayerAttackEvent>(
+            [this](ll::event::PlayerAttackEvent& event) { observeLatestAttack(event); }
+        ));
+    }
+#endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool stageDiagnosticPlayerConnectListenerAvailable = static_cast<bool>(playerConnectListener);
