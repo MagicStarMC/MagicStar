@@ -78,6 +78,7 @@
 #    include "mc/network/packet/MovePlayerPacket.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/network/packet/StartGamePacket.h"
+#    include "mc/network/packet/ServerboundLoadingScreenPacketType.h"
 #    include "mc/world/level/block/definition/ServerBlockProperty.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
@@ -495,7 +496,8 @@ public:
     void observeLatestBlockDefinitions(NetworkIdentifier const&, std::shared_ptr<BatchedNetworkPeer> const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, std::shared_ptr<BatchedNetworkPeer> const&) noexcept;
     void markLatestStartGameForwarded(
-        NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected
+        NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected,
+        std::uint64_t runtimeId, SubClientId recipientSubId
     ) noexcept;
 #endif
 
@@ -541,7 +543,8 @@ public:
         sampleMovementPositions(event.level());
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        sampleLatestMovementPositions(event.level());
+        auto tick = mLatestPositionTick.fetch_add(1, std::memory_order_relaxed) + 1;
+        sampleLatestPositions(event.level(), tick);
 #elif !MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         (void)event;
 #endif
@@ -604,6 +607,9 @@ private:
         LatestLoginState loginState = LatestLoginState::None;
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
+        std::uint64_t startGameRuntimeId = 0;
+        std::optional<std::uint64_t> loadingEndTick;
+        bool initialPositionReported = false;
         std::uint8_t joinSendObservations = 0;
         bool blockDefinitionsObserved = false;
 #endif
@@ -614,7 +620,7 @@ private:
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     bool armLatestLogin(SessionIdentity const& identity, std::shared_ptr<BatchedNetworkPeer> const& peer);
     void noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept;
-    void sampleLatestMovementPositions(Level& level) noexcept;
+    void sampleLatestPositions(Level& level, std::uint64_t tick) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
@@ -631,7 +637,7 @@ private:
     bool mLatestRosterBroadcastHookInstalled = false;
     MovementPositionProbe mLatestMovementProbe;
     std::atomic_bool mLatestMovementProbeEnabled{false};
-    std::atomic_uint64_t mLatestMovementProbeTick{0};
+    std::atomic_uint64_t mLatestPositionTick{0};
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     ConnectionProtocolRoutes                              mProtocolRoutes;
@@ -889,6 +895,22 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                 if (record.loginState == LatestLoginState::Forwarded) {
                     auto packetId = *header & 0x3ffU;
                     accepted = packetId != 1 && packetId != 193;
+                    // Observe only the complete primary-client End with no optional ID.
+                    // Unknown forms keep the existing native delivery path.
+                    if (*header == static_cast<std::uint32_t>(MinecraftPacketIds::ServerboundLoadingScreenPacket)
+                        && frame.size() - offset == 2
+                        && static_cast<unsigned char>(frame[offset])
+                            == 2U * static_cast<unsigned>(ServerboundLoadingScreenPacketType::EndLoadingScreen)
+                        && frame[offset + 1] == 0 && !record.loadingEndTick
+                        && record.startGameForwarded && record.startGameRuntimeId != 0
+                        && !record.peer.owner_before(retained) && !retained.owner_before(record.peer)
+                        && mLatestStartGameReady.load(std::memory_order_acquire)) {
+                        auto session = mSessions.lookup(record.identity.ownerKey);
+                        if (session && session->protocol == 1001 && session->state == SessionState::Authenticated
+                            && session->connectionToken == record.identity.connectionToken) {
+                            record.loadingEndTick = mLatestPositionTick.load(std::memory_order_relaxed);
+                        }
+                    }
                     if (packetId == 8) {
                         resourceResponse = true;
                         std::string converted;
@@ -1272,9 +1294,10 @@ void MagicStar::rejectLatestStartGame(
 }
 
 void MagicStar::markLatestStartGameForwarded(
-    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected
+    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& expected,
+    std::uint64_t runtimeId, SubClientId recipientSubId
 ) noexcept {
-    if (!expected) { return; }
+    if (!expected || runtimeId == 0 || recipientSubId != SubClientId::PrimaryClient) { return; }
     try {
         auto identity = sessionIdentity(source);
         std::scoped_lock lock(mIngressMutex);
@@ -1287,7 +1310,11 @@ void MagicStar::markLatestStartGameForwarded(
             if (!retained || retained.get() != peer || record.peer.owner_before(expected) || expected.owner_before(record.peer)) {
                 return;
             }
+            if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active
+                || !mLatestLoginReady.load(std::memory_order_acquire)
+                || !mLatestStartGameReady.load(std::memory_order_acquire)) { return; }
             record.startGameForwarded = true;
+            if (record.startGameRuntimeId == 0) { record.startGameRuntimeId = runtimeId; }
             return;
         }
     } catch (...) {}
@@ -1311,7 +1338,7 @@ void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uin
         auto session = mSessions.lookup(identity.ownerKey);
         if (!session || session->protocol != 1001 || session->connectionToken != identity.connectionToken
             || session->state != SessionState::Authenticated) { return; }
-        auto tick = mLatestMovementProbeTick.load(std::memory_order_relaxed);
+        auto tick = mLatestPositionTick.load(std::memory_order_relaxed);
         if (!mLatestMovementProbe.noteInput(identity.ownerKey, identity.connectionToken, tick)) { return; }
 
         bool routeCurrent = false;
@@ -1341,13 +1368,18 @@ void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uin
     }
 }
 
-void MagicStar::sampleLatestMovementPositions(Level& level) noexcept {
-    if (!mLatestMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
-    auto tick = mLatestMovementProbeTick.fetch_add(1, std::memory_order_relaxed) + 1;
+void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept {
     try {
-        auto pending = mLatestMovementProbe.pending(tick);
-        if (pending.empty()) { return; }
+        auto ready = [&] {
+            return mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active
+                && mLatestLoginReady.load(std::memory_order_acquire)
+                && mLatestStartGameReady.load(std::memory_order_acquire);
+        };
+        if (!ready()) { return; }
+        auto pending = mLatestMovementProbeEnabled.load(std::memory_order_acquire)
+            ? mLatestMovementProbe.pending(tick) : std::vector<MovementPositionProbe::Pending>{};
         level.forEachPlayer([&](Player& player) {
+            if (player.getClientSubId() != SubClientId::PrimaryClient) { return true; }
             auto identity = sessionIdentity(player.getNetworkIdentifier());
             bool hasPending = false;
             for (auto const& sample : pending) {
@@ -1356,38 +1388,74 @@ void MagicStar::sampleLatestMovementPositions(Level& level) noexcept {
                     break;
                 }
             }
-            if (!hasPending) { return true; }
-
-            auto session = mSessions.lookup(identity.ownerKey);
-            if (!session || session->protocol != 1001 || session->connectionToken != identity.connectionToken
-                || session->state != SessionState::Authenticated) { return true; }
-            bool routeCurrent = false;
+            auto authenticated = [&] {
+                auto session = mSessions.lookup(identity.ownerKey);
+                return session && session->protocol == 1001 && session->connectionToken == identity.connectionToken
+                    && session->state == SessionState::Authenticated;
+            };
+            if (!ready() || !authenticated()) { return true; }
+            std::shared_ptr<BatchedNetworkPeer> selected;
+            std::uint64_t sequence = 0;
+            std::uint64_t runtimeId = 0;
+            std::optional<std::uint64_t> loadingEndTick;
+            bool initialPending = false;
             {
                 std::scoped_lock lock(mIngressMutex);
                 for (auto const& [peer, record] : mIngressBindings) {
                     if (record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
-                        || !record.startGameForwarded || record.identity.ownerKey != identity.ownerKey
+                        || !record.startGameForwarded || record.startGameRuntimeId == 0
+                        || record.identity.ownerKey != identity.ownerKey
                         || record.identity.connectionToken != identity.connectionToken) { continue; }
                     auto retained = record.peer.lock();
                     if (retained && retained.get() == peer && !record.peer.owner_before(retained)
                         && !retained.owner_before(record.peer)) {
-                        routeCurrent = true;
-                        break;
+                        if (selected) { return true; }
+                        selected = std::move(retained);
+                        sequence = record.sequence;
+                        runtimeId = record.startGameRuntimeId;
+                        loadingEndTick = record.loadingEndTick;
+                        initialPending = !record.initialPositionReported && loadingEndTick
+                            && tick >= *loadingEndTick && tick - *loadingEndTick >= 2;
                     }
                 }
             }
-            if (!routeCurrent) { return true; }
+            if (!selected || (!initialPending && !hasPending) || player.getRuntimeID().rawID != runtimeId) { return true; }
 
             auto position = player.getPosition();
             if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
                 || std::abs(position.x) > 30000000 || std::abs(position.y) > 30000000
                 || std::abs(position.z) > 30000000) { return true; }
+            auto sectionY = std::floor(static_cast<double>(position.y) / 16.0);
+            if (sectionY < -127.0 || sectionY > 126.0) { return true; }
+            auto currentIdentity = sessionIdentity(player.getNetworkIdentifier());
+            if (player.getClientSubId() != SubClientId::PrimaryClient || player.getRuntimeID().rawID != runtimeId
+                || currentIdentity.ownerKey != identity.ownerKey
+                || currentIdentity.connectionToken != identity.connectionToken) { return true; }
+            // Commit only against the same live ingress generation after native actor reads.
+            std::scoped_lock lock(mIngressMutex);
+            auto entry = mIngressBindings.find(selected.get());
+            if (entry == mIngressBindings.end() || !ready() || !authenticated()) { return true; }
+            auto& record = entry->second;
+            auto retained = record.peer.lock();
+            if (!retained || retained.get() != selected.get() || record.sequence != sequence
+                || record.peer.owner_before(selected) || selected.owner_before(record.peer)
+                || record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
+                || !record.startGameForwarded || record.startGameRuntimeId != runtimeId
+                || record.identity.ownerKey != identity.ownerKey
+                || record.identity.connectionToken != identity.connectionToken) { return true; }
+            if (initialPending && !record.initialPositionReported && record.loadingEndTick == loadingEndTick) {
+                record.initialPositionReported = true;
+                getSelf().getLogger().info(
+                    "MagicStar p1001 initial_position status=position_sample connection={} tick={} x={} y={} z={}",
+                    sequence, tick, position.x, position.y, position.z);
+            }
+            if (!mLatestMovementProbeEnabled.load(std::memory_order_acquire)) { return true; }
             for (auto const& sample : pending) {
                 if (sample.ownerKey != identity.ownerKey || sample.connectionToken != identity.connectionToken) { continue; }
                 if (mLatestMovementProbe.commit(sample, tick)) {
                     getSelf().getLogger().info(
-                        "MagicStar p1001 movement_probe status=position_sample sample={} inputs={} tick={} x={} y={} z={}",
-                        sample.sequence, sample.inputs, tick, position.x, position.y, position.z
+                        "MagicStar p1001 movement_probe status=position_sample connection={} sample={} inputs={} tick={} x={} y={} z={}",
+                        sequence, sample.sequence, sample.inputs, tick, position.x, position.y, position.z
                     );
                 }
             }
@@ -1909,6 +1977,54 @@ bool MagicStar::validateLatestPlayerMovementAbi() {
         }
         getSelf().getLogger().info("MagicStar latest_move_player stage=native_factory_verified bytes={} target_bytes={} mode={}",
             bodySize, targetSize, static_cast<unsigned>(layout->mode));
+        static_assert(static_cast<int>(MinecraftPacketIds::MoveDeltaActor) == 111);
+        phase = "delta_native_roundtrip";
+        auto verifyDelta = [&](std::string const& fixture, std::string const& expected) {
+            auto delta = MinecraftPackets::createPacket(MinecraftPacketIds::MoveDeltaActor);
+            if (!delta || delta->getId() != MinecraftPacketIds::MoveDeltaActor) { return false; }
+            ReadOnlyBinaryStream seeded(std::string_view(fixture), false);
+            if (!delta->_read(seeded) || seeded.mHasOverflowed || seeded.mReadPointer != fixture.size()) { return false; }
+            BinaryStream written;
+            delta->write(written);
+            if (written.mBuffer != fixture) { return false; }
+            auto reread = MinecraftPackets::createPacket(MinecraftPacketIds::MoveDeltaActor);
+            if (!reread) { return false; }
+            ReadOnlyBinaryStream inputAgain(std::string_view(written.mBuffer), false);
+            if (!reread->_read(inputAgain) || inputAgain.mHasOverflowed
+                || inputAgain.mReadPointer != fixture.size()) { return false; }
+            BinaryStream rewritten;
+            reread->write(rewritten);
+            if (rewritten.mBuffer != fixture) { return false; }
+            std::string target;
+            return packet_adapters::convertP2225MoveActorDeltaToP1001(written.mBuffer, target)
+                == packet_adapters::PlayerMovementConversionStatus::Converted && target == expected;
+        };
+        std::string emptyDelta(12, '\0');
+        emptyDelta[0] = 1;
+        if (!verifyDelta(emptyDelta, std::string("\x01\x00\x00", 3))) { return rejected(); }
+        std::string headDelta = emptyDelta;
+        headDelta[6] = 1;
+        headDelta.insert(7, 1, '@');
+        headDelta[8] = 1;
+        headDelta.back() = 3;
+        if (!verifyDelta(headDelta, std::string("\x01\x60\x00\x40", 4))) { return rejected(); }
+        std::string fullDelta(1, '\x01');
+        std::string expectedDelta("\x01\xff\x01", 3);
+        for (unsigned field = 0; field < 6; ++field) {
+            fullDelta.push_back(1);
+            auto value = field < 3 ? std::string("\x00\x00\x80\x3f", 4) : std::string(1, '@');
+            fullDelta.append(value);
+            expectedDelta.append(value);
+        }
+        fullDelta.append("\x01\x01\x01\x00\x03", 5);
+        if (!verifyDelta(fullDelta, expectedDelta)) { return rejected(); }
+        fullDelta[fullDelta.size() - 2] = 1;
+        std::string unchanged = "unchanged";
+        if (packet_adapters::convertP2225MoveActorDeltaToP1001(fullDelta, unchanged)
+                != packet_adapters::PlayerMovementConversionStatus::Unsupported || unchanged != "unchanged") {
+            return rejected();
+        }
+        getSelf().getLogger().info("MagicStar latest_move_delta stage=native_factory_verified fixtures=3");
         return true;
     } catch (...) { return rejected(); }
 }
@@ -2287,7 +2403,8 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     if (packet.getId() != MinecraftPacketIds::PlayerList
         && packet.getId() != MinecraftPacketIds::SetActorData
-        && packet.getId() != MinecraftPacketIds::AddActor) { origin(recipients, packet); return; }
+        && packet.getId() != MinecraftPacketIds::AddActor
+        && packet.getId() != MinecraftPacketIds::MoveDeltaActor) { origin(recipients, packet); return; }
     auto& plugin = MagicStar::getInstance();
     bool selected = false;
     for (auto const& recipient : recipients) {
@@ -2309,7 +2426,9 @@ LL_TYPE_INSTANCE_HOOK(
             targets.push_back({std::move(id), recipient.subClientId});
         }
     } catch (...) { return; }
-    plugin.getSelf().getLogger().info("MagicStar latest_player_list stage=broadcast_split recipients={}", targets.size());
+    if (packet.getId() != MinecraftPacketIds::MoveDeltaActor) {
+        plugin.getSelf().getLogger().info("MagicStar latest_player_list stage=broadcast_split recipients={}", targets.size());
+    }
     for (auto const& target : targets) {
         sendToClient(*target.id, packet, target.subId);
     }
@@ -2336,11 +2455,13 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
         && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData
-        && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor) {
+        && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor
+        && id != MinecraftPacketIds::MoveDeltaActor) {
         origin(source, packet, recipientSubId); return;
     }
     auto& plugin = MagicStar::getInstance();
     std::optional<packet_adapters::P1001BodyPacket> converted;
+    std::uint64_t forwardedRuntimeId = 0;
     std::shared_ptr<BatchedNetworkPeer> selected;
     auto disposition = LatestStartGameDisposition::Reject;
     try { disposition = plugin.latestStartGameDisposition(source, selected); } catch (...) {}
@@ -2402,6 +2523,14 @@ LL_TYPE_INSTANCE_HOOK(
                         && registry.blockProperties == native.mBlockProperties.get().size()
                         && registry.hashes == static_cast<bool>(native.mBlockNetworkIdsAreHashes);
                     if (success) {
+                        std::size_t runtimeOffset = 0;
+                        auto entityId = packet_adapters::wire::readVarUInt<std::uint64_t>(target, runtimeOffset);
+                        auto runtime = packet_adapters::wire::readVarUInt<std::uint64_t>(target, runtimeOffset);
+                        if (entityId && runtime && *runtime == native.mRuntimeId.get().rawID) {
+                            forwardedRuntimeId = *runtime;
+                        }
+                    }
+                    if (success) {
                         plugin.observeLatestBlockDefinitions(source, selected, native);
                         plugin.getSelf().getLogger().info(
                             "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
@@ -2451,6 +2580,10 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225InventoryTransactionToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::MoveDeltaActor) {
+                auto conversion = packet_adapters::convertP2225MoveActorDeltaToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::PlayerMovementConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::MovePlayer) {
                 auto conversion = packet_adapters::convertP2225MovePlayerToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
@@ -2503,7 +2636,9 @@ LL_TYPE_INSTANCE_HOOK(
     } catch (...) { converted.reset(); }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
     origin(source, *converted, recipientSubId);
-    if (id == MinecraftPacketIds::StartGame) { plugin.markLatestStartGameForwarded(source, selected); }
+    if (id == MinecraftPacketIds::StartGame) {
+        plugin.markLatestStartGameForwarded(source, selected, forwardedRuntimeId, recipientSubId);
+    }
     if (id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::ResourcePacksInfo
         || id == MinecraftPacketIds::ResourcePackStack) {
         plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
@@ -4944,7 +5079,7 @@ bool MagicStar::installHooks() {
         mLatestStartGameReady.store(false, std::memory_order_release);
         mLatestMovementProbeEnabled.store(false, std::memory_order_release);
         mLatestMovementProbe.clear();
-        mLatestMovementProbeTick.store(0, std::memory_order_relaxed);
+        mLatestPositionTick.store(0, std::memory_order_relaxed);
     }
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -5048,7 +5183,7 @@ bool MagicStar::installHooks() {
         } catch (...) { movementProbeReady = false; }
     }
     mLatestMovementProbe.clear();
-    mLatestMovementProbeTick.store(0, std::memory_order_relaxed);
+    mLatestPositionTick.store(0, std::memory_order_relaxed);
     mLatestMovementProbeEnabled.store(movementProbeReady, std::memory_order_release);
     if (movementProbeRequested) {
         logger.info("MagicStar p1001 movement_probe status={}", movementProbeReady ? "ready" : "prerequisite_unavailable");

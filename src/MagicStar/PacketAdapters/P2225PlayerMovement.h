@@ -97,6 +97,55 @@ inline PlayerMovementConversionStatus inspectP2225MovePlayerBody(
     return PlayerMovementConversionStatus::Converted;
 }
 
+[[nodiscard]] inline PlayerMovementConversionStatus convertP2225MoveActorDeltaToP1001(
+    std::string_view body, std::string& output
+) {
+    using Status = PlayerMovementConversionStatus;
+    if (body.size() > kPlayerMovementByteBudget) { return Status::TooLarge; }
+    std::size_t offset = 0;
+    if (!wire::readVarUInt<std::uint64_t>(body, offset)) { return Status::Malformed; }
+    auto runtimeSize = offset;
+    auto boolean = [&]() -> std::optional<bool> {
+        if (offset == body.size()) { return std::nullopt; }
+        auto value = static_cast<std::uint8_t>(body[offset++]);
+        if (value > 1) { return std::nullopt; }
+        return value != 0;
+    };
+    std::uint16_t flags = 0;
+    std::string values;
+    for (unsigned index = 0; index < 6; ++index) {
+        auto present = boolean();
+        if (!present) { return Status::Malformed; }
+        if (!*present) { continue; }
+        auto width = index < 3 ? 4U : 1U;
+        if (body.size() - offset < width) { return Status::Malformed; }
+        auto value = body.substr(offset, width);
+        if (index < 3 && !std::isfinite(std::bit_cast<float>(wire::little32(value)))) {
+            return Status::Malformed;
+        }
+        flags |= static_cast<std::uint16_t>(1U << index);
+        values.append(value);
+        offset += width;
+    }
+    for (unsigned index = 0; index < 3; ++index) {
+        auto enabled = boolean();
+        if (!enabled) { return Status::Malformed; }
+        if (*enabled) { flags |= static_cast<std::uint16_t>(0x40U << index); }
+    }
+    auto forceCompletion = boolean();
+    if (!forceCompletion || !wire::readVarUInt<std::uint64_t>(body, offset) || offset != body.size()) {
+        return Status::Malformed;
+    }
+    if (*forceCompletion) { return Status::Unsupported; }
+    // P1001 uses its own interpolation: discarding ticks does not preserve P2225 timing semantics.
+    std::string converted(body.substr(0, runtimeSize));
+    converted.push_back(static_cast<char>(flags & 0xffU));
+    converted.push_back(static_cast<char>(flags >> 8));
+    converted.append(values);
+    output.swap(converted);
+    return Status::Converted;
+}
+
 [[nodiscard]] inline PlayerMovementConversionStatus convertP1001MovePlayerBodyToP2225(
     std::string_view body, std::string& output
 ) {
