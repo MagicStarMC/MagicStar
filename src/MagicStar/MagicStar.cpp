@@ -48,6 +48,7 @@
 #    include "MagicStar/PacketAdapters/P2225CraftingData.h"
 #    include "MagicStar/PacketAdapters/P2225ActorData.h"
 #    include "MagicStar/PacketAdapters/P2225AddActor.h"
+#    include "MagicStar/PacketAdapters/P2225AddItemActor.h"
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #    include "MagicStar/MovementPositionProbe.h"
 #    include "mc/world/level/Level.h"
@@ -2411,6 +2412,54 @@ bool MagicStar::validateLatestStartGameAbi() {
             fixture.size(), target.size());
     } catch (...) { return false; }
     try {
+        auto inventory = MinecraftPackets::createPacket(MinecraftPacketIds::InventoryContent);
+        auto actor = MinecraftPackets::createPacket(MinecraftPacketIds::AddItemActor);
+        if (!inventory || !actor) { return false; }
+        ItemStack stone;
+        stone.reinit(std::string_view{"minecraft:stone"}, 2, 0);
+        if (stone.isNull()) { return false; }
+        stone.serverInitNetId();
+        static_cast<InventoryContentPacket&>(*inventory).mSlots.get().emplace_back(stone);
+        BinaryStream inventoryBody;
+        inventory->write(inventoryBody);
+        packet_adapters::detail::P2225InventoryCursor itemCursor(inventoryBody.mBuffer);
+        (void)itemCursor.var32();
+        if (itemCursor.var32() != 1) { return false; }
+        auto itemStart = itemCursor.offset();
+        packet_adapters::detail::P2225InventoryWriter itemWriter;
+        if (!packet_adapters::detail::copyP2225InventoryItem(itemCursor, itemWriter)) { return false; }
+        auto item = itemCursor.since(itemStart);
+        std::string prefix("\2\3", 2);
+        std::string position(24, '\0');
+        auto fixture = prefix + std::string(item) + position + std::string("\1\2\2\2\x0a\1", 6);
+        ReadOnlyBinaryStream seeded(std::string_view(fixture), false);
+        if (!actor->_read(seeded) || seeded.mHasOverflowed || seeded.mReadPointer != fixture.size()) { return false; }
+        BinaryStream encoded;
+        actor->write(encoded);
+        std::string target;
+        if (encoded.mBuffer != fixture
+            || packet_adapters::convertP2225AddItemActorToP1001(encoded.mBuffer, target)
+                != packet_adapters::P2225ActorDataConversionStatus::Converted) { return false; }
+        auto expected = target;
+        packet_adapters::detail::StartGameCursor legacy(target);
+        legacy.var64(); legacy.var64();
+        auto signedId = legacy.signed32();
+        auto itemIdBits = static_cast<std::uint16_t>(static_cast<unsigned char>(item[0]))
+            | (static_cast<std::uint16_t>(static_cast<unsigned char>(item[1])) << 8);
+        if (signedId != std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(itemIdBits))
+            || legacy.byte() != 2 || legacy.byte() != 0 || legacy.var32() != 0
+            || !legacy.boolean()) { return false; }
+        (void)legacy.signed32();
+        auto projectedBlock = legacy.signed32();
+        if (projectedBlock == 0) { return false; }
+        for (std::size_t end = 0; end < fixture.size(); ++end) {
+            if (packet_adapters::convertP2225AddItemActorToP1001(std::string_view(fixture).substr(0, end), target)
+                    == packet_adapters::P2225ActorDataConversionStatus::Converted || target != expected) { return false; }
+        }
+        getSelf().getLogger().info("MagicStar latest_add_item stage=native_verified bytes={} target_bytes={}",
+            fixture.size(), target.size());
+    } catch (...) { return false; }
+    try {
         // Distinguish public ingredient grammars against the installed native reader.
         for (unsigned candidate = 0; candidate < 2; ++candidate) {
             std::string fixture;
@@ -2563,6 +2612,7 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
         && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData
         && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor
+        && id != MinecraftPacketIds::AddItemActor
         && id != MinecraftPacketIds::MoveDeltaActor) {
         origin(source, packet, recipientSubId); return;
     }
@@ -2656,6 +2706,10 @@ LL_TYPE_INSTANCE_HOOK(
                 success = conversion == packet_adapters::CameraPresetsStatus::Converted;
             } else if (id == MinecraftPacketIds::AddActor) {
                 auto conversion = packet_adapters::convertP2225AddActorToP1001(stream.mBuffer, target);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::AddItemActor) {
+                auto conversion = packet_adapters::convertP2225AddItemActorToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::SetActorData) {

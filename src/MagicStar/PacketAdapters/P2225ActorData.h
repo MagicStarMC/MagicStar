@@ -20,7 +20,7 @@ struct P2225ActorPropertiesProjection {
 };
 
 // The envelope must finish validation before reporting a parsed but unavailable value.
-[[nodiscard]] inline P2225ActorPropertiesProjection projectP2225ActorPropertiesToP1001(
+[[nodiscard]] inline P2225ActorPropertiesProjection projectP2225ActorMetadataToP1001(
     std::string_view body, StartGameCursor& cursor
 ) {
     using Status = P2225ActorDataConversionStatus;
@@ -79,6 +79,20 @@ struct P2225ActorPropertiesProjection {
             break;
         }
     }
+    if (!cursor.valid()) { return {Status::Malformed, false, {}}; }
+    if (unavailable) { return {Status::Unsupported, true, {}}; }
+    if (!copyThrough(cursor.offset())) { return {Status::TooLarge, true, {}}; }
+    return {Status::Converted, true, std::move(converted)};
+}
+
+[[nodiscard]] inline P2225ActorPropertiesProjection projectP2225ActorPropertiesToP1001(
+    std::string_view body, StartGameCursor& cursor
+) {
+    using Status = P2225ActorDataConversionStatus;
+    auto start = cursor.offset();
+    auto projection = projectP2225ActorMetadataToP1001(body, cursor);
+    if (!projection.complete) { return projection; }
+    auto propertiesOffset = cursor.offset();
     auto integers = cursor.count(cursor.var32(), 2);
     for (std::uint32_t index = 0; index < integers && cursor.valid(); ++index) { cursor.vars(2); }
     auto floats = cursor.count(cursor.var32(), 5);
@@ -87,9 +101,13 @@ struct P2225ActorPropertiesProjection {
         cursor.finiteFloat();
     }
     if (!cursor.valid()) { return {Status::Malformed, false, {}}; }
-    if (unavailable) { return {Status::Unsupported, true, {}}; }
-    if (!copyThrough(cursor.offset())) { return {Status::TooLarge, true, {}}; }
-    return {Status::Converted, true, std::move(converted)};
+    if (projection.status != Status::Converted) { return projection; }
+    auto propertiesBytes = cursor.offset() - propertiesOffset;
+    if (propertiesBytes > kP2225ActorDataBodyBudget - start - projection.bytes.size()) {
+        return {Status::TooLarge, true, {}};
+    }
+    projection.bytes.append(body.substr(propertiesOffset, propertiesBytes));
+    return projection;
 }
 
 } // namespace detail
