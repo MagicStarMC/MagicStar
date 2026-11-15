@@ -136,12 +136,14 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
 }
 
 [[nodiscard]] inline P2225ChunkConversionStatus convertP2225SubChunkToP1001(
-    std::string_view body, std::string& output
+    std::string_view body, std::string& output, std::uint32_t* rejectionReasons = nullptr
 ) {
     using Status = P2225ChunkConversionStatus;
+    if (rejectionReasons) { *rejectionReasons = 0; }
     if (body.size() > kP2225ChunkBodyBudget) { return Status::TooLarge; }
     detail::P2225ChunkCursor cursor(body);
     bool unsupported = cursor.boolean();
+    std::uint32_t reasons = unsupported ? 1U : 0U;
     auto dimension = cursor.signed32();
     auto center = cursor.take(12);
     auto count = cursor.var32();
@@ -156,17 +158,21 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
         auto offsets = cursor.take(3);
         auto result = cursor.byte();
         if (result > 6) { return Status::Malformed; }
-        if (result == 0) { unsupported = true; }
+        if (result == 0) { unsupported = true; reasons |= 2U; }
         auto hasPayload = cursor.boolean();
         auto payload = hasPayload ? cursor.slice() : std::string_view{};
-        // Only cached AllAir entries may omit serialized data in the native protocol.
-        if (!hasPayload) { unsupported = true; }
+        // Native optional data may be absent for all-air or failed entries. Legacy
+        // uncached entries still require a zero-length byte slice in these cases.
+        if (!hasPayload && result == 1) { unsupported = true; reasons |= 4U; }
         if (!cursor.valid()) { return Status::Malformed; }
         std::string mappedPayload;
-        if (result == 1) {
+        if (result == 1 && hasPayload) {
             auto view = NetworkSubChunkView::readPrefix(payload);
             if (!view) { return Status::Malformed; }
-            if (!view->rewritePalettes(projectP2225BlockNetworkIdToP1001, mappedPayload)) { return Status::Unsupported; }
+            if (!view->rewritePalettes(projectP2225BlockNetworkIdToP1001, mappedPayload)) {
+                if (rejectionReasons) { *rejectionReasons = reasons | 8U; }
+                return Status::Unsupported;
+            }
             payload = mappedPayload;
         }
         converted.append(offsets);
@@ -180,7 +186,7 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
             auto type = cursor.byte();
             auto present = cursor.boolean();
             if (type > 4) { return Status::Malformed; }
-            if (present != (type == 1)) { unsupported = true; }
+            if (present != (type == 1)) { unsupported = true; reasons |= 16U; }
             converted.push_back(static_cast<char>(type));
             if (present) {
                 for (unsigned row = 0; row < 16; ++row) {
@@ -193,11 +199,12 @@ inline void appendP2225ChunkFixed32(std::string& bytes, std::uint32_t value) {
             }
         }
         auto hasBlob = cursor.boolean();
-        if (hasBlob) { (void)cursor.take(8); unsupported = true; }
+        if (hasBlob) { (void)cursor.take(8); unsupported = true; reasons |= 32U; }
         if (!cursor.valid()) { return Status::Malformed; }
         if (converted.size() > kP2225ChunkBodyBudget) { return Status::TooLarge; }
     }
     if (!cursor.finished()) { return Status::Malformed; }
+    if (rejectionReasons) { *rejectionReasons = reasons; }
     if (unsupported) { return Status::Unsupported; }
     if (validateUncachedSubChunkBody(converted) != P1001ChunkDeliveryStatus::Uncached) { return Status::Malformed; }
     output.swap(converted);
