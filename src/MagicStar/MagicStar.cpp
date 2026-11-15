@@ -2276,9 +2276,10 @@ LL_TYPE_INSTANCE_HOOK(
                 auto conversion = packet_adapters::convertP2225CreativeContentToP1001(stream.mBuffer, target, &diagnostics);
                 if (diagnostics.unavailableBlockCount != 0) {
                     plugin.getSelf().getLogger().warn(
-                        "MagicStar latest_creative stage=unavailable_block count={} first_block_id={} first_item_id={} known_source={}",
+                        "MagicStar latest_creative stage=unavailable_block count={} first_block_id={} first_item_id={} known_source={} filtered_entries={} filtered_icons={}",
                         diagnostics.unavailableBlockCount, diagnostics.firstUnavailableBlockRuntimeId,
-                        diagnostics.firstUnavailableItemNetworkId, diagnostics.firstUnavailableBlockKnownSource);
+                        diagnostics.firstUnavailableItemNetworkId, diagnostics.firstUnavailableBlockKnownSource,
+                        diagnostics.filteredEntryCount, diagnostics.filteredGroupIconCount);
                 }
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
