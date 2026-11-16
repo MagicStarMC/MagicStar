@@ -36,6 +36,7 @@
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #    include "MagicStar/PacketAdapters/P2225StartGameToP2168.h"
+#    include "MagicStar/PacketAdapters/P2225InitialWorldToP2168.h"
 #    include <fstream>
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
@@ -672,6 +673,7 @@ private:
     bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
     bool validateP2168StartGameAbi();
+    bool validateP2168InitialWorldAbi();
     bool validateLatestResourcePacksAbi();
     bool validateLatestPlayerAuthInputAbi();
     bool validateLatestPlayerMovementAbi();
@@ -2887,6 +2889,281 @@ bool MagicStar::validateP2168StartGameAbi() {
         }
         getSelf().getLogger().info(
             "MagicStar p2168_start_game stage=native_codec_verified fixtures={} route_enabled=0", fixtures.size());
+        return true;
+    } catch (...) { return rejected(); }
+}
+
+bool MagicStar::validateP2168InitialWorldAbi() {
+    using namespace std::string_view_literals;
+    enum class Result { Converted, Unsupported, Rejected };
+    struct Fixture {
+        MinecraftPacketIds id;
+        std::string_view name;
+        std::string_view nativeBody;
+        std::string_view targetBody;
+        Result expected;
+    };
+    // Independent fixed SDK writers b36ddade9b46/2168 and312cf3a12c0e/2225.
+    // Synthetic populated definitions/presets also exercise explicit refusal policy.
+    static constexpr std::array<Fixture, 18> fixtures{{
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-empty",
+            "\000"sv,
+            "\000"sv, Result::Converted},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-standard",
+            "\001\020\145\170\141\155\160\154\145\072\156\145\147\141\164\151\166\145\177\200\006\002\320\017\357\315\253\211\147\105\043\001"
+            "\376\334\272\230\166\124\062\020\000\000\000"sv,
+            "\001\020\145\170\141\155\160\154\145\072\156\145\147\141\164\151\166\145\200\005\177\002\320\017\357\315\253\211\147\105\043\001"
+            "\376\334\272\230\166\124\062\020"sv, Result::Converted},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-populated",
+            "\002\020\145\170\141\155\160\154\145\072\156\145\147\141\164\151\166\145\177\200\006\002\320\017\357\315\253\211\147\105\043\001"
+            "\376\334\272\230\166\124\062\020\000\000\000\016\145\170\141\155\160\154\145\072\163\145\143\157\156\144\040\200\002\041\376\377"
+            "\377\377\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\000\000\000"sv,
+            "\002\020\145\170\141\155\160\154\145\072\156\145\147\141\164\151\166\145\200\005\177\002\320\017\357\315\253\211\147\105\043\001"
+            "\376\334\272\230\166\124\062\020\016\145\170\141\155\160\154\145\072\163\145\143\157\156\144\240\002\040\041\376\377\377\377\017"
+            "\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020"sv, Result::Converted},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-min-edge",
+            "\001\010\145\144\147\145\072\155\151\156\377\377\377\377\017\002\377\377\377\377\017\377\377\377\377\017\357\315\253\211\147\105"
+            "\043\001\376\334\272\230\166\124\062\020\000\000\000"sv,
+            "\001\010\145\144\147\145\072\155\151\156\375\377\377\377\017\377\377\377\377\017\377\377\377\377\017\377\377\377\377\017\357\315"
+            "\253\211\147\105\043\001\376\334\272\230\166\124\062\020"sv, Result::Converted},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-max-edge",
+            "\001\010\145\144\147\145\072\155\141\170\374\377\377\377\017\002\376\377\377\377\017\376\377\377\377\017\357\315\253\211\147\105"
+            "\043\001\376\334\272\230\166\124\062\020\000\000\000"sv,
+            "\001\010\145\144\147\145\072\155\141\170\376\377\377\377\017\374\377\377\377\017\376\377\377\377\017\376\377\377\377\017\357\315"
+            "\253\211\147\105\043\001\376\334\272\230\166\124\062\020"sv, Result::Converted},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-overflow",
+            "\001\010\157\166\145\162\146\154\157\167\376\377\377\377\017\002\000\322\017\357\315\253\211\147\105\043\001\376\334\272\230\166"
+            "\124\062\020\000\000\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-zero-height",
+            "\001\004\172\145\162\157\000\000\000\324\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\000\000\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-negative-height",
+            "\001\010\156\145\147\141\164\151\166\145\000\001\000\326\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\000"
+            "\000\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-biome",
+            "\001\005\142\151\157\155\145\000\200\004\002\330\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\020\155\151"
+            "\156\145\143\162\141\146\164\072\160\154\141\151\156\163\000\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-cloud-height",
+            "\001\005\143\154\157\165\144\000\200\004\002\332\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\000\200\002"
+            "\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::DimensionDataPacket, "dimension-render-clouds",
+            "\001\006\143\154\157\165\144\163\000\200\004\002\334\017\357\315\253\211\147\105\043\001\376\334\272\230\166\124\062\020\000\000"
+            "\001"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::CameraPresets, "camera-empty",
+            "\000"sv,
+            "\000"sv, Result::Converted},
+        {MinecraftPacketIds::CameraPresets, "camera-populated",
+            "\002\014\145\170\141\155\160\154\145\072\142\141\163\145\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000"
+            "\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044"
+            "\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000"
+            "\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001"
+            "\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\000\000\000\015\145\170\141\155\160\154\145\072\143\150\151\154"
+            "\144\014\145\170\141\155\160\154\145\072\142\141\163\145\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000"
+            "\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102"
+            "\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000"
+            "\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001"
+            "\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\004\000\000"sv,
+            "\002\014\145\170\141\155\160\154\145\072\142\141\163\145\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000"
+            "\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044"
+            "\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000"
+            "\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001"
+            "\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\000\015\145\170\141\155\160\154\145\072\143\150\151\154\144\014"
+            "\145\170\141\155\160\154\145\072\142\141\163\145\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301"
+            "\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000"
+            "\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100"
+            "\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000"
+            "\000\120\101\000\000\140\101\001\000\000\170\101\001\004"sv, Result::Converted},
+        {MinecraftPacketIds::CameraPresets, "camera-control-schemes",
+            "\005\002\143\060\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000"
+            "\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000"
+            "\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000"
+            "\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101"
+            "\001\000\000\170\101\001\000\000\000\002\143\061\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264"
+            "\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001"
+            "\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320"
+            "\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001"
+            "\000\000\120\101\000\000\140\101\001\000\000\170\101\001\001\000\000\002\143\062\000\001\000\000\240\277\001\000\000\203\102\001"
+            "\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000"
+            "\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100"
+            "\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154"
+            "\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\002\000\000\002\143\063\000\001\000\000"
+            "\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000"
+            "\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001"
+            "\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001"
+            "\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\003\000"
+            "\000\002\143\064\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000"
+            "\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000"
+            "\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000"
+            "\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101"
+            "\001\000\000\170\101\001\004\000\000"sv,
+            "\005\002\143\060\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000"
+            "\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000"
+            "\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000"
+            "\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101"
+            "\001\000\000\170\101\001\000\002\143\061\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001"
+            "\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001"
+            "\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001"
+            "\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000"
+            "\120\101\000\000\140\101\001\000\000\170\101\001\001\002\143\062\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100"
+            "\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000"
+            "\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300"
+            "\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151"
+            "\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\002\002\143\063\000\001\000\000\240\277\001\000\000\203"
+            "\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102"
+            "\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000"
+            "\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155"
+            "\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\003\002\143\064\000\001\000\000"
+            "\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000"
+            "\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001"
+            "\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001"
+            "\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\004"sv, Result::Converted},
+        {MinecraftPacketIds::CameraPresets, "camera-minimal",
+            "\001\007\155\151\156\151\155\141\154\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000"sv,
+            "\001\007\155\151\156\151\155\141\154\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000"sv, Result::Converted},
+        {MinecraftPacketIds::CameraPresets, "camera-inherit-no-parent",
+            "\001\007\151\156\150\145\162\151\164\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000"
+            "\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000"
+            "\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000"
+            "\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120"
+            "\101\000\000\140\101\001\000\000\170\101\001\002\001\000"sv,
+            "\001\007\151\156\150\145\162\151\164\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000"
+            "\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000"
+            "\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000"
+            "\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120"
+            "\101\000\000\140\101\001\000\000\170\101\001\002"sv, Result::Converted},
+        {MinecraftPacketIds::CameraPresets, "camera-inherit-parent",
+            "\001\007\151\156\150\145\162\151\164\014\145\170\141\155\160\154\145\072\142\141\163\145\001\000\000\240\277\001\000\000\203\102"
+            "\001\000\000\160\100\001\000\000\264\301\001\000\200\366\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001"
+            "\000\000\040\302\000\000\044\102\001\000\001\000\000\114\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000"
+            "\100\000\000\100\300\001\000\000\320\100\001\000\000\052\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160"
+            "\154\145\072\141\151\155\001\001\001\000\000\120\101\000\000\140\101\001\000\000\170\101\001\002\001\000"sv,
+            ""sv, Result::Unsupported},
+        {MinecraftPacketIds::CameraPresets, "camera-starting-rotation",
+            "\001\005\163\164\141\162\164\000\001\000\000\240\277\001\000\000\203\102\001\000\000\160\100\001\000\000\264\301\001\000\200\366"
+            "\102\001\000\000\000\076\001\001\001\000\000\240\302\000\000\242\102\001\000\000\040\302\000\000\044\102\001\000\001\000\000\114"
+            "\101\001\000\000\300\077\000\000\020\300\001\000\000\200\277\000\000\000\100\000\000\100\300\001\000\000\320\100\001\000\000\052"
+            "\303\001\000\000\052\103\001\001\001\001\001\001\013\145\170\141\155\160\154\145\072\141\151\155\001\001\001\000\000\120\101\000"
+            "\000\140\101\001\000\000\170\101\001\002\000\001\000\000\064\302\000\000\264\102"sv,
+            ""sv, Result::Unsupported},
+    }};
+    auto classify = [](auto status) {
+        using Status = decltype(status);
+        switch (status) {
+        case Status::Converted: return Result::Converted;
+        case Status::Unsupported: return Result::Unsupported;
+        default: return Result::Rejected;
+        }
+    };
+    std::string_view fixtureName;
+    std::string_view phase = "factory";
+    std::size_t consumed = 0;
+    auto rejected = [&] {
+        getSelf().getLogger().warn(
+            "MagicStar p2168_initial_world stage=native_codec_rejected fixture={} phase={} consumed={} route_enabled=0",
+            fixtureName, phase, consumed);
+        return false;
+    };
+    try {
+        {
+            // Ask the native writer for the nested enum representation directly.
+            fixtureName = "camera-native-aim-mode";
+            phase = "native_writer";
+            auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
+            if (!native) { return rejected(); }
+            std::string seed(25, '\0');
+            seed[0] = '\1';
+            ReadOnlyBinaryStream input(std::string_view(seed), false);
+            if (!native->_read(input) || input.mHasOverflowed || input.mReadPointer != seed.size()) {
+                return rejected();
+            }
+            auto& packet = static_cast<CameraPresetsPacket&>(*native);
+            auto& preset = packet.mCameraPresets->mPresets->front();
+            auto& aim = preset.mAimAssist->emplace();
+            aim.mTargetMode->emplace(CameraAimAssist::TargetMode::Distance);
+            BinaryStream encoded;
+            native->write(encoded);
+            auto directory = getSelf().getDataDir() / "p2168-initial-world-codec";
+            std::filesystem::create_directories(directory);
+            std::ofstream file(directory / "camera-native-aim-mode.native.bin", std::ios::binary);
+            file.write(encoded.mBuffer.data(), static_cast<std::streamsize>(encoded.mBuffer.size()));
+            file.close();
+            if (!file) { return rejected(); }
+            getSelf().getLogger().info(
+                "MagicStar p2168_initial_world stage=native_camera_aim_exported bytes={} route_enabled=0",
+                encoded.mBuffer.size());
+        }
+        for (auto const& fixture : fixtures) {
+            fixtureName = fixture.name;
+            consumed = 0;
+            auto convert = [&](std::string_view body, std::string& output) {
+                if (fixture.id == MinecraftPacketIds::DimensionDataPacket) {
+                    return classify(packet_adapters::convertP2225DimensionDataToP2168(body, output));
+                }
+                return classify(packet_adapters::convertP2225CameraPresetsToP1001(body, output));
+            };
+            phase = "reference";
+            std::string target = "preserved";
+            if (convert(fixture.nativeBody, target) != fixture.expected
+                || target != (fixture.expected == Result::Converted
+                    ? fixture.targetBody : "preserved"sv)) { return rejected(); }
+            phase = "factory";
+            auto native = MinecraftPackets::createPacket(fixture.id);
+            if (!native || native->getId() != fixture.id) { return rejected(); }
+            phase = "read";
+            ReadOnlyBinaryStream input(fixture.nativeBody, false);
+            if (!native->_read(input) || input.mHasOverflowed
+                || input.mReadPointer != fixture.nativeBody.size()) {
+                consumed = input.mReadPointer;
+                return rejected();
+            }
+            consumed = input.mReadPointer;
+            phase = "rewrite";
+            BinaryStream encoded;
+            native->write(encoded);
+            if (encoded.mBuffer != fixture.nativeBody) { return rejected(); }
+            auto roundtrip = MinecraftPackets::createPacket(fixture.id);
+            ReadOnlyBinaryStream canonicalInput(std::string_view(encoded.mBuffer), false);
+            if (!roundtrip || !roundtrip->_read(canonicalInput) || canonicalInput.mHasOverflowed
+                || canonicalInput.mReadPointer != encoded.mBuffer.size()) { return rejected(); }
+            BinaryStream reencoded;
+            roundtrip->write(reencoded);
+            if (reencoded.mBuffer != encoded.mBuffer) { return rejected(); }
+            phase = "conversion";
+            target = "preserved";
+            if (convert(encoded.mBuffer, target) != fixture.expected
+                || target != (fixture.expected == Result::Converted
+                    ? fixture.targetBody : "preserved"sv)) { return rejected(); }
+            if (fixture.expected == Result::Converted) {
+                phase = "wrapper";
+                packet_adapters::P1001BodyPacket wrapped(*native, target);
+                BinaryStream body;
+                wrapped.write(body);
+                if (body.mBuffer != target || wrapped.getId() != native->getId()
+                    || wrapped.mPriority != native->mPriority || wrapped.mReliability != native->mReliability
+                    || wrapped.mSenderSubId != native->mSenderSubId || wrapped.mHandler != native->mHandler
+                    || wrapped.mIsHandled != native->mIsHandled || wrapped.mReceiveTimepoint != native->mReceiveTimepoint
+                    || wrapped.mCompressible != native->mCompressible) { return rejected(); }
+                // Export fixed synthetic controls for the independent target reader.
+                phase = "fixture_export";
+                auto directory = getSelf().getDataDir() / "p2168-initial-world-codec";
+                std::filesystem::create_directories(directory);
+                auto name = std::string(fixture.name);
+                std::ofstream nativeFile(directory / (name + ".native.bin"), std::ios::binary);
+                std::ofstream targetFile(directory / (name + ".target.bin"), std::ios::binary);
+                nativeFile.write(encoded.mBuffer.data(), static_cast<std::streamsize>(encoded.mBuffer.size()));
+                targetFile.write(target.data(), static_cast<std::streamsize>(target.size()));
+                nativeFile.close();
+                targetFile.close();
+                if (!nativeFile || !targetFile) { return rejected(); }
+            }
+        }
+        getSelf().getLogger().info(
+            "MagicStar p2168_initial_world stage=native_codec_verified fixtures={} route_enabled=0", fixtures.size());
         return true;
     } catch (...) { return rejected(); }
 }
@@ -5971,6 +6248,12 @@ bool MagicStar::installHooks() {
                     "MAGICSTAR_P2168_START_GAME_CODEC", codecProbe.data(), static_cast<DWORD>(codecProbe.size()));
                 if (codecProbeLength == 8 && std::string_view(codecProbe.data(), codecProbeLength) == "isolated") {
                     (void)validateP2168StartGameAbi();
+                }
+                auto initialWorldProbeLength = GetEnvironmentVariableA(
+                    "MAGICSTAR_P2168_INITIAL_WORLD_CODEC", codecProbe.data(), static_cast<DWORD>(codecProbe.size()));
+                if (initialWorldProbeLength == 8
+                    && std::string_view(codecProbe.data(), initialWorldProbeLength) == "isolated") {
+                    (void)validateP2168InitialWorldAbi();
                 }
                 if (!validateLatestStartGameAbi() || LatestStartGameSendHook::hook() != 0) {
                     logger.error("MagicStar latest_start_game stage=install_rejected");

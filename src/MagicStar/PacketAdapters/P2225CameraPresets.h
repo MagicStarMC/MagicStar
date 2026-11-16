@@ -58,7 +58,8 @@ inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view bod
         c.optionalEnum(1); c.optionalBool();
         if (c.boolean()) {
             if (c.boolean()) { c.text(); }
-            if (c.boolean()) { (void)c.take(4); }
+            // Native CameraAimAssist::TargetMode is a one-byte Angle/Distance enum.
+            c.optionalEnum(1);
             c.optionalFloats(2); c.optionalFloats(1);
         }
         c.optionalEnum(4);
