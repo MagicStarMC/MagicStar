@@ -1,5 +1,16 @@
 # Third-Party Notices
 
+## p2168 StartGame protocol facts
+
+`P2225StartGameToP2168.h` independently follows Sandertv/gophertunnel (MIT)
+commits `b36ddade9b46092f7520c4bc5d0cf0ae00c69e31` (protocol2168/1.26.40)
+and `312cf3a12c0e` (protocol2225): `minecraft/protocol/packet/start_game.go`,
+`server_join_information.go`, `reader.go`, `writer.go` and shared network-NBT framing.
+No upstream implementation code is copied. Native self-check constants are synthetic
+packet bytes produced by the two fixed SDK writers. They contain no captured player data.
+Reference and native codec agreement does not establish target registries, login, world
+or GUI compatibility.
+
 ## Candidate block-state projection data
 
 `P2225BlockProjectionData.h` contains generated network-ID facts from the native BDS1.26.60.6
