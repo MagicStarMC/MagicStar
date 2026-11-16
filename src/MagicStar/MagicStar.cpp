@@ -42,6 +42,7 @@
 #    include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
 #    include "MagicStar/PacketAdapters/P2225Animate.h"
+#    include "MagicStar/PacketAdapters/P2225Sound.h"
 #    include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerList.h"
@@ -2265,6 +2266,11 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
             BinaryStream written;
             decoded->write(written);
             if (written.mBuffer != converted) { throw 0; }
+            if (index < 2) {
+                std::string reply;
+                if (packet_adapters::convertP2225InventoryTransactionToP1001(written.mBuffer, reply) != Status::Converted
+                    || reply != fixtures[index]) { throw 0; }
+            }
             getSelf().getLogger().info("MagicStar latest_transaction stage=native_use_verified sample={} bytes={} target_bytes={}",
                 index, fixtures[index].size(), converted.size());
         }
@@ -2291,8 +2297,76 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
             BinaryStream written;
             decoded->write(written);
             if (written.mBuffer != converted) { throw 0; }
+            std::string reply;
+            if (packet_adapters::convertP2225InventoryTransactionToP1001(written.mBuffer, reply) != Status::Converted
+                || reply != actorFixtures[index]) { throw 0; }
             getSelf().getLogger().info("MagicStar latest_transaction stage=native_actor_verified action={} bytes={} target_bytes={}",
                 index, actorFixtures[index].size(), converted.size());
+        }
+
+        phase = "release_and_auto";
+        struct UsageFixture { MinecraftPacketIds id; std::string_view body; };
+        std::array usageFixtures{
+            UsageFixture{MinecraftPacketIds::InventoryTransaction, std::string_view("\x00\x00\x01\x04\x01\x00\x00\x00\x01\x00\x40\x00\x00\x01\x00\x0e\xa1\x9c\xc4\x81\x08\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x40\x00\x00\x40\x40", 44)},
+            UsageFixture{MinecraftPacketIds::InventoryTransaction, std::string_view("\x00\x00\x01\x04\x01\x00\x02\x10\x01\x00\x40\x00\x00\x01\x00\x0e\xa1\x9c\xc4\x81\x08\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x40\x00\x00\x40\x40", 44)},
+            UsageFixture{MinecraftPacketIds::ItemStackRequest, std::string_view("\x01\x05\x01\x0d\x11\x01\x01\x01\x01\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00", 19)}
+        };
+        for (std::size_t index = 0; index < usageFixtures.size(); ++index) {
+            auto const& fixture = usageFixtures[index];
+            std::string target;
+            bool converted = fixture.id == MinecraftPacketIds::InventoryTransaction
+                ? packet_adapters::convertP1001InventoryTransactionBodyToP2225(fixture.body, target, resolvers) == Status::Converted
+                : packet_adapters::convertP1001ItemStackRequestBodyToP2225(fixture.body, target, nullptr, resolveLatestStackRequestItem)
+                    == packet_adapters::ItemStackRequestConversionStatus::Converted;
+            if (!converted) { throw 0; }
+            auto decoded = MinecraftPackets::createPacket(fixture.id);
+            if (!decoded) { throw 0; }
+            ReadOnlyBinaryStream input(std::string_view(target), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size()) { throw 0; }
+            BinaryStream written;
+            decoded->write(written);
+            if (written.mBuffer != target) { throw 0; }
+            if (fixture.id == MinecraftPacketIds::InventoryTransaction) {
+                std::string reply;
+                if (packet_adapters::convertP2225InventoryTransactionToP1001(written.mBuffer, reply) != Status::Converted
+                    || reply != fixture.body) { throw 0; }
+                auto const& payload = static_cast<InventoryTransactionPacket const&>(*decoded);
+                if (payload.mVariantTransaction.get().index() != 4) { throw 0; }
+                auto const& release = std::get<ItemReleaseInventoryTransaction>(payload.mVariantTransaction.get());
+                if (static_cast<int>(release.mHand) != 0 || static_cast<int>(release.mActionType) != static_cast<int>(index)
+                    || release.mSlot != (index == 0 ? 0 : 8)) { throw 0; }
+            }
+            getSelf().getLogger().info("MagicStar latest_usage stage=native_verified packet_id={} sample={} bytes={} target_bytes={}",
+                static_cast<int>(fixture.id), index, fixture.body.size(), target.size());
+        }
+
+        phase = "sound";
+        struct SoundFixture { MinecraftPacketIds id; std::string_view body; std::string_view legacy; };
+        std::array soundFixtures{
+            SoundFixture{MinecraftPacketIds::PlaySound, std::string_view("\x0a\x72\x65\x63\x6f\x72\x64\x2e\x63\x61\x74\x30\x80\x08\x4f\x00\x00\x80\x3f\x00\x00\x80\x3f\x01\x01\x01\x45\x01\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00", 39), std::string_view("\x0a\x72\x65\x63\x6f\x72\x64\x2e\x63\x61\x74\x30\x80\x08\x4f\x00\x00\x80\x3f\x00\x00\x80\x3f\x01\x45\x01\x00\x00\x00\x00\x00\x00", 32)},
+            SoundFixture{MinecraftPacketIds::ClientboundUpdateSoundData, std::string_view("\x45\x01\x00\x00\x00\x00\x00\x00\x00\x00", 10), std::string_view("\x45\x01\x00\x00\x00\x00\x00\x00\x04\x53\x74\x6f\x70", 13)},
+            SoundFixture{MinecraftPacketIds::RecordStarted, std::string_view("\x06\x80\x01\x09\x45\x01\x00\x00\x00\x00\x00\x00", 12), std::string_view("", 0)},
+            SoundFixture{MinecraftPacketIds::ClientboundUpdateSoundData, std::string_view("\x45\x01\x00\x00\x00\x00\x00\x00\x03\x03\x00\x00\x00\x40\x00\x00\x00\x00", 18), std::string_view("", 0)}
+        };
+        for (auto const& fixture : soundFixtures) {
+            auto decoded = MinecraftPackets::createPacket(fixture.id);
+            if (!decoded) { throw 0; }
+            ReadOnlyBinaryStream input(fixture.body, false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != fixture.body.size()) { throw 0; }
+            BinaryStream written;
+            decoded->write(written);
+            if (written.mBuffer != fixture.body) { throw 0; }
+            std::string target;
+            auto status = fixture.id == MinecraftPacketIds::PlaySound
+                ? packet_adapters::convertP2225PlaySoundToP1001(fixture.body, target)
+                : fixture.id == MinecraftPacketIds::ClientboundUpdateSoundData
+                    ? packet_adapters::convertP2225SoundUpdateToP1001(fixture.body, target)
+                    : packet_adapters::validateP2225RecordStartedForP1001(fixture.body);
+            if (fixture.legacy.empty()) {
+                if (status != packet_adapters::SoundConversionStatus::Omitted || !target.empty()) { throw 0; }
+            } else if (status != packet_adapters::SoundConversionStatus::Converted || target != fixture.legacy) { throw 0; }
+            getSelf().getLogger().info("MagicStar latest_sound stage=native_verified packet_id={} status={} bytes={} target_bytes={}",
+                static_cast<int>(fixture.id), static_cast<int>(status), fixture.body.size(), target.size());
         }
 
         phase = "held_equipment";
@@ -2878,7 +2952,10 @@ LL_TYPE_INSTANCE_HOOK(
         && packet.getId() != MinecraftPacketIds::AddActor
         && packet.getId() != MinecraftPacketIds::MoveDeltaActor
         && packet.getId() != MinecraftPacketIds::PlayerEquipment
-        && packet.getId() != MinecraftPacketIds::Animate) { origin(recipients, packet); return; }
+        && packet.getId() != MinecraftPacketIds::Animate
+        && packet.getId() != MinecraftPacketIds::PlaySound
+        && packet.getId() != MinecraftPacketIds::ClientboundUpdateSoundData
+        && packet.getId() != MinecraftPacketIds::RecordStarted) { origin(recipients, packet); return; }
     auto& plugin = MagicStar::getInstance();
     bool selected = false;
     for (auto const& recipient : recipients) {
@@ -2928,6 +3005,8 @@ LL_TYPE_INSTANCE_HOOK(
         && id != MinecraftPacketIds::PlayerList && id != MinecraftPacketIds::InventoryTransaction
         && id != MinecraftPacketIds::PlayerEquipment
         && id != MinecraftPacketIds::Animate
+        && id != MinecraftPacketIds::PlaySound && id != MinecraftPacketIds::ClientboundUpdateSoundData
+        && id != MinecraftPacketIds::RecordStarted
         && id != MinecraftPacketIds::UpdateBlock && id != MinecraftPacketIds::UpdateBlockSynced
         && id != MinecraftPacketIds::UpdateSubChunkBlocks && id != MinecraftPacketIds::CameraPresets
         && id != MinecraftPacketIds::CreativeContent && id != MinecraftPacketIds::CraftingData
@@ -2938,6 +3017,7 @@ LL_TYPE_INSTANCE_HOOK(
     }
     auto& plugin = MagicStar::getInstance();
     std::optional<packet_adapters::P1001BodyPacket> converted;
+    bool omitted = false;
     std::uint64_t forwardedRuntimeId = 0;
     std::shared_ptr<BatchedNetworkPeer> selected;
     auto disposition = LatestStartGameDisposition::Reject;
@@ -3057,6 +3137,16 @@ LL_TYPE_INSTANCE_HOOK(
                 }
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
+            } else if (id == MinecraftPacketIds::PlaySound || id == MinecraftPacketIds::ClientboundUpdateSoundData
+                       || id == MinecraftPacketIds::RecordStarted) {
+                auto conversion = id == MinecraftPacketIds::PlaySound
+                    ? packet_adapters::convertP2225PlaySoundToP1001(stream.mBuffer, target)
+                    : id == MinecraftPacketIds::ClientboundUpdateSoundData
+                        ? packet_adapters::convertP2225SoundUpdateToP1001(stream.mBuffer, target)
+                        : packet_adapters::validateP2225RecordStartedForP1001(stream.mBuffer);
+                status = static_cast<int>(conversion);
+                success = conversion == packet_adapters::SoundConversionStatus::Converted;
+                omitted = conversion == packet_adapters::SoundConversionStatus::Omitted;
             } else if (id == MinecraftPacketIds::Animate) {
                 auto conversion = packet_adapters::convertP2225AnimateToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
@@ -3114,7 +3204,7 @@ LL_TYPE_INSTANCE_HOOK(
             }
             if (success) {
                 converted.emplace(packet, std::move(target));
-            } else {
+            } else if (!omitted) {
                 if (id == MinecraftPacketIds::MovePlayer) {
                     plugin.getSelf().getLogger().warn("MagicStar latest_move_player stage=format_rejected phase=s2c status={} bytes={}",
                         status, stream.mBuffer.size());
@@ -3125,11 +3215,13 @@ LL_TYPE_INSTANCE_HOOK(
             }
         }
         std::shared_ptr<BatchedNetworkPeer> rechecked;
-        if (converted && (plugin.latestStartGameDisposition(source, rechecked) != LatestStartGameDisposition::Convert
+        if ((converted || omitted) && (plugin.latestStartGameDisposition(source, rechecked) != LatestStartGameDisposition::Convert
             || rechecked.get() != selected.get() || rechecked.owner_before(selected) || selected.owner_before(rechecked))) {
             converted.reset();
+            omitted = false;
         }
-    } catch (...) { converted.reset(); }
+    } catch (...) { converted.reset(); omitted = false; }
+    if (omitted) { return; }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
     origin(source, *converted, recipientSubId);
     if (id == MinecraftPacketIds::StartGame) {

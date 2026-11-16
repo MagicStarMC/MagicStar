@@ -4,6 +4,7 @@
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>
+#include <cmath>
 
 namespace magicstar::packet_adapters {
 
@@ -115,6 +116,57 @@ inline bool copyP2225FullContainerName(
     writer.append(cursor.since(start));
     return true;
 }
+
+inline bool copyP2225TransactionVector(P2225InventoryCursor& cursor, P2225InventoryWriter& writer, unsigned count) {
+    auto start = cursor.offset();
+    for (unsigned index = 0; index < count; ++index) {
+        auto bytes = cursor.take(4);
+        if (bytes.size() != 4 || !std::isfinite(std::bit_cast<float>(wire::little32(bytes)))) { return false; }
+    }
+    writer.append(cursor.since(start));
+    return true;
+}
+
+inline bool copyP2225TransactionUse(P2225InventoryCursor& cursor, P2225InventoryWriter& writer, std::uint32_t variant) {
+    auto start = cursor.offset();
+    if (variant == 3) {
+        bool nonzero = false;
+        for (unsigned index = 0; index < 10; ++index) {
+            auto byte = cursor.byte();
+            if (!cursor.valid() || (index == 9 && byte > 1)) { return false; }
+            nonzero |= (byte & 0x7fU) != 0;
+            if ((byte & 0x80U) == 0) { break; }
+        }
+        if (!nonzero) { writer.unsupported(); }
+    }
+    auto action = cursor.signed32();
+    if (action < 0 || action > (variant == 2 ? 3 : 1)) { writer.unsupported(); }
+    if (variant == 2) {
+        if (cursor.byte() > 2) { writer.unsupported(); }
+        for (unsigned index = 0; index < 3; ++index) { (void)cursor.signed32(); }
+        auto face = cursor.byte();
+        if (face > 5 && face != 255) { writer.unsupported(); }
+    }
+    auto slot = cursor.signed32();
+    if (slot < 0 || slot > 8) { writer.unsupported(); }
+    writer.append(cursor.since(start));
+    // The legacy reply has no hand field; all p1001 requests select main hand.
+    if (variant != 4 && cursor.byte() != 0) { writer.unsupported(); }
+    if (!copyP2225InventoryItem(cursor, writer)
+        || !copyP2225TransactionVector(cursor, writer, variant == 4 ? 3 : 6)) { return false; }
+    if (variant == 4) {
+        if (cursor.byte() != 0) { writer.unsupported(); }
+    } else if (variant == 2) {
+        auto block = cursor.var32();
+        auto projected = block == 0 ? std::optional<std::uint32_t>{0} : projectP2225TerrainBlockToP1001(block);
+        if (!projected) { writer.unsupported(); }
+        writer.var32(projected.value_or(0));
+        start = cursor.offset();
+        if (cursor.byte() > 1 || cursor.byte() > 1) { return false; }
+        writer.append(cursor.since(start));
+    }
+    return cursor.valid();
+}
 } // namespace detail
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP2225MobEquipmentToP1001(
@@ -155,12 +207,12 @@ inline bool copyP2225FullContainerName(
     auto start = cursor.offset();
     auto variant = cursor.var32();
     if (!cursor.valid() || variant > 4) { return Status::Malformed; }
-    if (variant > 1) { return Status::Unsupported; }
     // The legacy native grammar retains presence tags around the variant and action list.
     writer.one();
     writer.append(cursor.since(start));
     start = cursor.offset();
     auto actions = cursor.var32();
+    if (actions > 512) { return Status::TooLarge; }
     if (!cursor.countFits(actions, 20)) { return Status::Malformed; }
     writer.one();
     writer.append(cursor.since(start));
@@ -188,6 +240,7 @@ inline bool copyP2225FullContainerName(
         if (!detail::copyP2225InventoryItem(cursor, writer)
             || !detail::copyP2225InventoryItem(cursor, writer)) { return Status::Malformed; }
     }
+    if (variant >= 2 && !detail::copyP2225TransactionUse(cursor, writer, variant)) { return Status::Malformed; }
     return writer.finish(cursor, unsupported, output);
 }
 

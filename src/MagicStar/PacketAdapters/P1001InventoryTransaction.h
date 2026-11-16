@@ -214,6 +214,29 @@ inline P2225InventoryConversionStatus copyP1001ActorInteraction(
     }
     return cursor.valid() ? Status::Converted : Status::Malformed;
 }
+
+inline P2225InventoryConversionStatus copyP1001ItemRelease(
+    P2225InventoryCursor& cursor, P2225InventoryWriter& writer, P1001TransactionResolvers const& resolve
+) {
+    using Status = P2225InventoryConversionStatus;
+    auto start = cursor.offset();
+    auto action = cursor.signed32();
+    auto slot = cursor.signed32();
+    writer.append(cursor.since(start));
+    copyP1001TransactionItem(cursor, writer, resolve);
+    start = cursor.offset();
+    for (unsigned index = 0; index < 3; ++index) {
+        auto value = cursor.take(4);
+        if (value.size() != 4 || !std::isfinite(std::bit_cast<float>(wire::little32(value)))) {
+            return Status::Malformed;
+        }
+    }
+    writer.append(cursor.since(start));
+    // Unlike use/attack, the new release hand selector follows the head position.
+    writer.zero();
+    if (action < 0 || action > 1 || slot < 0 || slot > 8) { writer.unsupported(); }
+    return cursor.valid() ? Status::Converted : Status::Malformed;
+}
 } // namespace detail
 
 [[nodiscard]] inline P2225InventoryConversionStatus convertP1001MobEquipmentFrameToP2225(
@@ -284,7 +307,6 @@ inline P2225InventoryConversionStatus copyP1001ActorInteraction(
     auto start = cursor.offset();
     auto variant = cursor.var32();
     if (!cursor.valid() || variant > 4) { return Status::Malformed; }
-    if (variant > 3) { return Status::Unsupported; }
     writer.append(cursor.since(start));
     if (!cursor.boolean() || !cursor.valid()) { return Status::Malformed; }
     auto status = detail::copyP1001TransactionActions(cursor, writer, resolve);
@@ -296,6 +318,9 @@ inline P2225InventoryConversionStatus copyP1001ActorInteraction(
         if (status != Status::Converted) { return status; }
     } else if (variant == 3) {
         status = detail::copyP1001ActorInteraction(cursor, writer, resolve, interaction);
+        if (status != Status::Converted) { return status; }
+    } else if (variant == 4) {
+        status = detail::copyP1001ItemRelease(cursor, writer, resolve);
         if (status != Status::Converted) { return status; }
     }
     status = writer.finish(cursor, unsupported, output);

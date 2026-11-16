@@ -93,21 +93,75 @@ struct P1001StackRequestCursor {
         converted.append(bytes.substr(start, offset - start));
         signedVarToFixed32();
     }
-    bool descriptor() {
-        switch (byte()) {
+    bool recipeIngredient(P1001StackRequestItemResolver resolveItem) {
+        auto type = byte();
+        if (type > 4) { return false; }
+        auto targetType = type == 4 ? 1 : type;
+        std::string identifier;
+        std::int32_t metadata = 0;
+        switch (type) {
         case 0: break;
         case 1: {
-            auto id = take(2);
-            if (id.size() == 2 && (id[0] != 0 || id[1] != 0)) { (void)take(2); }
+            auto encodedId = take(2);
+            if (!valid) { return false; }
+            auto little16 = [](std::string_view span) {
+                return static_cast<std::uint16_t>(static_cast<std::uint8_t>(span[0]))
+                    | (static_cast<std::uint16_t>(static_cast<std::uint8_t>(span[1])) << 8);
+            };
+            auto id = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(little16(encodedId)));
+            if (id == 0) { targetType = 0; break; }
+            auto encodedMetadata = take(2);
+            if (!valid || !resolveItem) { return false; }
+            metadata = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(little16(encodedMetadata)));
+            // A negative ingredient aux is a wildcard, not an item instance to construct.
+            auto identity = resolveItem(id, metadata < 0 ? 0 : static_cast<std::uint32_t>(metadata));
+            if (!identity) { return false; }
+            identifier = std::move(identity->identifier);
             break;
         }
-        case 2: string(); (void)byte(); break;
-        case 3: case 5: string(); break;
-        case 4: string(); (void)take(2); break;
-        default: return false;
+        case 2: case 3: {
+            auto size = var32();
+            if (size > 4096) { tooLarge = true; return false; }
+            auto text = take(size);
+            if (!valid) { return false; }
+            identifier.assign(text);
+            if (type == 2) { metadata = byte(); }
+            break;
         }
-        (void)var32();
-        return true;
+        case 4: {
+            auto size = var32();
+            if (size > 256) { tooLarge = true; return false; }
+            auto text = take(size);
+            auto aux = take(2);
+            if (!valid) { return false; }
+            identifier.assign(text);
+            auto bits = static_cast<std::uint16_t>(static_cast<std::uint8_t>(aux[0]))
+                | (static_cast<std::uint16_t>(static_cast<std::uint8_t>(aux[1])) << 8);
+            metadata = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(bits));
+            break;
+        }
+        }
+        if (targetType != 0 && (identifier.empty() || identifier.find('\0') != std::string::npos
+            || (targetType == 1 && identifier.size() > 256))) { return false; }
+        auto encodedCount = var32();
+        auto count = std::bit_cast<std::int32_t>((encodedCount >> 1) ^ (0U - (encodedCount & 1U)));
+        if (!valid || count < 0 || count > 65535) { return false; }
+        wire::appendVarUInt32(converted, targetType);
+        converted.push_back(static_cast<char>(targetType));
+        if (targetType != 0) {
+            wire::appendVarUInt32(converted, static_cast<std::uint32_t>(identifier.size()));
+            converted.append(identifier);
+            if (targetType == 1) {
+                auto bits = std::bit_cast<std::uint32_t>(metadata);
+                wire::appendVarUInt32(converted, (bits << 1) ^ (0U - (bits >> 31)));
+            } else if (targetType == 2) {
+                converted.push_back(static_cast<char>(metadata));
+                converted.push_back('\0');
+            }
+        }
+        converted.push_back(static_cast<char>(count));
+        converted.push_back(static_cast<char>(count >> 8));
+        return valid;
     }
     bool resultItem(P1001StackRequestItemResolver resolveItem) {
         auto encodedId = var32();
@@ -181,11 +235,17 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
             (void)cursor.copyVar32(); (void)cursor.copyVar32(); cursor.signedVarToFixed32(); break;
         case 12: case 14: (void)cursor.copyVar32(); cursor.copy(1); break;
         case 13: {
-            rejectAction(id);
-            (void)cursor.var32(); (void)cursor.take(2);
+            (void)cursor.copyVar32();
+            auto crafts = cursor.byte();
+            auto duplicateCrafts = cursor.byte();
+            if (crafts == 0 || crafts != duplicateCrafts) { rejectAction(id); }
+            cursor.converted.push_back(static_cast<char>(crafts));
             auto ingredients = cursor.count(512);
             for (std::uint32_t index = 0; index < ingredients && cursor.valid; ++index) {
-                if (!cursor.descriptor()) { return Status::Unsupported; }
+                if (!cursor.recipeIngredient(resolveItem)) {
+                    rejectAction(id);
+                    return cursor.tooLarge ? Status::TooLarge : cursor.valid ? Status::Unsupported : Status::Malformed;
+                }
             }
             break;
         }
