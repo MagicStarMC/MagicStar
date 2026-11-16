@@ -1,5 +1,19 @@
 # Third-Party Notices
 
+## p2168 registry and initial-world facts
+
+`P2168BlockProjectionData.h` is generated from independently observed native BDS
+1.26.60.6 and1.26.40.8 registries, keeping assigned IDs separate from typed state hashes.
+It reuses MagicStar's explicit terrain-only replacement policy, without reverse aliases.
+`P2225InitialWorldToP2168.h` independently follows the two fixed gophertunnel commits
+below for DimensionData. CameraPresets is checked against Mojang protocol2225 commit
+`0879ab5c4c70be1bd520e32a8c49ea4a155616d6`, including its referenced Comprehensive
+CameraAimAssistCommandDefinition: Target Mode is uint8 Enum-as-Value. Both fixed Go
+SDKs incorrectly use Int32 for this nested field; temporary oracles explicitly correct
+only that scalar and preserve the original failed fixtures. Actual native typed writer
+and populated packet read/write checks confirm the one-byte representation. No module
+cache or upstream implementation source is modified/copied.
+
 ## p2168 StartGame protocol facts
 
 `P2225StartGameToP2168.h` independently follows Sandertv/gophertunnel (MIT)
