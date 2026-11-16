@@ -42,6 +42,7 @@
 #    include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
 #    include "MagicStar/PacketAdapters/P2225Animate.h"
+#    include "MagicStar/PacketAdapters/P1001AnvilDamage.h"
 #    include "MagicStar/PacketAdapters/P2225Sound.h"
 #    include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
@@ -1019,6 +1020,16 @@ bool MagicStar::prepareLatestLogin(BatchedNetworkPeer const* peer, std::string& 
                         if (accepted) { frame.swap(converted); }
                         else {
                             getSelf().getLogger().warn("MagicStar latest_animate stage=ingress_rejected status={} bytes={}",
+                                static_cast<int>(status), originalSize);
+                        }
+                    } else if (packetId == 141) {
+                        std::string converted;
+                        auto status = packet_adapters::convertP1001AnvilDamageFrameToP2225(frame, converted);
+                        accepted = mLatestStartGameReady.load(std::memory_order_acquire)
+                            && status == packet_adapters::AnvilDamageConversionStatus::Converted;
+                        if (accepted) { frame.swap(converted); }
+                        else {
+                            getSelf().getLogger().warn("MagicStar latest_anvil stage=ingress_rejected status={} bytes={}",
                                 static_cast<int>(status), originalSize);
                         }
                     } else if (packetId == 30 || packetId == 31) {
@@ -2412,6 +2423,42 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
                     != packet_adapters::AnimateConversionStatus::Converted || legacy != old) { throw 0; }
         }
         getSelf().getLogger().info("MagicStar latest_animate stage=native_verified samples=3");
+
+        phase = "anvil_damage";
+        static_assert(static_cast<int>(MinecraftPacketIds::AnvilDamage) == 141);
+        std::array anvilFrames{
+            std::string_view("\x8d\x01\x00\x00\x00\x00", 6),
+            std::string_view("\x8d\x01\x01\x1e\x80\x01\x21", 7),
+            std::string_view("\x8d\x79\xff\x01\x7f\xfe\x01", 7)
+        };
+        for (auto frame : anvilFrames) {
+            phase = "anvil_convert";
+            bytes = frame.size();
+            std::string target;
+            if (packet_adapters::convertP1001AnvilDamageFrameToP2225(frame, target)
+                != packet_adapters::AnvilDamageConversionStatus::Converted
+                || target.substr(0, 2) != frame.substr(0, 2) || target.substr(2) != frame.substr(3)) { throw 0; }
+            targetBytes = target.size();
+            phase = "anvil_factory";
+            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::AnvilDamage);
+            if (!decoded) { throw 0; }
+            phase = "anvil_read";
+            ReadOnlyBinaryStream input(std::string_view(target).substr(2), false);
+            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size() - 2) { throw 0; }
+            BinaryStream written;
+            decoded->write(written);
+            phase = "anvil_write";
+            if (written.mBuffer != std::string_view(target).substr(2)) { throw 0; }
+            phase = "anvil_legacy_control";
+            if (frame == anvilFrames.front()) {
+                auto unconverted = MinecraftPackets::createPacket(MinecraftPacketIds::AnvilDamage);
+                if (!unconverted) { throw 0; }
+                ReadOnlyBinaryStream legacy(frame.substr(2), false);
+                if (unconverted->_read(legacy) && !legacy.mHasOverflowed
+                    && legacy.mReadPointer == frame.size() - 2) { throw 0; }
+            }
+        }
+        getSelf().getLogger().info("MagicStar latest_anvil stage=native_verified samples=3");
 
         return true;
     } catch (...) {}
