@@ -2490,11 +2490,14 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (accepted) converted = frame;
         break;
       }
+      case 305:  // RefreshEntitlements has no dedicated-server handler.
+        return NetworkPeer::DataStatus::NoData;
+      case 92:
       case 342:
       case 350: {
         const auto body = std::string_view(frame).substr(offset);
         if (*header != packet_id ||
-            !packet_adapters::ValidateP2168PartyRequest(packet_id, body)) {
+            !packet_adapters::ValidateP2168PlayerServiceRequest(packet_id, body)) {
           return NetworkPeer::DataStatus::NoData;
         }
         std::scoped_lock lock(mIngressMutex);
@@ -2503,7 +2506,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (!record || !record->authenticated_player) {
           return NetworkPeer::DataStatus::NoData;
         }
-        // Party state is bound to the authenticated player and is independent of StartGame.
+        // These requests need the authenticated player, independently of StartGame.
         const auto session = mSessions.lookup(record->identity.ownerKey);
         if (session && session->state == SessionState::Authenticated &&
             session->protocol == 2168 &&
