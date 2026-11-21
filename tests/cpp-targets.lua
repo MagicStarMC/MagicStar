@@ -30,6 +30,8 @@ local protocol_sources = {
     path.join(suites, "P2193PackControlsTests.cpp"),
     path.join(suites, "P2193DataDrivenUiTests.cpp"),
     path.join(suites, "P2193CameraTests.cpp"),
+    path.join(suites, "P2193PlayerAppearanceTests.cpp"),
+    path.join(suites, "P2193GearContentTests.cpp"),
     path.join(suites, "P2193CraftingDirectoryTests.cpp")
 }
 
