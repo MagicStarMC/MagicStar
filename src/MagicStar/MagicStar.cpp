@@ -107,6 +107,9 @@
 #    include "mc/network/packet/SetDefaultGameTypePacket.h"
 #    include "mc/network/packet/CompletedUsingItemPacket.h"
 #    include "mc/network/packet/ClientboundControlSchemeSetPacket.h"
+#    include "mc/network/packet/ClientboundDataDrivenUIShowScreenPacket.h"
+#    include "mc/network/packet/ClientboundDataStorePacket.h"
+#    include "mc/network/packet/ClientboundTextureShiftPacket.h"
 #    include "mc/network/packet/LocatorBarPacket.h"
 #    include "mc/network/packet/PlayerLocationPacket.h"
 #    include "mc/network/packet/StructureTemplateDataResponsePacket.h"
@@ -2353,7 +2356,9 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 184:
       case 185:
       case 306:
-      case 322: {
+      case 322:
+      case 332:
+      case 343: {
         if ((*header >> 10) != 0 || !snapshot.player_runtime_id ||
             !(packet_id == 9
                   ? packet_adapters::ValidateP2168PlayerChat(
@@ -5079,6 +5084,21 @@ void DispatchLatestSend(
               static_cast<const StructureTemplateDataResponsePacket&>(packet).mResponseType >
                   StructureTemplateResponseType::Query) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          if (id == MinecraftPacketIds::ClientboundDataStore) {
+            constexpr std::size_t kMaxUpdates = 500;
+            const auto& updates = *static_cast<const ClientboundDataStorePacket&>(packet).mUpdates;
+            if (updates.size() > kMaxUpdates) return;
+          }
+          if (id == MinecraftPacketIds::ClientboundDataDrivenUIShowScreen) {
+            constexpr std::size_t kMaxScreenIdBytes = 500;
+            const auto& screen_id = *static_cast<const ClientboundDataDrivenUIShowScreenPacket&>(packet).mScreenId;
+            if (screen_id.size() > kMaxScreenIdBytes) return;
+          }
+          if (id == MinecraftPacketIds::ClientboundTextureShiftPacket &&
+              static_cast<const ClientboundTextureShiftPacket&>(packet).mAction >
+                  ClientboundTextureShiftPacketPayload::Action::Sync) {
             return;
           }
           if (id == MinecraftPacketIds::PlayerLocation) {
