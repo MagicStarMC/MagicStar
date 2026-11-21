@@ -48,6 +48,7 @@
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
+#    include "MagicStar/PacketAdapters/p2193_actor.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
@@ -385,6 +386,24 @@ bool IsP2193NativeWorldEnvironmentPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::GameRulesChanged:
     case MinecraftPacketIds::PlayerFogSetting:
     case MinecraftPacketIds::UpdateAdventureSettingsPacket:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsP2193ActorPacket(MinecraftPacketIds id) {
+  switch (id) {
+    case MinecraftPacketIds::AddActor:
+    case MinecraftPacketIds::RemoveActor:
+    case MinecraftPacketIds::MoveAbsoluteActor:
+    case MinecraftPacketIds::UpdateAttributes:
+    case MinecraftPacketIds::SetActorData:
+    case MinecraftPacketIds::SetActorMotion:
+    case MinecraftPacketIds::SetActorLink:
+    case MinecraftPacketIds::SetHealth:
+    case MinecraftPacketIds::MoveDeltaActor:
+    case MinecraftPacketIds::UpdateAbilitiesPacket:
       return true;
     default:
       return false;
@@ -1256,7 +1275,8 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
         id == MinecraftPacketIds::SyncWorldClocks) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
-    if (IsP2193NativeWorldEnvironmentPacket(id) || id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
+    if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
+        id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
         id == MinecraftPacketIds::ChunkRadiusUpdated) return record;
     if (!record->p2193_item_binding) return id == MinecraftPacketIds::ItemRegistryPacket ? record : nullptr;
     if (!record->p2193_biomes_forwarded) return id == MinecraftPacketIds::BiomeDefinitionList ? record : nullptr;
@@ -1318,6 +1338,14 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       if (packet_adapters::ConvertP2225SubChunkToP2193(native.mBuffer, converted) !=
           ChunkStatus::Converted) return {};
       break;
+    case MinecraftPacketIds::AddActor:
+      if (packet_adapters::ConvertP2225AddActorToP2193(native.mBuffer, converted) !=
+          packet_adapters::P2225ActorDataConversionStatus::Converted) return {};
+      break;
+    case MinecraftPacketIds::SetActorData:
+      if (packet_adapters::ConvertP2225ActorDataToP2193(native.mBuffer, converted) !=
+          packet_adapters::P2225ActorDataConversionStatus::Converted) return {};
+      break;
     case MinecraftPacketIds::PlayStatus:
       if (native.mBuffer != std::string_view("\0\0\0\x03", 4)) return {};
       converted = std::move(native.mBuffer);
@@ -1330,7 +1358,7 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       converted = std::move(native.mBuffer);
       break;
     default:
-      if (!IsP2193NativeWorldEnvironmentPacket(id)) return {};
+      if (!IsP2193NativeWorldEnvironmentPacket(id) && !IsP2193ActorPacket(id)) return {};
       converted = std::move(native.mBuffer);
       break;
   }
@@ -5080,7 +5108,7 @@ void DispatchLatestSend(
           sendWorld();
           return;
         default:
-          if (IsP2193NativeWorldEnvironmentPacket(id)) sendWorld();
+          if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id)) sendWorld();
           return;
       }
       try {
