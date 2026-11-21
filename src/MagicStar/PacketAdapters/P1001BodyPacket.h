@@ -17,6 +17,7 @@ public:
 
     MinecraftPacketIds getId() const override { return mId; }
     std::string_view getName() const override { return mName; }
+    std::string_view body() const noexcept { return mBody; }
     void write(BinaryStream& stream) const override { stream.mBuffer.append(mBody); }
     void write(BinaryStream& stream, cereal::ReflectionCtx const&) const override { write(stream); }
     void writeWithSerializationMode(
