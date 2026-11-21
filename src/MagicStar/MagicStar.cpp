@@ -1,4 +1,5 @@
 #include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
 
 #include "ll/api/Versions.h"
@@ -48,6 +49,7 @@
 #    include "MagicStar/PacketAdapters/P2225StartGameToP2168.h"
 #    include "MagicStar/PacketAdapters/p2168_start_game.h"
 #    include "MagicStar/PacketAdapters/p2168_item_registry.h"
+#    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
@@ -375,10 +377,11 @@ enum class NativeHookLifecycle {
     RemovalPending,
 };
 
-struct SessionIdentity {
-    std::string ownerKey;
-    std::string connectionToken;
-};
+using native::SessionIdentity;
+using native::sessionIdentity;
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+using native::snapshotOutboundIdentifier;
+#endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
@@ -485,9 +488,9 @@ bool IsP2193BlockUpdatePacket(MinecraftPacketIds id) {
          id == MinecraftPacketIds::UpdateSubChunkBlocks;
 }
 
-enum class P2168RegistryPhase { kPending, kSending, kSent };
-enum class P2168InventoryDelivery { kImmediate, kDeferred, kRejected };
-using P2168InventoryBatch = std::vector<std::unique_ptr<packet_adapters::P1001BodyPacket>>;
+using P2168InventoryState =
+    P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
+using P2168InventoryBatch = P2168InventoryState::Batch;
 
 packet_adapters::P2168InventoryStatus ConvertP2168BoundInventory(
     MinecraftPacketIds id, std::string_view body, std::string& target,
@@ -647,61 +650,6 @@ bool latestMovementProbeEnvironmentEnabled() {
 #    else
     return false;
 #    endif
-}
-#endif
-
-SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
-    auto endpoint = source.getIPAndPort();
-    if (source.mType == NetworkIdentifier::Type::RakNet) {
-        auto const& guid = source.mGuid;
-        return {
-            "raknet:" + std::to_string(guid.g),
-            endpoint + "#" + std::to_string(guid.systemIndex),
-        };
-    }
-
-    auto serialized = source.toString();
-    if (endpoint.empty()) {
-        endpoint = serialized;
-    }
-    return {
-        "type:" + std::to_string(static_cast<int>(source.mType)) + ":" + serialized,
-        endpoint,
-    };
-}
-
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier const& original) {
-    std::unique_ptr<NetworkIdentifier> snapshot;
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    snapshot = std::make_unique<NetworkIdentifier>(original);
-#else
-    switch (original.getType()) {
-    case NetworkIdentifier::Type::RakNet:
-        snapshot = std::make_unique<NetworkIdentifier>(original.getRakNetGUID());
-        break;
-    case NetworkIdentifier::Type::Address:
-        snapshot = std::make_unique<NetworkIdentifier>(original.getSocketAddress());
-        break;
-    case NetworkIdentifier::Type::Address6:
-        snapshot = std::make_unique<NetworkIdentifier>(original.getSocketAddress6());
-        break;
-    case NetworkIdentifier::Type::NetherNet:
-        snapshot = std::make_unique<NetworkIdentifier>(original.mNetherNetId);
-        break;
-    default: break;
-    }
-#endif
-    if (!snapshot || !snapshot->equalsTypeData(original) || snapshot->getIPAndPort() != original.getIPAndPort()) {
-        return nullptr;
-    }
-    auto originalIdentity = sessionIdentity(original);
-    auto snapshotIdentity = sessionIdentity(*snapshot);
-    if (snapshotIdentity.ownerKey != originalIdentity.ownerKey
-        || snapshotIdentity.connectionToken != originalIdentity.connectionToken) {
-        return nullptr;
-    }
-    return snapshot;
 }
 #endif
 
@@ -1015,11 +963,7 @@ private:
         std::shared_ptr<const packet_adapters::P2193ItemBinding> p2193_item_binding;
         bool p2193_biomes_forwarded = false;
         bool p2193_spawn_forwarded = false;
-        P2168RegistryPhase registry_phase = P2168RegistryPhase::kPending;
-        P2168InventoryBatch pending_inventory;
-        std::size_t pending_inventory_count = 0;
-        std::size_t pending_inventory_bytes = 0;
-        std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
+        P2168InventoryState p2168_inventory;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
         bool recipe_send_pending = false;
         bool movementFrameObserved = false;
@@ -1928,8 +1872,8 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             RejectLatestIngressSelection(captured);
             return DataStatus::BrokenData;
           }
-          if (record.registry_phase == P2168RegistryPhase::kSent) {
-            selected.connection.item_binding = record.item_binding;
+          if (record.p2168_inventory.ready()) {
+            selected.connection.item_binding = record.p2168_inventory.binding();
           }
           if (record.startGameForwarded && record.startGameRuntimeId != 0) {
             selected.player_runtime_id = record.startGameRuntimeId;
@@ -2483,8 +2427,8 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
       selected.peer.owner_before(match->peer)) {
     return selected;
   }
-  if (match->registry_phase == P2168RegistryPhase::kSent) {
-    selected.item_binding = match->item_binding;
+  if (match->p2168_inventory.ready()) {
+    selected.item_binding = match->p2168_inventory.binding();
     selected.recipe_catalog = match->recipe_catalog;
   }
   if (selected.protocol == 2193 && IsLatestLoginProtocolReady(2193) &&
@@ -2605,12 +2549,7 @@ bool MagicStar::BeginP2168ItemRegistrySend(
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || record->registry_phase != P2168RegistryPhase::kPending ||
-      record->item_binding) {
-    return false;
-  }
-  record->registry_phase = P2168RegistryPhase::kSending;
-  return true;
+  return record && record->p2168_inventory.beginRegistrySend();
 }
 
 bool MagicStar::IsP2168BootstrapAnnouncementCurrent(
@@ -2629,57 +2568,22 @@ P2168InventoryDelivery MagicStar::RouteP2168EarlyInventory(
     packet_adapters::P2168InventoryStatus bootstrap_status,
     std::unique_ptr<packet_adapters::P1001BodyPacket>& packet,
     std::shared_ptr<const packet_adapters::P2168ItemBinding>& binding) {
-  using Status = packet_adapters::P2168InventoryStatus;
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || bootstrap_status == Status::Malformed || bootstrap_status == Status::TooLarge) {
-    return P2168InventoryDelivery::kRejected;
-  }
-  if (record->registry_phase == P2168RegistryPhase::kSent) {
-    binding = record->item_binding;
-    return binding ? P2168InventoryDelivery::kImmediate : P2168InventoryDelivery::kRejected;
-  }
-  if (record->registry_phase == P2168RegistryPhase::kPending &&
-      record->pending_inventory_count == 0 && bootstrap_status == Status::Converted) {
-    return P2168InventoryDelivery::kImmediate;
-  }
-  // Include batches being drained so reentrant sends cannot keep registry
-  // publication open indefinitely.
-  const auto size = packet->body().size();
-  if (record->pending_inventory_count >= 512 ||
-      size > packet_adapters::kP2168InventoryBodyBudget - record->pending_inventory_bytes) {
-    return P2168InventoryDelivery::kRejected;
-  }
-  record->pending_inventory.emplace_back(std::move(packet));
-  ++record->pending_inventory_count;
-  record->pending_inventory_bytes += size;
-  return P2168InventoryDelivery::kDeferred;
+  return record ? record->p2168_inventory.route(bootstrap_status, packet, binding)
+                : P2168InventoryDelivery::kRejected;
 }
 
 bool MagicStar::CommitP2168ItemRegistrySend(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
     std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding,
     P2168InventoryBatch& pending) {
-  if (!binding) {
-    return false;
-  }
+  if (!binding) return false;
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || record->registry_phase != P2168RegistryPhase::kSending ||
-      record->item_binding) {
-    return false;
-  }
-  if (!record->pending_inventory.empty()) {
-    pending.swap(record->pending_inventory);
-    return true;
-  }
-  record->pending_inventory_count = 0;
-  record->pending_inventory_bytes = 0;
-  record->item_binding = binding;
-  record->registry_phase = P2168RegistryPhase::kSent;
-  return true;
+  return record && record->p2168_inventory.releaseBatchOrPublish(binding, pending);
 }
 
 bool MagicStar::BeginP2168RecipeSend(
@@ -2687,8 +2591,8 @@ bool MagicStar::BeginP2168RecipeSend(
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || record->registry_phase != P2168RegistryPhase::kSent ||
-      record->item_binding != expected.item_binding ||
+  if (!record || !record->p2168_inventory.ready() ||
+      record->p2168_inventory.binding() != expected.item_binding ||
       record->recipe_catalog != expected.recipe_catalog ||
       record->recipe_send_pending) {
     return false;
@@ -3130,8 +3034,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
           selected.connection_identity, selected);
       accepted = record &&
                  (!selected.item_binding ||
-                  (record->registry_phase == P2168RegistryPhase::kSent &&
-                   record->item_binding == selected.item_binding));
+                  (record->p2168_inventory.ready() &&
+                   record->p2168_inventory.binding() == selected.item_binding));
       if (accepted) frame.swap(converted);
     }
     if (accepted) return NetworkPeer::DataStatus::HasData;

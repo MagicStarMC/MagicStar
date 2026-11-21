@@ -15,6 +15,7 @@ void runReferenceBootstrapCodecTests();
 void runReferencePacketFramingTests();
 void runProtocolPrimitivesTests();
 void runConnectionProtocolRoutesTests();
+void runInventoryBootstrapTests();
 } // namespace magicstar::tests
 
 int main() {
@@ -23,6 +24,7 @@ int main() {
         magicstar::tests::runProtocolRegistryTests();
         magicstar::tests::runSessionMapTests();
         magicstar::tests::runConnectionProtocolRoutesTests();
+        magicstar::tests::runInventoryBootstrapTests();
 #endif
 #if !defined(MAGICSTAR_RUNTIME_TESTS_ONLY)
         magicstar::tests::runProtocolPrimitivesTests();
