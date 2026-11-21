@@ -611,7 +611,7 @@ void testReportCoverageAndRuntimeInvariants() {
     ProtocolRegistry registry;
     require(registry.isKnown(kP1001Protocol), "p1001 disappeared from the protocol registry");
     require(!registry.isEnabled(kP1001Protocol), "p1001 was enabled by evidence contracts");
-    require(!registry.isKnown(2168), "p2168 entered the protocol registry");
+    require(registry.isKnown(2168), "p2168 disappeared from the protocol registry");
     require(!registry.isEnabled(2168), "p2168 was enabled by evidence contracts");
     require(
         kP1001Target.identityEvidence == EvidenceState::ReferenceOnly,
