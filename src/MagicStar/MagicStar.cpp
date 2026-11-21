@@ -106,6 +106,7 @@
 #    include "mc/network/packet/InventoryContentPacket.h"
 #    include "mc/network/packet/InventorySlotPacket.h"
 #    include "mc/network/packet/ActorEventPacket.h"
+#    include "mc/network/packet/PlayerActionPacket.h"
 #    include "mc/network/packet/SetLastHurtByPacket.h"
 #    include "mc/network/packet/CommandOutputPacket.h"
 #    include "mc/network/packet/SetDefaultGameTypePacket.h"
@@ -2303,6 +2304,15 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     std::string converted;
     bool accepted = false;
     switch (packet_id) {
+      case 18:   // MoveActorAbsolute
+      case 19:   // MovePlayer
+      case 32:   // MobArmorEquipment
+      case 39:   // SetActorData
+      case 40:   // SetActorMotion
+      case 41:   // SetActorLink
+      case 326:  // PlayerLocation
+        // BDS owns these state updates. Client movement uses PlayerAuthInput.
+        break;
       case 56:
       case 74:
       case 93: {
@@ -2372,6 +2382,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 101:
       case 102:
       case 105:
+      case 123:
       case 125:
       case 131:
       case 132:
@@ -5083,6 +5094,11 @@ void DispatchLatestSend(
               static_cast<unsigned>(packet.mSenderSubId) != 0 ||
               !plugin.IsLatestConnectionCurrent(source, selected)) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          if (id == MinecraftPacketIds::PlayerAction &&
+              static_cast<const PlayerActionPacket&>(packet).mAction !=
+                  PlayerActionType::ChangeDimensionAck) {
             return;
           }
           if (id == MinecraftPacketIds::SetLastHurtBy) {
