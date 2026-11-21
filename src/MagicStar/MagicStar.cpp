@@ -2357,6 +2357,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 185:
       case 306:
       case 322:
+      case 329:
       case 332:
       case 343: {
         if ((*header >> 10) != 0 || !snapshot.player_runtime_id ||
@@ -2433,6 +2434,17 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
                        frame, converted) ==
                    packet_adapters::ResourcePackConversionStatus::Converted;
         break;
+      case 323:
+      case 340: {
+        const auto body = std::string_view(frame).substr(offset);
+        // These controls can arrive before StartGame. BDS owns pack exchange order.
+        accepted = *header == packet_id &&
+                   (packet_id == 323
+                        ? packet_adapters::ValidateP2168ClientOptions(body)
+                        : body.empty());
+        if (accepted) converted = frame;
+        break;
+      }
       case 129:
       case 135:
       case 175:
