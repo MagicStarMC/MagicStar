@@ -57,6 +57,8 @@
 #    include "MagicStar/PacketAdapters/p2193_player_controls.h"
 #    include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
 #    include "MagicStar/PacketAdapters/p2193_creative_catalog.h"
+#    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
+#    include "MagicStar/Runtime/P2193RecipePublication.h"
 #    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
 #    include "MagicStar/PacketAdapters/p2193_world_content.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
@@ -397,6 +399,7 @@ enum class P2193WorldSendDisposition { Reject, Skip, Forward };
 struct P2193PreparedWorldPacket {
   P2193WorldSendDisposition disposition = P2193WorldSendDisposition::Reject;
   std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
+  P2193RecipePublication::CatalogPtr published_on_send;
 };
 enum class LatestStartGameDisposition {
   PassOriginal,
@@ -484,6 +487,8 @@ bool IsP2193ItemBindingPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::PlayerHotbar:
     case MinecraftPacketIds::InventoryContent:
     case MinecraftPacketIds::CreativeContent:
+    case MinecraftPacketIds::CraftingData:
+    case MinecraftPacketIds::UnlockedRecipes:
     case MinecraftPacketIds::InventorySlot:
     case MinecraftPacketIds::CompletedUsingItem:
       return true;
@@ -802,6 +807,7 @@ public:
     std::optional<std::uint64_t> P2193PlayNotificationRuntime(
         LatestConnectionSelection const&, MinecraftPacketIds);
     bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
+    void CompleteP2193RecipeSend(LatestConnectionSelection const&, P2193RecipePublication::CatalogPtr);
     enum class P2193CommandCatalog { Pending, Published };
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
@@ -979,6 +985,7 @@ private:
         bool p2193_spawn_forwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
+        P2193RecipePublication p2193_recipes;
         P2168InventoryState p2168_inventory;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
         bool recipe_send_pending = false;
@@ -1364,6 +1371,12 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
        !packet_adapters::IsP2193PackControlNotification(static_cast<std::uint32_t>(packet_id)))) {
     return std::nullopt;
   }
+  if (packet_adapters::IsP2193DataDrivenUiNotification(static_cast<std::uint32_t>(packet_id))) {
+    if (!record->p2193_spawn_forwarded) return std::nullopt;
+    const auto session = mSessions.lookup(record->identity.ownerKey);
+    if (!session || session->state != SessionState::Authenticated || session->protocol != 2193 ||
+        session->connectionToken != record->identity.connectionToken) return std::nullopt;
+  }
   switch (packet_id) {
     case MinecraftPacketIds::ContainerOpen:
     case MinecraftPacketIds::ContainerClose:
@@ -1403,6 +1416,13 @@ bool MagicStar::SetP2193CommandCatalog(
   return true;
 }
 
+void MagicStar::CompleteP2193RecipeSend(
+    LatestConnectionSelection const& expected, P2193RecipePublication::CatalogPtr catalog) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (record && record->protocol == 2193) (void)record->p2193_recipes.finish(std::move(catalog));
+}
+
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet) {
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
@@ -1410,6 +1430,8 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   const auto id = packet.getId();
   const bool needs_item_binding = IsP2193ItemBindingPacket(id);
   const bool inventory_transaction = id == MinecraftPacketIds::InventoryTransaction;
+  const bool recipe_directory = id == MinecraftPacketIds::CraftingData;
+  const bool recipe_unlocks = id == MinecraftPacketIds::UnlockedRecipes;
   const bool gameplay_feedback = needs_item_binding || inventory_transaction || IsP2193BlockUpdatePacket(id) ||
                                  id == MinecraftPacketIds::ItemStackResponse;
   auto awaitingPacket = [&]() -> IngressRecord* {
@@ -1434,6 +1456,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   };
   std::uint64_t runtimeId = 0;
   std::shared_ptr<const packet_adapters::P2193ItemBinding> item_binding;
+  P2193RecipePublication::CatalogPtr catalog;
   {
     std::scoped_lock lock(mIngressMutex);
     const auto* record = awaitingPacket();
@@ -1444,14 +1467,38 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
         (!record->p2193_resources.stackConfirmed() || !record->startGameForwarded ||
          (needs_item_binding && !record->p2193_item_binding))) return {Disposition::Skip, {}};
     if (needs_item_binding || inventory_transaction) item_binding = record->p2193_item_binding;
+    if (recipe_directory || recipe_unlocks) {
+      auto published = record->p2193_recipes.snapshot();
+      if (!published || (recipe_unlocks && !*published)) return {Disposition::Skip, {}};
+      catalog = std::move(*published);
+    }
   }
 
   BinaryStream native;
   packet.write(native);
   std::string converted;
   std::shared_ptr<const packet_adapters::P2193ItemBinding> binding;
+  P2193RecipePublication::CatalogPtr next_catalog;
   using ChunkStatus = packet_adapters::P2225ChunkConversionStatus;
   switch (id) {
+    case MinecraftPacketIds::CraftingData: {
+      using Status = packet_adapters::P2225InventoryConversionStatus;
+      auto next = catalog ? std::make_shared<packet_adapters::P2193RecipeCatalog>(*catalog)
+                          : std::make_shared<packet_adapters::P2193RecipeCatalog>();
+      const auto status = packet_adapters::ConvertP2225CraftingDataToP2193(
+          native.mBuffer, *item_binding, converted, *next);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      next_catalog = std::move(next);
+      break;
+    }
+    case MinecraftPacketIds::UnlockedRecipes: {
+      using Status = packet_adapters::P2225InventoryConversionStatus;
+      const auto status = packet_adapters::ConvertP2225RecipeUnlocksToP2193(native.mBuffer, *catalog, converted);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      break;
+    }
     case MinecraftPacketIds::CreativeContent: {
       using Status = packet_adapters::P2225InventoryConversionStatus;
       const auto status = packet_adapters::ConvertP2225CreativeContentToP2193(
@@ -1622,6 +1669,9 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     if (needs_item_binding && record->p2193_item_binding != item_binding) return {};
     if (inventory_transaction && record->p2193_item_binding != item_binding)
       return {Disposition::Skip, {}};
+    if (recipe_directory && !record->p2193_recipes.begin(catalog)) return {Disposition::Skip, {}};
+    if (recipe_unlocks && record->p2193_recipes.snapshot() != std::optional{catalog})
+      return {Disposition::Skip, {}};
     // Native send may immediately reenter for the next packet on this generation.
     if (id == MinecraftPacketIds::StartGame) {
       record->startGameRuntimeId = runtimeId;
@@ -1634,7 +1684,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       record->p2193_spawn_forwarded = true;
     }
   }
-  return {Disposition::Forward, std::move(outgoing)};
+  return {Disposition::Forward, std::move(outgoing), std::move(next_catalog)};
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -1805,17 +1855,18 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           }
           const bool pack_setting = packet_adapters::IsP2193PlayPackControlRequest(*header);
           const bool block_actor_data = *header == 56;
+          const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiRequest(*header);
           const bool chat_or_command = packet_adapters::IsP2193ChatCommandRequest(*header);
           const bool player_control = packet_adapters::IsP2193PlayerControlRequest(*header);
           if (*header <= 0x3ffU && record.startGameForwarded &&
               record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
               (chat_or_command || player_control || pack_setting || block_actor_data ||
-               packet_adapters::IsP2193SharedPlayRequest(*header))) {
+               data_driven_ui || packet_adapters::IsP2193SharedPlayRequest(*header))) {
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->state != SessionState::Authenticated ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            if ((chat_or_command || player_control || pack_setting || block_actor_data ||
+            if ((chat_or_command || player_control || pack_setting || block_actor_data || data_driven_ui ||
                  *header == 47 || *header == 123 || *header == 307) &&
                 !record.p2193_spawn_forwarded) return DataStatus::NoData;
             bool valid;
@@ -1824,6 +1875,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 *header, body, record.startGameRuntimeId);
             else if (pack_setting) valid = packet_adapters::ValidateP2193PackControlRequest(*header, body);
             else if (block_actor_data) valid = packet_adapters::ValidateP2193BlockActorData(body);
+            else if (data_driven_ui) valid = packet_adapters::ValidateP2193DataDrivenUiRequest(*header, body);
             else valid = packet_adapters::ValidateP2193SharedPlayRequest(*header, body);
             return valid ? DataStatus::HasData : DataStatus::NoData;
           }
@@ -5628,12 +5680,25 @@ void DispatchLatestSend(
       const bool pack_control = packet_adapters::IsP2193PackControlNotification(wire_id);
       const bool world_content = wire_id == 56 || wire_id == 67;
       const bool dimension_transition = id == MinecraftPacketIds::ChangeDimension || id == MinecraftPacketIds::PlayerAction;
+      const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiNotification(wire_id);
       if (notification != BodyPolicy::Unrouted || chat_or_command || player_control ||
-          inventory_feedback || dimension_transition || pack_control || world_content) {
+          inventory_feedback || dimension_transition || pack_control || world_content || data_driven_ui) {
         try {
           const auto runtime = plugin.P2193PlayNotificationRuntime(selected, id);
           if (!runtime) return;
-          if (notification == BodyPolicy::Preserve) {
+          if (notification == BodyPolicy::Preserve || data_driven_ui) {
+            if (id == MinecraftPacketIds::ShowStoreOffer &&
+                static_cast<const ShowStoreOfferPacket&>(packet).mRedirectType >= ShowStoreOfferRedirectType::Count)
+              return;
+            if (id == MinecraftPacketIds::ClientboundDataStore &&
+                static_cast<const ClientboundDataStorePacket&>(packet).mUpdates->size() >
+                    packet_adapters::kP2193MaxDataStoreUpdates) return;
+            if (id == MinecraftPacketIds::ClientboundDataDrivenUIShowScreen &&
+                static_cast<const ClientboundDataDrivenUIShowScreenPacket&>(packet).mScreenId->size() >
+                    packet_adapters::kP2193MaxDataDrivenScreenIdBytes) return;
+            if (id == MinecraftPacketIds::ClientboundTextureShiftPacket &&
+                static_cast<const ClientboundTextureShiftPacket&>(packet).mAction >
+                    ClientboundTextureShiftPacketPayload::Action::Sync) return;
             sendControl();
             return;
           }
@@ -5693,6 +5758,8 @@ void DispatchLatestSend(
           if (prepared.disposition == P2193WorldSendDisposition::Skip) return;
           if (prepared.packet && plugin.IsLatestConnectionCurrent(source, selected)) {
             origin(source, *prepared.packet, recipientSubId);
+            if (prepared.published_on_send)
+              plugin.CompleteP2193RecipeSend(selected, std::move(prepared.published_on_send));
             if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
                 id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
                 id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
