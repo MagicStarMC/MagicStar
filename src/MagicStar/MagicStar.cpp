@@ -109,6 +109,7 @@
 #    include "mc/network/packet/ClientboundControlSchemeSetPacket.h"
 #    include "mc/network/packet/LocatorBarPacket.h"
 #    include "mc/network/packet/PlayerLocationPacket.h"
+#    include "mc/network/packet/StructureTemplateDataResponsePacket.h"
 #    include "mc/network/packet/ShowStoreOfferPacket.h"
 #    include "mc/network/packet/AgentAnimationPacket.h"
 #    include "mc/network/packet/MovementEffectPacket.h"
@@ -2337,10 +2338,15 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 36:
       case 68:
       case 77:
+      case 78:
+      case 90:
       case 97:
+      case 98:
       case 101:
       case 102:
+      case 125:
       case 131:
+      case 132:
       case 138:
       case 152:
       case 154:
@@ -5066,6 +5072,12 @@ void DispatchLatestSend(
                static_cast<const ShowStoreOfferPacket&>(packet).mRedirectType >= ShowStoreOfferRedirectType::Count) ||
               (id == MinecraftPacketIds::AgentAnimation &&
                static_cast<const AgentAnimationPacket&>(packet).mAnim > AgentAnimation::Shrug)) {
+            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          if (id == MinecraftPacketIds::StructureTemplateDataExportResponse &&
+              static_cast<const StructureTemplateDataResponsePacket&>(packet).mResponseType >
+                  StructureTemplateResponseType::Query) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
             return;
           }
