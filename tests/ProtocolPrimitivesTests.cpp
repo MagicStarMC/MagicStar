@@ -102,7 +102,7 @@ void runProtocolPrimitivesTests() {
 
     // The p975 StartGame converter skips floating NBT payloads as opaque bytes.
     StartGameCursor legacyCursor(nonfiniteCompound);
-    legacyCursor.compound();
+    packet_adapters::detail::ReadLegacyNetworkNbtCompound(legacyCursor);
     require(legacyCursor.finished(), "legacy StartGame NBT rejected an opaque float payload");
 }
 

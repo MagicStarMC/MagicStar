@@ -113,7 +113,7 @@ inline constexpr std::uint64_t kP1001BlockStateChecksum = 17428865979533043624UL
     auto blocks = cursor.count(cursor.var32(), 4);
     for (std::uint32_t index = 0; index < blocks && cursor.valid(); ++index) {
         cursor.string();
-        cursor.compound();
+        detail::ReadLegacyNetworkNbtCompound(cursor);
     }
     if (!copyThrough(blocksOffset)) { return StartGameConversionStatus::CapacityExceeded; }
     if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
@@ -122,7 +122,7 @@ inline constexpr std::uint64_t kP1001BlockStateChecksum = 17428865979533043624UL
     cursor.string();
     cursor.booleans(1);
     cursor.string();
-    cursor.compound();
+    detail::ReadLegacyNetworkNbtCompound(cursor);
     auto checksumOffset = cursor.offset();
     std::uint64_t checksum = 0;
     for (unsigned shift = 0; shift < 64; shift += 8) {
@@ -144,7 +144,7 @@ inline constexpr std::uint64_t kP1001BlockStateChecksum = 17428865979533043624UL
     if (cursor.valid()) { converted[converted.size() - (loggingOffset - generationOffset)] = '\0'; }
     if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
     converted.push_back('\0'); // p1001's obsolete Education chat logging field.
-    cursor.joinInformation();
+    detail::ReadLegacyStartGameJoinInformation(cursor);
     for (unsigned index = 0; index < 4; ++index) { cursor.string(); }
     if (!cursor.finished() || chatRestriction > 2 || permission > 3) {
         return StartGameConversionStatus::InvalidCanonicalBody;
