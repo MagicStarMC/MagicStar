@@ -1,0 +1,168 @@
+#include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace magicstar::tests {
+namespace {
+
+using namespace packet_adapters;
+using Status = P2193InventoryStatus;
+using namespace std::string_view_literals;
+
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+std::optional<std::string> fixtureDigest(std::string_view body) {
+  std::size_t offset = 0;
+  const auto count = wire::readVarUInt<std::uint32_t>(body, offset);
+  if (count == detail::kP2193SourceItemCount)
+    return std::string(detail::kP2193CanonicalSourceItemsSha256);
+  if (count == detail::kP2193ItemOrder.size())
+    return std::string(detail::kP2193TargetItemsSha256);
+  return std::nullopt;
+}
+
+P2193PreparedItemRegistry makeFixtureRegistry() {
+  std::string source;
+  wire::appendVarUInt32(source, detail::kP2193SourceItemCount);
+  const auto appendEntry = [&](std::int16_t id) {
+    const auto name = "minecraft:fixture_" + std::to_string(id);
+    wire::appendVarUInt32(source, static_cast<std::uint32_t>(name.size()));
+    source.append(name);
+    const auto bits = static_cast<std::uint16_t>(id);
+    source.push_back(static_cast<char>(bits & 0xffU));
+    source.push_back(static_cast<char>(bits >> 8));
+    source.append("\0\0\x0a\0\0"sv);
+  };
+  for (const auto id : detail::kP2193ItemOrder) appendEntry(id);
+  for (const auto id : std::array<std::int16_t, 4>{791, -1248, -1251, -1247}) appendEntry(id);
+  P2193PreparedItemRegistry registry;
+  require(PrepareP2193ItemRegistry(source, fixtureDigest, registry) == ItemRegistryStatus::Converted &&
+              registry.binding && registry.binding->ToTargetItemId(883) == 882,
+          "prepare a binding with the 2193 item map");
+  return registry;
+}
+
+}  // namespace
+
+void runP2193InventoryFeedbackTests() {
+  constexpr auto normal = "\0\0\0\0"sv;
+  constexpr auto mismatch = "\0\0\1\0"sv;
+  // Container 0, hotbar slot 8, one apple with stack network ID -3, then air.
+  constexpr auto apple_source = "\0\0\0\1\0\1\0\0\10\x73\3\1\0\0\1\5\0\12"
+                                "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"sv;
+  constexpr auto apple_target = "\0\0\0\1\0\1\0\0\10\x72\3\1\0\0\1\5\0\12"
+                                "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"sv;
+  const auto registry = makeFixtureRegistry();
+  const auto& binding = *registry.binding;
+  const auto convert = [&](std::string_view body, std::string& output) {
+    return ConvertP2225InventoryTransactionToP2193(body, output, binding);
+  };
+
+  std::string output = "sentinel";
+  for (const auto body : {normal, mismatch}) {
+    require(ConvertP2225BootstrapInventoryTransactionToP2193(body, output) == Status::Converted &&
+                output == body && convert(body, output) == Status::Converted && output == body,
+            "empty Normal and Mismatch should be unchanged with or without a binding");
+  }
+  require(ConvertP2225BootstrapInventoryTransactionToP2193(apple_source, output) == Status::Unsupported &&
+              output == mismatch,
+          "a populated reply needs the current item binding");
+  require(convert(apple_source, output) == Status::Converted && output == apple_target,
+          "change only the apple registry ID and preserve the real slot and stack network ID");
+  auto aliased = std::string(apple_source);
+  require(convert(aliased, aliased) == Status::Converted && aliased == apple_target,
+          "transaction input may be the output buffer");
+
+  for (std::size_t size = 0; size < apple_source.size(); ++size) {
+    require(convert(apple_source.substr(0, size), output) == Status::Malformed && output == apple_target,
+            "reject each truncated transaction without committing partial items");
+  }
+  auto unsupported = std::string(apple_source);
+  unsupported.replace(9, 2, "\x17\x03"sv);  // 2225 frostbite spawn egg.
+  require(convert(unsupported, output) == Status::Unsupported && output == apple_target,
+          "a source-only item must never escape with an unrelated numeric identity");
+  unsupported.assign(apple_source);
+  unsupported[2] = '\1';
+  require(convert(unsupported, output) == Status::Unsupported && output == apple_target,
+          "decline a Mismatch that carries actions");
+  unsupported.assign(apple_source);
+  unsupported[0] = '\2';
+  require(convert(unsupported, output) == Status::Unsupported && output == apple_target,
+          "decline an outbound transaction with a client request ID");
+  unsupported.assign(apple_source);
+  unsupported[4] = '\1';
+  require(convert(unsupported, output) == Status::Unsupported && output == apple_target,
+          "decline an unknown inventory action source");
+  require(convert("\0\0\5\0"sv, output) == Status::Malformed && output == apple_target,
+          "decline an unknown transaction discriminator");
+  require(convert("\0\0\0\x81\4"sv, output) == Status::TooLarge && output == apple_target,
+          "bound the transaction action count");
+
+  // Vanilla 2193 S2C frame #387 without the frame header. The oak log and
+  // its block state have the same identities in the two advertised registries.
+  constexpr auto oak_log = "\x00\x00\x00\x02\x00\x01\x00\x00\x01\x00\x00\x00\x00"
+                           "\x00\x00\x00\x00\x11\x00\x10\x00\x00\x01\x22\xa3\xfc\xe9"
+                           "\x89\x03\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03"
+                           "\x00\x00\x01\x11\x00\x10\x00\x00\x00\xa3\xfc\xe9\x89\x03"
+                           "\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                           "\x00\x00\x00\x00\x00"sv;
+  require(convert(oak_log, output) == Status::Converted && output == oak_log,
+          "native normal reply must retain both actions, stack network ID and exact block state");
+
+  auto changed_block = std::string(apple_source);
+  changed_block.replace(9, 2, "\x37\0"sv);  // minecraft:redstone_wire.
+  changed_block.replace(16, 1, "\xfb\xd0\x48"sv);
+  auto expected_block = changed_block;
+  expected_block.replace(16, 3, "\xdc\xdc\xec\x98\x0e"sv);
+  require(convert(changed_block, output) == Status::Converted && output == expected_block,
+          "project the exact same redstone-wire state to its 2193 block ID");
+  changed_block.replace(16, 3, "\x94\x89\xeb\x42"sv);  // 2225 icicle.
+  require(convert(changed_block, output) == Status::Unsupported && output == expected_block,
+          "a source-only terrain alias cannot change an inventory item's identity");
+
+  struct FeedbackBody {
+    std::uint32_t id;
+    std::string_view bytes;
+  };
+  for (const auto& [id, body] : std::array{
+           FeedbackBody{146, "\0"sv},
+           // Native enchant-1-4294967295 from content-native-20261120.
+           FeedbackBody{146, "\1\36\0\0\0\0\2\0\1\x29\5\2\11\2\x29\5\2\22\3\x29\5"
+                             "\23native probe option\xff\xff\xff\xff\x0f"sv},
+           FeedbackBody{149, "\5\0\0\x80\2\0\x80\4\0\x80\6\0\x80\10\0\x80"sv},
+           FeedbackBody{317, "\3\x1d\0\x3f\1\0\0\0\0\x42\1\x78\x56\x34\x12"sv},
+       }) {
+    require(IsP2193InventoryFeedbackPacket(id) &&
+                ConvertP2225InventoryFeedbackToP2193(id, body, output) == Status::Converted &&
+                output == body,
+            "preserve feedback fields including recipe IDs, signed damage and dynamic container IDs");
+    for (std::size_t size = 0; size < body.size(); ++size) {
+      require(ConvertP2225InventoryFeedbackToP2193(id, body.substr(0, size), output) == Status::Malformed &&
+                  output == body,
+              "decline each truncated feedback body atomically");
+    }
+    const auto trailing = std::string(body) + '\0';
+    require(ConvertP2225InventoryFeedbackToP2193(id, trailing, output) == Status::Malformed && output == body,
+            "require full feedback body consumption");
+  }
+  const auto previous = output;
+  require(ConvertP2225InventoryFeedbackToP2193(149, "\1\12\1\0"sv, output) == Status::Unsupported &&
+              ConvertP2225InventoryFeedbackToP2193(317, "\1\x43\0"sv, output) == Status::Unsupported &&
+              ConvertP2225InventoryFeedbackToP2193(317, "\1\x42\2"sv, output) == Status::Malformed &&
+              output == previous,
+          "unknown armour slots, newer container names and invalid option markers must be atomic");
+  require(!IsP2193InventoryFeedbackPacket(30) && !IsP2193InventoryFeedbackPacket(148) &&
+              ConvertP2225InventoryFeedbackToP2193(148, "\0"sv, output) == Status::Unsupported &&
+              output == previous,
+          "transaction and stack responses must use their own admission and conversion routes");
+}
+
+}  // namespace magicstar::tests
