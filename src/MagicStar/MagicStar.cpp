@@ -490,6 +490,9 @@ bool IsP2193ItemBindingPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::CreativeContent:
     case MinecraftPacketIds::CraftingData:
     case MinecraftPacketIds::UnlockedRecipes:
+    case MinecraftPacketIds::UpdateTrade:
+    case MinecraftPacketIds::UpdateEquip:
+    case MinecraftPacketIds::TrimData:
     case MinecraftPacketIds::InventorySlot:
     case MinecraftPacketIds::CompletedUsingItem:
       return true;
@@ -1443,7 +1446,8 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     if (gameplay_feedback) return record;
     if (!record->p2193_resources.stackConfirmed()) return nullptr;
     // Structure registries and the initial roster can precede StartGame.
-    if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
+    if (id == MinecraftPacketIds::DimensionDataPacket || id == MinecraftPacketIds::JigsawStructureDataPacket ||
+        id == MinecraftPacketIds::VoxelShapesPacket ||
         id == MinecraftPacketIds::SyncWorldClocks || id == MinecraftPacketIds::PlayerList) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
     if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
@@ -1484,6 +1488,23 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   P2193RecipePublication::CatalogPtr next_catalog;
   using ChunkStatus = packet_adapters::P2225ChunkConversionStatus;
   switch (id) {
+    case MinecraftPacketIds::DimensionDataPacket:
+      if (packet_adapters::ConvertP2225DimensionDataToP2193(native.mBuffer, converted) !=
+          packet_adapters::P2193DimensionDataStatus::Converted) return {};
+      break;
+    case MinecraftPacketIds::UpdateTrade:
+    case MinecraftPacketIds::UpdateEquip:
+    case MinecraftPacketIds::TrimData: {
+      using namespace packet_adapters;
+      const bool valid = id == MinecraftPacketIds::UpdateTrade
+          ? ValidateP2193UpdateTrade(native.mBuffer, *item_binding)
+          : id == MinecraftPacketIds::UpdateEquip
+              ? ValidateP2193UpdateEquip(native.mBuffer, *item_binding)
+              : ValidateP2193TrimData(native.mBuffer, *item_binding);
+      if (!valid) return {Disposition::Skip, {}};
+      converted = std::move(native.mBuffer);
+      break;
+    }
     case MinecraftPacketIds::CraftingData: {
       using Status = packet_adapters::P2225InventoryConversionStatus;
       auto next = catalog ? std::make_shared<packet_adapters::P2193RecipeCatalog>(*catalog)
@@ -1879,6 +1900,45 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             return record.authenticated_player &&
                            packet_adapters::ValidateP2168PlayerServiceRequest(wire_id, body)
                        ? DataStatus::HasData : DataStatus::NoData;
+          }
+          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 351) {
+            if (*header != wire_id || !record.p2193_resources.stackConfirmed() ||
+                !record.startGameForwarded || !record.authenticated_player ||
+                record.authenticated_player->runtime_id != record.startGameRuntimeId) return DataStatus::NoData;
+            const auto authenticated = [&](const IngressRecord& candidate) {
+              const auto session = mSessions.lookup(candidate.identity.ownerKey);
+              return session && session->protocol == 2193 && session->state == SessionState::Authenticated &&
+                     session->connectionToken == candidate.identity.connectionToken;
+            };
+            if (!authenticated(record)) return DataStatus::NoData;
+            if (!record.p2193_spawn_forwarded && (wire_id == 93 || wire_id == 138 || wire_id == 351))
+              return DataStatus::NoData;
+            if (wire_id == 74) {
+              return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
+                  ? DataStatus::HasData : DataStatus::NoData;
+            }
+            if (wire_id == 351) {
+              return packet_adapters::ValidateP2193FurnaceOptions(body) ? DataStatus::HasData : DataStatus::NoData;
+            }
+            if (wire_id != 93) {
+              return packet_adapters::ValidateP2168PlayerRequest(wire_id, body, record.startGameRuntimeId)
+                  ? DataStatus::HasData : DataStatus::NoData;
+            }
+            const auto player = *record.authenticated_player;
+            if (body.size() < 16 || packet_adapters::detail::p2225RosterPackUuid(body.substr(0, 16)) != player.uuid)
+              return DataStatus::NoData;
+            // Large appearance records can be converted without holding the ingress lock.
+            lock.unlock();
+            std::string converted;
+            if (packet_adapters::ConvertP2168PlayerSkinToP2225(body, converted) !=
+                packet_adapters::P2168PlayerSkinStatus::kConverted) return DataStatus::NoData;
+            converted.insert(0, frame, 0, offset);
+            lock.lock();
+            const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
+            if (!current || current->authenticated_player != player || !authenticated(*current))
+              return DataStatus::NoData;
+            frame.swap(converted);
+            return DataStatus::HasData;
           }
           if (packet_adapters::IsP2193EarlyPackControlRequest(*header) &&
               (record.p2193_resources.resourcesOpen() || record.p2193_resources.stackConfirmed())) {
@@ -5712,7 +5772,7 @@ void DispatchLatestSend(
       const bool player_control = packet_adapters::IsP2193PlayerControlNotification(wire_id);
       const bool inventory_feedback = packet_adapters::IsP2193InventoryFeedbackPacket(wire_id);
       const bool pack_control = packet_adapters::IsP2193PackControlNotification(wire_id);
-      const bool world_content = wire_id == 56 || wire_id == 67;
+      const bool world_content = packet_adapters::IsP2193WorldContentNotification(wire_id);
       const bool dimension_transition = id == MinecraftPacketIds::ChangeDimension || id == MinecraftPacketIds::PlayerAction;
       const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiNotification(wire_id);
       const bool camera = packet_adapters::IsP2193CameraNotification(wire_id);
@@ -5762,8 +5822,7 @@ void DispatchLatestSend(
           } else if (camera) {
             if (!packet_adapters::ValidateP2193CameraNotification(wire_id, body.mBuffer)) return;
           } else if (world_content) {
-            if (!(wire_id == 56 ? packet_adapters::ValidateP2193BlockActorData(body.mBuffer)
-                                : packet_adapters::ValidateP2193Map(body.mBuffer))) return;
+            if (!packet_adapters::PrepareP2193WorldContentNotification(wire_id, body.mBuffer)) return;
           } else if (id == MinecraftPacketIds::ChangeDimension) {
             const auto change = ReadP2193DimensionChange(body.mBuffer);
             if (!change) {
@@ -5873,6 +5932,7 @@ void DispatchLatestSend(
         case MinecraftPacketIds::JigsawStructureDataPacket:
         case MinecraftPacketIds::VoxelShapesPacket:
         case MinecraftPacketIds::SyncWorldClocks:
+        case MinecraftPacketIds::DimensionDataPacket:
           sendWorld();
           return;
         default:
