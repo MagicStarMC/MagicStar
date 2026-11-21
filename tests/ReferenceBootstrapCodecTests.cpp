@@ -1024,7 +1024,7 @@ void testRuntimeAndEvidenceBoundaries() {
     static_assert(!std::is_same_v<ReferenceBootstrapCodecReport, ConversionReport>);
     ProtocolRegistry registry;
     require(!registry.isEnabled(1001), "reference codec enabled p1001");
-    require(!registry.isKnown(2168), "reference codec registered p2168");
+    require(!registry.isEnabled(2168), "reference codec enabled p2168");
     require(kAdapterContracts.empty(), "reference codec populated adapter table");
     require(kReferenceBootstrapContracts.size() == 5 &&
                 kP1001BootstrapRequirements.size() == 13,

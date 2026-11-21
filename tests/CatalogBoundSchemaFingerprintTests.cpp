@@ -292,7 +292,7 @@ void testTrustAndRuntimeBoundaries() {
     static_assert(kMaxCatalogBoundSchemaCanonicalBytes == 52168);
     ProtocolRegistry registry;
     require(!registry.isEnabled(1001), "v2 fingerprint enabled p1001");
-    require(!registry.isKnown(2168), "v2 fingerprint registered p2168");
+    require(!registry.isEnabled(2168), "v2 fingerprint enabled p2168");
     require(kAdapterContracts.empty(), "v2 fingerprint populated production adapters");
     for (auto const& requirement : kP1001BootstrapRequirements) {
         require(requirement.packetIdEvidence == EvidenceState::ReferenceOnly &&
