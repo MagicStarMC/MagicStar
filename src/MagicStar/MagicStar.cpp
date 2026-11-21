@@ -46,6 +46,8 @@
 #    include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
+#    include "MagicStar/PacketAdapters/p2193_initial_world.h"
+#    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
@@ -363,7 +365,7 @@ enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing 
 enum class LatestStartGameDisposition {
   PassOriginal,
   Negotiating,
-  Authentication,
+  Joining,
   Convert,
   Reject
 };
@@ -702,7 +704,9 @@ public:
     bool IsLatestLoginCurrent(LatestConnectionSelection const&,
                               LatestLoginState);
     bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
-    bool P2193ResourcesOpen(LatestConnectionSelection const&);
+    bool CanOmitP2193Registration(LatestConnectionSelection const&);
+    std::unique_ptr<packet_adapters::P1001BodyPacket> PrepareP2193WorldPacket(
+        LatestConnectionSelection const&, Packet const&);
     void FinishP2193Close(LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
         BatchedNetworkPeer const*);
@@ -860,6 +864,8 @@ private:
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
         packet_adapters::P2193ResourceExchange p2193_resources;
+        std::shared_ptr<const packet_adapters::P2193ItemBinding> p2193_item_binding;
+        bool p2193_biomes_forwarded = false;
         P2168RegistryPhase registry_phase = P2168RegistryPhase::kPending;
         std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
@@ -1213,10 +1219,66 @@ bool MagicStar::AcceptP2193ServerSend(LatestConnectionSelection const& expected,
   return record && record->protocol == 2193 && record->p2193_resources.acceptServerSend(send, body);
 }
 
-bool MagicStar::P2193ResourcesOpen(LatestConnectionSelection const& expected) {
+bool MagicStar::CanOmitP2193Registration(LatestConnectionSelection const& expected) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  return record && record->protocol == 2193 && record->p2193_resources.resourcesOpen();
+  // An empty offer can be confirmed before the loader dispatches its announcement.
+  return record && record->protocol == 2193 &&
+         (record->p2193_resources.resourcesOpen() || record->p2193_resources.stackConfirmed());
+}
+
+std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPacket(
+    LatestConnectionSelection const& expected, Packet const& packet) {
+  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
+  const auto id = packet.getId();
+  auto awaitingPacket = [&]() -> IngressRecord* {
+    auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+    if (!record || !record->p2193_resources.stackConfirmed() || record->p2193_biomes_forwarded) return nullptr;
+    if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
+    if (!record->p2193_item_binding) return id == MinecraftPacketIds::ItemRegistryPacket ? record : nullptr;
+    return id == MinecraftPacketIds::BiomeDefinitionList ? record : nullptr;
+  };
+  {
+    std::scoped_lock lock(mIngressMutex);
+    if (!awaitingPacket()) return {};
+  }
+
+  BinaryStream native;
+  packet.write(native);
+  std::string converted;
+  std::shared_ptr<const packet_adapters::P2193ItemBinding> binding;
+  switch (id) {
+    case MinecraftPacketIds::StartGame:
+      if (packet_adapters::ConvertP2225VanillaStartGameToP2193(native.mBuffer, converted, Sha256Lowercase) !=
+          packet_adapters::StartGameConversionStatus::Converted) return {};
+      break;
+    case MinecraftPacketIds::ItemRegistryPacket: {
+      packet_adapters::P2193PreparedItemRegistry registry;
+      if (packet_adapters::PrepareP2193ItemRegistry(native.mBuffer, Sha256Lowercase, registry) !=
+          packet_adapters::ItemRegistryStatus::Converted) return {};
+      converted = std::move(registry.body);
+      binding = std::move(registry.binding);
+      break;
+    }
+    case MinecraftPacketIds::BiomeDefinitionList:
+      // Both releases serialize the same complete vanilla biome catalogue.
+      if (native.mBuffer.size() != 7667 || Sha256Lowercase(native.mBuffer) !=
+          "6c444ef1401a2a7f0dcd1de4eb744b9235b8bd578035f626562e48f732a0fb69") return {};
+      converted = std::move(native.mBuffer);
+      break;
+    default: return {};
+  }
+  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(converted));
+  {
+    std::scoped_lock lock(mIngressMutex);
+    auto* record = awaitingPacket();
+    if (!record) return {};
+    // Native send may immediately reenter for the next packet on this generation.
+    if (id == MinecraftPacketIds::StartGame) record->startGameForwarded = true;
+    else if (id == MinecraftPacketIds::ItemRegistryPacket) record->p2193_item_binding = std::move(binding);
+    else record->p2193_biomes_forwarded = true;
+  }
+  return outgoing;
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -1395,7 +1457,7 @@ bool MagicStar::prepareLatestLogin(
           auto action = record.p2193_resources.receive(*header, std::string_view(frame).substr(offset));
           if (action != packet_adapters::P2193ClientAction::Reject) {
             if (action == packet_adapters::P2193ClientAction::ForwardWithoutCache) {
-              // The 2193 world and blob mappings are not active.
+              // This join phase has no validated chunk blob mapping.
               frame[offset] = 0;
             }
             return true;
@@ -1794,7 +1856,7 @@ bool MagicStar::processLatestLogin(
               identity.ownerKey, identity.connectionToken, captured.protocol)) {
         entry->second.loginState = LatestLoginState::Forwarded;
         captured.disposition = captured.protocol == 2193
-                                   ? LatestStartGameDisposition::Authentication
+                                   ? LatestStartGameDisposition::Joining
                                    : LatestStartGameDisposition::Convert;
         accepted = true;
       }
@@ -1972,7 +2034,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   if (selected.protocol == 2193 && IsLatestLoginProtocolReady(2193) &&
       match->loginState == LatestLoginState::Forwarded &&
       mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
-    selected.disposition = LatestStartGameDisposition::Authentication;
+    selected.disposition = LatestStartGameDisposition::Joining;
   } else if (IsLatestWorldProtocolReady(selected.protocol) &&
       match->loginState == LatestLoginState::Forwarded &&
       mHookLifecycle.load(std::memory_order_acquire) ==
@@ -4865,17 +4927,26 @@ void DispatchLatestSend(
         case MinecraftPacketIds::ResourcePackChunkData: send = Send::Chunk; break;
         case MinecraftPacketIds::LeviLaminaRuntimePacket:
           try {
-            if (plugin.P2193ResourcesOpen(selected)) {
+            if (plugin.CanOmitP2193Registration(selected)) {
               BinaryStream body;
               packet.write(body);
               if (packet_adapters::InspectP2168RuntimeRegistration(body.mBuffer) ==
                       packet_adapters::P2168OptionalBootstrapStatus::kOmitted &&
-                  plugin.P2193ResourcesOpen(selected)) return;
+                  plugin.CanOmitP2193Registration(selected)) return;
             }
           } catch (...) {}
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         case MinecraftPacketIds::StartGame:
+        case MinecraftPacketIds::ItemRegistryPacket:
+        case MinecraftPacketIds::BiomeDefinitionList:
+          try {
+            auto outgoing = plugin.PrepareP2193WorldPacket(selected, packet);
+            if (outgoing && plugin.IsLatestConnectionCurrent(source, selected)) {
+              origin(source, *outgoing, recipientSubId);
+              return;
+            }
+          } catch (...) {}
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         default: return;
@@ -4884,7 +4955,7 @@ void DispatchLatestSend(
         BinaryStream body;
         const bool resource = send != Send::Challenge && send != Send::LoginSuccess;
         if (resource) packet.write(body);
-        if (disposition == LatestStartGameDisposition::Authentication &&
+        if (disposition == LatestStartGameDisposition::Joining &&
             plugin.AcceptP2193ServerSend(selected, send, body.mBuffer) &&
             plugin.IsLatestConnectionCurrent(source, selected)) {
           if (resource) {
