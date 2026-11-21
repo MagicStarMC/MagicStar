@@ -39,6 +39,7 @@
 #    include "MagicStar/PacketAdapters/p2168_player_requests.h"
 #    include "MagicStar/PacketAdapters/p2168_diagnostics.h"
 #    include "MagicStar/PacketAdapters/p2168_boss_event.h"
+#    include "MagicStar/PacketAdapters/p2168_attribute_layer.h"
 #    include "MagicStar/PacketAdapters/p2168_player_skin.h"
 #    include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
 #    include "MagicStar/PacketAdapters/bootstrap_control.h"
@@ -5298,6 +5299,19 @@ void DispatchLatestSend(
           std::string target;
           bool success = false;
           switch (id) {
+            case MinecraftPacketIds::ClientboundAttributeLayerSyncPacket: {
+              if (recipientSubId != SubClientId::PrimaryClient ||
+                  packet.mSenderSubId != SubClientId::PrimaryClient) {
+                break;
+              }
+              using Status = packet_adapters::P2168AttributeLayerStatus;
+              const auto status = packet_adapters::ConvertP2225AttributeLayerToP2168(
+                  stream.mBuffer, target);
+              success = status == Status::kConverted ||
+                        status == Status::kConvertedWithOmissions;
+              omitted = status == Status::kOmitted;
+              break;
+            }
             case MinecraftPacketIds::BossEvent: {
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) {
