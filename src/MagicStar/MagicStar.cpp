@@ -70,6 +70,7 @@
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
 #    include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
+#    include "MagicStar/PacketAdapters/p2225_movement_requests.h"
 #    include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
 #    include "MagicStar/PacketAdapters/P2225Inventory.h"
@@ -419,6 +420,21 @@ bool IsP2193ActorPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::Animate:
     case MinecraftPacketIds::MoveDeltaActor:
     case MinecraftPacketIds::UpdateAbilitiesPacket:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsP2193NativeMovementPacket(MinecraftPacketIds id) {
+  switch (id) {
+    case MinecraftPacketIds::ServerPlayerPostMovePosition:
+    case MinecraftPacketIds::MovePlayer:
+    case MinecraftPacketIds::MotionPredictionHints:
+    case MinecraftPacketIds::CorrectPlayerMovePredictionPacket:
+    case MinecraftPacketIds::PlayerClientInputPermissions:
+    case MinecraftPacketIds::MovementEffect:
+    case MinecraftPacketIds::ClientboundControlSchemeSetPacket:
       return true;
     default:
       return false;
@@ -1291,6 +1307,7 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
         id == MinecraftPacketIds::SyncWorldClocks || id == MinecraftPacketIds::PlayerList) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
     if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
+        IsP2193NativeMovementPacket(id) ||
         id == MinecraftPacketIds::SyncActorProperty || id == MinecraftPacketIds::PlayerSkin ||
         id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
         id == MinecraftPacketIds::ChunkRadiusUpdated) return record;
@@ -1396,7 +1413,8 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       converted = std::move(native.mBuffer);
       break;
     default:
-      if (!IsP2193NativeWorldEnvironmentPacket(id) && !IsP2193ActorPacket(id)) return {};
+      if (!IsP2193NativeWorldEnvironmentPacket(id) && !IsP2193ActorPacket(id) &&
+          !IsP2193NativeMovementPacket(id)) return {};
       converted = std::move(native.mBuffer);
       break;
   }
@@ -1617,9 +1635,25 @@ LatestIngressResult MagicStar::prepareLatestIngressFrame(
                     respawn->player_runtime_id == record.startGameRuntimeId) return LatestIngressResult::Forward;
                 break;
               }
-              case MinecraftPacketIds::PlayerAuthInputPacket:
+              case MinecraftPacketIds::PlayerAuthInputPacket: {
+                if (!record.p2193_spawn_forwarded) break;
+                using Status = packet_adapters::PlayerMovementInputStatus;
+                const auto movement = packet_adapters::inspectP2225PlayerMovementInputBody(body);
+                if (movement == Status::Valid) return LatestIngressResult::Forward;
+                if (movement == Status::Unsupported) return LatestIngressResult::Discard;
+                break;
+              }
+              case MinecraftPacketIds::PlayerAction: {
+                if (!record.p2193_spawn_forwarded) break;
+                const auto action = packet_adapters::ReadP2225PlayerActionBody(body);
+                if (!action) break;
+                if (action->runtime_id != record.startGameRuntimeId || !action->clientAction())
+                  return LatestIngressResult::Discard;
+                return LatestIngressResult::Forward;
+              }
+              case MinecraftPacketIds::ClientMovementPredictionSyncPacket:
                 if (record.p2193_spawn_forwarded &&
-                    packet_adapters::validateP2225OrdinaryPlayerAuthInputBody(body))
+                    packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
                   return LatestIngressResult::Forward;
                 break;
               case MinecraftPacketIds::Animate: {
@@ -5186,7 +5220,8 @@ void DispatchLatestSend(
           sendWorld();
           return;
         default:
-          if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id)) sendWorld();
+          if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
+              IsP2193NativeMovementPacket(id)) sendWorld();
           return;
       }
       try {
