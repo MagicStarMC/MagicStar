@@ -73,6 +73,27 @@ void runSharedPlayPacketsTests() {
     effect[1] = '\x04';
     require(!ValidateP2193SharedPlayNotification(28, effect), "unknown effect operations should be omitted");
 
+    auto sound = std::string("\x04step", 5) + std::string(12, '\0') +
+        std::string("\x01\0\0\0", 4) + std::string(8, '\xff') + '\0';
+    require(ValidateP2193SharedPlayRequest(123, sound)
+                && ValidateP2193SharedPlayNotification(123, sound),
+            "an unbound, verified movement sound should pass both directions");
+    sound[sound.size() - 9] = '\x21';
+    require(!ValidateP2193SharedPlayRequest(123, sound)
+                && ValidateP2193SharedPlayNotification(123, sound),
+            "a client cannot attach another actor's sound identity");
+    sound[17] = '\x04';
+    require(!ValidateP2193SharedPlayNotification(123, sound),
+            "a block or item dependent sound extra needs projection evidence");
+
+    auto playback = std::string("\x01" "a", 2) + std::string(11, '\0') +
+        std::string("\x01\0\0\0", 4);
+    require(ValidateP2193SharedPlayNotification(86, playback), "ordinary named sound should play");
+    playback[playback.size() - 2] = '\x01';
+    playback.insert(playback.size() - 1, 8, '\0');
+    require(!ValidateP2193SharedPlayNotification(86, playback),
+            "retain the handle only after its update lifecycle is supported");
+
 }
 
 } // namespace magicstar::tests
