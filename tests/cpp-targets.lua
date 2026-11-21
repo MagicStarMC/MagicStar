@@ -25,7 +25,9 @@ local protocol_sources = {
     path.join(suites, "SharedPlayPacketsTests.cpp"),
     path.join(suites, "ChatCommands2193Tests.cpp"),
     path.join(suites, "P2193PlayerControlsTests.cpp"),
-    path.join(suites, "P2193InventoryFeedbackTests.cpp")
+    path.join(suites, "P2193InventoryFeedbackTests.cpp"),
+    path.join(suites, "P2193CreativeCatalogTests.cpp"),
+    path.join(suites, "P2193PackControlsTests.cpp")
 }
 
 local function add_test_target(name)

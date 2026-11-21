@@ -19,6 +19,8 @@ void runSharedPlayPacketsTests();
 void runChatCommands2193Tests();
 void runP2193PlayerControlsTests();
 void runP2193InventoryFeedbackTests();
+void runP2193CreativeCatalogTests();
+void runP2193PackControlsTests();
 void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
@@ -40,6 +42,8 @@ int main() {
         magicstar::tests::runChatCommands2193Tests();
         magicstar::tests::runP2193PlayerControlsTests();
         magicstar::tests::runP2193InventoryFeedbackTests();
+        magicstar::tests::runP2193CreativeCatalogTests();
+        magicstar::tests::runP2193PackControlsTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();

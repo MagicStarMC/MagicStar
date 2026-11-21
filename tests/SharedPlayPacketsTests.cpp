@@ -1,4 +1,6 @@
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
+#include "MagicStar/PacketAdapters/p2193_world_content.h"
+#include "MagicStar/PacketAdapters/p2168_map.h"
 
 #include <stdexcept>
 #include <string>
@@ -93,6 +95,24 @@ void runSharedPlayPacketsTests() {
     playback.insert(playback.size() - 1, 8, '\0');
     require(!ValidateP2193SharedPlayNotification(86, playback),
             "retain the handle only after its update lifecycle is supported");
+
+    const auto block = std::string(3, '\0') + std::string("\x0a\0\x03\0\x02\0", 6);
+    require(ValidateP2193BlockActorData(block), "an ordinary network NBT compound should pass");
+    auto unknown = block;
+    unknown[5] = '\x0c';
+    require(!ValidateP2193BlockActorData(unknown), "native block NBT rejects tag 12");
+    const auto long_list = std::string(3, '\0') + std::string("\x0a\0\x09\0\x0c\0\0", 7);
+    require(!ValidateP2193BlockActorData(long_list), "native block NBT also rejects empty tag-12 lists");
+
+    auto map = std::string(8, '\0') + std::string("\x01\x01\x02\0\0\0\0\0", 8)
+             + std::string("\x01\x01\x1d", 3) + std::string(13, '\0');
+    require(ValidateP2193Map(map), "2193 should accept Other and the marker added after 2168");
+    std::string old_map;
+    require(ConvertP2225MapToP2168(map, old_map) == P2168MapStatus::kProjectedMarkers
+                && old_map[18] == 7 && map[18] == 29,
+            "the 2168 and 2193 marker policies must remain independent");
+    map[18] = '\x1e';
+    require(!ValidateP2193Map(map), "unknown map marker must be refused");
 
 }
 
