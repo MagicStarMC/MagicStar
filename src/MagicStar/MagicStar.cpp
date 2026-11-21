@@ -58,6 +58,7 @@
 #    include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
 #    include "MagicStar/PacketAdapters/p2193_creative_catalog.h"
 #    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
+#    include "MagicStar/PacketAdapters/p2193_telemetry_attributes.h"
 #    include "MagicStar/PacketAdapters/p2193_camera.h"
 #    include "MagicStar/Runtime/P2193RecipePublication.h"
 #    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
@@ -446,6 +447,11 @@ bool DiscardP2193ForwardedRequest(std::uint32_t id) {
     case 135: // The adapted route negotiates no blob cache.
     case 156: // PacketViolationWarning, no dedicated server handler
     case 305: // RefreshEntitlements
+    case 354: // Source-only stonecutter selection
+    case 356: // Source-only matchmaking cancellation
+    case 357: // Block passenger state is server-originating.
+    case 358: // Source-only cursor drag
+    case 360: // Source-only signed audio registration
       return true;
     default:
       return false;
@@ -1486,9 +1492,12 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   const auto id = packet.getId();
   const bool needs_item_binding = IsP2193ItemBindingPacket(id);
   const bool inventory_transaction = id == MinecraftPacketIds::InventoryTransaction;
+  const bool legacy_telemetry = id == MinecraftPacketIds::LegacyTelemetryEvent;
+  const bool attribute_layer = id == MinecraftPacketIds::ClientboundAttributeLayerSyncPacket;
   const bool recipe_directory = id == MinecraftPacketIds::CraftingData;
   const bool recipe_unlocks = id == MinecraftPacketIds::UnlockedRecipes;
-  const bool gameplay_feedback = needs_item_binding || inventory_transaction || IsP2193BlockUpdatePacket(id) ||
+  const bool gameplay_feedback = needs_item_binding || inventory_transaction || legacy_telemetry ||
+                                 attribute_layer || IsP2193BlockUpdatePacket(id) ||
                                  id == MinecraftPacketIds::ItemStackResponse;
   auto awaitingPacket = [&]() -> IngressRecord* {
     auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
@@ -1523,7 +1532,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     if (gameplay_feedback &&
         (!record->p2193_resources.stackConfirmed() || !record->startGameForwarded ||
          (needs_item_binding && !record->p2193_item_binding))) return {Disposition::Skip, {}};
-    if (needs_item_binding || inventory_transaction) item_binding = record->p2193_item_binding;
+    if (needs_item_binding || inventory_transaction || legacy_telemetry) item_binding = record->p2193_item_binding;
     if (recipe_directory || recipe_unlocks) {
       auto published = record->p2193_recipes.snapshot();
       if (!published || (recipe_unlocks && !*published)) return {Disposition::Skip, {}};
@@ -1538,6 +1547,17 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   P2193RecipePublication::CatalogPtr next_catalog;
   using ChunkStatus = packet_adapters::P2225ChunkConversionStatus;
   switch (id) {
+    case MinecraftPacketIds::LegacyTelemetryEvent:
+      if (packet_adapters::ConvertP2225LegacyTelemetryToP2193(native.mBuffer, item_binding.get(), converted) !=
+          packet_adapters::P2168TelemetryStatus::Converted) return {Disposition::Skip, {}};
+      break;
+    case MinecraftPacketIds::ClientboundAttributeLayerSyncPacket: {
+      using Status = packet_adapters::P2168AttributeLayerStatus;
+      const auto status = packet_adapters::ConvertP2225AttributeLayerToP2193(native.mBuffer, converted);
+      if (status != Status::kConverted && status != Status::kConvertedWithOmissions)
+        return {Disposition::Skip, {}};
+      break;
+    }
     case MinecraftPacketIds::DimensionDataPacket:
       if (packet_adapters::ConvertP2225DimensionDataToP2193(native.mBuffer, converted) !=
           packet_adapters::P2193DimensionDataStatus::Converted) return {};
@@ -1741,7 +1761,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     auto* record = awaitingPacket();
     if (!record) return {};
     if (needs_item_binding && record->p2193_item_binding != item_binding) return {};
-    if (inventory_transaction && record->p2193_item_binding != item_binding)
+    if ((inventory_transaction || legacy_telemetry) && record->p2193_item_binding != item_binding)
       return {Disposition::Skip, {}};
     if (recipe_directory && !record->p2193_recipes.begin(catalog)) return {Disposition::Skip, {}};
     if (recipe_unlocks && record->p2193_recipes.snapshot() != std::optional{catalog})
@@ -5994,6 +6014,8 @@ void DispatchLatestSend(
           return;
         case MinecraftPacketIds::ClientCacheMissResponsePacket:
           return; // The current route delivers only uncached chunks.
+        case MinecraftPacketIds::PlayerVideoCapturePacket:
+          return; // The pinned retail runtimes omit development capture.
         case MinecraftPacketIds::Disconnect: {
           auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
           if (reason >= Connection::DisconnectFailReason::Unknown &&
@@ -6048,6 +6070,8 @@ void DispatchLatestSend(
         case MinecraftPacketIds::VoxelShapesPacket:
         case MinecraftPacketIds::SyncWorldClocks:
         case MinecraftPacketIds::DimensionDataPacket:
+        case MinecraftPacketIds::LegacyTelemetryEvent:
+        case MinecraftPacketIds::ClientboundAttributeLayerSyncPacket:
           sendWorld();
           return;
         default:
