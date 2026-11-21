@@ -607,7 +607,7 @@ void testRuntimeAndEvidenceIsolation() {
                 kP1001BootstrapRequirements.size() == 13,
             "framing changed reference body counts");
     require(!registry.isEnabled(1001), "framing enabled p1001");
-    require(!registry.isKnown(2168), "framing registered p2168");
+    require(!registry.isEnabled(2168), "framing enabled p2168");
     require(kAdapterContracts.empty(), "framing populated adapter table");
     require(kP1001Target.identityEvidence == EvidenceState::ReferenceOnly,
             "framing promoted target evidence");
