@@ -56,6 +56,9 @@
 #    include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #    include "MagicStar/PacketAdapters/p2193_player_controls.h"
 #    include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
+#    include "MagicStar/PacketAdapters/p2193_creative_catalog.h"
+#    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
+#    include "MagicStar/PacketAdapters/p2193_world_content.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
 #    include "MagicStar/PacketAdapters/p2193_chat_commands.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
@@ -480,6 +483,7 @@ bool IsP2193ItemBindingPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::MobArmorEquipment:
     case MinecraftPacketIds::PlayerHotbar:
     case MinecraftPacketIds::InventoryContent:
+    case MinecraftPacketIds::CreativeContent:
     case MinecraftPacketIds::InventorySlot:
     case MinecraftPacketIds::CompletedUsingItem:
       return true;
@@ -1355,8 +1359,11 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
     LatestConnectionSelection const& expected, MinecraftPacketIds packet_id) {
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
-      !record->p2193_resources.stackConfirmed()) return std::nullopt;
+  if (!record || record->protocol != 2193 || !record->p2193_resources.stackConfirmed() ||
+      (!record->startGameForwarded &&
+       !packet_adapters::IsP2193PackControlNotification(static_cast<std::uint32_t>(packet_id)))) {
+    return std::nullopt;
+  }
   switch (packet_id) {
     case MinecraftPacketIds::ContainerOpen:
     case MinecraftPacketIds::ContainerClose:
@@ -1445,6 +1452,14 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   std::shared_ptr<const packet_adapters::P2193ItemBinding> binding;
   using ChunkStatus = packet_adapters::P2225ChunkConversionStatus;
   switch (id) {
+    case MinecraftPacketIds::CreativeContent: {
+      using Status = packet_adapters::P2225InventoryConversionStatus;
+      const auto status = packet_adapters::ConvertP2225CreativeContentToP2193(
+          native.mBuffer, converted, *item_binding);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      break;
+    }
     case MinecraftPacketIds::InventoryTransaction: {
       using Status = packet_adapters::P2193InventoryStatus;
       const auto status = item_binding
@@ -1783,21 +1798,32 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             return DataStatus::HasData;
           }
           if ((*header & 0x3ffU) == 94) return DataStatus::NoData; // Split-screen is outside primary routing.
+          if (packet_adapters::IsP2193EarlyPackControlRequest(*header) &&
+              (record.p2193_resources.resourcesOpen() || record.p2193_resources.stackConfirmed())) {
+            return packet_adapters::ValidateP2193PackControlRequest(*header, body)
+                ? DataStatus::HasData : DataStatus::NoData;
+          }
+          const bool pack_setting = packet_adapters::IsP2193PlayPackControlRequest(*header);
+          const bool block_actor_data = *header == 56;
           const bool chat_or_command = packet_adapters::IsP2193ChatCommandRequest(*header);
           const bool player_control = packet_adapters::IsP2193PlayerControlRequest(*header);
           if (*header <= 0x3ffU && record.startGameForwarded &&
               record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
-              (chat_or_command || player_control || packet_adapters::IsP2193SharedPlayRequest(*header))) {
+              (chat_or_command || player_control || pack_setting || block_actor_data ||
+               packet_adapters::IsP2193SharedPlayRequest(*header))) {
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->state != SessionState::Authenticated ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            if ((chat_or_command || player_control || *header == 47 || *header == 123 || *header == 307) &&
+            if ((chat_or_command || player_control || pack_setting || block_actor_data ||
+                 *header == 47 || *header == 123 || *header == 307) &&
                 !record.p2193_spawn_forwarded) return DataStatus::NoData;
             bool valid;
             if (chat_or_command) valid = packet_adapters::ValidateP2193ChatCommandRequest(*header, body);
             else if (player_control) valid = packet_adapters::ValidateP2193PlayerControlRequest(
                 *header, body, record.startGameRuntimeId);
+            else if (pack_setting) valid = packet_adapters::ValidateP2193PackControlRequest(*header, body);
+            else if (block_actor_data) valid = packet_adapters::ValidateP2193BlockActorData(body);
             else valid = packet_adapters::ValidateP2193SharedPlayRequest(*header, body);
             return valid ? DataStatus::HasData : DataStatus::NoData;
           }
@@ -5599,9 +5625,11 @@ void DispatchLatestSend(
       const bool chat_or_command = packet_adapters::IsP2193ChatCommandNotification(wire_id);
       const bool player_control = packet_adapters::IsP2193PlayerControlNotification(wire_id);
       const bool inventory_feedback = packet_adapters::IsP2193InventoryFeedbackPacket(wire_id);
+      const bool pack_control = packet_adapters::IsP2193PackControlNotification(wire_id);
+      const bool world_content = wire_id == 56 || wire_id == 67;
       const bool dimension_transition = id == MinecraftPacketIds::ChangeDimension || id == MinecraftPacketIds::PlayerAction;
       if (notification != BodyPolicy::Unrouted || chat_or_command || player_control ||
-          inventory_feedback || dimension_transition) {
+          inventory_feedback || dimension_transition || pack_control || world_content) {
         try {
           const auto runtime = plugin.P2193PlayNotificationRuntime(selected, id);
           if (!runtime) return;
@@ -5629,6 +5657,11 @@ void DispatchLatestSend(
             if (packet_adapters::ConvertP2225InventoryFeedbackToP2193(wire_id, body.mBuffer, target) !=
                 packet_adapters::P2193InventoryStatus::Converted) return;
             body.mBuffer.swap(target);
+          } else if (pack_control) {
+            if (!packet_adapters::ValidateP2193PackControlNotification(wire_id, body.mBuffer)) return;
+          } else if (world_content) {
+            if (!(wire_id == 56 ? packet_adapters::ValidateP2193BlockActorData(body.mBuffer)
+                                : packet_adapters::ValidateP2193Map(body.mBuffer))) return;
           } else if (id == MinecraftPacketIds::ChangeDimension) {
             const auto change = ReadP2193DimensionChange(body.mBuffer);
             if (!change) {
