@@ -37,6 +37,7 @@
 #    include "MagicStar/PacketAdapters/p2168_login_frame.h"
 #    include "MagicStar/PacketAdapters/p2168_player_chat.h"
 #    include "MagicStar/PacketAdapters/p2168_player_requests.h"
+#    include "MagicStar/PacketAdapters/p2168_diagnostics.h"
 #    include "MagicStar/PacketAdapters/p2168_player_skin.h"
 #    include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
 #    include "MagicStar/PacketAdapters/bootstrap_control.h"
@@ -2340,6 +2341,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 35:
       case 36:
       case 48:
+      case 64:
       case 68:
       case 75:
       case 77:
@@ -2360,17 +2362,22 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 184:
       case 185:
       case 306:
+      case 315:
       case 322:
       case 329:
       case 332:
       case 343: {
-        if ((*header >> 10) != 0 || !snapshot.player_runtime_id ||
-            !(packet_id == 9
-                  ? packet_adapters::ValidateP2168PlayerChat(
-                        std::string_view(frame).substr(offset))
-                  : packet_adapters::ValidateP2168PlayerRequest(
-                        packet_id, std::string_view(frame).substr(offset),
-                        *snapshot.player_runtime_id))) {
+        if ((*header >> 10) != 0 || !snapshot.player_runtime_id) break;
+        const auto body = std::string_view(frame).substr(offset);
+        if (packet_id == 315) {
+          if (!packet_adapters::ConvertP2168DiagnosticsToP2225(body, converted)) {
+            break;
+          }
+          converted.insert(0, frame, 0, offset);
+        } else if (!(packet_id == 9
+                         ? packet_adapters::ValidateP2168PlayerChat(body)
+                         : packet_adapters::ValidateP2168PlayerRequest(
+                               packet_id, body, *snapshot.player_runtime_id))) {
           break;
         }
         std::unique_lock lock(mIngressMutex);
@@ -2385,6 +2392,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (session && session->state == SessionState::Authenticated &&
             session->protocol == 2168 &&
             session->connectionToken == record->identity.connectionToken) {
+          if (packet_id == 315) frame.swap(converted);
           if (packet_id == 322 && !record->prediction_observed) {
             record->prediction_observed = true;
             lock.unlock();
@@ -4943,7 +4951,24 @@ void DispatchLatestSend(
     if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
     if (id == MinecraftPacketIds::PlayStatus || id == MinecraftPacketIds::Disconnect) {
         // Rejection emits these controls; routing them back into rejection would recurse.
-        if (plugin.IsLatestConnectionCurrent(source, selected)) { origin(source, packet, recipientSubId); }
+        std::optional<packet_adapters::P1001BodyPacket> projected;
+        if (id == MinecraftPacketIds::Disconnect && selected.protocol == 2168) {
+          try {
+            BinaryStream stream;
+            packet.write(stream);
+            std::string target;
+            if (packet_adapters::ProjectP2225DisconnectReasonToP2168(
+                    stream.mBuffer, target)) {
+              projected.emplace(packet, std::move(target));
+            }
+          } catch (...) {
+            // Keep the native terminal control available if projection fails.
+          }
+        }
+        if (plugin.IsLatestConnectionCurrent(source, selected)) {
+          const Packet& control = projected ? static_cast<const Packet&>(*projected) : packet;
+          origin(source, control, recipientSubId);
+        }
         return;
     }
     if (id == MinecraftPacketIds::NetworkSettings) {
