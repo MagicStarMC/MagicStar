@@ -49,6 +49,7 @@
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
+#    include "MagicStar/PacketAdapters/p2193_inventory.h"
 #    include "MagicStar/PacketAdapters/p2193_actor_catalog.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
@@ -366,6 +367,11 @@ struct SessionIdentity {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
 enum class LatestIngressResult { Forward, Discard, Reject };
+enum class P2193WorldSendDisposition { Reject, Skip, Forward };
+struct P2193PreparedWorldPacket {
+  P2193WorldSendDisposition disposition = P2193WorldSendDisposition::Reject;
+  std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
+};
 enum class LatestStartGameDisposition {
   PassOriginal,
   Negotiating,
@@ -435,6 +441,22 @@ bool IsP2193NativeMovementPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::PlayerClientInputPermissions:
     case MinecraftPacketIds::MovementEffect:
     case MinecraftPacketIds::ClientboundControlSchemeSetPacket:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsP2193ItemTransportPacket(MinecraftPacketIds id) {
+  switch (id) {
+    case MinecraftPacketIds::AddPlayer:
+    case MinecraftPacketIds::AddItemActor:
+    case MinecraftPacketIds::TakeItemActor:
+    case MinecraftPacketIds::PlayerEquipment:
+    case MinecraftPacketIds::MobArmorEquipment:
+    case MinecraftPacketIds::PlayerHotbar:
+    case MinecraftPacketIds::InventoryContent:
+    case MinecraftPacketIds::InventorySlot:
       return true;
     default:
       return false;
@@ -772,7 +794,7 @@ public:
                               LatestLoginState);
     bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
     bool CanOmitP2193Registration(LatestConnectionSelection const&);
-    std::unique_ptr<packet_adapters::P1001BodyPacket> PrepareP2193WorldPacket(
+    P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&);
     void FinishP2193Close(LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
@@ -1295,13 +1317,17 @@ bool MagicStar::CanOmitP2193Registration(LatestConnectionSelection const& expect
          (record->p2193_resources.resourcesOpen() || record->p2193_resources.stackConfirmed());
 }
 
-std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPacket(
+P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet) {
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
+  using Disposition = P2193WorldSendDisposition;
   const auto id = packet.getId();
+  const bool item_transport = IsP2193ItemTransportPacket(id);
   auto awaitingPacket = [&]() -> IngressRecord* {
     auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-    if (!record || !record->p2193_resources.stackConfirmed()) return nullptr;
+    if (!record) return nullptr;
+    if (item_transport) return record;
+    if (!record->p2193_resources.stackConfirmed()) return nullptr;
     // Structure registries and the initial roster can precede StartGame.
     if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
         id == MinecraftPacketIds::SyncWorldClocks || id == MinecraftPacketIds::PlayerList) return record;
@@ -1318,11 +1344,19 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     return record;
   };
   std::uint64_t runtimeId = 0;
+  std::shared_ptr<const packet_adapters::P2193ItemBinding> item_binding;
   {
     std::scoped_lock lock(mIngressMutex);
     const auto* record = awaitingPacket();
     if (!record) return {};
     runtimeId = record->startGameRuntimeId;
+    if (item_transport) {
+      // Native inventory may begin before spawn. Its numbers refer to the
+      // registry already advertised on this generation.
+      if (!record->p2193_resources.stackConfirmed() || !record->startGameForwarded ||
+          !record->p2193_item_binding) return {Disposition::Skip, {}};
+      item_binding = record->p2193_item_binding;
+    }
   }
 
   BinaryStream native;
@@ -1396,6 +1430,27 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       if (packet_adapters::ConvertP2225ActorDataToP2193(native.mBuffer, converted) !=
           packet_adapters::P2225ActorDataConversionStatus::Converted) return {};
       break;
+    case MinecraftPacketIds::AddPlayer:
+    case MinecraftPacketIds::AddItemActor: {
+      using Status = packet_adapters::P2225ActorDataConversionStatus;
+      const auto status = id == MinecraftPacketIds::AddPlayer
+          ? packet_adapters::ConvertP2225AddPlayerToP2193(native.mBuffer, converted, *item_binding)
+          : packet_adapters::ConvertP2225AddItemActorToP2193(native.mBuffer, converted, *item_binding);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      break;
+    }
+    case MinecraftPacketIds::PlayerEquipment:
+    case MinecraftPacketIds::MobArmorEquipment:
+    case MinecraftPacketIds::InventoryContent:
+    case MinecraftPacketIds::InventorySlot: {
+      using Status = packet_adapters::P2193InventoryStatus;
+      const auto status = packet_adapters::ConvertP2225ItemTransportBodyToP2193(
+          static_cast<std::uint32_t>(id), native.mBuffer, converted, *item_binding);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      break;
+    }
     case MinecraftPacketIds::Animate:
       // The older presentation has a single swing for both source hands.
       if (packet_adapters::convertP2225AnimateToP1001(native.mBuffer, converted) !=
@@ -1410,6 +1465,8 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     case MinecraftPacketIds::JigsawStructureDataPacket:
     case MinecraftPacketIds::VoxelShapesPacket:
     case MinecraftPacketIds::SyncWorldClocks:
+    case MinecraftPacketIds::TakeItemActor:
+    case MinecraftPacketIds::PlayerHotbar:
       converted = std::move(native.mBuffer);
       break;
     default:
@@ -1423,6 +1480,7 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     std::scoped_lock lock(mIngressMutex);
     auto* record = awaitingPacket();
     if (!record) return {};
+    if (item_transport && record->p2193_item_binding != item_binding) return {};
     // Native send may immediately reenter for the next packet on this generation.
     if (id == MinecraftPacketIds::StartGame) {
       record->startGameRuntimeId = runtimeId;
@@ -1435,7 +1493,7 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       record->p2193_spawn_forwarded = true;
     }
   }
-  return outgoing;
+  return {Disposition::Forward, std::move(outgoing)};
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -1656,6 +1714,35 @@ LatestIngressResult MagicStar::prepareLatestIngressFrame(
                     packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
                   return LatestIngressResult::Forward;
                 break;
+              case MinecraftPacketIds::PlayerEquipment: {
+                if (!record.p2193_spawn_forwarded) break;
+                const auto authenticated = [&] {
+                  const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
+                  return session && session->protocol == 2193 &&
+                         session->state == SessionState::Authenticated &&
+                         session->connectionToken == captured.connection_identity.connectionToken;
+                };
+                const auto binding = record.p2193_item_binding;
+                const auto runtime = record.startGameRuntimeId;
+                if (!binding || !authenticated()) return LatestIngressResult::Discard;
+                std::string converted;
+                // Native item resolution may call back into game code.
+                lock.unlock();
+                using Status = packet_adapters::P2193InventoryStatus;
+                const auto status = packet_adapters::ConvertP2193EquipmentBodyToP2225(
+                    body, converted, runtime, *binding, resolveLatestStackRequestItem);
+                lock.lock();
+                const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
+                if (!current || current->p2193_item_binding != binding ||
+                    current->startGameRuntimeId != runtime || !authenticated())
+                  return LatestIngressResult::Discard;
+                if (status == Status::Unsupported) return LatestIngressResult::Discard;
+                if (status != Status::Converted) break;
+                std::string native(frame.substr(0, offset));
+                native.append(converted);
+                frame.swap(native);
+                return LatestIngressResult::Forward;
+              }
               case MinecraftPacketIds::Animate: {
                 if (!record.p2193_spawn_forwarded) break;
                 std::string converted;
@@ -5143,9 +5230,10 @@ void DispatchLatestSend(
       auto sendWorld = [&] {
         if (disposition == LatestStartGameDisposition::Reject) return;
         try {
-          auto outgoing = plugin.PrepareP2193WorldPacket(selected, packet);
-          if (outgoing && plugin.IsLatestConnectionCurrent(source, selected)) {
-            origin(source, *outgoing, recipientSubId);
+          auto prepared = plugin.PrepareP2193WorldPacket(selected, packet);
+          if (prepared.disposition == P2193WorldSendDisposition::Skip) return;
+          if (prepared.packet && plugin.IsLatestConnectionCurrent(source, selected)) {
+            origin(source, *prepared.packet, recipientSubId);
             if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
                 id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
                 id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
@@ -5221,7 +5309,7 @@ void DispatchLatestSend(
           return;
         default:
           if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
-              IsP2193NativeMovementPacket(id)) sendWorld();
+              IsP2193NativeMovementPacket(id) || IsP2193ItemTransportPacket(id)) sendWorld();
           return;
       }
       try {
