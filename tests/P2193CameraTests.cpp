@@ -38,7 +38,8 @@ void runP2193CameraTests() {
     using namespace packet_adapters;
 
     for (std::uint32_t id = 0; id <= 0x3ffU; ++id) {
-        const bool notification = id == 198 || id == 300 || id == 316 || id == 320 || id == 338 || id == 339;
+        const bool notification = id == 73 || id == 198 || id == 300 || id == 316 ||
+                                  id == 320 || id == 338 || id == 339;
         require(IsP2193CameraNotification(id) == notification && IsP2193CameraRequest(id) == (id == 321),
                 "camera packets have specific native directions");
     }
@@ -50,6 +51,10 @@ void runP2193CameraTests() {
     constexpr auto negative = "\0\0\x80\xbf"sv;
     constexpr auto negative_handle = "\x67\x45\x23\x01\xef\xcd\xab\x89"sv;
 
+    for (const auto body : {"\x42\xc2\x01"sv, "\x86\x80\x80\x80\x80\x40\xa2\x80\x80\x80\x80\x80\x80\x04"sv,
+                            "\x01\x02"sv, "\x5e\x04"sv}) {
+        requireCompleteNotification(73, body);
+    }
     requireCompleteNotification(198, zero);
     std::string presets(1, '\2');
     appendString(presets, "example:base");

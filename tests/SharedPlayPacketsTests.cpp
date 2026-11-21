@@ -25,7 +25,9 @@ void runSharedPlayPacketsTests() {
     require(is_notification(100) && !IsP2193SharedPlayRequest(100)
                 && !is_notification(101),
             "form open and form reply have different directions");
-    require(!is_notification(164) && !is_notification(353),
+    require(is_notification(164) && is_notification(331),
+            "checked debug presentation must use the shared notification route");
+    require(!is_notification(190) && !is_notification(353),
             "pending layouts must remain outside the verified shared route");
 
     constexpr std::string_view absent("\x07\x00\x00", 3);
