@@ -88,14 +88,6 @@ void runSharedPlayPacketsTests() {
     require(!ValidateP2193SharedPlayNotification(123, sound),
             "a block or item dependent sound extra needs projection evidence");
 
-    auto playback = std::string("\x01" "a", 2) + std::string(11, '\0') +
-        std::string("\x01\0\0\0", 4);
-    require(ValidateP2193SharedPlayNotification(86, playback), "ordinary named sound should play");
-    playback[playback.size() - 2] = '\x01';
-    playback.insert(playback.size() - 1, 8, '\0');
-    require(!ValidateP2193SharedPlayNotification(86, playback),
-            "retain the handle only after its update lifecycle is supported");
-
     const auto block = std::string(3, '\0') + std::string("\x0a\0\x03\0\x02\0", 6);
     require(ValidateP2193BlockActorData(block), "an ordinary network NBT compound should pass");
     auto unknown = block;

@@ -63,6 +63,7 @@
 #    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
 #    include "MagicStar/PacketAdapters/p2193_world_content.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
+#    include "MagicStar/Runtime/P2193SoundOutbox.h"
 #    include "MagicStar/PacketAdapters/p2193_chat_commands.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
@@ -428,6 +429,29 @@ bool IsP2193ServerboundPacket(std::uint32_t id) {
   return std::binary_search(ids.begin(), ids.end(), id);
 }
 
+bool DiscardP2193ForwardedRequest(std::uint32_t id) {
+  switch (id) {
+    case 18:  // MoveActorAbsolute, superseded by authenticated input
+    case 19:  // MovePlayer
+    case 32:  // MobArmorEquipment, server state
+    case 39:  // SetActorData
+    case 40:  // SetActorMotion
+    case 41:  // SetActorLink
+    case 326: // PlayerLocation
+    case 37:  // Deprecated ActorFall
+    case 53:  // Deprecated CraftingEvent
+    case 55:  // Deprecated AdventureSettings
+    case 173: // Deprecated PhotoInfoRequest
+    case 94:  // Split-screen uses a separate connection identity.
+    case 135: // The adapted route negotiates no blob cache.
+    case 156: // PacketViolationWarning, no dedicated server handler
+    case 305: // RefreshEntitlements
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool IsP2193NativeWorldEnvironmentPacket(MinecraftPacketIds id) {
   // Both versions serialize these fields without translated registry IDs.
   switch (id) {
@@ -510,6 +534,7 @@ bool IsP2193BlockUpdatePacket(MinecraftPacketIds id) {
 using P2168InventoryState =
     P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
 using P2168InventoryBatch = P2168InventoryState::Batch;
+using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 
 packet_adapters::P2168InventoryStatus ConvertP2168BoundInventory(
     MinecraftPacketIds id, std::string_view body, std::string& target,
@@ -811,6 +836,9 @@ public:
     bool CanOmitP2193Registration(LatestConnectionSelection const&);
     std::optional<std::uint64_t> P2193PlayNotificationRuntime(
         LatestConnectionSelection const&, MinecraftPacketIds);
+    P2193SoundDelivery::Decision QueueP2193Sound(
+        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193SoundPacket);
+    P2193SoundDelivery::PacketPtr NextP2193Sound(LatestConnectionSelection const&);
     bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
     void CompleteP2193RecipeSend(LatestConnectionSelection const&, P2193RecipePublication::CatalogPtr);
     enum class P2193CommandCatalog { Pending, Published };
@@ -992,6 +1020,7 @@ private:
         bool p2193_spawn_forwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
+        std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2193RecipePublication p2193_recipes;
         P2168InventoryState p2168_inventory;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
@@ -1403,6 +1432,24 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
       break;
   }
   return record->startGameRuntimeId;
+}
+
+P2193SoundDelivery::Decision MagicStar::QueueP2193Sound(
+    LatestConnectionSelection const& expected, Packet const& original, packet_adapters::P2193SoundPacket sound) {
+  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(original, std::move(sound.body));
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
+      !record->p2193_resources.stackConfirmed()) return P2193SoundDelivery::Decision::Omit;
+  if (!record->p2193_sound_outbox) record->p2193_sound_outbox.emplace();
+  return record->p2193_sound_outbox->enqueue(std::move(sound), std::move(outgoing));
+}
+
+P2193SoundDelivery::PacketPtr MagicStar::NextP2193Sound(LatestConnectionSelection const& expected) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record || !record->p2193_sound_outbox) return {};
+  return record->p2193_sound_outbox->next();
 }
 
 bool MagicStar::PublishP2193DimensionChange(
@@ -1877,21 +1924,25 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             return DataStatus::HasData;
           }
           const auto wire_id = *header & 0x3ffU;
-          if (wire_id == 94) return DataStatus::NoData; // Split-screen is outside primary routing.
+          if (DiscardP2193ForwardedRequest(wire_id)) return DataStatus::NoData;
           const bool camera_request = packet_adapters::IsP2193CameraRequest(wire_id);
-          if (wire_id == 115 || wire_id == 342 || wire_id == 350 || camera_request) {
+          const bool connection_control = wire_id == 5 || wire_id == 115;
+          if (connection_control || wire_id == 92 || wire_id == 155 || wire_id == 342 ||
+              wire_id == 350 || camera_request) {
             if (*header != wire_id) return DataStatus::NoData;
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            if (wire_id == 115) {
+            if (connection_control) {
+              if (session->state != SessionState::LoginForwarded &&
+                  session->state != SessionState::Authenticated) return DataStatus::NoData;
+              if (wire_id == 5)
+                return packet_adapters::ValidateP2193Disconnect(body) ? DataStatus::HasData : DataStatus::NoData;
               packet_adapters::BootstrapControlFrame control;
               // Preserve the native timestamp because the reader applies its own unit conversion.
-              return (session->state == SessionState::LoginForwarded ||
-                      session->state == SessionState::Authenticated) &&
-                             packet_adapters::InspectBootstrapControlFrame(frame, control) ==
-                                 packet_adapters::BootstrapControlStatus::kValidated
-                         ? DataStatus::HasData : DataStatus::NoData;
+              return packet_adapters::InspectBootstrapControlFrame(frame, control) ==
+                             packet_adapters::BootstrapControlStatus::kValidated
+                  ? DataStatus::HasData : DataStatus::NoData;
             }
             if (session->state != SessionState::Authenticated) return DataStatus::NoData;
             if (camera_request) {
@@ -1906,8 +1957,9 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           }
           const bool world_edit = packet_adapters::IsP2193WorldEditRequest(wire_id);
           const bool education = packet_adapters::IsP2193EducationRequest(wire_id);
-          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 351 ||
-              world_edit || education) {
+          const bool permission_request = wire_id == 184 || wire_id == 185;
+          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 154 ||
+              wire_id == 315 || wire_id == 351 || world_edit || education || permission_request) {
             if (*header != wire_id || !record.p2193_resources.stackConfirmed() ||
                 !record.startGameForwarded || !record.authenticated_player ||
                 record.authenticated_player->runtime_id != record.startGameRuntimeId) return DataStatus::NoData;
@@ -1917,7 +1969,8 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                      session->connectionToken == candidate.identity.connectionToken;
             };
             if (!authenticated(record)) return DataStatus::NoData;
-            if (!record.p2193_spawn_forwarded && (world_edit || wire_id == 93 || wire_id == 138 || wire_id == 351))
+            if (!record.p2193_spawn_forwarded &&
+                (world_edit || permission_request || wire_id == 93 || wire_id == 138 || wire_id == 351))
               return DataStatus::NoData;
             if (wire_id == 74) {
               return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
@@ -1930,18 +1983,22 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               return packet_adapters::ValidateP2193EducationRequest(wire_id, body)
                   ? DataStatus::HasData : DataStatus::NoData;
             }
-            if (wire_id != 93) {
+            if (wire_id != 93 && wire_id != 315) {
               return packet_adapters::ValidateP2168PlayerRequest(wire_id, body, record.startGameRuntimeId)
                   ? DataStatus::HasData : DataStatus::NoData;
             }
             const auto player = *record.authenticated_player;
-            if (body.size() < 16 || packet_adapters::detail::p2225RosterPackUuid(body.substr(0, 16)) != player.uuid)
+            if (wire_id == 93 && (body.size() < 16 ||
+                packet_adapters::detail::p2225RosterPackUuid(body.substr(0, 16)) != player.uuid))
               return DataStatus::NoData;
-            // Large appearance records can be converted without holding the ingress lock.
+            // Large appearance and diagnostic records can be converted outside the ingress lock.
             lock.unlock();
             std::string converted;
-            if (packet_adapters::ConvertP2168PlayerSkinToP2225(body, converted) !=
-                packet_adapters::P2168PlayerSkinStatus::kConverted) return DataStatus::NoData;
+            const bool valid = wire_id == 93
+                ? packet_adapters::ConvertP2168PlayerSkinToP2225(body, converted) ==
+                      packet_adapters::P2168PlayerSkinStatus::kConverted
+                : packet_adapters::ConvertP2193DiagnosticsToP2225(body, converted);
+            if (!valid) return DataStatus::NoData;
             converted.insert(0, frame, 0, offset);
             lock.lock();
             const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
@@ -5784,6 +5841,30 @@ void DispatchLatestSend(
         }
       };
       const auto wire_id = static_cast<std::uint32_t>(id);
+      if (id == MinecraftPacketIds::PlaySound || id == MinecraftPacketIds::StopSound ||
+          id == MinecraftPacketIds::ClientboundUpdateSoundData || id == MinecraftPacketIds::RecordStarted) {
+        try {
+          if (!plugin.P2193PlayNotificationRuntime(selected, id)) return;
+          BinaryStream stream;
+          packet.write(stream);
+          auto sound = packet_adapters::PrepareP2193SoundPacket(wire_id, std::move(stream.mBuffer));
+          if (!sound || !plugin.IsLatestConnectionCurrent(source, selected)) return;
+          using Decision = P2193SoundDelivery::Decision;
+          const auto decision = plugin.QueueP2193Sound(selected, packet, std::move(*sound));
+          if (decision == Decision::QueueFull) {
+            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          if (decision != Decision::Drain) return;
+          while (auto outgoing = plugin.NextP2193Sound(selected)) {
+            if (!plugin.IsLatestConnectionCurrent(source, selected)) return;
+            origin(source, *outgoing, recipientSubId);
+          }
+        } catch (...) {
+          plugin.RejectLatestIngressSelection(selected);
+        }
+        return;
+      }
       const auto notification = packet_adapters::P2193SharedPlayNotificationBody(wire_id);
       using BodyPolicy = packet_adapters::P2193NotificationBody;
       const bool chat_or_command = packet_adapters::IsP2193ChatCommandNotification(wire_id);
@@ -5911,6 +5992,8 @@ void DispatchLatestSend(
         case MinecraftPacketIds::SendPartyDestinationCookie:
           if (disposition == LatestStartGameDisposition::Joining) sendControl();
           return;
+        case MinecraftPacketIds::ClientCacheMissResponsePacket:
+          return; // The current route delivers only uncached chunks.
         case MinecraftPacketIds::Disconnect: {
           auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
           if (reason >= Connection::DisconnectFailReason::Unknown &&
