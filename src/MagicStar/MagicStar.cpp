@@ -5124,10 +5124,24 @@ void DispatchLatestSend(
                             packet_adapters::P2168InventoryStatus::Converted;
               break;
             case MinecraftPacketIds::InventoryTransaction:
-              success = selected.item_binding &&
-                        packet_adapters::P2225InventoryTransactionToP2168(
-                            stream.mBuffer, target, *selected.item_binding) ==
-                            packet_adapters::P2168InventoryStatus::Converted;
+              if (selected.item_binding) {
+                success = packet_adapters::P2225InventoryTransactionToP2168(
+                              stream.mBuffer, target, *selected.item_binding) ==
+                          packet_adapters::P2168InventoryStatus::Converted;
+              } else if (recipientSubId == SubClientId::PrimaryClient &&
+                         packet.mSenderSubId == SubClientId::PrimaryClient) {
+                packet_adapters::P2168BootstrapTransactionShape shape;
+                auto status = packet_adapters::P2225BootstrapInventoryTransactionToP2168(
+                    stream.mBuffer, target, shape);
+                success = status == packet_adapters::P2168InventoryStatus::Converted;
+                if (!success) {
+                  plugin.getSelf().getLogger().warn(
+                      "MagicStar p2168_join stage=inventory_before_registry_rejected sequence={} "
+                      "bytes={} variant={} actions={} nonempty={} status={}",
+                      selected.sequence, stream.mBuffer.size(), shape.variant, shape.actions,
+                      shape.nonempty_items, static_cast<int>(status));
+                }
+              }
               break;
             case MinecraftPacketIds::InventorySlot:
               if (selected.item_binding) {
