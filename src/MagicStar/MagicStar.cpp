@@ -45,6 +45,7 @@
 #    include "MagicStar/PacketAdapters/p2168_start_game.h"
 #    include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
+#    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
@@ -366,8 +367,6 @@ enum class LatestStartGameDisposition {
   Convert,
   Reject
 };
-
-enum class P2193HandshakePhase { AwaitingChallenge, AwaitingReply, ReplyForwarded };
 
 bool OwnsLatestIngress(int protocol, LatestLoginState state) {
   return protocol == 2168 ||
@@ -702,7 +701,8 @@ public:
     bool IsLatestWorldProtocolReady(int protocol) const;
     bool IsLatestLoginCurrent(LatestConnectionSelection const&,
                               LatestLoginState);
-    bool ArmP2193HandshakeReply(LatestConnectionSelection const&);
+    bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
+    bool P2193ResourcesOpen(LatestConnectionSelection const&);
     void FinishP2193Close(LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
         BatchedNetworkPeer const*);
@@ -859,7 +859,7 @@ private:
         bool firstFrameObserved = false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
-        P2193HandshakePhase p2193_handshake = P2193HandshakePhase::AwaitingChallenge;
+        packet_adapters::P2193ResourceExchange p2193_resources;
         P2168RegistryPhase registry_phase = P2168RegistryPhase::kPending;
         std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
@@ -1206,15 +1206,17 @@ MagicStar::IngressRecord* MagicStar::FindLatestLoginRecord(
   return match;
 }
 
-bool MagicStar::ArmP2193HandshakeReply(LatestConnectionSelection const& expected) {
+bool MagicStar::AcceptP2193ServerSend(LatestConnectionSelection const& expected,
+                                      packet_adapters::P2193ServerSend send, std::string_view body) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 ||
-      record->p2193_handshake != P2193HandshakePhase::AwaitingChallenge) {
-    return false;
-  }
-  record->p2193_handshake = P2193HandshakePhase::AwaitingReply;
-  return true;
+  return record && record->protocol == 2193 && record->p2193_resources.acceptServerSend(send, body);
+}
+
+bool MagicStar::P2193ResourcesOpen(LatestConnectionSelection const& expected) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  return record && record->protocol == 2193 && record->p2193_resources.resourcesOpen();
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -1389,11 +1391,15 @@ bool MagicStar::prepareLatestLogin(
         return false;
       }
       if (record.protocol == 2193) {
-        if (header && *header == 4 && offset == frame.size() &&
-            record.p2193_handshake == P2193HandshakePhase::AwaitingReply &&
-            FindLatestLoginRecord(captured, LatestLoginState::Forwarded)) {
-          record.p2193_handshake = P2193HandshakePhase::ReplyForwarded;
-          return true;
+        if (header && FindLatestLoginRecord(captured, LatestLoginState::Forwarded)) {
+          auto action = record.p2193_resources.receive(*header, std::string_view(frame).substr(offset));
+          if (action != packet_adapters::P2193ClientAction::Reject) {
+            if (action == packet_adapters::P2193ClientAction::ForwardWithoutCache) {
+              // The 2193 world and blob mappings are not active.
+              frame[offset] = 0;
+            }
+            return true;
+          }
         }
         lock.unlock();
         RejectLatestIngressSelection(captured);
@@ -4821,38 +4827,81 @@ void DispatchLatestSend(
           packet.mSenderSubId != SubClientId::PrimaryClient) {
         return;
       }
-      bool forward = false;
-      if (id == MinecraftPacketIds::NetworkSettings) {
-        forward = disposition == LatestStartGameDisposition::Negotiating;
-      } else if (id == MinecraftPacketIds::Disconnect) {
-        // SubClientLoginNotBound and later reasons have no 2193 representation.
-        auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
-        forward = reason >= Connection::DisconnectFailReason::Unknown &&
-                  reason <= Connection::DisconnectFailReason::UnsupportedTransport;
-      } else if (id == MinecraftPacketIds::PlayStatus) {
-        auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
-        if (status == PlayStatus::LoginSuccess) {
-          forward = disposition == LatestStartGameDisposition::Authentication;
-        } else {
-          forward = status >= PlayStatus::LoginFailedClientOld &&
-                    status <= PlayStatus::LoginFailedEditorMismatchVanillaToEditor &&
-                    status != PlayStatus::PlayerSpawn;
-        }
-      } else if (id == MinecraftPacketIds::ServerToClientHandshake) {
-        forward = disposition == LatestStartGameDisposition::Authentication &&
-                  plugin.ArmP2193HandshakeReply(selected);
-      } else if (disposition == LatestStartGameDisposition::Authentication &&
-                 (id == MinecraftPacketIds::ResourcePacksInfo ||
-                  id == MinecraftPacketIds::ResourcePackStack || id == MinecraftPacketIds::StartGame)) {
-        plugin.rejectLatestStartGame(source, recipientSubId, selected);
-      }
-      if (forward && plugin.IsLatestConnectionCurrent(source, selected)) {
+      auto sendControl = [&] {
         try {
-          origin(source, packet, recipientSubId);
+          if (plugin.IsLatestConnectionCurrent(source, selected))
+            origin(source, packet, recipientSubId);
         } catch (...) {
           plugin.RejectLatestIngressSelection(selected);
         }
+      };
+      using Send = packet_adapters::P2193ServerSend;
+      Send send;
+      switch (id) {
+        case MinecraftPacketIds::NetworkSettings:
+          if (disposition == LatestStartGameDisposition::Negotiating) sendControl();
+          return;
+        case MinecraftPacketIds::Disconnect: {
+          auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
+          if (reason >= Connection::DisconnectFailReason::Unknown &&
+              reason <= Connection::DisconnectFailReason::UnsupportedTransport) sendControl();
+          return;
+        }
+        case MinecraftPacketIds::PlayStatus: {
+          auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
+          if (status != PlayStatus::LoginSuccess) {
+            if (status >= PlayStatus::LoginFailedClientOld &&
+                status <= PlayStatus::LoginFailedEditorMismatchVanillaToEditor &&
+                status != PlayStatus::PlayerSpawn) sendControl();
+            return;
+          }
+          send = Send::LoginSuccess;
+          break;
+        }
+        case MinecraftPacketIds::ServerToClientHandshake: send = Send::Challenge; break;
+        case MinecraftPacketIds::ResourcePacksInfo: send = Send::Info; break;
+        case MinecraftPacketIds::ResourcePackStack: send = Send::Stack; break;
+        case MinecraftPacketIds::ResourcePackDataInfo: send = Send::DataInfo; break;
+        case MinecraftPacketIds::ResourcePackChunkData: send = Send::Chunk; break;
+        case MinecraftPacketIds::LeviLaminaRuntimePacket:
+          try {
+            if (plugin.P2193ResourcesOpen(selected)) {
+              BinaryStream body;
+              packet.write(body);
+              if (packet_adapters::InspectP2168RuntimeRegistration(body.mBuffer) ==
+                      packet_adapters::P2168OptionalBootstrapStatus::kOmitted &&
+                  plugin.P2193ResourcesOpen(selected)) return;
+            }
+          } catch (...) {}
+          plugin.rejectLatestStartGame(source, recipientSubId, selected);
+          return;
+        case MinecraftPacketIds::StartGame:
+          plugin.rejectLatestStartGame(source, recipientSubId, selected);
+          return;
+        default: return;
       }
+      try {
+        BinaryStream body;
+        const bool resource = send != Send::Challenge && send != Send::LoginSuccess;
+        if (resource) packet.write(body);
+        if (disposition == LatestStartGameDisposition::Authentication &&
+            plugin.AcceptP2193ServerSend(selected, send, body.mBuffer) &&
+            plugin.IsLatestConnectionCurrent(source, selected)) {
+          if (resource) {
+            packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
+            origin(source, validated, recipientSubId);
+          } else {
+            origin(source, packet, recipientSubId);
+          }
+          if ((send == Send::LoginSuccess || send == Send::Info || send == Send::Stack) &&
+              plugin.IsLatestConnectionCurrent(source, selected))
+            plugin.getSelf().getLogger().info("MagicStar p2193_resource stage=sent sequence={} packet_id={}",
+                                             selected.sequence, static_cast<int>(id));
+          return;
+        }
+      } catch (...) {
+      }
+      plugin.rejectLatestStartGame(source, recipientSubId, selected);
       return;
     }
     if (id == MinecraftPacketIds::PlayStatus || id == MinecraftPacketIds::Disconnect) {
