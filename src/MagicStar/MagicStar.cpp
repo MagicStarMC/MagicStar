@@ -49,6 +49,7 @@
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
+#    include "MagicStar/PacketAdapters/p2193_actor_catalog.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
@@ -1270,12 +1271,12 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
   auto awaitingPacket = [&]() -> IngressRecord* {
     auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record || !record->p2193_resources.stackConfirmed()) return nullptr;
-    // BDS announces these registries before StartGame. Their native wire
-    // schemas are shared and do not reference the translated item registry.
+    // Structure registries and the initial roster can precede StartGame.
     if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
-        id == MinecraftPacketIds::SyncWorldClocks) return record;
+        id == MinecraftPacketIds::SyncWorldClocks || id == MinecraftPacketIds::PlayerList) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
     if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
+        id == MinecraftPacketIds::SyncActorProperty || id == MinecraftPacketIds::PlayerSkin ||
         id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
         id == MinecraftPacketIds::ChunkRadiusUpdated) return record;
     if (!record->p2193_item_binding) return id == MinecraftPacketIds::ItemRegistryPacket ? record : nullptr;
@@ -1322,6 +1323,23 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       if (native.mBuffer.size() != 7667 || Sha256Lowercase(native.mBuffer) !=
           "6c444ef1401a2a7f0dcd1de4eb744b9235b8bd578035f626562e48f732a0fb69") return {};
       converted = std::move(native.mBuffer);
+      break;
+    case MinecraftPacketIds::AvailableActorIDList:
+      if (!packet_adapters::ConvertP2225ActorCatalogToP2193(native.mBuffer, converted, Sha256Lowercase))
+        return {};
+      break;
+    case MinecraftPacketIds::SyncActorProperty:
+      if (!packet_adapters::IsP2193VanillaActorProperty(native.mBuffer, Sha256Lowercase)) return {};
+      converted = std::move(native.mBuffer);
+      break;
+    case MinecraftPacketIds::PlayerList:
+      // 2193 and 2168 share the placement of PlayFabID in the skin record.
+      if (packet_adapters::ConvertP2225PlayerListToP2168(native.mBuffer, converted) !=
+          packet_adapters::PlayerListConversionStatus::Converted) return {};
+      break;
+    case MinecraftPacketIds::PlayerSkin:
+      if (packet_adapters::ConvertP2225PlayerSkinToP2168(native.mBuffer, converted) !=
+          packet_adapters::P2168PlayerSkinStatus::kConverted) return {};
       break;
     case MinecraftPacketIds::Respawn: {
       const auto respawn = packet_adapters::ReadBootstrapRespawn(native.mBuffer);
@@ -5040,7 +5058,7 @@ void DispatchLatestSend(
             origin(source, *outgoing, recipientSubId);
             if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
                 id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
-                id == MinecraftPacketIds::PlayStatus) {
+                id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
               plugin.getSelf().getLogger().info("MagicStar p2193_join stage=sent sequence={} packet_id={}",
                                                 selected.sequence, static_cast<int>(id));
             }
@@ -5097,6 +5115,10 @@ void DispatchLatestSend(
         case MinecraftPacketIds::StartGame:
         case MinecraftPacketIds::ItemRegistryPacket:
         case MinecraftPacketIds::BiomeDefinitionList:
+        case MinecraftPacketIds::AvailableActorIDList:
+        case MinecraftPacketIds::SyncActorProperty:
+        case MinecraftPacketIds::PlayerList:
+        case MinecraftPacketIds::PlayerSkin:
         case MinecraftPacketIds::Respawn:
         case MinecraftPacketIds::ChunkRadiusUpdated:
         case MinecraftPacketIds::NetworkChunkPublisherUpdate:
