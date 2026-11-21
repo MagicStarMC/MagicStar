@@ -11,6 +11,7 @@ namespace magicstar::packet_adapters {
 
 inline constexpr std::size_t kPlayerAuthInputFrameBudget = 1024 * 1024;
 enum class PlayerAuthInputConversionStatus { Converted, Malformed, Unsupported, TooLarge };
+enum class PlayerMovementInputStatus { Valid, Unsupported, Malformed };
 
 struct P2225OrdinaryPlayerAuthInputLayout {
     std::array<bool, 66> flags{};
@@ -49,12 +50,8 @@ private:
     std::string_view mBytes;
     std::size_t mOffset = 0;
 };
-} // namespace detail
-
 [[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
-validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
-    if (body.size() > kPlayerAuthInputFrameBudget) { return std::nullopt; }
-    detail::PlayerAuthInputCursor cursor(body);
+readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     P2225OrdinaryPlayerAuthInputLayout layout;
     if (!cursor.floats(8)) { return std::nullopt; }
     auto count = cursor.var32();
@@ -75,15 +72,74 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     // The native factory emits Count(3). Retain that sentinel for its guard;
     // actual legacy clients are restricted to models 0..2 by the converter.
     layout.interactionModel = *interactionModel / 2;
+    return layout;
+}
+
+[[nodiscard]] inline bool readP2225PlayerAuthInputTail(PlayerAuthInputCursor& cursor) {
+    auto rotation = cursor.presence();
+    if (!rotation || (*rotation && !cursor.floats(2))) { return false; }
+    auto vehicle = cursor.presence();
+    return vehicle && (!*vehicle || cursor.var64()) && cursor.floats(7) && cursor.end();
+}
+
+[[nodiscard]] inline PlayerMovementInputStatus readP2225PlayerBlockActions(
+    PlayerAuthInputCursor& cursor, const P2225OrdinaryPlayerAuthInputLayout& layout
+) {
+    using Status = PlayerMovementInputStatus;
+    auto block_actions = cursor.presence();
+    if (!block_actions) return Status::Malformed;
+    if (!*block_actions) return Status::Valid;
+    auto count = cursor.var32();
+    if (!count || *count > 100) return Status::Malformed;
+    bool supported = layout.flags[35];
+    for (std::uint32_t index = 0; index < *count; ++index) {
+        auto action = cursor.var32();
+        if (!action) return Status::Malformed;
+        // Start, abort, stop, crack, predict and continue are signed VarInts.
+        if (*action != 0 && *action != 2 && *action != 4 &&
+            *action != 36 && *action != 52 && *action != 54) {
+            supported = false;
+        }
+        for (unsigned field = 0; field < 4; ++field) {
+            if (!cursor.var32()) return Status::Malformed;
+        }
+    }
+    return supported ? Status::Valid : Status::Unsupported;
+}
+} // namespace detail
+
+[[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
+validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
+    if (body.size() > kPlayerAuthInputFrameBudget) { return std::nullopt; }
+    detail::PlayerAuthInputCursor cursor(body);
+    auto layout = detail::readP2225PlayerAuthInputPrefix(cursor);
+    if (!layout) { return std::nullopt; }
     for (unsigned index = 0; index < 3; ++index) {
         auto present = cursor.presence();
         if (!present || *present) { return std::nullopt; }
     }
-    auto rotation = cursor.presence();
-    if (!rotation || (*rotation && !cursor.floats(2))) { return std::nullopt; }
-    auto vehicle = cursor.presence();
-    if (!vehicle || (*vehicle && !cursor.var64()) || !cursor.floats(7) || !cursor.end()) { return std::nullopt; }
+    if (!detail::readP2225PlayerAuthInputTail(cursor)) { return std::nullopt; }
     return layout;
+}
+
+[[nodiscard]] inline PlayerMovementInputStatus inspectP2225PlayerMovementInputBody(
+    std::string_view body
+) {
+    using Status = PlayerMovementInputStatus;
+    if (body.size() > kPlayerAuthInputFrameBudget) { return Status::Malformed; }
+    detail::PlayerAuthInputCursor cursor(body);
+    auto layout = detail::readP2225PlayerAuthInputPrefix(cursor);
+    if (!layout) { return Status::Malformed; }
+    // Item interaction and item stack requests need the connection's item binding.
+    for (unsigned inventory_field = 0; inventory_field < 2; ++inventory_field) {
+        auto present = cursor.presence();
+        if (!present) { return Status::Malformed; }
+        if (*present) { return Status::Unsupported; }
+    }
+    const auto actions = detail::readP2225PlayerBlockActions(cursor, *layout);
+    if (actions == Status::Malformed) return actions;
+    if (!detail::readP2225PlayerAuthInputTail(cursor)) { return Status::Malformed; }
+    return actions;
 }
 
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
