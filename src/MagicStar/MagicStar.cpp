@@ -139,6 +139,7 @@
 #    include "mc/network/packet/LocatorBarPacket.h"
 #    include "mc/network/packet/PlayerLocationPacket.h"
 #    include "mc/network/packet/StructureTemplateDataResponsePacket.h"
+#    include "mc/network/packet/NpcDialoguePacket.h"
 #    include "mc/network/packet/ShowStoreOfferPacket.h"
 #    include "mc/network/packet/AgentAnimationPacket.h"
 #    include "mc/network/packet/MovementEffectPacket.h"
@@ -1377,7 +1378,9 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
        !packet_adapters::IsP2193PackControlNotification(static_cast<std::uint32_t>(packet_id)))) {
     return std::nullopt;
   }
-  if (packet_adapters::IsP2193DataDrivenUiNotification(static_cast<std::uint32_t>(packet_id))) {
+  if (packet_adapters::IsP2193DataDrivenUiNotification(static_cast<std::uint32_t>(packet_id)) ||
+      packet_id == MinecraftPacketIds::StructureTemplateDataExportResponse ||
+      packet_id == MinecraftPacketIds::NpcDialoguePacket) {
     if (!record->p2193_spawn_forwarded) return std::nullopt;
     const auto session = mSessions.lookup(record->identity.ownerKey);
     if (!session || session->state != SessionState::Authenticated || session->protocol != 2193 ||
@@ -1901,7 +1904,10 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                            packet_adapters::ValidateP2168PlayerServiceRequest(wire_id, body)
                        ? DataStatus::HasData : DataStatus::NoData;
           }
-          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 351) {
+          const bool world_edit = packet_adapters::IsP2193WorldEditRequest(wire_id);
+          const bool education = packet_adapters::IsP2193EducationRequest(wire_id);
+          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 351 ||
+              world_edit || education) {
             if (*header != wire_id || !record.p2193_resources.stackConfirmed() ||
                 !record.startGameForwarded || !record.authenticated_player ||
                 record.authenticated_player->runtime_id != record.startGameRuntimeId) return DataStatus::NoData;
@@ -1911,7 +1917,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                      session->connectionToken == candidate.identity.connectionToken;
             };
             if (!authenticated(record)) return DataStatus::NoData;
-            if (!record.p2193_spawn_forwarded && (wire_id == 93 || wire_id == 138 || wire_id == 351))
+            if (!record.p2193_spawn_forwarded && (world_edit || wire_id == 93 || wire_id == 138 || wire_id == 351))
               return DataStatus::NoData;
             if (wire_id == 74) {
               return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
@@ -1919,6 +1925,10 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             }
             if (wire_id == 351) {
               return packet_adapters::ValidateP2193FurnaceOptions(body) ? DataStatus::HasData : DataStatus::NoData;
+            }
+            if (education) {
+              return packet_adapters::ValidateP2193EducationRequest(wire_id, body)
+                  ? DataStatus::HasData : DataStatus::NoData;
             }
             if (wire_id != 93) {
               return packet_adapters::ValidateP2168PlayerRequest(wire_id, body, record.startGameRuntimeId)
@@ -5736,6 +5746,14 @@ bool MagicStar::validateLatestStartGameAbi() {
     return false;
 }
 
+bool ValidateLegacyLocatorBar(const LocatorBarPacket& packet) {
+    constexpr std::size_t kMaxWaypoints = 40000;
+    const auto& waypoints = *packet.mWaypoints;
+    return waypoints.size() <= kMaxWaypoints && std::ranges::all_of(waypoints, [](const auto& waypoint) {
+        return waypoint.mAction <= ServerWaypointGroup::Action::Update;
+    });
+}
+
 template <typename NativeSend>
 void DispatchLatestSend(
     MagicStar& plugin,
@@ -5794,6 +5812,20 @@ void DispatchLatestSend(
             if (id == MinecraftPacketIds::ClientboundTextureShiftPacket &&
                 static_cast<const ClientboundTextureShiftPacket&>(packet).mAction >
                     ClientboundTextureShiftPacketPayload::Action::Sync) return;
+            if (id == MinecraftPacketIds::SetLastHurtBy) {
+              const ActorType attacker = static_cast<const SetLastHurtByPacket&>(packet).mLastHurtBy;
+              if (attacker == ActorType::Frostbite || attacker == ActorType::IceBall) return;
+            }
+            if (id == MinecraftPacketIds::LocatorBarPacket &&
+                !ValidateLegacyLocatorBar(static_cast<const LocatorBarPacket&>(packet))) return;
+            if (id == MinecraftPacketIds::StructureTemplateDataExportResponse &&
+                static_cast<const StructureTemplateDataResponsePacket&>(packet).mResponseType >
+                    StructureTemplateResponseType::Query) return;
+            if (id == MinecraftPacketIds::NpcDialoguePacket) {
+              using Action = NpcDialoguePacketPayload::NpcDialogueActionType;
+              const Action action = static_cast<const NpcDialoguePacket&>(packet).mNpcDialogueActionType;
+              if (action != Action::Open && action != Action::Close) return;
+            }
             sendControl();
             return;
           }
@@ -6181,12 +6213,7 @@ void DispatchLatestSend(
             }
           }
           if (id == MinecraftPacketIds::LocatorBarPacket) {
-            constexpr std::size_t kMaxWaypoints = 40000;
-            const auto& waypoints = *static_cast<const LocatorBarPacket&>(packet).mWaypoints;
-            if (waypoints.size() > kMaxWaypoints) return;
-            for (const auto& waypoint : waypoints) {
-              if (waypoint.mAction > ServerWaypointGroup::Action::Update) return;
-            }
+            if (!ValidateLegacyLocatorBar(static_cast<const LocatorBarPacket&>(packet))) return;
             if (!plugin.IsLatestConnectionCurrent(source, selected)) {
               plugin.rejectLatestStartGame(source, recipientSubId, selected);
               return;
