@@ -14,6 +14,7 @@ void runCatalogBoundSchemaFingerprintTests();
 void runReferenceBootstrapCodecTests();
 void runReferencePacketFramingTests();
 void runProtocolPrimitivesTests();
+void runStartGameCodecTests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
 } // namespace magicstar::tests
@@ -28,6 +29,7 @@ int main() {
 #endif
 #if !defined(MAGICSTAR_RUNTIME_TESTS_ONLY)
         magicstar::tests::runProtocolPrimitivesTests();
+        magicstar::tests::runStartGameCodecTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();
