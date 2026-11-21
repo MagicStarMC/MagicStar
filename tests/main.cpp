@@ -16,6 +16,7 @@ void runReferencePacketFramingTests();
 void runProtocolPrimitivesTests();
 void runStartGameCodecTests();
 void runSharedPlayPacketsTests();
+void runChatCommands2193Tests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
 } // namespace magicstar::tests
@@ -32,6 +33,7 @@ int main() {
         magicstar::tests::runProtocolPrimitivesTests();
         magicstar::tests::runStartGameCodecTests();
         magicstar::tests::runSharedPlayPacketsTests();
+        magicstar::tests::runChatCommands2193Tests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();

@@ -54,6 +54,7 @@
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #    include "MagicStar/PacketAdapters/p2193_shared_play.h"
+#    include "MagicStar/PacketAdapters/p2193_chat_commands.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
 #    include "MagicStar/PacketAdapters/p2193_inventory.h"
@@ -791,7 +792,9 @@ public:
                               LatestLoginState);
     bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
     bool CanOmitP2193Registration(LatestConnectionSelection const&);
-    bool CanSendP2193SharedPlayNotification(LatestConnectionSelection const&);
+    bool CanSendP2193SharedPlayNotification(LatestConnectionSelection const&, MinecraftPacketIds);
+    enum class P2193CommandCatalog { Pending, Published };
+    bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&);
     void FinishP2193Close(LatestConnectionSelection const&) noexcept;
@@ -965,6 +968,7 @@ private:
         std::shared_ptr<const packet_adapters::P2193ItemBinding> p2193_item_binding;
         bool p2193_biomes_forwarded = false;
         bool p2193_spawn_forwarded = false;
+        P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2168InventoryState p2168_inventory;
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
         bool recipe_send_pending = false;
@@ -1341,11 +1345,33 @@ bool MagicStar::CanOmitP2193Registration(LatestConnectionSelection const& expect
          (record->p2193_resources.resourcesOpen() || record->p2193_resources.stackConfirmed());
 }
 
-bool MagicStar::CanSendP2193SharedPlayNotification(LatestConnectionSelection const& expected) {
+bool MagicStar::CanSendP2193SharedPlayNotification(
+    LatestConnectionSelection const& expected, MinecraftPacketIds packet_id) {
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  return record && record->protocol == 2193 && record->startGameForwarded &&
-         record->p2193_resources.stackConfirmed();
+  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
+      !record->p2193_resources.stackConfirmed()) return false;
+  switch (packet_id) {
+    case MinecraftPacketIds::ContainerOpen:
+    case MinecraftPacketIds::ContainerClose:
+    case MinecraftPacketIds::ContainerSetData:
+      return record->p2193_spawn_forwarded && record->p2193_item_binding != nullptr;
+    case MinecraftPacketIds::UpdateSoftEnum:
+      return record->p2193_command_catalog == P2193CommandCatalog::Published;
+    default:
+      return true;
+  }
+}
+
+bool MagicStar::SetP2193CommandCatalog(
+    LatestConnectionSelection const& expected, P2193CommandCatalog publication) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
+      !record->p2193_resources.stackConfirmed()) return false;
+  // The send callback can reenter with dependent enum updates.
+  record->p2193_command_catalog = publication;
+  return true;
 }
 
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
@@ -1722,15 +1748,21 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             }
             return DataStatus::HasData;
           }
+          if ((*header & 0x3ffU) == 94) return DataStatus::NoData; // Split-screen is outside primary routing.
+          const bool chat_or_command = packet_adapters::IsP2193ChatCommandRequest(*header);
           if (*header <= 0x3ffU && record.startGameForwarded &&
               record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
-              packet_adapters::IsP2193SharedPlayRequest(*header)) {
+              (chat_or_command || packet_adapters::IsP2193SharedPlayRequest(*header))) {
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->state != SessionState::Authenticated ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            return packet_adapters::ValidateP2193SharedPlayRequest(*header, body)
-                       ? DataStatus::HasData : DataStatus::NoData;
+            if ((chat_or_command || *header == 47 || *header == 307) &&
+                !record.p2193_spawn_forwarded) return DataStatus::NoData;
+            const auto valid = chat_or_command
+                ? packet_adapters::ValidateP2193ChatCommandRequest(*header, body)
+                : packet_adapters::ValidateP2193SharedPlayRequest(*header, body);
+            return valid ? DataStatus::HasData : DataStatus::NoData;
           }
           if (record.p2193_biomes_forwarded && *header <= 0x3ffU) {
             const auto id = static_cast<MinecraftPacketIds>(*header);
@@ -2972,6 +3004,9 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (accepted) converted = frame;
         break;
       }
+      case 94:   // SubClientLogin
+        // A split-screen login has its own identity and needs a separate route.
+        return NetworkPeer::DataStatus::NoData;
       case 156:  // PacketViolationWarning
       case 305:  // RefreshEntitlements
         // Neither notification has a dedicated-server handler override.
@@ -5519,16 +5554,37 @@ void DispatchLatestSend(
         }
       };
       const auto wire_id = static_cast<std::uint32_t>(id);
-      if (packet_adapters::IsP2193SharedPlayNotification(wire_id)) {
+      const auto notification = packet_adapters::P2193SharedPlayNotificationBody(wire_id);
+      using BodyPolicy = packet_adapters::P2193NotificationBody;
+      const bool chat_or_command = packet_adapters::IsP2193ChatCommandNotification(wire_id);
+      if (notification != BodyPolicy::Unrouted || chat_or_command) {
         try {
-          if (!plugin.CanSendP2193SharedPlayNotification(selected)) return;
-          if (id == MinecraftPacketIds::SetPlayerGameType ||
-              id == MinecraftPacketIds::SetDefaultGameType) {
-            BinaryStream body;
-            packet.write(body);
-            if (!packet_adapters::ValidateP2193SharedPlayRequest(wire_id, body.mBuffer)) return;
+          if (!plugin.CanSendP2193SharedPlayNotification(selected, id)) return;
+          if (notification == BodyPolicy::Preserve) {
+            sendControl();
+            return;
           }
-          sendControl();
+          BinaryStream body;
+          packet.write(body);
+          if (chat_or_command) {
+            std::string target;
+            const auto valid = packet_adapters::ConvertP2225ChatCommandNotificationToP2193(
+                wire_id, body.mBuffer, target);
+            if (id == MinecraftPacketIds::AvailableCommands) {
+              using Catalog = MagicStar::P2193CommandCatalog;
+              if (!plugin.SetP2193CommandCatalog(selected, valid ? Catalog::Published : Catalog::Pending))
+                return;
+            }
+            if (!valid) return;
+            body.mBuffer.swap(target);
+          } else if (!packet_adapters::ValidateP2193SharedPlayNotification(wire_id, body.mBuffer)) {
+            return;
+          }
+          if (plugin.CanSendP2193SharedPlayNotification(selected, id) &&
+              plugin.IsLatestConnectionCurrent(source, selected)) {
+            packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
+            origin(source, validated, recipientSubId);
+          }
         } catch (...) {
           plugin.RejectLatestIngressSelection(selected);
         }
