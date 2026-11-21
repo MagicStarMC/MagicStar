@@ -2393,6 +2393,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       case 141:
       case 152:
       case 154:
+      case 171:
+      case 178:
       case 184:
       case 185:
       case 306:
