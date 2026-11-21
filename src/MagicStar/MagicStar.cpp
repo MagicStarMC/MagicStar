@@ -459,10 +459,16 @@ bool IsP2193ItemBindingPacket(MinecraftPacketIds id) {
     case MinecraftPacketIds::PlayerHotbar:
     case MinecraftPacketIds::InventoryContent:
     case MinecraftPacketIds::InventorySlot:
+    case MinecraftPacketIds::CompletedUsingItem:
       return true;
     default:
       return false;
   }
+}
+
+bool IsP2193BlockUpdatePacket(MinecraftPacketIds id) {
+  return id == MinecraftPacketIds::UpdateBlock || id == MinecraftPacketIds::UpdateBlockSynced ||
+         id == MinecraftPacketIds::UpdateSubChunkBlocks;
 }
 
 enum class P2168RegistryPhase { kPending, kSending, kSent };
@@ -1325,10 +1331,12 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   using Disposition = P2193WorldSendDisposition;
   const auto id = packet.getId();
   const bool needs_item_binding = IsP2193ItemBindingPacket(id);
+  const bool gameplay_feedback = needs_item_binding || IsP2193BlockUpdatePacket(id) ||
+                                 id == MinecraftPacketIds::ItemStackResponse;
   auto awaitingPacket = [&]() -> IngressRecord* {
     auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record) return nullptr;
-    if (needs_item_binding) return record;
+    if (gameplay_feedback) return record;
     if (!record->p2193_resources.stackConfirmed()) return nullptr;
     // Structure registries and the initial roster can precede StartGame.
     if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
@@ -1352,13 +1360,11 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     const auto* record = awaitingPacket();
     if (!record) return {};
     runtimeId = record->startGameRuntimeId;
-    if (needs_item_binding) {
-      // Native inventory may begin before spawn. Its numbers refer to the
-      // registry already advertised on this generation.
-      if (!record->p2193_resources.stackConfirmed() || !record->startGameForwarded ||
-          !record->p2193_item_binding) return {Disposition::Skip, {}};
-      item_binding = record->p2193_item_binding;
-    }
+    // Inventory can begin before PlayerSpawn, once its registry is published.
+    if (gameplay_feedback &&
+        (!record->p2193_resources.stackConfirmed() || !record->startGameForwarded ||
+         (needs_item_binding && !record->p2193_item_binding))) return {Disposition::Skip, {}};
+    if (needs_item_binding) item_binding = record->p2193_item_binding;
   }
 
   BinaryStream native;
@@ -1453,7 +1459,9 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       if (status != Status::Converted) return {};
       break;
     }
-    case MinecraftPacketIds::UpdateBlock: {
+    case MinecraftPacketIds::UpdateBlock:
+    case MinecraftPacketIds::UpdateBlockSynced:
+    case MinecraftPacketIds::UpdateSubChunkBlocks: {
       using Status = packet_adapters::P2225ChunkConversionStatus;
       const auto status = packet_adapters::detail::ConvertBlockUpdate<
           packet_adapters::detail::P2193ChunkTarget>(
@@ -1465,6 +1473,14 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     case MinecraftPacketIds::ActorEvent: {
       using Status = packet_adapters::P2193InventoryStatus;
       const auto status = packet_adapters::ConvertP2225ActorEventToP2193(
+          native.mBuffer, converted, *item_binding);
+      if (status == Status::Unsupported) return {Disposition::Skip, {}};
+      if (status != Status::Converted) return {};
+      break;
+    }
+    case MinecraftPacketIds::CompletedUsingItem: {
+      using Status = packet_adapters::P2193InventoryStatus;
+      const auto status = packet_adapters::ConvertP2225CompletedUsingItemToP2193(
           native.mBuffer, converted, *item_binding);
       if (status == Status::Unsupported) return {Disposition::Skip, {}};
       if (status != Status::Converted) return {};
@@ -1729,6 +1745,7 @@ LatestIngressResult MagicStar::prepareLatestIngressFrame(
               }
               [[fallthrough]];
               case MinecraftPacketIds::InventoryTransaction:
+              case MinecraftPacketIds::ItemStackRequest:
               case MinecraftPacketIds::PlayerEquipment: {
                 if (!record.p2193_spawn_forwarded) break;
                 const auto authenticated = [&] {
@@ -1772,9 +1789,12 @@ LatestIngressResult MagicStar::prepareLatestIngressFrame(
                 if (id == MinecraftPacketIds::PlayerEquipment) {
                   status = packet_adapters::ConvertP2193EquipmentBodyToP2225(
                       body, converted, runtime, *binding, resolveLatestStackRequestItem);
+                } else if (id == MinecraftPacketIds::ItemStackRequest) {
+                  status = packet_adapters::ConvertP2193StackRequestToP2225(
+                      body, converted, *binding, ResolveLatestNamedItem);
                 } else {
                   const packet_adapters::P2193InteractionAccess access{
-                      *binding, resolveLatestStackRequestItem, blockAtPlayer};
+                      *binding, resolveLatestStackRequestItem, blockAtPlayer, ResolveLatestNamedItem};
                   status = id == MinecraftPacketIds::InventoryTransaction
                       ? packet_adapters::ConvertP2193TransactionToP2225(body, converted, access)
                       : packet_adapters::ConvertP2193GameplayInputToP2225(body, converted, access);
@@ -5367,7 +5387,7 @@ void DispatchLatestSend(
         default:
           if (IsP2193NativeWorldEnvironmentPacket(id) || IsP2193ActorPacket(id) ||
               IsP2193NativeMovementPacket(id) || IsP2193ItemBindingPacket(id) ||
-              id == MinecraftPacketIds::UpdateBlock ||
+              IsP2193BlockUpdatePacket(id) ||
               id == MinecraftPacketIds::ItemStackResponse) sendWorld();
           return;
       }
