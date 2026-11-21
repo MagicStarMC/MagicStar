@@ -15,12 +15,15 @@ void require(bool condition, const char* message) {
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
-    require(IsP2193SharedPlayNotification(108) && !IsP2193SharedPlayRequest(108),
+    const auto is_notification = [](std::uint32_t id) {
+        return P2193SharedPlayNotificationBody(id) != P2193NotificationBody::Unrouted;
+    };
+    require(is_notification(108) && !IsP2193SharedPlayRequest(108),
             "scoreboard must remain server-owned");
-    require(IsP2193SharedPlayNotification(100) && !IsP2193SharedPlayRequest(100)
-                && !IsP2193SharedPlayNotification(101),
+    require(is_notification(100) && !IsP2193SharedPlayRequest(100)
+                && !is_notification(101),
             "form open and form reply have different directions");
-    require(!IsP2193SharedPlayNotification(164) && !IsP2193SharedPlayNotification(353),
+    require(!is_notification(164) && !is_notification(353),
             "pending layouts must remain outside the verified shared route");
 
     constexpr std::string_view absent("\x07\x00\x00", 3);
@@ -43,11 +46,33 @@ void runSharedPlayPacketsTests() {
                 && !ValidateP2193SharedPlayRequest(60, std::string_view("\x83\x00", 2)),
             "difficulty is a canonical unsigned value from zero through three");
     for (auto id : {62U, 105U}) {
-        require(IsP2193SharedPlayNotification(id)
+        require(is_notification(id)
                     && ValidateP2193SharedPlayRequest(id, std::string_view("\x0c", 1))
                     && !ValidateP2193SharedPlayRequest(id, std::string_view("\x01", 1)),
                 "game type uses the supported signed enum subset in both directions");
     }
+    std::string close("\x02\x25\x01", 3);
+    require(ValidateP2193SharedPlayRequest(47, close), "2193 container close can name type 37");
+    require(!ValidateP2168ContainerClose(close), "2168 container close must still reject type 37");
+    close[1] = '\x26';
+    require(!ValidateP2193SharedPlayRequest(47, close), "2193 cannot name type 38");
+    close[1] = '\x25';
+    close[2] = '\x02';
+    require(!ValidateP2193SharedPlayNotification(47, close), "container close flag must be canonical");
+    require(ValidateP2193SharedPlayNotification(46, std::string_view("\x02\x25\x00\x00\x00\x00", 6))
+                && !ValidateP2193SharedPlayNotification(46, std::string_view("\x02\x26\x00\x00\x00\x00", 6)),
+            "container open must require a target container kind");
+    require(ValidateP2193SharedPlayNotification(307, std::string_view("\x0c\x06\x00\x06\x06", 5))
+                && !ValidateP2193SharedPlayRequest(307, std::string_view("\x0e\x06\x00\x06\x06", 5)),
+            "inventory options must preserve the shared enum bounds");
+    std::string effect("\x01\x01\x4a\x02\x01\x04\x00\x01", 8);
+    require(ValidateP2193SharedPlayNotification(28, effect), "effect 37 should be delivered");
+    effect[2] = '\x4c';
+    require(!ValidateP2193SharedPlayNotification(28, effect), "effect 38 has no 2193 representation");
+    effect[2] = '\x02';
+    effect[1] = '\x04';
+    require(!ValidateP2193SharedPlayNotification(28, effect), "unknown effect operations should be omitted");
+
 }
 
 } // namespace magicstar::tests
