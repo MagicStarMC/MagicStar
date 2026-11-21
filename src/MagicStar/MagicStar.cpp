@@ -38,6 +38,7 @@
 #    include "MagicStar/PacketAdapters/p2168_player_chat.h"
 #    include "MagicStar/PacketAdapters/p2168_player_requests.h"
 #    include "MagicStar/PacketAdapters/p2168_diagnostics.h"
+#    include "MagicStar/PacketAdapters/p2168_boss_event.h"
 #    include "MagicStar/PacketAdapters/p2168_player_skin.h"
 #    include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
 #    include "MagicStar/PacketAdapters/bootstrap_control.h"
@@ -471,6 +472,7 @@ struct P2168PlayerIdentity {
 struct P2168IngressSelection {
   LatestConnectionSelection connection;
   std::optional<std::uint64_t> player_runtime_id;
+  std::optional<std::int64_t> player_unique_id;
   std::optional<P2168PlayerIdentity> authenticated_player;
   std::thread::id simulation_thread;
 };
@@ -738,7 +740,8 @@ public:
     bool BindP2168PlayerIdentity(
         LatestConnectionSelection const&, P2168PlayerIdentity const&);
     bool IsP2168StartGamePlayerCurrent(
-        NetworkIdentifier const&, LatestConnectionSelection const&, std::uint64_t);
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        std::uint64_t runtime_id, std::int64_t unique_id);
     bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
@@ -757,7 +760,8 @@ public:
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-        std::uint64_t runtimeId, SubClientId recipientSubId
+        std::uint64_t runtimeId, SubClientId recipientSubId,
+        std::optional<std::int64_t> uniqueId = std::nullopt
     ) noexcept;
 #endif
 
@@ -901,6 +905,7 @@ private:
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
+        std::optional<std::int64_t> startGamePlayerUniqueId;
         std::optional<P2168PlayerIdentity> authenticated_player;
         std::optional<std::uint64_t> loadingEndTick;
         bool initialPositionReported = false;
@@ -1395,6 +1400,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestLogin(
           }
           if (record.startGameForwarded && record.startGameRuntimeId != 0) {
             selected.player_runtime_id = record.startGameRuntimeId;
+            selected.player_unique_id = record.startGamePlayerUniqueId;
           }
           selected.authenticated_player = record.authenticated_player;
           selected.simulation_thread = mLatestLevelThread;
@@ -2042,13 +2048,14 @@ bool MagicStar::BindP2168PlayerIdentity(
 
 bool MagicStar::IsP2168StartGamePlayerCurrent(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,
-    std::uint64_t runtime_id) {
+    std::uint64_t runtime_id, std::int64_t unique_id) {
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindP2168RegistrySendRecord(identity, selected);
   return record && runtime_id != 0 &&
          (!record->startGameForwarded ||
-          record->startGameRuntimeId == runtime_id) &&
+          (record->startGameRuntimeId == runtime_id &&
+           record->startGamePlayerUniqueId == unique_id)) &&
          (!record->authenticated_player ||
           record->authenticated_player->runtime_id == runtime_id);
 }
@@ -2295,6 +2302,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     bool accepted = false;
     switch (packet_id) {
       case 56:
+      case 74:
       case 93: {
         if ((*header >> 10) != 0 || !snapshot.player_runtime_id ||
             !snapshot.authenticated_player ||
@@ -2303,7 +2311,14 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
           break;
         }
         const auto body = std::string_view(frame).substr(offset);
-        if (packet_id == 93) {
+        if (packet_id == 74) {
+          if (!snapshot.player_unique_id ||
+              !packet_adapters::ConvertP2168BossEventToP2225(
+                  body, *snapshot.player_unique_id, converted)) {
+            break;
+          }
+          converted.insert(0, frame, 0, offset);
+        } else if (packet_id == 93) {
           std::string native_body;
           if (packet_adapters::ConvertP2168PlayerSkinToP2225(body, native_body) !=
                   packet_adapters::P2168PlayerSkinStatus::kConverted ||
@@ -2322,15 +2337,16 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
             selected.connection_identity, selected);
         if (!record || !record->startGameForwarded ||
             record->startGameRuntimeId != *snapshot.player_runtime_id ||
-            record->authenticated_player != snapshot.authenticated_player) {
+            record->authenticated_player != snapshot.authenticated_player ||
+            (packet_id == 74 && record->startGamePlayerUniqueId !=
+                                    snapshot.player_unique_id)) {
           break;
         }
         const auto session = mSessions.lookup(record->identity.ownerKey);
         if (session && session->state == SessionState::Authenticated &&
             session->protocol == 2168 &&
             session->connectionToken == record->identity.connectionToken) {
-          // Native skin and block-entity handlers retain content and edit
-          // authority; only this authenticated player's frame is published.
+          // Native handlers retain content, editing and boss membership authority.
           frame.swap(converted);
           return NetworkPeer::DataStatus::HasData;
         }
@@ -2728,7 +2744,8 @@ void MagicStar::rejectLatestStartGame(
 
 void MagicStar::markLatestStartGameForwarded(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    std::uint64_t runtimeId, SubClientId recipientSubId) noexcept {
+    std::uint64_t runtimeId, SubClientId recipientSubId,
+    std::optional<std::int64_t> uniqueId) noexcept {
   if (!expected.peer || runtimeId == 0 ||
       recipientSubId != SubClientId::PrimaryClient) {
     return;
@@ -2753,7 +2770,10 @@ void MagicStar::markLatestStartGameForwarded(
         return;
       }
       if (record.protocol == 2168 &&
-          ((record.startGameForwarded && record.startGameRuntimeId != runtimeId) ||
+          (!uniqueId ||
+           (record.startGameForwarded &&
+            (record.startGameRuntimeId != runtimeId ||
+             record.startGamePlayerUniqueId != uniqueId)) ||
            (record.authenticated_player &&
             record.authenticated_player->runtime_id != runtimeId))) {
         MarkLatestClosing(record, expected);
@@ -2762,6 +2782,7 @@ void MagicStar::markLatestStartGameForwarded(
       record.startGameForwarded = true;
       if (record.startGameRuntimeId == 0) {
         record.startGameRuntimeId = runtimeId;
+        record.startGamePlayerUniqueId = uniqueId;
       }
       return;
     }
@@ -5011,6 +5032,7 @@ void DispatchLatestSend(
     std::optional<packet_adapters::P1001BodyPacket> converted;
     bool omitted = false;
     std::uint64_t forwardedRuntimeId = 0;
+    std::optional<std::int64_t> forwardedUniqueId;
     if (selected.protocol == 2168) {
       try {
         if (id == MinecraftPacketIds::ContainerOpen ||
@@ -5276,6 +5298,17 @@ void DispatchLatestSend(
           std::string target;
           bool success = false;
           switch (id) {
+            case MinecraftPacketIds::BossEvent: {
+              if (recipientSubId != SubClientId::PrimaryClient ||
+                  packet.mSenderSubId != SubClientId::PrimaryClient) {
+                break;
+              }
+              const auto status = packet_adapters::ConvertP2225BossEventToP2168(
+                  stream.mBuffer, target);
+              success = status == packet_adapters::P2168BossEventStatus::kConverted;
+              omitted = status == packet_adapters::P2168BossEventStatus::kOmittedRequest;
+              break;
+            }
             case MinecraftPacketIds::LegacyTelemetryEvent: {
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) return;
@@ -5580,6 +5613,7 @@ void DispatchLatestSend(
                             *runtime == native.mRuntimeId.get().rawID;
                   if (success) {
                     forwardedRuntimeId = *runtime;
+                    forwardedUniqueId = native.mEntityId.get().rawID;
                   }
                 }
               }
@@ -5656,8 +5690,9 @@ void DispatchLatestSend(
           return;
         }
         if (id == MinecraftPacketIds::StartGame &&
-            !plugin.IsP2168StartGamePlayerCurrent(source, selected,
-                                                  forwardedRuntimeId)) {
+            (!forwardedUniqueId ||
+             !plugin.IsP2168StartGamePlayerCurrent(
+                 source, selected, forwardedRuntimeId, *forwardedUniqueId))) {
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         }
@@ -5670,7 +5705,7 @@ void DispatchLatestSend(
         }
         if (id == MinecraftPacketIds::StartGame) {
           plugin.markLatestStartGameForwarded(
-              source, selected, forwardedRuntimeId, recipientSubId);
+              source, selected, forwardedRuntimeId, recipientSubId, forwardedUniqueId);
         }
       } catch (...) {
         plugin.rejectLatestStartGame(source, recipientSubId, selected);
