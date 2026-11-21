@@ -13,13 +13,20 @@ void runReferencePacketCatalogTests();
 void runCatalogBoundSchemaFingerprintTests();
 void runReferenceBootstrapCodecTests();
 void runReferencePacketFramingTests();
+void runProtocolPrimitivesTests();
+void runConnectionProtocolRoutesTests();
 } // namespace magicstar::tests
 
 int main() {
     try {
-        magicstar::tests::runAdapterContractTests();
+#if !defined(MAGICSTAR_PROTOCOL_TESTS_ONLY)
         magicstar::tests::runProtocolRegistryTests();
         magicstar::tests::runSessionMapTests();
+        magicstar::tests::runConnectionProtocolRoutesTests();
+#endif
+#if !defined(MAGICSTAR_RUNTIME_TESTS_ONLY)
+        magicstar::tests::runProtocolPrimitivesTests();
+        magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();
         magicstar::tests::runCaptureManifestTests();
@@ -28,6 +35,7 @@ int main() {
         magicstar::tests::runCatalogBoundSchemaFingerprintTests();
         magicstar::tests::runReferenceBootstrapCodecTests();
         magicstar::tests::runReferencePacketFramingTests();
+#endif
         std::cout << "MagicStar unit tests passed\n";
         return 0;
     } catch (std::exception const& error) {

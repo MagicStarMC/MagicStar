@@ -1,12 +1,14 @@
 #include "MagicStar/ProtocolRegistry.h"
 
+#include <array>
 #include <stdexcept>
+#include <string>
 
 namespace magicstar::tests {
 
 namespace {
 
-void require(bool condition, char const* message) {
+void require(bool condition, std::string const& message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
@@ -17,30 +19,30 @@ void require(bool condition, char const* message) {
 void runProtocolRegistryTests() {
     ProtocolRegistry registry;
 
-    auto p944 = registry.find(944);
-    require(p944.has_value(), "944 must be known");
-    require(!p944->enabled, "944 must remain disabled in F001");
-    require(p944->gameVersion == "1.26.10", "944 version label mismatch");
+    constexpr std::array<ProtocolDescriptor, 7> expectedProtocols{{
+        {766, "1.21.50", false},
+        {944, "1.26.10", false},
+        {975, "1.26.20", false},
+        {1001, "1.26.30", false},
+        {2168, "1.26.40", false},
+        {2193, "1.26.50", false},
+        {2225, "1.26.60", true},
+    }};
+    require(registry.canonicalProtocol() == 2225, "canonical protocol must be 2225");
+    for (auto const& expected : expectedProtocols) {
+        auto protocol = std::to_string(expected.id);
+        auto descriptor = registry.find(expected.id);
+        require(descriptor.has_value() && registry.isKnown(expected.id), protocol + " must be known");
+        require(descriptor->id == expected.id, protocol + " descriptor id mismatch");
+        require(descriptor->gameVersion == expected.gameVersion, protocol + " version label mismatch");
+        require(descriptor->enabled == expected.enabled && registry.isEnabled(expected.id) == expected.enabled,
+                protocol + " default enablement mismatch");
+    }
 
-    auto p975 = registry.find(975);
-    require(p975.has_value(), "975 must be known");
-    require(p975->enabled, "975 must be enabled");
-    require(registry.isEnabled(975), "975 enabled lookup failed");
-    require(registry.canonicalProtocol() == 975, "canonical protocol mismatch");
-
-    auto p1001 = registry.find(1001);
-    require(p1001.has_value(), "1001 must be known");
-    require(!p1001->enabled, "1001 must remain disabled in F001");
-
-    auto p766 = registry.find(766);
-    require(p766.has_value(), "766 must be an explicitly disabled version");
-    require(!p766->enabled, "766 must not be enabled");
-
-    require(!registry.find(0).has_value(), "zero must be unknown");
-    require(!registry.find(-1).has_value(), "negative protocol must be unknown");
-    require(!registry.find(1002).has_value(), "future protocol must be unknown");
-    require(!registry.isEnabled(944), "disabled protocol reported enabled");
-    require(!registry.isKnown(1002), "unknown protocol reported known");
+    for (auto unknown : {-1, 0, 1002, 2226}) {
+        require(!registry.find(unknown).has_value() && !registry.isKnown(unknown) && !registry.isEnabled(unknown),
+                std::to_string(unknown) + " must be unknown and disabled");
+    }
 }
 
 } // namespace magicstar::tests

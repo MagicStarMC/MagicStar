@@ -1,0 +1,51 @@
+local suites = os.scriptdir()
+local src = path.join(suites, "../src")
+
+local runtime_sources = {
+    path.join(src, "MagicStar/ProtocolRegistry.cpp"),
+    path.join(suites, "ProtocolRegistryTests.cpp"),
+    path.join(suites, "SessionMapTests.cpp"),
+    path.join(suites, "ConnectionProtocolRoutesTests.cpp")
+}
+
+local protocol_sources = {
+    path.join(suites, "AdapterContractTests.cpp"),
+    path.join(suites, "BootstrapContractsTests.cpp"),
+    path.join(suites, "CaptureManifestTests.cpp"),
+    path.join(suites, "CatalogBoundSchemaFingerprintTests.cpp"),
+    path.join(suites, "FixtureEnvelopeTests.cpp"),
+    path.join(suites, "ProtocolPrimitivesTests.cpp"),
+    path.join(suites, "ReferenceBootstrapCodecTests.cpp"),
+    path.join(suites, "ReferencePacketCatalogTests.cpp"),
+    path.join(suites, "ReferencePacketFramingTests.cpp"),
+    path.join(suites, "SchemaFingerprintTests.cpp")
+}
+
+local function add_test_target(name)
+    target(name)
+    set_kind("binary")
+    set_default(false)
+    set_languages("c++20")
+    set_exceptions("cxx")
+    add_includedirs(src)
+    add_files(path.join(suites, "main.cpp"))
+    if is_plat("windows") then
+        add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
+    end
+end
+
+add_test_target("magicstar_tests")
+    add_files(runtime_sources)
+    add_files(protocol_sources)
+target_end()
+
+add_test_target("magicstar_protocol_tests")
+    add_files(path.join(src, "MagicStar/ProtocolRegistry.cpp"))
+    add_files(protocol_sources)
+    add_defines("MAGICSTAR_PROTOCOL_TESTS_ONLY")
+target_end()
+
+add_test_target("magicstar_runtime_tests")
+    add_files(runtime_sources)
+    add_defines("MAGICSTAR_RUNTIME_TESTS_ONLY")
+target_end()

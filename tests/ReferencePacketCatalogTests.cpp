@@ -274,7 +274,7 @@ void testLookupsFailClosed() {
 void testRuntimeAndEvidenceBoundaries() {
     ProtocolRegistry registry;
     require(!registry.isEnabled(1001), "p1001 registry entry was enabled");
-    require(!registry.isKnown(2168), "p2168 registry entry was added");
+    require(!registry.isEnabled(2168), "p2168 registry entry was enabled");
     require(kAdapterContracts.empty(), "reference catalog populated production adapters");
     require(kP1001Target.identityEvidence == EvidenceState::ReferenceOnly, "target evidence was promoted");
     for (auto const& requirement : kP1001BootstrapRequirements) {

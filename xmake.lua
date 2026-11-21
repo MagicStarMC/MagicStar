@@ -32,7 +32,7 @@ option_end()
 option("tests")
     set_default(false)
     set_showmenu(true)
-    set_description("Build the pure F001 unit-test executable")
+    set_description("Register the SDK-free C++ regression targets")
 option_end()
 
 option("p1001_login_canary")
@@ -70,7 +70,11 @@ target("MagicStar")
     set_languages("c++20")
     set_symbols("debug")
     add_headerfiles("src/**.h")
-    add_files("src/**.cpp")
+    add_files(
+        "src/MagicStar/MagicStar.cpp",
+        "src/MagicStar/MemoryOperators.cpp",
+        "src/MagicStar/ProtocolRegistry.cpp"
+    )
     add_includedirs("src")
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_CANONICAL_PROTOCOL=2225")
     if has_config("p1001_login_canary") then
@@ -105,13 +109,5 @@ target("MagicStar")
     end
 
 if has_config("tests") then
-    target("magicstar_tests")
-        set_kind("binary")
-        set_default(false)
-        set_languages("c++20")
-        add_files("src/MagicStar/ProtocolRegistry.cpp", "tests/**.cpp")
-        add_includedirs("src")
-        if is_plat("windows") then
-            add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
-        end
+    includes("tests/cpp-targets.lua")
 end
