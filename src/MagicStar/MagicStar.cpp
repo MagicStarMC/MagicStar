@@ -53,6 +53,7 @@
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
+#    include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
 #    include "MagicStar/PacketAdapters/p2193_inventory.h"
@@ -790,6 +791,7 @@ public:
                               LatestLoginState);
     bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
     bool CanOmitP2193Registration(LatestConnectionSelection const&);
+    bool CanSendP2193SharedPlayNotification(LatestConnectionSelection const&);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&);
     void FinishP2193Close(LatestConnectionSelection const&) noexcept;
@@ -1339,6 +1341,13 @@ bool MagicStar::CanOmitP2193Registration(LatestConnectionSelection const& expect
          (record->p2193_resources.resourcesOpen() || record->p2193_resources.stackConfirmed());
 }
 
+bool MagicStar::CanSendP2193SharedPlayNotification(LatestConnectionSelection const& expected) {
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  return record && record->protocol == 2193 && record->startGameForwarded &&
+         record->p2193_resources.stackConfirmed();
+}
+
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet) {
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
@@ -1712,6 +1721,16 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               frame[offset] = 0;
             }
             return DataStatus::HasData;
+          }
+          if (*header <= 0x3ffU && record.startGameForwarded &&
+              record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
+              packet_adapters::IsP2193SharedPlayRequest(*header)) {
+            const auto session = mSessions.lookup(record.identity.ownerKey);
+            if (!session || session->protocol != 2193 ||
+                session->state != SessionState::Authenticated ||
+                session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
+            return packet_adapters::ValidateP2193SharedPlayRequest(*header, body)
+                       ? DataStatus::HasData : DataStatus::NoData;
           }
           if (record.p2193_biomes_forwarded && *header <= 0x3ffU) {
             const auto id = static_cast<MinecraftPacketIds>(*header);
@@ -5499,6 +5518,22 @@ void DispatchLatestSend(
           plugin.RejectLatestIngressSelection(selected);
         }
       };
+      const auto wire_id = static_cast<std::uint32_t>(id);
+      if (packet_adapters::IsP2193SharedPlayNotification(wire_id)) {
+        try {
+          if (!plugin.CanSendP2193SharedPlayNotification(selected)) return;
+          if (id == MinecraftPacketIds::SetPlayerGameType ||
+              id == MinecraftPacketIds::SetDefaultGameType) {
+            BinaryStream body;
+            packet.write(body);
+            if (!packet_adapters::ValidateP2193SharedPlayRequest(wire_id, body.mBuffer)) return;
+          }
+          sendControl();
+        } catch (...) {
+          plugin.RejectLatestIngressSelection(selected);
+        }
+        return;
+      }
       auto sendWorld = [&] {
         if (disposition == LatestStartGameDisposition::Reject) return;
         try {
