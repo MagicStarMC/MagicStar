@@ -21,6 +21,8 @@ void runP2193PlayerControlsTests();
 void runP2193InventoryFeedbackTests();
 void runP2193CreativeCatalogTests();
 void runP2193PackControlsTests();
+void runP2193DataDrivenUiTests();
+void runP2193CraftingDirectoryTests();
 void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
@@ -44,6 +46,8 @@ int main() {
         magicstar::tests::runP2193InventoryFeedbackTests();
         magicstar::tests::runP2193CreativeCatalogTests();
         magicstar::tests::runP2193PackControlsTests();
+        magicstar::tests::runP2193DataDrivenUiTests();
+        magicstar::tests::runP2193CraftingDirectoryTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();
