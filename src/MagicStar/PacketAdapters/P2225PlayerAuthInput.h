@@ -81,6 +81,31 @@ readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     auto vehicle = cursor.presence();
     return vehicle && (!*vehicle || cursor.var64()) && cursor.floats(7) && cursor.end();
 }
+
+[[nodiscard]] inline PlayerMovementInputStatus readP2225PlayerBlockActions(
+    PlayerAuthInputCursor& cursor, const P2225OrdinaryPlayerAuthInputLayout& layout
+) {
+    using Status = PlayerMovementInputStatus;
+    auto block_actions = cursor.presence();
+    if (!block_actions) return Status::Malformed;
+    if (!*block_actions) return Status::Valid;
+    auto count = cursor.var32();
+    if (!count || *count > 100) return Status::Malformed;
+    bool supported = layout.flags[35];
+    for (std::uint32_t index = 0; index < *count; ++index) {
+        auto action = cursor.var32();
+        if (!action) return Status::Malformed;
+        // Start, abort, stop, crack, predict and continue are signed VarInts.
+        if (*action != 0 && *action != 2 && *action != 4 &&
+            *action != 36 && *action != 52 && *action != 54) {
+            supported = false;
+        }
+        for (unsigned field = 0; field < 4; ++field) {
+            if (!cursor.var32()) return Status::Malformed;
+        }
+    }
+    return supported ? Status::Valid : Status::Unsupported;
+}
 } // namespace detail
 
 [[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
@@ -111,28 +136,10 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
         if (!present) { return Status::Malformed; }
         if (*present) { return Status::Unsupported; }
     }
-    auto block_actions = cursor.presence();
-    if (!block_actions) { return Status::Malformed; }
-    bool supported = true;
-    if (*block_actions) {
-        auto count = cursor.var32();
-        if (!count || *count > 100) { return Status::Malformed; }
-        supported = layout->flags[35];
-        for (std::uint32_t index = 0; index < *count; ++index) {
-            auto action = cursor.var32();
-            if (!action) { return Status::Malformed; }
-            // Start, abort, stop, crack, predict and continue are signed VarInts.
-            if (*action != 0 && *action != 2 && *action != 4 &&
-                *action != 36 && *action != 52 && *action != 54) {
-                supported = false;
-            }
-            for (unsigned field = 0; field < 4; ++field) {
-                if (!cursor.var32()) { return Status::Malformed; }
-            }
-        }
-    }
+    const auto actions = detail::readP2225PlayerBlockActions(cursor, *layout);
+    if (actions == Status::Malformed) return actions;
     if (!detail::readP2225PlayerAuthInputTail(cursor)) { return Status::Malformed; }
-    return supported ? Status::Valid : Status::Unsupported;
+    return actions;
 }
 
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
