@@ -1,5 +1,18 @@
 # Third-Party Notices
 
+## Modern command catalogue protocol facts
+
+`available_commands_reader.h` and `p2168_available_commands.h` independently
+implement the bounded AvailableCommands grammar documented by the fixed
+gophertunnel commits `b36ddade9b46092f7520c4bc5d0cf0ae00c69e31` and
+`312cf3a12c0e` (`packet/available_commands.go`, `protocol/command.go`).
+Actual native catalogues and LeviLamina26.40.6/26.60.6 public
+`CommandRegistry::HardNonTerminal` declarations establish parameter symbol values;
+the implementation does not use the differing Go Float constants as a mapping.
+Only protocol facts are implemented; no upstream parser or serializer source is
+copied or linked. The existing gophertunnel MIT notice below applies to the
+reference tools. Native/SDK reads do not prove client command execution.
+
 ## p2168 registry and initial-world facts
 
 `P2168BlockProjectionData.h` is generated from independently observed native BDS

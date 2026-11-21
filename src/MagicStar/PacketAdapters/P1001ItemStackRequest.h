@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/item_identity.h"
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>
@@ -21,10 +22,7 @@ inline constexpr std::size_t kItemStackRequestFrameBudget = 64U * 1024U;
 // Reserve the largest valid subclient header even for callers supplying only a body.
 inline constexpr std::size_t kItemStackRequestBodyBudget = kItemStackRequestFrameBudget - 3;
 
-struct P1001StackRequestItemIdentity {
-    std::string identifier;
-    std::uint32_t blockNetworkId = 0;
-};
+using P1001StackRequestItemIdentity = ItemIdentity;
 using P1001StackRequestItemResolver = std::optional<P1001StackRequestItemIdentity>(*)(std::int16_t, std::uint32_t);
 
 namespace detail {
