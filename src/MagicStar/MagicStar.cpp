@@ -104,6 +104,8 @@
 #    include "mc/network/packet/CommandOutputPacket.h"
 #    include "mc/network/packet/SetDefaultGameTypePacket.h"
 #    include "mc/network/packet/CompletedUsingItemPacket.h"
+#    include "mc/network/packet/ClientboundControlSchemeSetPacket.h"
+#    include "mc/network/packet/MovementEffectPacket.h"
 #    include "mc/network/packet/ContainerRegistryCleanupPacket.h"
 #    include "mc/network/packet/ContainerClosePacket.h"
 #    include "mc/network/packet/ContainerOpenPacket.h"
@@ -4859,6 +4861,19 @@ void DispatchLatestSend(
                 return;
               }
             }
+          }
+          if (id == MinecraftPacketIds::MovementEffect) {
+            const auto effect = static_cast<const MovementEffectPacket&>(packet).mEffectType;
+            if (effect < MovementEffectType::GlideBoost || effect > MovementEffectType::GeyserBoost) {
+              plugin.rejectLatestStartGame(source, recipientSubId, selected);
+              return;
+            }
+          }
+          if (id == MinecraftPacketIds::ClientboundControlSchemeSetPacket &&
+              static_cast<const ClientboundControlSchemeSetPacket&>(packet).mControlScheme >
+                  ControlScheme::Scheme::PlayerRelativeStrafe) {
+            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
           }
           origin(source, packet, recipientSubId);
           return;
