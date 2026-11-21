@@ -40,6 +40,7 @@
 #    include "MagicStar/PacketAdapters/p2168_diagnostics.h"
 #    include "MagicStar/PacketAdapters/p2168_boss_event.h"
 #    include "MagicStar/PacketAdapters/p2168_attribute_layer.h"
+#    include "MagicStar/PacketAdapters/p2168_primitive_shapes.h"
 #    include "MagicStar/PacketAdapters/p2168_player_skin.h"
 #    include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
 #    include "MagicStar/PacketAdapters/bootstrap_control.h"
@@ -5035,6 +5036,10 @@ void DispatchLatestSend(
     std::uint64_t forwardedRuntimeId = 0;
     std::optional<std::int64_t> forwardedUniqueId;
     if (selected.protocol == 2168) {
+      if (id == MinecraftPacketIds::PlayerVideoCapturePacket) {
+        // The pinned retail runtimes do not implement development capture.
+        return;
+      }
       try {
         if (id == MinecraftPacketIds::ContainerOpen ||
             id == MinecraftPacketIds::ContainerClose) {
@@ -5299,6 +5304,12 @@ void DispatchLatestSend(
           std::string target;
           bool success = false;
           switch (id) {
+            case MinecraftPacketIds::PrimitiveShapesPacket:
+              success = recipientSubId == SubClientId::PrimaryClient &&
+                        packet.mSenderSubId == SubClientId::PrimaryClient &&
+                        packet_adapters::ConvertP2225PrimitiveShapesToP2168(
+                            stream.mBuffer, target);
+              break;
             case MinecraftPacketIds::ClientboundAttributeLayerSyncPacket: {
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) {
