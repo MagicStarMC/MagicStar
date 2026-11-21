@@ -2490,9 +2490,13 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (accepted) converted = frame;
         break;
       }
-      case 305:  // RefreshEntitlements has no dedicated-server handler.
+      case 156:  // PacketViolationWarning
+      case 305:  // RefreshEntitlements
+        // Neither notification has a dedicated-server handler override.
         return NetworkPeer::DataStatus::NoData;
+      case 5:
       case 92:
+      case 155:
       case 342:
       case 350: {
         const auto body = std::string_view(frame).substr(offset);
@@ -2503,14 +2507,18 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         std::scoped_lock lock(mIngressMutex);
         const auto* record = FindP2168RegistrySendRecord(
             selected.connection_identity, selected);
-        if (!record || !record->authenticated_player) {
+        if (!record) return NetworkPeer::DataStatus::NoData;
+        const auto session = mSessions.lookup(record->identity.ownerKey);
+        if (!session || session->protocol != 2168 ||
+            session->connectionToken != record->identity.connectionToken) {
           return NetworkPeer::DataStatus::NoData;
         }
-        // These requests need the authenticated player, independently of StartGame.
-        const auto session = mSessions.lookup(record->identity.ownerKey);
-        if (session && session->state == SessionState::Authenticated &&
-            session->protocol == 2168 &&
-            session->connectionToken == record->identity.connectionToken) {
+        // Disconnect belongs to the connection, even before a player is bound.
+        if (packet_id == 5 && session->state == SessionState::LoginForwarded) {
+          return NetworkPeer::DataStatus::HasData;
+        }
+        if (session->state == SessionState::Authenticated &&
+            (packet_id == 5 || record->authenticated_player)) {
           return NetworkPeer::DataStatus::HasData;
         }
         return NetworkPeer::DataStatus::NoData;
