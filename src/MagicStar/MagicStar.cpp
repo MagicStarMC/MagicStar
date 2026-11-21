@@ -2490,6 +2490,28 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         if (accepted) converted = frame;
         break;
       }
+      case 342:
+      case 350: {
+        const auto body = std::string_view(frame).substr(offset);
+        if (*header != packet_id ||
+            !packet_adapters::ValidateP2168PartyRequest(packet_id, body)) {
+          return NetworkPeer::DataStatus::NoData;
+        }
+        std::scoped_lock lock(mIngressMutex);
+        const auto* record = FindP2168RegistrySendRecord(
+            selected.connection_identity, selected);
+        if (!record || !record->authenticated_player) {
+          return NetworkPeer::DataStatus::NoData;
+        }
+        // Party state is bound to the authenticated player and is independent of StartGame.
+        const auto session = mSessions.lookup(record->identity.ownerKey);
+        if (session && session->state == SessionState::Authenticated &&
+            session->protocol == 2168 &&
+            session->connectionToken == record->identity.connectionToken) {
+          return NetworkPeer::DataStatus::HasData;
+        }
+        return NetworkPeer::DataStatus::NoData;
+      }
       case 129:
       case 135:
       case 175:
