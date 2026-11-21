@@ -107,6 +107,8 @@
 #    include "mc/network/packet/SetDefaultGameTypePacket.h"
 #    include "mc/network/packet/CompletedUsingItemPacket.h"
 #    include "mc/network/packet/ClientboundControlSchemeSetPacket.h"
+#    include "mc/network/packet/LocatorBarPacket.h"
+#    include "mc/network/packet/PlayerLocationPacket.h"
 #    include "mc/network/packet/ShowStoreOfferPacket.h"
 #    include "mc/network/packet/AgentAnimationPacket.h"
 #    include "mc/network/packet/MovementEffectPacket.h"
@@ -5066,6 +5068,29 @@ void DispatchLatestSend(
                static_cast<const AgentAnimationPacket&>(packet).mAnim > AgentAnimation::Shrug)) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
             return;
+          }
+          if (id == MinecraftPacketIds::PlayerLocation) {
+            using Location = PlayerLocationPacketPayload;
+            const auto& location = *static_cast<const PlayerLocationPacket&>(packet).mLocation;
+            // Both native readers check the inner type against the wire variant.
+            if (const auto* coordinates = std::get_if<Location::CoordinatesLocation>(&location)) {
+              if (coordinates->mType != Location::Type::Coordinates) return;
+            } else {
+              const auto* hidden = std::get_if<Location::HiddenLocation>(&location);
+              if (!hidden || hidden->mType != Location::Type::Hide) return;
+            }
+          }
+          if (id == MinecraftPacketIds::LocatorBarPacket) {
+            constexpr std::size_t kMaxWaypoints = 40000;
+            const auto& waypoints = *static_cast<const LocatorBarPacket&>(packet).mWaypoints;
+            if (waypoints.size() > kMaxWaypoints) return;
+            for (const auto& waypoint : waypoints) {
+              if (waypoint.mAction > ServerWaypointGroup::Action::Update) return;
+            }
+            if (!plugin.IsLatestConnectionCurrent(source, selected)) {
+              plugin.rejectLatestStartGame(source, recipientSubId, selected);
+              return;
+            }
           }
           origin(source, packet, recipientSubId);
           return;
