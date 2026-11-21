@@ -17,6 +17,9 @@ void runProtocolPrimitivesTests();
 void runStartGameCodecTests();
 void runSharedPlayPacketsTests();
 void runChatCommands2193Tests();
+void runP2193PlayerControlsTests();
+void runP2193InventoryFeedbackTests();
+void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
 } // namespace magicstar::tests
@@ -28,12 +31,15 @@ int main() {
         magicstar::tests::runSessionMapTests();
         magicstar::tests::runConnectionProtocolRoutesTests();
         magicstar::tests::runInventoryBootstrapTests();
+        magicstar::tests::runP2193DimensionTransitionTests();
 #endif
 #if !defined(MAGICSTAR_RUNTIME_TESTS_ONLY)
         magicstar::tests::runProtocolPrimitivesTests();
         magicstar::tests::runStartGameCodecTests();
         magicstar::tests::runSharedPlayPacketsTests();
         magicstar::tests::runChatCommands2193Tests();
+        magicstar::tests::runP2193PlayerControlsTests();
+        magicstar::tests::runP2193InventoryFeedbackTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();
         magicstar::tests::runBootstrapContractsTests();

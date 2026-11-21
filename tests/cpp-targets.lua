@@ -6,7 +6,8 @@ local runtime_sources = {
     path.join(suites, "ProtocolRegistryTests.cpp"),
     path.join(suites, "SessionMapTests.cpp"),
     path.join(suites, "ConnectionProtocolRoutesTests.cpp"),
-    path.join(suites, "InventoryBootstrapTests.cpp")
+    path.join(suites, "InventoryBootstrapTests.cpp"),
+    path.join(suites, "P2193DimensionTransitionTests.cpp")
 }
 
 local protocol_sources = {
@@ -22,7 +23,9 @@ local protocol_sources = {
     path.join(suites, "SchemaFingerprintTests.cpp"),
     path.join(suites, "StartGameCodecTests.cpp"),
     path.join(suites, "SharedPlayPacketsTests.cpp"),
-    path.join(suites, "ChatCommands2193Tests.cpp")
+    path.join(suites, "ChatCommands2193Tests.cpp"),
+    path.join(suites, "P2193PlayerControlsTests.cpp"),
+    path.join(suites, "P2193InventoryFeedbackTests.cpp")
 }
 
 local function add_test_target(name)
