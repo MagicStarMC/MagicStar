@@ -27,6 +27,8 @@ void runP2193PlayerAppearanceTests();
 void runP2193GearContentTests();
 void runP2193WorldEditRequestsTests();
 void runP2193EducationContentTests();
+void runP2193TrackingDiagnosticsTests();
+void runP2193SoundHandlesTests();
 void runP2193CraftingDirectoryTests();
 void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
@@ -57,6 +59,8 @@ int main() {
         magicstar::tests::runP2193GearContentTests();
         magicstar::tests::runP2193WorldEditRequestsTests();
         magicstar::tests::runP2193EducationContentTests();
+        magicstar::tests::runP2193TrackingDiagnosticsTests();
+        magicstar::tests::runP2193SoundHandlesTests();
         magicstar::tests::runP2193CraftingDirectoryTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();

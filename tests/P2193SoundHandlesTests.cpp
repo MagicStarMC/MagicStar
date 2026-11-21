@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/p2193_sound.h"
+#include "MagicStar/Runtime/P2193SoundOutbox.h"
 
 #include <array>
 #include <cstddef>
@@ -46,8 +47,13 @@ void runP2193SoundHandlesTests() {
     const auto unbound = std::string(play_prefix) + "\0\0\0\0"s;
     require(InspectP2193PlaySound(unbound, play_handle) == Status::Converted && !play_handle,
             "absent playback handle remains distinct from handle zero");
-    require(ValidateP2193SoundNotification(86, unbound), "shared notification still admits unbound playback");
-    require(!ValidateP2193SoundNotification(86, create), "shared notification cannot bypass handle routing");
+    const auto named = PrepareP2193SoundPacket(86, create);
+    require(named && named->handle == handle_id && named->name == "note.harp" && named->body == create,
+            "ordered playback retains its native name, handle and body");
+    const auto all = PrepareP2193SoundPacket(87, "\0\1\0"s);
+    require(all && all->action == P2193SoundAction::StopAll &&
+            !PrepareP2193SoundPacket(87, "\0\2\0"s),
+            "only valid native stop options can update the outbox");
     auto zero_handle_create = create;
     zero_handle_create.replace(play_prefix.size() + 3, handle_bytes.size(), handle_bytes.size(), '\0');
     require(InspectP2193PlaySound(zero_handle_create, play_handle) == Status::Converted && play_handle == 0,
@@ -124,6 +130,48 @@ void runP2193SoundHandlesTests() {
                 && InspectP2193RecordStarted(oversize, record_handle) == Status::TooLarge
                 && ConvertP2225SoundUpdateToP2193(oversize, output, update) == Status::TooLarge,
             "sound lifecycle readers share the existing body budget");
+
+    using Outbox = P2193SoundOutbox<int>;
+    using Decision = Outbox::Decision;
+    using Action = P2193SoundAction;
+    Outbox outbox;
+    const auto queue = [&](Action action, std::optional<std::uint64_t> handle, std::string name, int id) {
+        return outbox.enqueue({action, handle, std::move(name), {}}, std::make_unique<int>(id));
+    };
+    const auto nextIs = [&](int id) {
+        const auto packet = outbox.next();
+        return packet && *packet == id;
+    };
+    require(queue(Action::Update, 0, {}, 0) == Decision::Omit,
+            "updates to an unknown handle remain absent");
+    require(queue(Action::Play, 0, "track", 1) == Decision::Drain, "a create starts the drain");
+    require(nextIs(1), "the create reaches the native send first");
+    require(queue(Action::Record, 0, {}, 2) == Decision::Queued &&
+            queue(Action::Update, 0, {}, 3) == Decision::Queued &&
+            queue(Action::StopHandle, 0, {}, 4) == Decision::Queued &&
+            queue(Action::Update, 0, {}, 5) == Decision::Omit,
+            "reentrant dependent sounds are ordered and stop removes the handle");
+    require(nextIs(2) && nextIs(3) && nextIs(4) && !outbox.next(),
+            "queued work drains in publication order");
+    require(queue(Action::Play, 1, "one", 6) == Decision::Drain &&
+            queue(Action::Play, 2, "two", 7) == Decision::Queued &&
+            queue(Action::StopNamed, {}, "one", 8) == Decision::Queued &&
+            queue(Action::Record, 1, {}, 0) == Decision::Omit &&
+            queue(Action::Record, 2, {}, 9) == Decision::Queued &&
+            queue(Action::StopAll, {}, {}, 10) == Decision::Queued &&
+            queue(Action::Update, 2, {}, 0) == Decision::Omit,
+            "native stops discard only the applicable tracked handles");
+    for (int id = 6; id <= 10; ++id) require(nextIs(id), "name stop order");
+    require(!outbox.next(), "the drain ends when the queue empties");
+    for (int id = 0; id < 64; ++id) {
+        require(queue(Action::Play, {}, {}, id) == (id == 0 ? Decision::Drain : Decision::Queued),
+                "bounded ordinary sounds keep their order");
+    }
+    require(queue(Action::Play, 3, "overflow", 0) == Decision::QueueFull &&
+            queue(Action::Record, 3, {}, 0) == Decision::Omit,
+            "an unsent create never tracks a handle");
+    for (int id = 0; id < 64; ++id) require(nextIs(id), "bounded drain order");
+    require(!outbox.next(), "bounded drain ends");
 }
 
 } // namespace magicstar::tests
