@@ -22,6 +22,7 @@ void runP2193InventoryFeedbackTests();
 void runP2193CreativeCatalogTests();
 void runP2193PackControlsTests();
 void runP2193DataDrivenUiTests();
+void runP2193CameraTests();
 void runP2193CraftingDirectoryTests();
 void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
@@ -47,6 +48,7 @@ int main() {
         magicstar::tests::runP2193CreativeCatalogTests();
         magicstar::tests::runP2193PackControlsTests();
         magicstar::tests::runP2193DataDrivenUiTests();
+        magicstar::tests::runP2193CameraTests();
         magicstar::tests::runP2193CraftingDirectoryTests();
         magicstar::tests::runAdapterContractTests();
         magicstar::tests::runFixtureEnvelopeTests();

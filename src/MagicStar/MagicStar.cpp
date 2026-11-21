@@ -58,6 +58,7 @@
 #    include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
 #    include "MagicStar/PacketAdapters/p2193_creative_catalog.h"
 #    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
+#    include "MagicStar/PacketAdapters/p2193_camera.h"
 #    include "MagicStar/Runtime/P2193RecipePublication.h"
 #    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
 #    include "MagicStar/PacketAdapters/p2193_world_content.h"
@@ -589,17 +590,17 @@ struct LatestConnectionSelection {
     std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
 };
 
-struct P2168PlayerIdentity {
+struct AuthenticatedPlayerIdentity {
   std::string uuid;
   std::uint64_t runtime_id;
-  bool operator==(P2168PlayerIdentity const&) const = default;
+  bool operator==(AuthenticatedPlayerIdentity const&) const = default;
 };
 
 struct P2168IngressSelection {
   LatestConnectionSelection connection;
   std::optional<std::uint64_t> player_runtime_id;
   std::optional<std::int64_t> player_unique_id;
-  std::optional<P2168PlayerIdentity> authenticated_player;
+  std::optional<AuthenticatedPlayerIdentity> authenticated_player;
   std::thread::id simulation_thread;
 };
 
@@ -821,8 +822,8 @@ public:
     bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
     bool IsP2168BootstrapAnnouncementCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&);
-    bool BindP2168PlayerIdentity(
-        LatestConnectionSelection const&, P2168PlayerIdentity const&);
+    bool BindLatestPlayerIdentity(
+        LatestConnectionSelection const&, AuthenticatedPlayerIdentity const&);
     bool IsP2168StartGamePlayerCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         std::uint64_t runtime_id, std::int64_t unique_id);
@@ -886,11 +887,13 @@ public:
 #endif
         (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        if (selected.protocol == 2168 &&
-            selected.disposition == LatestStartGameDisposition::Convert) {
+        if ((selected.protocol == 2168 &&
+             selected.disposition == LatestStartGameDisposition::Convert) ||
+            (selected.protocol == 2193 &&
+             selected.disposition == LatestStartGameDisposition::Joining)) {
           const auto& player = event.self();
           if (player.getClientSubId() != SubClientId::PrimaryClient ||
-              !BindP2168PlayerIdentity(
+              !BindLatestPlayerIdentity(
                   selected, {player.getUuid().asString(),
                              player.getRuntimeID().rawID})) {
             RejectLatestIngressSelection(selected);
@@ -993,7 +996,7 @@ private:
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
         std::optional<std::int64_t> startGamePlayerUniqueId;
-        std::optional<P2168PlayerIdentity> authenticated_player;
+        std::optional<AuthenticatedPlayerIdentity> authenticated_player;
         std::optional<std::uint64_t> loadingEndTick;
         bool initialPositionReported = false;
         std::uint8_t joinSendObservations = 0;
@@ -1674,6 +1677,8 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       return {Disposition::Skip, {}};
     // Native send may immediately reenter for the next packet on this generation.
     if (id == MinecraftPacketIds::StartGame) {
+      if (record->authenticated_player &&
+          record->authenticated_player->runtime_id != runtimeId) return {};
       record->startGameRuntimeId = runtimeId;
       record->startGameForwarded = true;
     } else if (id == MinecraftPacketIds::ItemRegistryPacket) {
@@ -1847,7 +1852,34 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             }
             return DataStatus::HasData;
           }
-          if ((*header & 0x3ffU) == 94) return DataStatus::NoData; // Split-screen is outside primary routing.
+          const auto wire_id = *header & 0x3ffU;
+          if (wire_id == 94) return DataStatus::NoData; // Split-screen is outside primary routing.
+          const bool camera_request = packet_adapters::IsP2193CameraRequest(wire_id);
+          if (wire_id == 115 || wire_id == 342 || wire_id == 350 || camera_request) {
+            if (*header != wire_id) return DataStatus::NoData;
+            const auto session = mSessions.lookup(record.identity.ownerKey);
+            if (!session || session->protocol != 2193 ||
+                session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
+            if (wire_id == 115) {
+              packet_adapters::BootstrapControlFrame control;
+              // Preserve the native timestamp because the reader applies its own unit conversion.
+              return (session->state == SessionState::LoginForwarded ||
+                      session->state == SessionState::Authenticated) &&
+                             packet_adapters::InspectBootstrapControlFrame(frame, control) ==
+                                 packet_adapters::BootstrapControlStatus::kValidated
+                         ? DataStatus::HasData : DataStatus::NoData;
+            }
+            if (session->state != SessionState::Authenticated) return DataStatus::NoData;
+            if (camera_request) {
+              return record.p2193_spawn_forwarded && record.startGameForwarded &&
+                             record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
+                             packet_adapters::ValidateP2193CameraRequest(frame)
+                         ? DataStatus::HasData : DataStatus::NoData;
+            }
+            return record.authenticated_player &&
+                           packet_adapters::ValidateP2168PlayerServiceRequest(wire_id, body)
+                       ? DataStatus::HasData : DataStatus::NoData;
+          }
           if (packet_adapters::IsP2193EarlyPackControlRequest(*header) &&
               (record.p2193_resources.resourcesOpen() || record.p2193_resources.stackConfirmed())) {
             return packet_adapters::ValidateP2193PackControlRequest(*header, body)
@@ -2674,11 +2706,13 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
   return match;
 }
 
-bool MagicStar::BindP2168PlayerIdentity(
+bool MagicStar::BindLatestPlayerIdentity(
     LatestConnectionSelection const& selected,
-    P2168PlayerIdentity const& player) {
+    AuthenticatedPlayerIdentity const& player) {
   std::scoped_lock lock(mIngressMutex);
-  auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
+  auto* record = selected.protocol == 2168
+      ? FindP2168RegistrySendRecord(selected.connection_identity, selected)
+      : FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
   if (!record || player.runtime_id == 0 ||
       (record->startGameForwarded &&
        record->startGameRuntimeId != player.runtime_id) ||
@@ -2688,7 +2722,7 @@ bool MagicStar::BindP2168PlayerIdentity(
   }
   const auto session = mSessions.lookup(record->identity.ownerKey);
   if (!session || session->state != SessionState::Authenticated ||
-      session->protocol != 2168 ||
+      session->protocol != selected.protocol ||
       session->connectionToken != record->identity.connectionToken) {
     return false;
   }
@@ -5681,8 +5715,9 @@ void DispatchLatestSend(
       const bool world_content = wire_id == 56 || wire_id == 67;
       const bool dimension_transition = id == MinecraftPacketIds::ChangeDimension || id == MinecraftPacketIds::PlayerAction;
       const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiNotification(wire_id);
+      const bool camera = packet_adapters::IsP2193CameraNotification(wire_id);
       if (notification != BodyPolicy::Unrouted || chat_or_command || player_control ||
-          inventory_feedback || dimension_transition || pack_control || world_content || data_driven_ui) {
+          inventory_feedback || dimension_transition || pack_control || world_content || data_driven_ui || camera) {
         try {
           const auto runtime = plugin.P2193PlayNotificationRuntime(selected, id);
           if (!runtime) return;
@@ -5724,6 +5759,8 @@ void DispatchLatestSend(
             body.mBuffer.swap(target);
           } else if (pack_control) {
             if (!packet_adapters::ValidateP2193PackControlNotification(wire_id, body.mBuffer)) return;
+          } else if (camera) {
+            if (!packet_adapters::ValidateP2193CameraNotification(wire_id, body.mBuffer)) return;
           } else if (world_content) {
             if (!(wire_id == 56 ? packet_adapters::ValidateP2193BlockActorData(body.mBuffer)
                                 : packet_adapters::ValidateP2193Map(body.mBuffer))) return;
@@ -5778,6 +5815,10 @@ void DispatchLatestSend(
       switch (id) {
         case MinecraftPacketIds::NetworkSettings:
           if (disposition == LatestStartGameDisposition::Negotiating) sendControl();
+          return;
+        case MinecraftPacketIds::Ping:
+        case MinecraftPacketIds::SendPartyDestinationCookie:
+          if (disposition == LatestStartGameDisposition::Joining) sendControl();
           return;
         case MinecraftPacketIds::Disconnect: {
           auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
