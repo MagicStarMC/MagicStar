@@ -375,6 +375,22 @@ bool OwnsLatestIngress(int protocol, LatestLoginState state) {
          ((protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
 }
 
+bool IsP2193NativeWorldEnvironmentPacket(MinecraftPacketIds id) {
+  // Both versions serialize these fields without translated registry IDs.
+  switch (id) {
+    case MinecraftPacketIds::SetTime:
+    case MinecraftPacketIds::SetSpawnPosition:
+    case MinecraftPacketIds::SetCommandsEnabled:
+    case MinecraftPacketIds::SetDifficulty:
+    case MinecraftPacketIds::GameRulesChanged:
+    case MinecraftPacketIds::PlayerFogSetting:
+    case MinecraftPacketIds::UpdateAdventureSettingsPacket:
+      return true;
+    default:
+      return false;
+  }
+}
+
 enum class P2168RegistryPhase { kPending, kSending, kSent };
 
 static_assert(static_cast<int>(MinecraftPacketIds::ItemRegistryPacket) == 162,
@@ -1240,7 +1256,7 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
         id == MinecraftPacketIds::SyncWorldClocks) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
-    if (id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
+    if (IsP2193NativeWorldEnvironmentPacket(id) || id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
         id == MinecraftPacketIds::ChunkRadiusUpdated) return record;
     if (!record->p2193_item_binding) return id == MinecraftPacketIds::ItemRegistryPacket ? record : nullptr;
     if (!record->p2193_biomes_forwarded) return id == MinecraftPacketIds::BiomeDefinitionList ? record : nullptr;
@@ -1313,7 +1329,10 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
     case MinecraftPacketIds::SyncWorldClocks:
       converted = std::move(native.mBuffer);
       break;
-    default: return {};
+    default:
+      if (!IsP2193NativeWorldEnvironmentPacket(id)) return {};
+      converted = std::move(native.mBuffer);
+      break;
   }
   auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(converted));
   {
@@ -5060,7 +5079,9 @@ void DispatchLatestSend(
         case MinecraftPacketIds::SyncWorldClocks:
           sendWorld();
           return;
-        default: return;
+        default:
+          if (IsP2193NativeWorldEnvironmentPacket(id)) sendWorld();
+          return;
       }
       try {
         BinaryStream body;
