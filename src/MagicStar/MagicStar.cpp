@@ -1235,7 +1235,13 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
   auto awaitingPacket = [&]() -> IngressRecord* {
     auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record || !record->p2193_resources.stackConfirmed()) return nullptr;
+    // BDS announces these registries before StartGame. Their native wire
+    // schemas are shared and do not reference the translated item registry.
+    if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
+        id == MinecraftPacketIds::SyncWorldClocks) return record;
     if (!record->startGameForwarded) return id == MinecraftPacketIds::StartGame ? record : nullptr;
+    if (id == MinecraftPacketIds::NetworkChunkPublisherUpdate ||
+        id == MinecraftPacketIds::ChunkRadiusUpdated) return record;
     if (!record->p2193_item_binding) return id == MinecraftPacketIds::ItemRegistryPacket ? record : nullptr;
     if (!record->p2193_biomes_forwarded) return id == MinecraftPacketIds::BiomeDefinitionList ? record : nullptr;
     if (id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::ItemRegistryPacket ||
@@ -1302,6 +1308,9 @@ std::unique_ptr<packet_adapters::P1001BodyPacket> MagicStar::PrepareP2193WorldPa
       break;
     case MinecraftPacketIds::NetworkChunkPublisherUpdate:
     case MinecraftPacketIds::ChunkRadiusUpdated:
+    case MinecraftPacketIds::JigsawStructureDataPacket:
+    case MinecraftPacketIds::VoxelShapesPacket:
+    case MinecraftPacketIds::SyncWorldClocks:
       converted = std::move(native.mBuffer);
       break;
     default: return {};
@@ -1498,6 +1507,7 @@ bool MagicStar::prepareLatestLogin(
         return false;
       }
       if (record.protocol == 2193) {
+        if (record.loginState == LatestLoginState::Closing) return false;
         if (header && FindLatestLoginRecord(captured, LatestLoginState::Forwarded)) {
           const auto body = std::string_view(frame).substr(offset);
           auto action = record.p2193_resources.receive(*header, body);
@@ -1517,13 +1527,19 @@ bool MagicStar::prepareLatestLogin(
               if (respawn && respawn->state == 2 &&
                   respawn->player_runtime_id == record.startGameRuntimeId) return true;
             }
-            if (id == MinecraftPacketIds::RequestChunkRadius ||
+            if (id == MinecraftPacketIds::PlayerAuthInputPacket &&
+                record.p2193_spawn_forwarded &&
+                packet_adapters::validateP2225OrdinaryPlayerAuthInputBody(body)) return true;
+            if (id == MinecraftPacketIds::Interact ||
+                id == MinecraftPacketIds::RequestChunkRadius ||
                 id == MinecraftPacketIds::SetLocalPlayerAsInit ||
                 id == MinecraftPacketIds::ServerboundLoadingScreenPacket) {
               packet_adapters::BootstrapControlFrame control;
               if (packet_adapters::InspectBootstrapControlFrame(frame, control) ==
                   packet_adapters::BootstrapControlStatus::kValidated) {
                 if (id == MinecraftPacketIds::RequestChunkRadius) return true;
+                if (id == MinecraftPacketIds::Interact &&
+                    record.p2193_spawn_forwarded) return true;
                 if (id == MinecraftPacketIds::SetLocalPlayerAsInit &&
                     record.p2193_spawn_forwarded &&
                     control.player_runtime_id == record.startGameRuntimeId) return true;
@@ -4970,10 +4986,17 @@ void DispatchLatestSend(
         }
       };
       auto sendWorld = [&] {
+        if (disposition == LatestStartGameDisposition::Reject) return;
         try {
           auto outgoing = plugin.PrepareP2193WorldPacket(selected, packet);
           if (outgoing && plugin.IsLatestConnectionCurrent(source, selected)) {
             origin(source, *outgoing, recipientSubId);
+            if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
+                id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
+                id == MinecraftPacketIds::PlayStatus) {
+              plugin.getSelf().getLogger().info("MagicStar p2193_join stage=sent sequence={} packet_id={}",
+                                                selected.sequence, static_cast<int>(id));
+            }
             return;
           }
           plugin.getSelf().getLogger().info("MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
@@ -5032,6 +5055,9 @@ void DispatchLatestSend(
         case MinecraftPacketIds::NetworkChunkPublisherUpdate:
         case MinecraftPacketIds::FullChunkData:
         case MinecraftPacketIds::SubChunkPacket:
+        case MinecraftPacketIds::JigsawStructureDataPacket:
+        case MinecraftPacketIds::VoxelShapesPacket:
+        case MinecraftPacketIds::SyncWorldClocks:
           sendWorld();
           return;
         default: return;
