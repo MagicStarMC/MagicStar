@@ -5780,6 +5780,11 @@ void DispatchLatestSend(
     std::uint64_t forwardedRuntimeId = 0;
     std::optional<std::int64_t> forwardedUniqueId;
     if (selected.protocol == 2168) {
+      const auto skipUnadapted = [&] {
+        return recipientSubId == SubClientId::PrimaryClient &&
+               packet.mSenderSubId == SubClientId::PrimaryClient &&
+               plugin.SkipP2168UnadaptedEgress(selected, id);
+      };
       if (id == MinecraftPacketIds::ClientCacheMissResponsePacket) {
         // Blob responses cannot contribute to the negotiated uncached terrain.
         return;
@@ -5818,9 +5823,12 @@ void DispatchLatestSend(
                 static_cast<std::uint32_t>(id))) {
           if (id == MinecraftPacketIds::ActorEvent) {
             const auto& event = static_cast<const ActorEventPacket&>(packet);
-            if (!packet_adapters::IsP2168ActorEvent(
-                    static_cast<std::uint8_t>(event.mEventId), event.mData,
-                    selected.item_binding.get())) {
+            using EventDisposition = packet_adapters::P2168ActorEventDisposition;
+            const auto eventDisposition = packet_adapters::ClassifyP2168ActorEvent(
+                static_cast<std::uint8_t>(event.mEventId), event.mData,
+                selected.item_binding.get());
+            if (eventDisposition != EventDisposition::Forward) {
+              if (eventDisposition == EventDisposition::OmitWhenSpawned && skipUnadapted()) return;
               plugin.rejectLatestStartGame(source, recipientSubId, selected);
               return;
             }
@@ -5871,6 +5879,7 @@ void DispatchLatestSend(
             if (!selected.item_binding ||
                 !packet_adapters::IsP2168CompletedItemUse(
                     use.mItemId, use.mItemUseMethod, *selected.item_binding)) {
+              if (selected.item_binding && skipUnadapted()) return;
               plugin.rejectLatestStartGame(source, recipientSubId, selected);
               return;
             }
@@ -6351,16 +6360,16 @@ void DispatchLatestSend(
                             nativeBody(), target) ==
                         packet_adapters::DimensionData2168Status::Converted;
               break;
-            case MinecraftPacketIds::CameraPresets:
+            case MinecraftPacketIds::CameraPresets: {
               // Native target-10 fixtures establish the shared 2168/1001
               // camera format.
-              success = packet_adapters::convertP2225CameraPresetsToP1001(
-                            nativeBody(), target) ==
-                        packet_adapters::CameraPresetsStatus::Converted;
+              const auto status = packet_adapters::convertP2225CameraPresetsToP1001(nativeBody(), target);
+              if (status == packet_adapters::CameraPresetsStatus::Unsupported && skipUnadapted()) return;
+              success = status == packet_adapters::CameraPresetsStatus::Converted;
               break;
+            }
             default:
-              if (recipientSubId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient &&
-                  plugin.SkipP2168UnadaptedEgress(selected, id)) return;
+              if (skipUnadapted()) return;
               break;
           }
           if (omitted) {
