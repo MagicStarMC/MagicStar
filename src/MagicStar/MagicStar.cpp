@@ -36,7 +36,7 @@
 #    include "MagicStar/NativeBlockRegistrySnapshot.h"
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/login_frame.h"
-#    include "MagicStar/PacketAdapters/p2168_player_chat.h"
+#    include "MagicStar/PacketAdapters/p2168_ingress.h"
 #    include "MagicStar/PacketAdapters/p2168_player_requests.h"
 #    include "MagicStar/PacketAdapters/p2168_diagnostics.h"
 #    include "MagicStar/PacketAdapters/p2168_boss_event.h"
@@ -3109,225 +3109,29 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
     };
 
-    std::string converted;
-    bool accepted = false;
-    switch (packet_id) {
-      case 18:   // MoveActorAbsolute
-      case 19:   // MovePlayer
-      case 32:   // MobArmorEquipment
-      case 39:   // SetActorData
-      case 40:   // SetActorMotion
-      case 41:   // SetActorLink
-      case 326:  // PlayerLocation
-        // BDS owns these state updates. Client movement uses PlayerAuthInput.
-        break;
-      case 56:
-      case 74:
-      case 93: {
-        if ((*header >> 10) != 0 || !snapshot.player_runtime_id ||
-            !snapshot.authenticated_player ||
-            snapshot.authenticated_player->runtime_id !=
-                *snapshot.player_runtime_id) {
-          break;
-        }
-        const auto body = std::string_view(frame).substr(offset);
-        if (packet_id == 74) {
-          if (!snapshot.player_unique_id ||
-              !packet_adapters::ConvertP2168BossEventToP2225(
-                  body, *snapshot.player_unique_id, converted)) {
-            break;
-          }
-          converted.insert(0, frame, 0, offset);
-        } else if (packet_id == 93) {
-          std::string native_body;
-          if (packet_adapters::ConvertP2168PlayerSkinToP2225(body, native_body) !=
-                  packet_adapters::P2168PlayerSkinStatus::kConverted ||
-              packet_adapters::detail::p2225RosterPackUuid(body.substr(0, 16)) !=
-                  snapshot.authenticated_player->uuid) {
-            break;
-          }
-          converted.assign(frame, 0, offset);
-          converted.append(native_body);
-        } else {
-          if (!packet_adapters::ValidateP2168BlockActorData(body)) break;
-          converted = frame;
-        }
-        std::scoped_lock lock(mIngressMutex);
-        const auto* record = FindP2168RegistrySendRecord(
-            selected.connection_identity, selected);
-        if (!record || !record->startGameForwarded ||
-            record->startGameRuntimeId != *snapshot.player_runtime_id ||
-            record->authenticated_player != snapshot.authenticated_player ||
-            (packet_id == 74 && record->startGamePlayerUniqueId !=
-                                    snapshot.player_unique_id)) {
-          break;
-        }
-        const auto session = mSessions.lookup(record->identity.ownerKey);
-        if (session && session->state == SessionState::Authenticated &&
-            session->protocol == 2168 &&
-            session->connectionToken == record->identity.connectionToken) {
-          // Native handlers retain content, editing and boss membership authority.
-          frame.swap(converted);
-          return NetworkPeer::DataStatus::HasData;
-        }
-        break;
-      }
-      case 9:
-      case 34:
-      case 35:
-      case 36:
-      case 48:
-      case 60:
-      case 62:
-      case 64:
-      case 68:
-      case 75:
-      case 77:
-      case 78:
-      case 90:
-      case 97:
-      case 98:
-      case 101:
-      case 102:
-      case 105:
-      case 109:
-      case 123:
-      case 125:
-      case 131:
-      case 132:
-      case 138:
-      case 139:
-      case 140:
-      case 141:
-      case 152:
-      case 154:
-      case 171:
-      case 178:
-      case 184:
-      case 185:
-      case 306:
-      case 315:
-      case 322:
-      case 329:
-      case 332:
-      case 343: {
-        if ((*header >> 10) != 0 || !snapshot.player_runtime_id) break;
-        const auto body = std::string_view(frame).substr(offset);
-        if (packet_id == 315) {
-          if (!packet_adapters::ConvertP2168DiagnosticsToP2225(body, converted)) {
-            break;
-          }
-          converted.insert(0, frame, 0, offset);
-        } else if (!(packet_id == 9
-                         ? packet_adapters::ValidateP2168PlayerChat(body)
-                         : packet_adapters::ValidateP2168PlayerRequest(
-                               packet_id, body, *snapshot.player_runtime_id))) {
-          break;
-        }
-        std::unique_lock lock(mIngressMutex);
-        auto* record = FindP2168RegistrySendRecord(
-            selected.connection_identity, selected);
-        if (!record || !record->startGameForwarded ||
-            record->startGameRuntimeId != *snapshot.player_runtime_id) {
-          break;
-        }
-        // Native handlers retain chat, command, inventory and player authority.
-        const auto session = mSessions.lookup(record->identity.ownerKey);
-        if (session && session->state == SessionState::Authenticated &&
-            session->protocol == 2168 &&
-            session->connectionToken == record->identity.connectionToken) {
-          if (packet_id == 315) frame.swap(converted);
-          if (packet_id == 322 && !record->prediction_observed) {
-            record->prediction_observed = true;
-            lock.unlock();
-            getSelf().getLogger().info("MagicStar p2168_gameplay stage=prediction_forwarded sequence={} bytes={}",
-                                       selected.sequence, frame.size());
-          }
-          return NetworkPeer::DataStatus::HasData;
-        }
-        break;
-      }
-      case 33:
-      case 321: {
-        packet_adapters::BootstrapControlFrame control;
-        accepted = (*header >> 10) == 0 &&
-                   packet_adapters::InspectBootstrapControlFrame(frame, control) ==
-                       packet_adapters::BootstrapControlStatus::kValidated;
-        if (accepted) converted = frame;
-        break;
-      }
-      case 4:
-      case 45:
-      case 69:
-      case 113:
-      case 115:
-      case 312: {
-        packet_adapters::BootstrapControlFrame control;
-        accepted = packet_adapters::InspectBootstrapControlFrame(frame, control) ==
-                   packet_adapters::BootstrapControlStatus::kValidated;
-        // Native handlers retain player, loading-screen and container authority.
-        if (accepted) converted = frame;
-        break;
-      }
-      case 47:
-        accepted = packet_adapters::ValidateP2168ContainerClose(
-            std::string_view(frame).substr(offset));
-        if (accepted) converted = frame;
-        break;
-      case 307:
-        accepted = (*header >> 10) == 0 && snapshot.player_runtime_id &&
-                   packet_adapters::ValidateP2168InventoryOptions(
-                       std::string_view(frame).substr(offset));
-        if (accepted) converted = frame;
-        break;
-      case 8:
-        accepted = packet_adapters::ConvertP2168ResourcePackResponseFrameToP2225(
-                       frame, converted) ==
-                   packet_adapters::ResourcePackConversionStatus::Converted;
-        break;
-      case 84:
-        accepted = packet_adapters::ConvertP2168ResourcePackChunkRequestFrameToP2225(
-                       frame, converted) ==
-                   packet_adapters::ResourcePackConversionStatus::Converted;
-        break;
-      case 323:
-      case 340: {
-        const auto body = std::string_view(frame).substr(offset);
-        // These controls can arrive before StartGame. BDS owns pack exchange order.
-        accepted = *header == packet_id &&
-                   (packet_id == 323
-                        ? packet_adapters::ValidateP2168ClientOptions(body)
-                        : body.empty());
-        if (accepted) converted = frame;
-        break;
-      }
-      case 94:   // SubClientLogin
-        // A split-screen login has its own identity and needs a separate route.
-        return NetworkPeer::DataStatus::NoData;
-      case 156:  // PacketViolationWarning
-      case 305:  // RefreshEntitlements
-        // Neither notification has a dedicated-server handler override.
-        return NetworkPeer::DataStatus::NoData;
-      case 5:
-      case 92:
-      case 155:
-      case 342:
-      case 350: {
-        const auto body = std::string_view(frame).substr(offset);
-        if (*header != packet_id ||
-            !packet_adapters::ValidateP2168PlayerServiceRequest(packet_id, body)) {
-          return NetworkPeer::DataStatus::NoData;
-        }
-        std::scoped_lock lock(mIngressMutex);
-        const auto* record = FindP2168RegistrySendRecord(
-            selected.connection_identity, selected);
+    const auto& authenticatedPlayer = snapshot.authenticated_player;
+    const auto boundUuid =
+        authenticatedPlayer && snapshot.player_runtime_id == authenticatedPlayer->runtime_id
+            ? std::optional<std::string_view>{authenticatedPlayer->uuid}
+            : std::nullopt;
+    const packet_adapters::P2168IngressPlayerView player{
+        snapshot.player_runtime_id, snapshot.player_unique_id, boundUuid};
+    auto prepared = packet_adapters::PrepareP2168IngressPayload(
+        frame, *header, offset, player, transaction);
+    using Commit = packet_adapters::P2168IngressCommit;
+    if (prepared.commit == Commit::Discard) return NetworkPeer::DataStatus::NoData;
+
+    if (prepared.commit != Commit::Unaccepted) {
+      std::unique_lock lock(mIngressMutex);
+      auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
+      if (prepared.commit == Commit::ConnectionService) {
         if (!record) return NetworkPeer::DataStatus::NoData;
         const auto session = mSessions.lookup(record->identity.ownerKey);
         if (!session || session->protocol != 2168 ||
             session->connectionToken != record->identity.connectionToken) {
           return NetworkPeer::DataStatus::NoData;
         }
-        // Disconnect belongs to the connection, even before a player is bound.
+        // Disconnect belongs to the connection before a player is bound.
         if (packet_id == 5 && session->state == SessionState::LoginForwarded) {
           return NetworkPeer::DataStatus::HasData;
         }
@@ -3337,59 +3141,35 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         }
         return NetworkPeer::DataStatus::NoData;
       }
-      case 129:
-      case 135:
-      case 175:
-        accepted = packet_adapters::ConvertP2168ChunkControlToP2225(
-                       frame, converted) ==
-                   packet_adapters::P2225ChunkConversionStatus::Converted;
-        break;
-      case 30:
-        accepted = selected.item_binding &&
-                   packet_adapters::ConvertP2168InventoryTransactionFrameToP2225(
-                       frame, converted, transaction) ==
-                       packet_adapters::P2168TransactionStatus::Converted;
-        break;
-      case 31:
-        accepted = selected.item_binding &&
-                   packet_adapters::P2168MobEquipmentFrameToP2225(
-                       frame, converted, access) ==
-                       packet_adapters::P2168InventoryStatus::Converted;
-        break;
-      case 44:
-        accepted = packet_adapters::ConvertP2168AnimateFrameToP2225(
-                       frame, converted) ==
-                   packet_adapters::AnimateConversionStatus::Converted;
-        break;
-      case 144: {
-        packet_adapters::P2168PlayerAuthInputResolvers resolvers{transaction,
-                                                               access};
-        accepted = selected.item_binding &&
-                   packet_adapters::ConvertP2168PlayerAuthInputFrameToP2225(
-                       frame, converted, resolvers) ==
-                       packet_adapters::P2168PlayerAuthInputStatus::Converted;
-        break;
+
+      bool forward = false;
+      if (prepared.commit == Commit::CurrentBinding) {
+        forward = record &&
+                  (!selected.item_binding ||
+                   (record->p2168_inventory.ready() &&
+                    record->p2168_inventory.binding() == selected.item_binding));
+      } else if (record && record->startGameForwarded &&
+                 record->startGameRuntimeId == *snapshot.player_runtime_id &&
+                 (prepared.commit != Commit::BoundPlayer ||
+                  (record->authenticated_player == authenticatedPlayer &&
+                   (packet_id != 74 ||
+                    record->startGamePlayerUniqueId == snapshot.player_unique_id)))) {
+        const auto session = mSessions.lookup(record->identity.ownerKey);
+        forward = session && session->state == SessionState::Authenticated &&
+                  session->protocol == 2168 &&
+                  session->connectionToken == record->identity.connectionToken;
       }
-      case 147:
-        accepted = selected.item_binding &&
-                   packet_adapters::ConvertP2168ItemStackRequestFrameToP2225(
-                       frame, converted, access) ==
-                       packet_adapters::P2168StackRequestStatus::Converted;
-        break;
-      default:
-        break;
+      if (forward) {
+        if (prepared.replacement) frame.swap(*prepared.replacement);
+        if (packet_id == 322 && !record->prediction_observed) {
+          record->prediction_observed = true;
+          lock.unlock();
+          getSelf().getLogger().info("MagicStar p2168_gameplay stage=prediction_forwarded sequence={} bytes={}",
+                                     selected.sequence, frame.size());
+        }
+        return NetworkPeer::DataStatus::HasData;
+      }
     }
-    if (accepted) {
-      std::scoped_lock lock(mIngressMutex);
-      auto* record = FindP2168RegistrySendRecord(
-          selected.connection_identity, selected);
-      accepted = record &&
-                 (!selected.item_binding ||
-                  (record->p2168_inventory.ready() &&
-                   record->p2168_inventory.binding() == selected.item_binding));
-      if (accepted) frame.swap(converted);
-    }
-    if (accepted) return NetworkPeer::DataStatus::HasData;
     // A rejected request has made no native state change. Once the primary
     // player has entered the world, only a failed session handshake is fatal.
     if (packet_id != 1 && packet_id != 4 && packet_id != 193 && snapshot.player_runtime_id) {
