@@ -1,9 +1,9 @@
 #include "MagicStar/Native/HookControlOperation.h"
+#include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
 
 #include <atomic>
 #include <latch>
-#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -17,6 +17,8 @@ void require(bool condition, char const* message) {
 
 void testCloseRacingAnEnteredListener() {
     CallbackGate gate;
+    const auto registration = gate.prepare();
+    require(gate.activate(registration), "prepared registration must activate");
     std::latch entered(1);
     std::latch finish(1);
     bool completed = false;
@@ -46,14 +48,45 @@ void testCloseRacingAnEnteredListener() {
 }
 
 void testRetiredListenerSnapshot() {
-    auto oldGate = std::make_shared<CallbackGate>();
-    auto staleListener = [oldGate] { return static_cast<bool>(oldGate->tryEnter()); };
+    CallbackGate gate;
+    const auto previous = gate.prepare();
+    require(gate.activate(previous), "initial callback generation should activate");
+    auto staleListener = [&gate, previous] { return static_cast<bool>(gate.tryEnter(previous)); };
     require(staleListener(), "registered listener should run");
-    require(oldGate->tryCloseWhenIdle(), "idle listener registration should close");
-    oldGate.reset();
-    CallbackGate newGate;
-    require(static_cast<bool>(newGate.tryEnter()), "the new registration admits listeners");
+    require(gate.tryCloseWhenIdle(), "idle listener registration should close");
+    const auto next = gate.prepare();
+    require(gate.activate(next) && gate.ownsRegistration(next), "fresh registration must open");
+    require(static_cast<bool>(gate.tryEnter(next)), "the new registration admits listeners");
     require(!staleListener(), "an older dispatch snapshot must stay closed after re-enable");
+    require(!gate.ownsRegistration(previous), "old stop events must stay stale after re-enable");
+}
+
+void testStopDuringSetup() {
+    CallbackGate gate;
+    const auto registration = gate.prepare();
+    require(gate.ownsRegistration(registration), "stop must recognize a prepared registration");
+    require(!gate.tryEnter() && !gate.tryEnter(registration), "partially installed hooks must delegate");
+    gate.close();
+    require(!gate.activate(registration) && !gate.ownsRegistration(registration) && gate.wasPrepared(),
+            "a stale enable cannot reopen the gate after the server stop event");
+}
+
+void testPartialResidentInstall() {
+    using Hook = native::NetworkHook;
+    native::ResidentHooks hooks;
+    unsigned requestCalls = 0;
+    unsigned broadcastCalls = 0;
+    auto installRequest = [&] { ++requestCalls; return 0; };
+    auto installBroadcast = [&] { return ++broadcastCalls == 1 ? -1 : 0; };
+
+    require(!hooks.mayHavePublished(), "an unopened hook ledger should permit unload");
+    require(hooks.ensure(Hook::RequestSettings, installRequest) == 0 && hooks.installed(Hook::RequestSettings),
+            "successful patch must be recorded");
+    require(hooks.ensure(Hook::Broadcast, installBroadcast) == -1 && !hooks.installed(Hook::Broadcast) &&
+                hooks.mayHavePublished(), "partial installation must retain the previously published detour");
+    require(hooks.ensure(Hook::RequestSettings, installRequest) == 0 && requestCalls == 1 &&
+                hooks.ensure(Hook::Broadcast, installBroadcast) == 0 && broadcastCalls == 2,
+            "retry should leave resident trampolines alone and install only missing hooks");
 }
 
 void testExclusiveControlOperations() {
@@ -86,6 +119,8 @@ void testExclusiveControlOperations() {
 void runHookLifecycleTests() {
     testCloseRacingAnEnteredListener();
     testRetiredListenerSnapshot();
+    testStopDuringSetup();
+    testPartialResidentInstall();
     testExclusiveControlOperations();
 }
 
