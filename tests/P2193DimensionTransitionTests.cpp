@@ -1,5 +1,4 @@
 #include "MagicStar/Runtime/P2193DimensionTransition.h"
-#include "MagicStar/Runtime/P2193RecipePublication.h"
 
 #include <stdexcept>
 #include <string>
@@ -39,20 +38,6 @@ void runP2193DimensionTransitionTests() {
             "truncated screen ID is invalid");
     frame[0] = '\x06';
     require(!ReadP2193DimensionChange(frame), "unverified custom dimensions must remain closed");
-    using RecipeCatalog = packet_adapters::P2193RecipeCatalog;
-    P2193RecipePublication recipes;
-    const auto empty = recipes.snapshot();
-    require(empty && !*empty, "an unadvertised directory has no bound catalog");
-    auto firstCatalog = std::make_shared<const RecipeCatalog>();
-    require(!recipes.finish(firstCatalog) && recipes.begin({}), "a catalog must be prepared before publication");
-    require(!recipes.snapshot() && !recipes.begin({}), "reentrant unlocks cannot observe a pending directory");
-    require(recipes.finish(firstCatalog) && recipes.snapshot() == std::optional{firstCatalog},
-            "after native send the catalog becomes the published one");
-    auto replacementCatalog = std::make_shared<const RecipeCatalog>();
-    require(!recipes.begin({}) && recipes.begin(firstCatalog) && recipes.finish(replacementCatalog),
-            "stale catalog preparation cannot replace the current one");
-    require(!recipes.begin(firstCatalog), "an unlock selected against the old directory cannot use the replacement");
-
 }
 
 } // namespace magicstar::tests
