@@ -111,6 +111,40 @@ void checkP2168IngressPreparation() {
     require(prepare(60 | 0x400U, std::string_view("\x03", 1), player).commit == Commit::Unaccepted &&
                 prepare(60, std::string_view("\x03", 1), {}).commit == Commit::Unaccepted,
             "the player route requires primary and published runtime identity");
+
+    const P2168IngressPlayerView announced{12, {}, {}};
+    auto respawn = std::string(12, '\0') + std::string("\x02\x0c", 2);
+    const auto initialized = std::string_view("\x0c", 1);
+    const auto respawnAck = prepare(45, respawn, announced);
+    const auto initializedAck = prepare(113, initialized, announced);
+    require(respawnAck.commit == Commit::AnnouncedPlayer && !respawnAck.replacement &&
+                initializedAck.commit == Commit::AnnouncedPlayer && !initializedAck.replacement,
+            "world acknowledgements use the announced player and keep the native frame");
+    for (auto state : {'\0', '\x01', '\x03'}) {
+        respawn[12] = state;
+        require(prepare(45, respawn, announced).commit == Commit::Discard,
+                "only client-ready Respawn can enter the native route");
+    }
+    respawn[12] = '\x02';
+    require(prepare(45 | 0x400U, respawn, announced).commit == Commit::Discard &&
+                prepare(45 | 0x1000U, respawn, announced).commit == Commit::Discard &&
+                prepare(45, respawn, {}).commit == Commit::Discard &&
+                prepare(45, respawn, {13, {}, {}}).commit == Commit::Discard &&
+                prepare(113 | 0x400U, initialized, announced).commit == Commit::Discard &&
+                prepare(113, initialized, {13, {}, {}}).commit == Commit::Discard &&
+                prepare(113, std::string_view("\0", 1), {0, {}, {}}).commit == Commit::Discard &&
+                prepare(113, std::string_view("\x0c\0", 2), announced).commit == Commit::Discard,
+            "world acknowledgements require a complete primary frame naming the nonzero announced player");
+
+    const auto animation = std::string("\x01\x0c\0\0\0\0\0", 7);
+    const auto swing = prepare(44, animation, player);
+    require(swing.commit == Commit::SpawnedPlayer && swing.replacement == ',' + animation + '\0',
+            "owned animation retains the native main-hand conversion and requires spawn at commit");
+    require(prepare(44, animation, announced).commit == Commit::Discard &&
+                prepare(44, animation, {13, {}, player.boundUuid}).commit == Commit::Discard &&
+                prepare(44 | 0x1000U, animation, player).commit == Commit::Discard &&
+                prepare(44, std::string_view(animation).substr(0, 6), player).commit == Commit::Discard,
+            "a nonprimary, unbound, wrong-player or truncated animation is consumed");
     const auto block = std::string(3, '\0') + std::string("\x0a\0\x03\0\x02\0", 6);
     require(prepare(56, block, player).commit == Commit::BoundPlayer &&
                 prepare(56, block, P2168IngressPlayerView{12, 34, {}}).commit == Commit::Unaccepted,
