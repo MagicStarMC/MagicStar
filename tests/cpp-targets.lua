@@ -6,6 +6,7 @@ local runtime_sources = {
     path.join(suites, "ProtocolRegistryTests.cpp"),
     path.join(suites, "SessionMapTests.cpp"),
     path.join(suites, "ConnectionProtocolRoutesTests.cpp"),
+    path.join(suites, "HookLifecycleTests.cpp"),
     path.join(suites, "InventoryBootstrapTests.cpp"),
     path.join(suites, "P2193DimensionTransitionTests.cpp")
 }

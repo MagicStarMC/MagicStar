@@ -35,6 +35,7 @@ void runP2193CraftingDirectoryTests();
 void runP2193DimensionTransitionTests();
 void runConnectionProtocolRoutesTests();
 void runInventoryBootstrapTests();
+void runHookLifecycleTests();
 } // namespace magicstar::tests
 
 int main() {
@@ -43,6 +44,7 @@ int main() {
         magicstar::tests::runProtocolRegistryTests();
         magicstar::tests::runSessionMapTests();
         magicstar::tests::runConnectionProtocolRoutesTests();
+        magicstar::tests::runHookLifecycleTests();
         magicstar::tests::runInventoryBootstrapTests();
         magicstar::tests::runP2193DimensionTransitionTests();
 #endif
