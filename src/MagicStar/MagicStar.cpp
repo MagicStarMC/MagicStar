@@ -1,5 +1,6 @@
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Native/NetworkIdentity.h"
+#include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
 
 #include "ll/api/Versions.h"
@@ -391,14 +392,12 @@ enum class NativeHookLifecycle {
     RemovalPending,
 };
 
-using native::SessionIdentity;
 using native::sessionIdentity;
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 using native::snapshotOutboundIdentifier;
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
 using packet_adapters::P2193WorldSendDisposition;
 struct P2193PreparedWorldPacket {
   P2193WorldSendDisposition disposition = P2193WorldSendDisposition::Reject;
@@ -412,11 +411,6 @@ enum class LatestStartGameDisposition {
   Convert,
   Reject
 };
-
-bool OwnsLatestIngress(int protocol, LatestLoginState state) {
-  return protocol == 2168 ||
-         ((protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
-}
 
 bool DiscardP2193ForwardedRequest(std::uint32_t id) {
   switch (id) {
@@ -524,12 +518,8 @@ std::optional<std::string> Sha256Lowercase(std::string_view body) {
 #endif
 }
 
-struct LatestConnectionSelection {
+struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
-    int protocol = 0;
-    std::uint64_t sequence = 0;
-    std::shared_ptr<BatchedNetworkPeer> peer;
-    SessionIdentity connection_identity;
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
     std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
 };
@@ -729,7 +719,8 @@ public:
 #endif
     );
 
-    void bindIngress(NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer, int protocol) noexcept;
+    void bindIngress(NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer,
+                     int protocol, std::uint64_t admission) noexcept;
     void observeIngress(BatchedNetworkPeer const* peer, std::string_view frame
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
                         , LatestConnectionSelection const& captured
@@ -895,9 +886,12 @@ private:
     bool installHooks();
     bool uninstallHooks();
     [[nodiscard]] bool hasInstalledHooks() const;
-    void purgeIngressExpired();
     void eraseIngress(SessionIdentity const& identity) noexcept;
     void clearIngress() noexcept;
+    // The caller holds mIngressMutex when committing a request admission.
+    [[nodiscard]] bool IsRequestAdmissionCurrentLocked(std::uint64_t admission) const;
+    [[nodiscard]] std::optional<SessionInsertResult> BeginRequestSession(
+        const SessionIdentity& identity, int protocol, std::uint64_t admission);
 
     template <typename NativeHook>
     bool tryUnhook(char const* failureToken, char const* exceptionToken) {
@@ -966,13 +960,14 @@ private:
         std::uint8_t attackObservations = 0;
 #endif
     };
+    using IngressLedger = IngressConnections<BatchedNetworkPeer, IngressRecord>;
     std::mutex mIngressMutex;
-    std::unordered_map<BatchedNetworkPeer const*, IngressRecord> mIngressBindings;
-    std::uint64_t mIngressSequence = 0;
+    IngressLedger mIngressConnections;
+    std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     bool armLatestLogin(SessionIdentity const& identity,
                         std::shared_ptr<BatchedNetworkPeer> const& peer,
-                        int expected_protocol,
+                        int expected_protocol, std::uint64_t admission,
                         LatestConnectionSelection& captured);
     void noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept;
     void sampleLatestPositions(Level& level, std::uint64_t tick) noexcept;
@@ -992,9 +987,6 @@ private:
     bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
-    bool MatchesLatestSelection(
-        BatchedNetworkPeer const*, IngressRecord const&, LatestConnectionSelection const&
-    ) const;
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
     void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
@@ -1037,7 +1029,8 @@ private:
     [[nodiscard]] bool validateSoundAdapterAbi();
     [[nodiscard]] bool validateTransactionAdapterAbi();
     [[nodiscard]] bool validatePlayerAuthInputAdapterAbi();
-    [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol);
+    [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol,
+                                              std::uint64_t admission);
     void uninstallStageDiagnosticHooks();
     std::atomic_bool                                      mLoginCanaryReady{false};
     bool                                                  mLoginHookInstalled = false;
@@ -1088,16 +1081,9 @@ private:
 #endif
 };
 
-void MagicStar::purgeIngressExpired() {
-    for (auto entry = mIngressBindings.begin(); entry != mIngressBindings.end();) {
-        auto peer = entry->second.peer.lock();
-        if (!peer || peer.get() != entry->first) { entry = mIngressBindings.erase(entry); }
-        else { ++entry; }
-    }
-}
-
 void MagicStar::bindIngress(
-    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer, int protocol
+    NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer,
+    int protocol, std::uint64_t admission
 ) noexcept {
     try {
         auto identity = sessionIdentity(source);
@@ -1111,15 +1097,14 @@ void MagicStar::bindIngress(
 #endif
         {
             std::scoped_lock lock(mIngressMutex);
-            if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active || !peer) { return; }
-            purgeIngressExpired();
-            if (mIngressBindings.contains(peer.get()) || mIngressBindings.size() >= 128) { return; }
-            sequence = ++mIngressSequence;
-            IngressRecord record{peer, std::move(identity), sequence, source.mType, protocol};
+            if (!peer || !IsRequestAdmissionCurrentLocked(admission)) return;
+            IngressRecord record{{}, std::move(identity), 0, source.mType, protocol};
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             record.disconnect_source = std::move(disconnect_source);
 #endif
-            mIngressBindings.emplace(peer.get(), std::move(record));
+            const auto bound = mIngressConnections.bind(peer, std::move(record));
+            if (!bound) { return; }
+            sequence = *bound;
         }
         getSelf().getLogger().info(
             "MagicStar ingress status=bind sequence={} protocol={} transport={}",
@@ -1153,30 +1138,22 @@ void MagicStar::observeIngress(BatchedNetworkPeer const* peer,
           NativeHookLifecycle::Active) {
         return;
       }
-      purgeIngressExpired();
-      auto entry = mIngressBindings.find(peer);
-      if (entry == mIngressBindings.end()) {
-        return;
-      }
+      mIngressConnections.purgeExpired();
+      auto* record = mIngressConnections.findPeer(peer);
+      if (!record) return;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
       if (captured.peer) {
-        if (!MatchesLatestSelection(peer, entry->second, captured)) {
-          return;
-        }
-      } else if (OwnsLatestIngress(entry->second.protocol, entry->second.loginState)) {
+        if (!IngressLedger::matches(peer, *record, captured)) return;
+      } else if (OwnsLatestIngress(record->protocol, record->loginState)) {
         return;
       }
 #endif
-      auto retained = entry->second.peer.lock();
-      if (!retained || retained.get() != peer ||
-          entry->second.firstFrameObserved) {
-        return;
-      }
-      auto& record = entry->second;
-      record.firstFrameObserved = true;
-      sequence = record.sequence;
-      protocol = record.protocol;
-      transport = record.transport;
+      const auto retained = IngressLedger::retain(peer, *record);
+      if (!retained || record->firstFrameObserved) return;
+      record->firstFrameObserved = true;
+      sequence = record->sequence;
+      protocol = record->protocol;
+      transport = record->transport;
     }
     getSelf().getLogger().info(
         "MagicStar ingress status=frame sequence={} protocol={} packet_id={} "
@@ -1189,21 +1166,12 @@ void MagicStar::observeIngress(BatchedNetworkPeer const* peer,
 
 void MagicStar::eraseIngress(SessionIdentity const& identity) noexcept {
     try {
-        std::size_t removed = 0;
-        std::array<std::uint64_t, 128> sequences{};
-        {
+        const auto removed = [&] {
             std::scoped_lock lock(mIngressMutex);
-            for (auto entry = mIngressBindings.begin(); entry != mIngressBindings.end();) {
-                if (entry->second.identity.ownerKey == identity.ownerKey
-                    && entry->second.identity.connectionToken == identity.connectionToken) {
-                    sequences[removed++] = entry->second.sequence;
-                    entry = mIngressBindings.erase(entry);
-                } else { ++entry; }
-            }
-            purgeIngressExpired();
-        }
-        for (std::size_t index = 0; index < removed; ++index) {
-            getSelf().getLogger().info("MagicStar ingress status=close sequence={}", sequences[index]);
+            return mIngressConnections.eraseIdentity(identity);
+        }();
+        for (std::size_t index = 0; index < removed.count; ++index) {
+            getSelf().getLogger().info("MagicStar ingress status=close sequence={}", removed.values[index]);
         }
     } catch (...) {}
 }
@@ -1213,33 +1181,23 @@ void MagicStar::clearIngress() noexcept {
         std::size_t count;
         {
             std::scoped_lock lock(mIngressMutex);
-            count = mIngressBindings.size();
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-            mP2168Disconnects.clear();
-            auto lifecycle = mHookLifecycle.load(std::memory_order_acquire);
+            const auto lifecycle = mHookLifecycle.load(std::memory_order_acquire);
             if (lifecycle == NativeHookLifecycle::Active) {
+                // The default build must stop admitting sessions before SessionMap is cleared too.
                 mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
             }
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+            mP2168Disconnects.clear();
             mLatestLoginReady.store(false, std::memory_order_release);
             mP2193LoginReady.store(false, std::memory_order_release);
             mLatestStartGameReady.store(false, std::memory_order_release);
             mP2168BootstrapReady.store(false, std::memory_order_release);
-            // Stop may precede the final network sends. Keep a live 2193 peer
-            // recognizable until its transport closes, even after revocation.
-            for (auto it = mIngressBindings.begin(); it != mIngressBindings.end();) {
-                auto& record = it->second;
-                if (lifecycle != NativeHookLifecycle::Inactive &&
-                    record.protocol == 2193 && record.loginState != LatestLoginState::None &&
-                    !record.peer.expired()) {
-                    record.loginState = LatestLoginState::Closing;
-                    ++it;
-                } else {
-                    it = mIngressBindings.erase(it);
-                }
-            }
-            count -= mIngressBindings.size();
+            // Native teardown may send terminal controls until its peer closes.
+            count = lifecycle != NativeHookLifecycle::Inactive
+                ? mIngressConnections.retainP2193TerminalRoutes()
+                : mIngressConnections.clear();
 #else
-            mIngressBindings.clear();
+            count = mIngressConnections.clear();
 #endif
         }
         getSelf().getLogger().info("MagicStar ingress status=stop count={}", count);
@@ -1279,27 +1237,11 @@ bool MagicStar::IsLatestLoginCurrent(LatestConnectionSelection const& expected,
 
 MagicStar::IngressRecord* MagicStar::FindLatestLoginRecord(
     LatestConnectionSelection const& expected, LatestLoginState expected_state) {
-  IngressRecord* match = nullptr;
-  BatchedNetworkPeer const* raw = nullptr;
-  for (auto& [peer, record] : mIngressBindings) {
-    if (record.identity.ownerKey != expected.connection_identity.ownerKey ||
-        record.identity.connectionToken !=
-            expected.connection_identity.connectionToken) {
-      continue;
-    }
-    if (match) {
-      return nullptr;
-    }
-    match = &record;
-    raw = peer;
-  }
-  if (!match || !MatchesLatestSelection(raw, *match, expected) ||
-      match->loginState != expected_state ||
+  auto* record = mIngressConnections.findUnique(expected);
+  if (!record || record->loginState != expected_state ||
       mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
-      !IsLatestLoginProtocolReady(expected.protocol)) {
-    return nullptr;
-  }
-  return match;
+      !IsLatestLoginProtocolReady(expected.protocol)) return nullptr;
+  return record;
 }
 
 bool MagicStar::AcceptP2193ServerSend(LatestConnectionSelection const& expected,
@@ -1448,23 +1390,14 @@ LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
     BatchedNetworkPeer const* peer) {
   std::scoped_lock lock(mIngressMutex);
   LatestConnectionSelection captured;
-  auto entry = mIngressBindings.find(peer);
-  if (entry == mIngressBindings.end()) {
-    return captured;
-  }
-  auto const& record = entry->second;
-  if (!OwnsLatestIngress(record.protocol, record.loginState)) {
-    return captured;
-  }
-  auto retained = record.peer.lock();
-  if (!retained || retained.get() != peer ||
-      record.peer.owner_before(retained) ||
-      retained.owner_before(record.peer)) {
-    return captured;
-  }
-  captured.protocol = record.protocol;
-  captured.sequence = record.sequence;
-  captured.connection_identity = record.identity;
+  const auto* record = mIngressConnections.findPeer(peer);
+  if (!record || !OwnsLatestIngress(record->protocol, record->loginState)) return captured;
+  auto retained = IngressLedger::retain(peer, *record);
+  if (!retained) return captured;
+
+  captured.protocol = record->protocol;
+  captured.sequence = record->sequence;
+  captured.connection_identity = record->identity;
   captured.peer = std::move(retained);
   captured.disposition = LatestStartGameDisposition::Reject;
   return captured;
@@ -1472,45 +1405,27 @@ LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
 
 bool MagicStar::armLatestLogin(SessionIdentity const& identity,
                                std::shared_ptr<BatchedNetworkPeer> const& peer,
-                               int expected_protocol,
+                               int expected_protocol, std::uint64_t admission,
                                LatestConnectionSelection& captured) {
   captured = {};
   std::scoped_lock lock(mIngressMutex);
-  if (!peer) {
-    return false;
-  }
-  purgeIngressExpired();
-  auto entry = mIngressBindings.find(peer.get());
-  if (entry == mIngressBindings.end()) {
-    return false;
-  }
-  auto& record = entry->second;
-  auto retained = record.peer.lock();
-  if (!retained || retained.get() != peer.get() ||
-      record.peer.owner_before(peer) || peer.owner_before(record.peer) ||
-      record.identity.ownerKey != identity.ownerKey ||
-      record.identity.connectionToken != identity.connectionToken ||
-      record.protocol != expected_protocol) {
-    return false;
-  }
+  if (!peer || !IsRequestAdmissionCurrentLocked(admission)) return false;
+  mIngressConnections.purgeExpired();
+  auto* bound = mIngressConnections.findPeer(peer.get());
+  if (!bound || !SameIngressPeer(IngressLedger::retain(peer.get(), *bound), peer) ||
+      bound->identity != identity || bound->protocol != expected_protocol) return false;
+  auto& record = *bound;
   captured.protocol = record.protocol;
   captured.sequence = record.sequence;
   captured.peer = peer;
   captured.connection_identity = record.identity;
   captured.disposition = LatestStartGameDisposition::Reject;
   if (record.loginState != LatestLoginState::None ||
-      mHookLifecycle.load(std::memory_order_acquire) !=
-          NativeHookLifecycle::Active ||
       !IsLatestLoginProtocolReady(expected_protocol)) {
     return false;
   }
-  for (auto const& [boundPeer, bound] : mIngressBindings) {
-    if (boundPeer != peer.get() &&
-        bound.identity.ownerKey == identity.ownerKey &&
-        bound.identity.connectionToken == identity.connectionToken) {
-      return false;
-    }
-  }
+  if (mIngressConnections.findIdentity(identity).status == IngressIdentityStatus::Collision)
+    return false;
   // SessionMap takes its own lock; no caller takes these locks in reverse
   // order.
   if (mSessions.begin(identity.ownerKey, expected_protocol,
@@ -1552,19 +1467,16 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     auto originalSize = frame.size();
     {
       std::unique_lock lock(mIngressMutex);
-      auto entry = mIngressBindings.find(peer);
+      auto* bound = mIngressConnections.findPeer(peer);
       if (!captured.peer) {
-        return entry == mIngressBindings.end() ||
-                       !OwnsLatestIngress(entry->second.protocol, entry->second.loginState)
-                   ? DataStatus::HasData
-                    : DataStatus::NoData;
+        return bound && OwnsLatestIngress(bound->protocol, bound->loginState)
+                   ? DataStatus::NoData : DataStatus::HasData;
       }
-      if (entry == mIngressBindings.end() ||
-          !MatchesLatestSelection(peer, entry->second, captured)) {
+      if (!bound || !IngressLedger::matches(peer, *bound, captured)) {
         // A read can finish after the captured generation has been replaced.
         return DataStatus::NoData;
       }
-      auto& record = entry->second;
+      auto& record = *bound;
       auto retained = record.peer.lock();
       sequence = record.sequence;
       std::size_t offset = 0;
@@ -2196,28 +2108,12 @@ bool MagicStar::processLatestLogin(
     auto identity = sessionIdentity(source);
     {
       std::scoped_lock lock(mIngressMutex);
-      IngressRecord const* match = nullptr;
-      BatchedNetworkPeer const* raw = nullptr;
-      for (auto const& [peer, record] : mIngressBindings) {
-        if (record.identity.ownerKey != identity.ownerKey ||
-            record.identity.connectionToken != identity.connectionToken) {
-          continue;
-        }
-        if (match) {
-          return false;
-        }
-        match = &record;
-        raw = peer;
-      }
-      if (!match || !OwnsLatestIngress(match->protocol, match->loginState)) {
-        return true;
-      }
-      auto retained = match->peer.lock();
-      if (!retained || retained.get() != raw ||
-          match->peer.owner_before(retained) ||
-          retained.owner_before(match->peer)) {
-        return false;
-      }
+      const auto found = mIngressConnections.findIdentity(identity);
+      if (found.status == IngressIdentityStatus::Collision) return false;
+      const auto* match = found.record;
+      if (!match || !OwnsLatestIngress(match->protocol, match->loginState)) return true;
+      auto retained = IngressLedger::retain(found.address, *match);
+      if (!retained) return false;
       captured.protocol = match->protocol;
       captured.sequence = match->sequence;
       captured.peer = std::move(retained);
@@ -2237,21 +2133,9 @@ bool MagicStar::processLatestLogin(
     bool accepted = false;
     {
       std::scoped_lock lock(mIngressMutex);
-      auto entry = mIngressBindings.find(captured.peer.get());
-      bool unique = true;
-      for (auto const& [peer, record] : mIngressBindings) {
-        if (peer != captured.peer.get() &&
-            record.identity.ownerKey == identity.ownerKey &&
-            record.identity.connectionToken == identity.connectionToken) {
-          unique = false;
-        }
-      }
-      if (entry != mIngressBindings.end() && unique &&
-          MatchesLatestSelection(entry->first, entry->second, captured) &&
-          currentPeer && currentPeer.get() == captured.peer.get() &&
-          !captured.peer.owner_before(currentPeer) &&
-          !currentPeer.owner_before(captured.peer) &&
-          entry->second.loginState == LatestLoginState::Prepared &&
+      auto* record = mIngressConnections.findUnique(captured);
+      if (record && currentPeer && SameIngressPeer(currentPeer, captured.peer) &&
+          record->loginState == LatestLoginState::Prepared &&
           mHookLifecycle.load(std::memory_order_acquire) ==
               NativeHookLifecycle::Active &&
           IsLatestLoginProtocolReady(captured.protocol) && packet &&
@@ -2259,7 +2143,7 @@ bool MagicStar::processLatestLogin(
           packet->mClientNetworkVersion == kCanonicalProtocol &&
           mSessions.markLoginForwarded(
               identity.ownerKey, identity.connectionToken, captured.protocol)) {
-        entry->second.loginState = LatestLoginState::Forwarded;
+        record->loginState = LatestLoginState::Forwarded;
         captured.disposition = captured.protocol == 2193
                                    ? LatestStartGameDisposition::Joining
                                    : LatestStartGameDisposition::Convert;
@@ -2407,26 +2291,14 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   LatestConnectionSelection selected;
   selected.connection_identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
-  IngressRecord const* match = nullptr;
-  BatchedNetworkPeer const* raw = nullptr;
-  for (auto const& [peer, record] : mIngressBindings) {
-    if (record.identity.ownerKey != selected.connection_identity.ownerKey ||
-        record.identity.connectionToken !=
-            selected.connection_identity.connectionToken) {
-      continue;
-    }
-    // Detect identity collisions before protocol filtering, including native
-    // bindings.
-    if (match) {
-      selected.disposition = LatestStartGameDisposition::Reject;
-      return selected;
-    }
-    match = &record;
-    raw = peer;
-  }
-  if (!match) {
+  const auto found = mIngressConnections.findIdentity(selected.connection_identity);
+  // Ambiguity includes native peers, even before protocol filtering.
+  if (found.status == IngressIdentityStatus::Collision) {
+    selected.disposition = LatestStartGameDisposition::Reject;
     return selected;
   }
+  const auto* match = found.record;
+  if (!match) return selected;
   selected.protocol = match->protocol;
   selected.sequence = match->sequence;
   if (match->protocol != 1001 && match->protocol != 2168 &&
@@ -2434,12 +2306,8 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
     return selected;
   }
   selected.disposition = LatestStartGameDisposition::Reject;
-  selected.peer = match->peer.lock();
-  if (!selected.peer || selected.peer.get() != raw ||
-      match->peer.owner_before(selected.peer) ||
-      selected.peer.owner_before(match->peer)) {
-    return selected;
-  }
+  selected.peer = IngressLedger::retain(found.address, *match);
+  if (!selected.peer) return selected;
   if (match->p2168_inventory.ready()) {
     selected.item_binding = match->p2168_inventory.binding();
     selected.recipe_catalog = match->recipe_catalog;
@@ -2465,22 +2333,8 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
 bool MagicStar::IsLatestConnectionCurrent(NetworkIdentifier const& source, LatestConnectionSelection const& expected) {
     auto current = SelectLatestConnection(source);
     return current.disposition == expected.disposition && current.protocol == expected.protocol
-        && current.sequence == expected.sequence
-        && current.connection_identity.ownerKey == expected.connection_identity.ownerKey
-        && current.connection_identity.connectionToken == expected.connection_identity.connectionToken
-        && current.peer.get() == expected.peer.get() && !current.peer.owner_before(expected.peer)
-        && !expected.peer.owner_before(current.peer);
-}
-
-bool MagicStar::MatchesLatestSelection(
-    BatchedNetworkPeer const* peer, IngressRecord const& record, LatestConnectionSelection const& expected
-) const {
-    auto retained = record.peer.lock();
-    return retained && expected.peer && retained.get() == peer && peer == expected.peer.get()
-        && record.sequence == expected.sequence && record.protocol == expected.protocol
-        && record.identity.ownerKey == expected.connection_identity.ownerKey
-        && record.identity.connectionToken == expected.connection_identity.connectionToken
-        && !record.peer.owner_before(expected.peer) && !expected.peer.owner_before(record.peer);
+        && current.sequence == expected.sequence && current.connection_identity == expected.connection_identity
+        && SameIngressPeer(current.peer, expected.peer);
 }
 
 MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
@@ -2488,34 +2342,14 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
     LatestConnectionSelection const& expected) {
   if (expected.disposition != LatestStartGameDisposition::Convert ||
       expected.protocol != 2168 ||
-      identity.ownerKey != expected.connection_identity.ownerKey ||
-      identity.connectionToken !=
-          expected.connection_identity.connectionToken ||
+      identity != expected.connection_identity ||
       mHookLifecycle.load(std::memory_order_acquire) !=
           NativeHookLifecycle::Active ||
       !IsLatestWorldProtocolReady(2168)) {
     return nullptr;
   }
-  IngressRecord* match = nullptr;
-  BatchedNetworkPeer const* raw = nullptr;
-  for (auto& [peer, record] : mIngressBindings) {
-    if (record.identity.ownerKey != identity.ownerKey ||
-        record.identity.connectionToken != identity.connectionToken) {
-      continue;
-    }
-    // Include every protocol when rejecting collisions with the full connection
-    // identity.
-    if (match) {
-      return nullptr;
-    }
-    match = &record;
-    raw = peer;
-  }
-  if (!match || !MatchesLatestSelection(raw, *match, expected) ||
-      match->loginState != LatestLoginState::Forwarded) {
-    return nullptr;
-  }
-  return match;
+  auto* record = mIngressConnections.findUnique(expected);
+  return record && record->loginState == LatestLoginState::Forwarded ? record : nullptr;
 }
 
 bool MagicStar::BindLatestPlayerIdentity(
@@ -2662,8 +2496,7 @@ void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
         if (!connection) return;
         const auto peer = connection->mBatchedPeer.lock();
         const auto& expected = request.selection.peer;
-        if (!peer || peer.get() != expected.get() ||
-            peer.owner_before(expected) || expected.owner_before(peer)) return;
+        if (!peer || !SameIngressPeer(peer, expected)) return;
       }
       if (!IsLatestConnectionCurrent(*request.source, request.selection)) return;
       if (request.route == P2168DisconnectRoute::Player) {
@@ -2682,10 +2515,8 @@ void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
   // A transient service failure must not strand an admitted peer in Closing.
   try {
     std::scoped_lock lock(mIngressMutex);
-    const auto entry = mIngressBindings.find(request.selection.peer.get());
-    if (entry != mIngressBindings.end() &&
-        MatchesLatestSelection(entry->first, entry->second, request.selection) &&
-        entry->second.loginState == LatestLoginState::Closing) {
+    const auto* record = mIngressConnections.findExact(request.selection);
+    if (record && record->loginState == LatestLoginState::Closing) {
       mP2168Disconnects.push_back(std::move(request));
     }
   } catch (...) {}
@@ -2695,32 +2526,20 @@ void MagicStar::RejectLatestIngressSelection(
     LatestConnectionSelection const& expected) noexcept {
   try {
     std::scoped_lock lock(mIngressMutex);
-    auto entry = mIngressBindings.find(expected.peer.get());
-    if (entry == mIngressBindings.end() ||
-        !MatchesLatestSelection(entry->first, entry->second, expected)) {
-      return;
+    if (auto* record = mIngressConnections.findExact(expected)) {
+      MarkLatestClosing(*record, expected);
     }
-    MarkLatestClosing(entry->second, expected);
   } catch (...) {}
 }
 
 void MagicStar::FinishP2193Close(LatestConnectionSelection const& expected) noexcept {
   try {
     std::scoped_lock lock(mIngressMutex);
-    auto entry = mIngressBindings.find(expected.peer.get());
-    if (entry == mIngressBindings.end() || expected.protocol != 2193 ||
-        !MatchesLatestSelection(entry->first, entry->second, expected)) {
-      return;
+    if (expected.protocol == 2193 &&
+        mIngressConnections.eraseExact(expected) == IngressGenerationRemoval::LastIdentityBinding) {
+      auto const& identity = expected.connection_identity;
+      (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
     }
-    mIngressBindings.erase(entry);
-    auto const& identity = expected.connection_identity;
-    for (auto const& [peer, record] : mIngressBindings) {
-      if (record.identity.ownerKey == identity.ownerKey &&
-          record.identity.connectionToken == identity.connectionToken) {
-        return;
-      }
-    }
-    (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
   } catch (...) {}
 }
 
@@ -2944,23 +2763,14 @@ void MagicStar::observeLatestJoinSend(NetworkIdentifier const& source,
     unsigned ordinal;
     {
       std::scoped_lock lock(mIngressMutex);
-      auto entry = mIngressBindings.find(selected.peer.get());
-      if (entry == mIngressBindings.end()) {
-        return;
-      }
-      auto& record = entry->second;
-      if (!MatchesLatestSelection(entry->first, record, selected) ||
-          record.loginState != LatestLoginState::Forwarded ||
-          record.identity.ownerKey != identity.ownerKey ||
-          record.identity.connectionToken != identity.connectionToken ||
-          mHookLifecycle.load(std::memory_order_acquire) !=
-              NativeHookLifecycle::Active ||
-          !IsLatestWorldProtocolReady(record.protocol) ||
-          record.joinSendObservations >= 64) {
-        return;
-      }
-      sequence = record.sequence;
-      ordinal = ++record.joinSendObservations;
+      auto* record = mIngressConnections.findExact(selected);
+      if (!record || record->loginState != LatestLoginState::Forwarded ||
+          record->identity != identity ||
+          mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
+          !IsLatestWorldProtocolReady(record->protocol) ||
+          record->joinSendObservations >= 64) return;
+      sequence = record->sequence;
+      ordinal = ++record->joinSendObservations;
     }
     // Observe send entry only: an adapter or the native send can still reject
     // this packet.
@@ -2983,23 +2793,14 @@ void MagicStar::observeLatestBlockDefinitions(
     std::uint64_t sequence;
     {
       std::scoped_lock lock(mIngressMutex);
-      auto entry = mIngressBindings.find(expected.peer.get());
-      if (entry == mIngressBindings.end()) {
-        return;
-      }
-      auto& record = entry->second;
-      if (!MatchesLatestSelection(entry->first, record, expected) ||
-          record.loginState != LatestLoginState::Forwarded ||
-          record.identity.ownerKey != identity.ownerKey ||
-          record.identity.connectionToken != identity.connectionToken ||
-          mHookLifecycle.load(std::memory_order_acquire) !=
-              NativeHookLifecycle::Active ||
-          !IsLatestWorldProtocolReady(record.protocol) ||
-          record.blockDefinitionsObserved) {
-        return;
-      }
-      record.blockDefinitionsObserved = true;
-      sequence = record.sequence;
+      auto* record = mIngressConnections.findExact(expected);
+      if (!record || record->loginState != LatestLoginState::Forwarded ||
+          record->identity != identity ||
+          mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
+          !IsLatestWorldProtocolReady(record->protocol) ||
+          record->blockDefinitionsObserved) return;
+      record->blockDefinitionsObserved = true;
+      sequence = record->sequence;
     }
     // Names and root keys distinguish advertised definitions without retaining
     // tag values.
@@ -3081,13 +2882,10 @@ void MagicStar::rejectLatestStartGame(
         bool matched = false;
         {
             std::scoped_lock lock(mIngressMutex);
-            for (auto& [peer, record] : mIngressBindings) {
-                if (MatchesLatestSelection(peer, record, expected)
-                    && record.identity.ownerKey == identity.ownerKey && record.identity.connectionToken == identity.connectionToken
-                    && record.loginState != LatestLoginState::Closing) {
-                    record.loginState = LatestLoginState::Closing;
-                    matched = true;
-                }
+            auto* record = mIngressConnections.findExact(expected);
+            if (record && record->identity == identity && record->loginState != LatestLoginState::Closing) {
+                record->loginState = LatestLoginState::Closing;
+                matched = true;
             }
             if (matched) { (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken); }
         }
@@ -3116,38 +2914,23 @@ void MagicStar::markLatestStartGameForwarded(
   try {
     auto identity = sessionIdentity(source);
     std::scoped_lock lock(mIngressMutex);
-    for (auto& [peer, record] : mIngressBindings) {
-      if (!MatchesLatestSelection(peer, record, expected) ||
-          record.loginState != LatestLoginState::Forwarded ||
-          record.identity.ownerKey != identity.ownerKey ||
-          record.identity.connectionToken != identity.connectionToken) {
-        continue;
-      }
-      auto retained = record.peer.lock();
-      if (!retained || retained.get() != peer) {
-        return;
-      }
-      if (mHookLifecycle.load(std::memory_order_acquire) !=
-              NativeHookLifecycle::Active ||
-          !IsLatestWorldProtocolReady(record.protocol)) {
-        return;
-      }
-      if (record.protocol == 2168 &&
-          (!uniqueId ||
-           (record.startGameForwarded &&
-            (record.startGameRuntimeId != runtimeId ||
-             record.startGamePlayerUniqueId != uniqueId)) ||
-           (record.authenticated_player &&
-            record.authenticated_player->runtime_id != runtimeId))) {
-        MarkLatestClosing(record, expected);
-        return;
-      }
-      record.startGameForwarded = true;
-      if (record.startGameRuntimeId == 0) {
-        record.startGameRuntimeId = runtimeId;
-        record.startGamePlayerUniqueId = uniqueId;
-      }
+    auto* bound = mIngressConnections.findExact(expected);
+    if (!bound || bound->loginState != LatestLoginState::Forwarded || bound->identity != identity ||
+        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
+        !IsLatestWorldProtocolReady(bound->protocol)) return;
+    auto& record = *bound;
+    if (record.protocol == 2168 &&
+        (!uniqueId ||
+         (record.startGameForwarded &&
+          (record.startGameRuntimeId != runtimeId || record.startGamePlayerUniqueId != uniqueId)) ||
+         (record.authenticated_player && record.authenticated_player->runtime_id != runtimeId))) {
+      MarkLatestClosing(record, expected);
       return;
+    }
+    record.startGameForwarded = true;
+    if (record.startGameRuntimeId == 0) {
+      record.startGameRuntimeId = runtimeId;
+      record.startGamePlayerUniqueId = uniqueId;
     }
   } catch (...) {
   }
@@ -3159,14 +2942,11 @@ void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uin
         SessionIdentity identity;
         {
             std::scoped_lock lock(mIngressMutex);
-            auto entry = mIngressBindings.find(peer);
-            if (entry == mIngressBindings.end()) { return; }
-            auto const& record = entry->second;
-            auto retained = record.peer.lock();
-            if (!retained || retained.get() != peer || record.sequence != sequence || record.protocol != 1001
-                || record.loginState != LatestLoginState::Forwarded || !record.startGameForwarded
-                || record.peer.owner_before(retained) || retained.owner_before(record.peer)) { return; }
-            identity = record.identity;
+            const auto* record = mIngressConnections.findPeer(peer);
+            if (!record || !IngressLedger::retain(peer, *record) || record->sequence != sequence ||
+                record->protocol != 1001 || record->loginState != LatestLoginState::Forwarded ||
+                !record->startGameForwarded) return;
+            identity = record->identity;
         }
         auto session = mSessions.lookup(identity.ownerKey);
         if (!session || session->protocol != 1001 || session->connectionToken != identity.connectionToken
@@ -3177,16 +2957,10 @@ void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uin
         bool routeCurrent = false;
         {
             std::scoped_lock lock(mIngressMutex);
-            auto entry = mIngressBindings.find(peer);
-            if (entry != mIngressBindings.end()) {
-                auto const& record = entry->second;
-                auto retained = record.peer.lock();
-                routeCurrent = retained && retained.get() == peer && record.sequence == sequence
-                    && record.protocol == 1001 && record.loginState == LatestLoginState::Forwarded
-                    && record.startGameForwarded && record.identity.ownerKey == identity.ownerKey
-                    && record.identity.connectionToken == identity.connectionToken
-                    && !record.peer.owner_before(retained) && !retained.owner_before(record.peer);
-            }
+            const auto* record = mIngressConnections.findPeer(peer);
+            routeCurrent = record && IngressLedger::retain(peer, *record) && record->sequence == sequence
+                && record->protocol == 1001 && record->loginState == LatestLoginState::Forwarded
+                && record->startGameForwarded && record->identity == identity;
         }
         auto currentSession = mSessions.lookup(identity.ownerKey);
         if (!routeCurrent || !currentSession || currentSession->protocol != 1001
@@ -3216,20 +2990,18 @@ void MagicStar::observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcep
         auto targetRuntime = target.getRuntimeID().rawID;
         auto tick = mLatestPositionTick.load(std::memory_order_relaxed);
         std::scoped_lock lock(mIngressMutex);
-        for (auto& [peer, record] : mIngressBindings) {
-            auto retained = record.peer.lock();
-            if (!retained || retained.get() != peer || record.protocol != 1001
-                || record.loginState != LatestLoginState::Forwarded || !record.startGameForwarded
-                || record.startGameRuntimeId != playerRuntime || record.identity.ownerKey != identity.ownerKey
-                || record.identity.connectionToken != identity.connectionToken
+        mIngressConnections.visitIdentity(identity, [&](const BatchedNetworkPeer* peer, IngressRecord& record) {
+            auto retained = IngressLedger::retain(peer, record);
+            if (!retained || record.protocol != 1001 ||
+                record.loginState != LatestLoginState::Forwarded || !record.startGameForwarded
+                || record.startGameRuntimeId != playerRuntime
                 || record.attackRuntimeId != targetRuntime || tick < record.attackInputTick
-                || tick - record.attackInputTick > 4 || record.attackHealth
-                || record.peer.owner_before(retained) || retained.owner_before(record.peer)) { continue; }
+                || tick - record.attackInputTick > 4 || record.attackHealth) return true;
             // LL publishes this event before Player::attack; observe, never cancel or change it.
             record.attackHealth = IngressRecord::AttackHealth{targetRuntime, target.getOrCreateUniqueID().rawID, tick, target.getHealth()};
             record.attackRuntimeId = 0;
-            return;
-        }
+            return false;
+        });
     } catch (...) {}
 }
 
@@ -3267,15 +3039,13 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
             std::optional<IngressRecord::AttackHealth> attackHealth;
             {
                 std::scoped_lock lock(mIngressMutex);
-                for (auto const& [peer, record] : mIngressBindings) {
-                    if (record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
-                        || !record.startGameForwarded || record.startGameRuntimeId == 0
-                        || record.identity.ownerKey != identity.ownerKey
-                        || record.identity.connectionToken != identity.connectionToken) { continue; }
-                    auto retained = record.peer.lock();
-                    if (retained && retained.get() == peer && !record.peer.owner_before(retained)
-                        && !retained.owner_before(record.peer)) {
-                        if (selected) { return true; }
+                const auto distinct = mIngressConnections.visitIdentity(
+                    identity, [&](const BatchedNetworkPeer* peer, const IngressRecord& record) {
+                        if (record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded ||
+                            !record.startGameForwarded || record.startGameRuntimeId == 0) return true;
+                        auto retained = IngressLedger::retain(peer, record);
+                        if (!retained) return true;
+                        if (selected) return false;
                         selected = std::move(retained);
                         sequence = record.sequence;
                         runtimeId = record.startGameRuntimeId;
@@ -3284,8 +3054,9 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
                             && tick >= *loadingEndTick && tick - *loadingEndTick >= 2;
                         if (mLatestMovementProbeEnabled.load(std::memory_order_acquire) && record.attackHealth
                             && tick > record.attackHealth->tick) { attackHealth = record.attackHealth; }
-                    }
-                }
+                        return true;
+                    });
+                if (!distinct) return true;
             }
             if (!selected || (!initialPending && !hasPending && !attackHealth)
                 || player.getRuntimeID().rawID != runtimeId) { return true; }
@@ -3310,16 +3081,14 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
                 || currentIdentity.connectionToken != identity.connectionToken) { return true; }
             // Commit only against the same live ingress generation after native actor reads.
             std::scoped_lock lock(mIngressMutex);
-            auto entry = mIngressBindings.find(selected.get());
-            if (entry == mIngressBindings.end() || !ready() || !authenticated()) { return true; }
-            auto& record = entry->second;
-            auto retained = record.peer.lock();
-            if (!retained || retained.get() != selected.get() || record.sequence != sequence
-                || record.peer.owner_before(selected) || selected.owner_before(record.peer)
+            auto* bound = mIngressConnections.findPeer(selected.get());
+            if (!bound || !ready() || !authenticated()) return true;
+            auto& record = *bound;
+            auto retained = IngressLedger::retain(selected.get(), record);
+            if (!retained || !SameIngressPeer(retained, selected) || record.sequence != sequence
                 || record.protocol != 1001 || record.loginState != LatestLoginState::Forwarded
                 || !record.startGameForwarded || record.startGameRuntimeId != runtimeId
-                || record.identity.ownerKey != identity.ownerKey
-                || record.identity.connectionToken != identity.connectionToken) { return true; }
+                || record.identity != identity) return true;
             if (initialPending && !record.initialPositionReported && record.loadingEndTick == loadingEndTick) {
                 record.initialPositionReported = true;
                 getSelf().getLogger().info(
@@ -8843,12 +8612,14 @@ bool MagicStar::processP1001InboundFrame(NetworkIdentifier const& source, std::s
     return false;
 }
 
-bool MagicStar::bindNegotiatedProtocol(SessionIdentity const& identity, int protocol) {
+bool MagicStar::bindNegotiatedProtocol(SessionIdentity const& identity, int protocol,
+                                       std::uint64_t admission) {
     ProtocolRouteInsertResult binding = ProtocolRouteInsertResult::Duplicate;
     bool failedWithException = false;
     {
         // Disable must not observe an empty map and then remove hooks beneath a new route.
-        std::scoped_lock lock(mRouteAdmissionMutex);
+        std::scoped_lock lock(mIngressMutex, mRouteAdmissionMutex);
+        if (!IsRequestAdmissionCurrentLocked(admission)) return false;
         try {
             if (mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
                 binding = mProtocolRoutes.bind(identity.ownerKey, identity.connectionToken, protocol);
@@ -9236,6 +9007,7 @@ bool MagicStar::installHooks() {
 
     {
         std::scoped_lock lock(mIngressMutex);
+        ++mRequestAdmissionEpoch;
         mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         const bool shared_hooks_ready = mRequestHookInstalled &&
@@ -9665,6 +9437,18 @@ bool MagicStar::uninstallHooks() {
     return removed;
 }
 
+bool MagicStar::IsRequestAdmissionCurrentLocked(std::uint64_t admission) const {
+    return admission == mRequestAdmissionEpoch &&
+           mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active;
+}
+
+std::optional<SessionInsertResult> MagicStar::BeginRequestSession(
+    const SessionIdentity& identity, int protocol, std::uint64_t admission) {
+    std::scoped_lock lock(mIngressMutex);
+    if (!IsRequestAdmissionCurrentLocked(admission)) return std::nullopt;
+    return mSessions.begin(identity.ownerKey, protocol, identity.connectionToken);
+}
+
 RequestDisposition MagicStar::processRequest(
     NetworkIdentifier const& source, RequestNetworkSettingsPacket const& packet
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -9675,10 +9459,13 @@ RequestDisposition MagicStar::processRequest(
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   captured = {};
 #endif
-  if (mHookLifecycle.load(std::memory_order_acquire) !=
-      NativeHookLifecycle::Active) {
-    return RequestDisposition::PassOriginal;
-  }
+  const auto admission = [&]() -> std::optional<std::uint64_t> {
+    std::scoped_lock lock(mIngressMutex);
+    if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active)
+      return std::nullopt;
+    return mRequestAdmissionEpoch;
+  }();
+  if (!admission) return RequestDisposition::PassOriginal;
   int protocol = packet.mClientNetworkVersion;
   auto& logger = getSelf().getLogger();
   if (source.mType == NetworkIdentifier::Type::Invalid ||
@@ -9707,7 +9494,7 @@ RequestDisposition MagicStar::processRequest(
     if (auto network = ll::service::getNetworkSystem()) {
       if (auto connection = network->getConnectionFromId(source)) {
         if (auto peer = connection->mBatchedPeer.lock()) {
-          bindIngress(source, peer, protocol);
+          bindIngress(source, peer, protocol, *admission);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
           latestPeer = std::move(peer);
 #endif
@@ -9724,7 +9511,7 @@ RequestDisposition MagicStar::processRequest(
     }
     try {
       auto identity = sessionIdentity(source);
-      if (armLatestLogin(identity, latestPeer, protocol, captured)) {
+      if (armLatestLogin(identity, latestPeer, protocol, *admission, captured)) {
         logger.info(
             "MagicStar latest_login stage=request_forward protocol={} "
             "native_protocol={}",
@@ -9757,14 +9544,17 @@ RequestDisposition MagicStar::processRequest(
     if (protocol == kP1001Protocol &&
         mLoginCanaryReady.load(std::memory_order_acquire)) {
       auto identity = sessionIdentity(source);
-      auto result = mSessions.begin(identity.ownerKey, protocol,
-                                    identity.connectionToken);
+      auto result = BeginRequestSession(identity, protocol, *admission);
+      if (!result) return RequestDisposition::PassOriginal;
       if (result == SessionInsertResult::Inserted) {
         if (!mInboundBoundaryObserved.load(std::memory_order_relaxed)) {
-          (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+          std::scoped_lock lock(mIngressMutex);
+          if (IsRequestAdmissionCurrentLocked(*admission)) {
+            (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+          }
           return RequestDisposition::NativeVersionReject;
         }
-        if (!bindNegotiatedProtocol(identity, protocol)) {
+        if (!bindNegotiatedProtocol(identity, protocol, *admission)) {
           return RequestDisposition::NativeVersionReject;
         }
         logger.info(
@@ -9783,8 +9573,8 @@ RequestDisposition MagicStar::processRequest(
   }
 
   auto identity = sessionIdentity(source);
-  auto result =
-      mSessions.begin(identity.ownerKey, protocol, identity.connectionToken);
+  auto result = BeginRequestSession(identity, protocol, *admission);
+  if (!result) return RequestDisposition::PassOriginal;
   if (result == SessionInsertResult::Duplicate) {
     logger.warn(
         "MagicStar rejected duplicate active network identity (protocol={})",
@@ -9928,14 +9718,11 @@ bool MagicStar::disable() {
     bool latestConnectionsActive = false;
     {
         std::scoped_lock lock(mIngressMutex);
-        purgeIngressExpired();
+        mIngressConnections.purgeExpired();
         // A live reload must keep serving its owners. ServerStopping has already
         // revoked admission and marked retained peers Closing for the final sends.
-        if (mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
-            for (auto const& [peer, record] : mIngressBindings) {
-                if (record.loginState != LatestLoginState::None) { latestConnectionsActive = true; break; }
-            }
-        }
+        latestConnectionsActive = mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
+            mIngressConnections.hasLoginOwners();
         if (!latestConnectionsActive) {
             mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
             mLatestLoginReady.store(false, std::memory_order_release);
@@ -9952,7 +9739,7 @@ bool MagicStar::disable() {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool connectionsActive;
     {
-        std::scoped_lock lock(mRouteAdmissionMutex);
+        std::scoped_lock lock(mIngressMutex, mRouteAdmissionMutex);
         connectionsActive = !mProtocolRoutes.empty();
         if (!connectionsActive) {
             mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
@@ -9992,10 +9779,8 @@ bool MagicStar::unload() {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     {
         std::scoped_lock lock(mIngressMutex);
-        purgeIngressExpired();
-        for (auto const& [peer, record] : mIngressBindings) {
-            if (record.loginState != LatestLoginState::None) { return false; }
-        }
+        mIngressConnections.purgeExpired();
+        if (mIngressConnections.hasLoginOwners()) return false;
     }
 #endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD

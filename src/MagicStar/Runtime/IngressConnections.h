@@ -1,0 +1,210 @@
+#pragma once
+
+#include "MagicStar/Runtime/SessionIdentity.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+
+namespace magicstar {
+
+enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
+
+[[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
+    return protocol == 2168 ||
+           ((protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
+}
+
+template<class Peer>
+struct IngressSelection {
+    int protocol = 0;
+    std::uint64_t sequence = 0;
+    std::shared_ptr<Peer> peer;
+    SessionIdentity connection_identity;
+};
+
+template<class Peer>
+[[nodiscard]] bool SameIngressPeer(const std::shared_ptr<Peer>& first,
+                                   const std::shared_ptr<Peer>& second) {
+    return first.get() == second.get() && !first.owner_before(second) && !second.owner_before(first);
+}
+
+enum class IngressIdentityStatus { Missing, Unique, Collision };
+enum class IngressGenerationRemoval { Unmatched, IdentityRetained, LastIdentityBinding };
+
+// The caller serializes operations with its phase transitions. Record identity
+// and sequence are fixed after bind. The weak peer lets native teardown win.
+template<class Peer, class Record>
+class IngressConnections {
+public:
+    static constexpr std::size_t Capacity = 128;
+    using Selection = IngressSelection<Peer>;
+
+    struct IdentityLookup {
+        IngressIdentityStatus status = IngressIdentityStatus::Missing;
+        const Peer* address = nullptr;
+        Record* record = nullptr;
+    };
+    struct RemovedSequences {
+        std::array<std::uint64_t, Capacity> values{};
+        std::size_t count = 0;
+    };
+
+    [[nodiscard]] std::optional<std::uint64_t> bind(const std::shared_ptr<Peer>& peer, Record record) {
+        if (!peer) return std::nullopt;
+        purgeExpired();
+        if (mByPeer.size() >= Capacity || mByPeer.contains(peer.get())) return std::nullopt;
+        record.peer = peer;
+        record.sequence = ++mLastSequence;
+        const auto bound = mByPeer.emplace(peer.get(), std::move(record)).first;
+        try {
+            mByIdentity.emplace(bound->second.identity, peer.get());
+        } catch (...) {
+            mByPeer.erase(bound);
+            throw;
+        }
+        return mLastSequence;
+    }
+
+    [[nodiscard]] Record* findPeer(const Peer* address) {
+        const auto it = mByPeer.find(address);
+        return it == mByPeer.end() ? nullptr : &it->second;
+    }
+
+    [[nodiscard]] IdentityLookup findIdentity(const SessionIdentity& identity) {
+        if (mByPeer.size() == 1) {
+            auto& [address, record] = *mByPeer.begin();
+            if (record.identity == identity) return {IngressIdentityStatus::Unique, address, &record};
+            return {};
+        }
+        const auto [first, last] = mByIdentity.equal_range(identity);
+        if (first == last) return {};
+        auto next = first;
+        if (++next != last) return {IngressIdentityStatus::Collision};
+        return {IngressIdentityStatus::Unique, first->second, findPeer(first->second)};
+    }
+
+    [[nodiscard]] static std::shared_ptr<Peer> retain(const Peer* address, const Record& record) {
+        auto peer = record.peer.lock();
+        return peer && peer.get() == address ? std::move(peer) : nullptr;
+    }
+
+    [[nodiscard]] static bool matches(const Peer* address, const Record& record,
+                                      const Selection& expected) {
+        const auto peer = retain(address, record);
+        return peer && SameIngressPeer(peer, expected.peer) &&
+               record.sequence == expected.sequence && record.protocol == expected.protocol &&
+               record.identity == expected.connection_identity;
+    }
+
+    [[nodiscard]] Record* findExact(const Selection& expected) {
+        auto* record = findPeer(expected.peer.get());
+        return record && matches(expected.peer.get(), *record, expected) ? record : nullptr;
+    }
+
+    [[nodiscard]] Record* findUnique(const Selection& expected) {
+        const auto match = findIdentity(expected.connection_identity);
+        return match.record && matches(match.address, *match.record, expected) ? match.record : nullptr;
+    }
+
+    // Identity visitors may inspect or update the record without changing its
+    // membership. The visitor can stop at the first decisive match.
+    template<class Visitor>
+    bool visitIdentity(const SessionIdentity& identity, Visitor&& visit) {
+        const auto [first, last] = mByIdentity.equal_range(identity);
+        for (auto index = first; index != last; ++index) {
+            if (!visit(index->second, *findPeer(index->second))) return false;
+        }
+        return true;
+    }
+
+    void purgeExpired() {
+        for (auto it = mByPeer.begin(); it != mByPeer.end();) {
+            if (retain(it->first, it->second)) ++it;
+            else it = remove(it);
+        }
+    }
+
+    [[nodiscard]] RemovedSequences eraseIdentity(const SessionIdentity& identity) {
+        RemovedSequences removed;
+        const auto [first, last] = mByIdentity.equal_range(identity);
+        for (auto index = first; index != last;) {
+            const auto record = mByPeer.find(index->second);
+            removed.values[removed.count++] = record->second.sequence;
+            index = mByIdentity.erase(index);
+            mByPeer.erase(record);
+        }
+        purgeExpired();
+        return removed;
+    }
+
+    [[nodiscard]] IngressGenerationRemoval eraseExact(const Selection& expected) {
+        const auto it = mByPeer.find(expected.peer.get());
+        if (it == mByPeer.end() || !matches(it->first, it->second, expected))
+            return IngressGenerationRemoval::Unmatched;
+        remove(it);
+        return mByIdentity.contains(expected.connection_identity) ? IngressGenerationRemoval::IdentityRetained
+                                                                  : IngressGenerationRemoval::LastIdentityBinding;
+    }
+
+    [[nodiscard]] std::size_t clear() {
+        const auto count = mByPeer.size();
+        mByIdentity.clear();
+        mByPeer.clear();
+        return count;
+    }
+
+    [[nodiscard]] bool hasLoginOwners() const {
+        for (auto const& [peer, record] : mByPeer) {
+            if (record.loginState != LatestLoginState::None) return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] std::size_t retainP2193TerminalRoutes() {
+        const auto before = mByPeer.size();
+        for (auto it = mByPeer.begin(); it != mByPeer.end();) {
+            auto& record = it->second;
+            if (record.protocol == 2193 && record.loginState != LatestLoginState::None &&
+                !record.peer.expired()) {
+                record.loginState = LatestLoginState::Closing;
+                ++it;
+            } else {
+                it = remove(it);
+            }
+        }
+        return before - mByPeer.size();
+    }
+
+private:
+    struct IdentityHash {
+        std::size_t operator()(const SessionIdentity& identity) const noexcept {
+            const auto owner = std::hash<std::string>{}(identity.ownerKey);
+            const auto token = std::hash<std::string>{}(identity.connectionToken);
+            return owner ^ (token + 0x9e3779b9U + (owner << 6U) + (owner >> 2U));
+        }
+    };
+    using PeerIndex = std::unordered_map<const Peer*, Record>;
+
+    typename PeerIndex::iterator remove(typename PeerIndex::iterator it) {
+        const auto [first, last] = mByIdentity.equal_range(it->second.identity);
+        for (auto index = first; index != last; ++index) {
+            if (index->second == it->first) {
+                mByIdentity.erase(index);
+                break;
+            }
+        }
+        return mByPeer.erase(it);
+    }
+
+    PeerIndex mByPeer;
+    std::unordered_multimap<SessionIdentity, const Peer*, IdentityHash> mByIdentity;
+    std::uint64_t mLastSequence = 0;
+};
+
+} // namespace magicstar

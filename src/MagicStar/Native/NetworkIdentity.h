@@ -1,16 +1,14 @@
 #pragma once
 
+#include "MagicStar/Runtime/SessionIdentity.h"
+
 #include <memory>
-#include <string>
 
 class NetworkIdentifier;
 
 namespace magicstar::native {
 
-struct SessionIdentity {
-    std::string ownerKey;
-    std::string connectionToken;
-};
+using ::magicstar::SessionIdentity;
 
 SessionIdentity sessionIdentity(NetworkIdentifier const& source);
 
