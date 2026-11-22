@@ -2742,15 +2742,16 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         return NetworkPeer::DataStatus::NoData;
       }
 
+      const bool inventory = prepared.commit == Commit::BoundPlayerAndItemBinding;
+      const bool same_binding = record && selected.item_binding &&
+          record->p2168_inventory.ready() && record->p2168_inventory.binding() == selected.item_binding;
       bool forward = false;
       if (prepared.commit == Commit::CurrentBinding) {
-        forward = record &&
-                  (!selected.item_binding ||
-                   (record->p2168_inventory.ready() &&
-                    record->p2168_inventory.binding() == selected.item_binding));
-      } else if (record && record->startGameForwarded &&
+        forward = record && (!selected.item_binding || same_binding);
+      } else if (record && snapshot.player_runtime_id && record->startGameForwarded &&
                  record->startGameRuntimeId == *snapshot.player_runtime_id &&
-                 (prepared.commit != Commit::BoundPlayer ||
+                 (!inventory || (authenticatedPlayer && same_binding)) &&
+                 (prepared.commit == Commit::CurrentPlayer ||
                   (record->authenticated_player == authenticatedPlayer &&
                    (packet_id != 74 ||
                     record->startGamePlayerUniqueId == snapshot.player_unique_id)))) {
@@ -2769,6 +2770,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         }
         return NetworkPeer::DataStatus::HasData;
       }
+      if (inventory) return NetworkPeer::DataStatus::NoData;
     }
     // A rejected request has made no native state change. Once the primary
     // player has entered the world, only a failed session handshake is fatal.
