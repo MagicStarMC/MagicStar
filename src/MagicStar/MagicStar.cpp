@@ -5770,6 +5770,10 @@ void DispatchLatestSend(
     std::uint64_t forwardedRuntimeId = 0;
     std::optional<std::int64_t> forwardedUniqueId;
     if (selected.protocol == 2168) {
+      if (id == MinecraftPacketIds::ClientCacheMissResponsePacket) {
+        // Blob responses cannot contribute to the negotiated uncached terrain.
+        return;
+      }
       if (id == MinecraftPacketIds::PlayerVideoCapturePacket) {
         // The pinned retail runtimes do not implement development capture.
         return;

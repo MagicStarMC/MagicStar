@@ -87,8 +87,24 @@ void checkP2168IngressPreparation() {
     require(cache.commit == Commit::CurrentBinding &&
                 cache.replacement == std::string("\x81\x01\0", 3),
             "cache negotiation rewrites only the body after the canonical header");
-    require(prepare(135, {}, {}).commit == Commit::Unaccepted,
-            "cache blob replies follow the existing unsupported policy");
+    const auto disabledCache = prepare(129, std::string_view("\0", 1), {});
+    require(disabledCache.commit == Commit::CurrentBinding &&
+                disabledCache.replacement == cache.replacement &&
+                prepare(129, std::string_view("\x02", 1), {}).commit == Commit::Unaccepted,
+            "cache negotiation accepts both bool values and requires a complete bool");
+    require(prepare(129 | 0x400U, std::string_view("\1", 1), {}).commit == Commit::Discard &&
+                prepare(129 | 0x1000U, std::string_view("\1", 1), {}).commit == Commit::Discard &&
+                prepare(135, {}, {}).commit == Commit::Discard &&
+                prepare(135 | 0x400U, "stale blob list", {}).commit == Commit::Discard,
+            "only a primary cache status can affect the uncached route");
+    const auto subchunk = std::string("\0\1\xff\1\0", 5) + std::string(12, '\0');
+    const auto preparedSubchunk = prepare(175, subchunk, {});
+    require(preparedSubchunk.commit == Commit::CurrentBinding && !preparedSubchunk.replacement &&
+                prepare(175 | 0x400U, subchunk, {}).commit == Commit::Discard &&
+                prepare(175 | 0x1000U, subchunk, {}).commit == Commit::Discard &&
+                prepare(175, std::string_view(subchunk).substr(0, subchunk.size() - 1), {}).commit ==
+                    Commit::Unaccepted,
+            "validated primary subchunk requests keep their frame and secondary requests are discarded");
     const auto request = prepare(60, std::string_view("\x03", 1), player);
     require(request.commit == Commit::CurrentPlayer && !request.replacement,
             "difficulty requires a current player with the original body");
