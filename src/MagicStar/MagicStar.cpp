@@ -879,6 +879,8 @@ public:
     );
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
+    void ObserveP2168FilteredLevelEvent(
+        LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;
     void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
     void markLatestStartGameForwarded(
@@ -1020,6 +1022,7 @@ private:
         unsigned discarded_frame_observations = 0;
         bool prediction_observed = false;
         unsigned telemetry_outcomes_observed = 0;
+        unsigned filtered_level_event_observations = 0;
         packet_adapters::P2193ResourceExchange p2193_resources;
         std::shared_ptr<const packet_adapters::P2193ItemBinding> p2193_item_binding;
         bool p2193_biomes_forwarded = false;
@@ -3433,6 +3436,26 @@ void MagicStar::ObserveP2168Telemetry(LatestConnectionSelection const& selected,
     }
     getSelf().getLogger().info("MagicStar p2168_gameplay stage=telemetry sequence={} packet_id=65 status={}",
                                selected.sequence, static_cast<int>(status));
+  } catch (...) {}
+}
+
+void MagicStar::ObserveP2168FilteredLevelEvent(
+    LatestConnectionSelection const& selected, packet_adapters::P2168LevelEventStatus status,
+    std::string_view body) noexcept {
+  try {
+    {
+      std::scoped_lock lock(mIngressMutex);
+      auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
+      if (!record || record->filtered_level_event_observations >= 8) return;
+      ++record->filtered_level_event_observations;
+    }
+    packet_adapters::detail::PacketCursor cursor(body);
+    const auto event_id = cursor.signed32();
+    cursor.skip(12);
+    const auto event_data = cursor.signed32();
+    getSelf().getLogger().info(
+        "MagicStar p2168_gameplay stage=level_event_filtered sequence={} event_id={} event_data={} status={}",
+        selected.sequence, event_id, event_data, static_cast<int>(status));
   } catch (...) {}
 }
 
@@ -6493,13 +6516,14 @@ void DispatchLatestSend(
                   static_cast<unsigned>(packet.mSenderSubId) != 0) {
                 break;
               }
-              const auto event_status =
-                  packet_adapters::ConvertP2225LevelEventToP2168(
-                      stream.mBuffer, target);
-              success = event_status ==
-                        packet_adapters::P2168LevelEventStatus::kValidated;
-              omitted = event_status ==
-                        packet_adapters::P2168LevelEventStatus::kOmitted;
+              using Status = packet_adapters::P2168LevelEventStatus;
+              const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(stream.mBuffer, target);
+              success = event_status == Status::kValidated;
+              // A valid presentation effect may have no verified 2168 mapping.
+              omitted = event_status == Status::kOmitted || event_status == Status::kUnsupported;
+              if (!success && event_status != Status::kOmitted) {
+                plugin.ObserveP2168FilteredLevelEvent(selected, event_status, stream.mBuffer);
+              }
               break;
             }
             case MinecraftPacketIds::LevelEventGeneric:
