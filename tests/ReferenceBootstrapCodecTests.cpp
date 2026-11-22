@@ -327,7 +327,8 @@ void testNetworkSettingsCodecAndConversion() {
     require(inPlaceNetworkResult.valid() && inPlaceNetwork == kat,
             "in-place network conversion mismatch");
 
-    for (auto algorithm : {std::uint16_t{0}, std::uint16_t{1}, UINT16_MAX}) {
+    for (auto algorithm : std::array<std::uint16_t, 3>{
+             0, 1, std::numeric_limits<std::uint16_t>::max()}) {
         for (bool throttle : {false, true}) {
             NetworkSettingsBody body{UINT16_MAX, algorithm, throttle, UINT8_MAX,
                                      std::bit_cast<float>(std::uint32_t{0x3f800001})};
