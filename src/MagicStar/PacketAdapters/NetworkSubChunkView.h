@@ -179,6 +179,15 @@ public:
         return finish(NetworkSubChunkRewriteFailure::None, output.size());
     }
 
+    template <typename Mapping>
+    [[nodiscard]] bool rewritePalettePrefix(
+        Mapping&& mapping, std::string& output
+    ) const {
+        auto prefix = *this;
+        prefix.mPayload = mPayload.substr(0, mConsumed);
+        return prefix.rewritePalettes(mapping, output);
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> blockNetworkId(std::size_t layerIndex, std::size_t position) const {
         if (layerIndex >= mLayerCount || position >= 4096) { return std::nullopt; }
         auto const& layer = mLayers[layerIndex];
