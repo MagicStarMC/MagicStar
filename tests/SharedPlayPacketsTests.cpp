@@ -1,8 +1,12 @@
 #include "MagicStar/PacketAdapters/p2168_ingress.h"
+#include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #include "MagicStar/PacketAdapters/p2193_world_content.h"
 #include "MagicStar/PacketAdapters/p2168_map.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,18 +18,65 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+std::optional<std::string> equipmentFixtureDigest(std::string_view nbt) {
+    using namespace packet_adapters;
+    const auto& facts = detail::kP2168ItemRegistryFacts;
+    if (nbt == std::string_view{"\x0a\0\0", 3}) return std::string(facts.front().nbt_sha256);
+    std::size_t offset = 1;
+    const auto nameSize = wire::readVarUInt<std::uint32_t>(nbt, offset);
+    if (!nameSize || *nameSize > nbt.size() - offset) return {};
+    const auto paddedName = nbt.substr(offset, *nameSize);
+    const auto name = paddedName.substr(0, paddedName.find(' '));
+    const auto found = std::lower_bound(facts.begin(), facts.end(), name,
+        [](const auto& fact, std::string_view identifier) { return fact.name < identifier; });
+    if (found == facts.end() || found->name != name) return {};
+    return std::string(found->nbt_sha256);
+}
+
+packet_adapters::P2168PreparedItemRegistry makeP2168EquipmentRegistry() {
+    using namespace packet_adapters;
+    const auto& facts = detail::kP2168ItemRegistryFacts;
+    std::string source;
+    wire::appendVarUInt32(source, static_cast<std::uint32_t>(facts.size()));
+    for (const auto& fact : facts) {
+        wire::appendVarUInt32(source, static_cast<std::uint32_t>(fact.name.size()));
+        source.append(fact.name);
+        const auto id = static_cast<std::uint16_t>(fact.source_id);
+        source.push_back(static_cast<char>(id & 0xffU));
+        source.push_back(static_cast<char>(id >> 8));
+        source.push_back(static_cast<char>(fact.component_based));
+        const auto version = static_cast<std::uint32_t>(fact.version);
+        wire::appendVarUInt32(source, (version << 1) ^ (0U - (version >> 31)));
+        source.push_back('\x0a');
+        // The test digest identifies the fact in a synthetic compound's root name.
+        const auto nameSize = static_cast<std::uint32_t>(fact.nbt_size - (fact.nbt_size <= 130 ? 3 : 4));
+        wire::appendVarUInt32(source, nameSize);
+        if (nameSize != 0) {
+            require(nameSize >= fact.name.size(), "registry fixture name must fit the NBT size");
+            source.append(fact.name);
+            source.append(nameSize - fact.name.size(), ' ');
+        }
+        source.push_back('\0');
+    }
+    P2168PreparedItemRegistry registry;
+    require(PrepareP2168ItemRegistry(source, equipmentFixtureDigest, registry) ==
+                P2168ItemRegistryStatus::Converted && registry.binding,
+            "prepare a real 2168 item binding with a deterministic registry fixture");
+    return registry;
+}
+
 void checkP2168IngressPreparation() {
     using namespace packet_adapters;
     using Commit = P2168IngressCommit;
     const P2168IngressPlayerView player{12, 34, std::string_view{"verified-player"}};
-    const P2168TransactionResolvers noBindings{};
-    const auto prepare = [&](std::uint32_t header, std::string_view body,
-                             const P2168IngressPlayerView& sender) {
+    const auto prepare = [](std::uint32_t header, std::string_view body,
+                            const P2168IngressPlayerView& sender,
+                            const P2168TransactionResolvers& resolvers = {}) {
         std::string frame;
         wire::appendVarUInt32(frame, header);
         const auto headerSize = frame.size();
         frame.append(body);
-        return PrepareP2168IngressPayload(frame, header, headerSize, sender, noBindings);
+        return PrepareP2168IngressPayload(frame, header, headerSize, sender, resolvers);
     };
     const auto handshake = prepare(4, {}, {});
     require(handshake.commit == Commit::CurrentBinding && !handshake.replacement,
@@ -48,14 +99,78 @@ void checkP2168IngressPreparation() {
     require(prepare(56, block, player).commit == Commit::BoundPlayer &&
                 prepare(56, block, P2168IngressPlayerView{12, 34, {}}).commit == Commit::Unaccepted,
             "block actor data requires a bound player and the live identity check");
+    const auto registry = makeP2168EquipmentRegistry();
+    const P2168TransactionResolvers equipmentResolvers{{registry.binding.get()}, {}};
+    constexpr std::uint64_t equipmentRuntime = 0x10000000cULL;
+    const P2168IngressPlayerView equipmentPlayer{equipmentRuntime, {}, player.boundUuid};
+    const auto equipmentTail = std::string(8, '\0') + std::string("\x03\x04\0", 3);
+    const auto equipmentBody = std::string("\x8c\x80\x80\x80\x10") + equipmentTail;
+    const auto equipment = prepare(31, equipmentBody, equipmentPlayer, equipmentResolvers);
+    require(equipment.commit == Commit::BoundPlayerAndItemBinding &&
+                equipment.replacement == '\x1f' + equipmentBody,
+            "equipment from the bound actor uses both live-session checks and returns a replacement");
+    require(prepare(31, equipmentBody, player, equipmentResolvers).commit == Commit::Unaccepted,
+            "equipment from a different actor must not enter the converter");
+    require(prepare(31, equipmentBody, {{}, {}, player.boundUuid}, equipmentResolvers).commit ==
+                Commit::Discard &&
+                prepare(31, '\0' + equipmentTail, {0, {}, player.boundUuid}, equipmentResolvers).commit ==
+                    Commit::Discard,
+            "equipment requires a present, nonzero published runtime");
+    require(prepare(31, equipmentBody, {equipmentRuntime, {}, {}}, equipmentResolvers).commit ==
+                Commit::Discard &&
+                prepare(31, equipmentBody, {equipmentRuntime, {}, std::string_view{}},
+                        equipmentResolvers).commit == Commit::Discard,
+            "equipment requires a bound UUID");
+    require(prepare(31 | 0x400U, equipmentBody, equipmentPlayer, equipmentResolvers).commit ==
+                Commit::Discard &&
+                prepare(31 | 0x1000U, equipmentBody, equipmentPlayer, equipmentResolvers).commit ==
+                    Commit::Discard,
+            "equipment requires the primary sender and recipient");
+    require(prepare(31, equipmentBody, equipmentPlayer).commit == Commit::Discard,
+            "equipment requires the published item binding, even for an empty item");
+    const auto overlongRuntime = std::string("\x8c\x80\x80\x80\x90\0", 6);
+    require(prepare(31, overlongRuntime + equipmentTail, equipmentPlayer, equipmentResolvers).commit ==
+                Commit::Unaccepted &&
+                prepare(31, "\x8c", equipmentPlayer, equipmentResolvers).commit == Commit::Unaccepted,
+            "equipment requires a complete canonical runtime identity");
+
+    const auto singleRequest = std::string("\x02\0\0\0\0\0\0", 7);
+    const auto stackRequests = '\x01' + singleRequest;
+    const auto transaction = std::string_view("\0\0\x01\0\x01\0", 6);
+    const auto checkInventory = [&](std::uint32_t id, std::string_view body) {
+        const auto result = prepare(id, body, player, equipmentResolvers);
+        require(result.commit == Commit::BoundPlayerAndItemBinding && result.replacement,
+                "parsed inventory operations require an authenticated player and published table");
+        require(prepare(id, body, {}, equipmentResolvers).commit == Commit::Discard &&
+                    prepare(id | 0x400U, body, player, equipmentResolvers).commit == Commit::Discard,
+                "an unbound or non-primary inventory request must be discarded");
+    };
+    checkInventory(30, transaction);
+    checkInventory(147, stackRequests);
+
+    const std::string prefix(8 * 4, '\0');
+    const std::string motion(3 + 2 * 4 + 1 + 3 * 4, '\0');
+    const std::string suffix(7 * 4, '\0');
+    const auto plainMovement = prefix + '\0' + motion + std::string(5, '\0') + suffix;
+    const auto movement = prepare(144, plainMovement, {}, equipmentResolvers);
+    require(movement.commit == Commit::CurrentBinding && movement.replacement,
+            "plain movement retains the existing route and conversion");
+    const auto nestedRequest = prefix + '\0' + motion + std::string("\0\x01\x01", 3) +
+        singleRequest + std::string(3, '\0') + suffix;
+    checkInventory(144, nestedRequest);
+    for (const auto flag : {'\x44', '\x48'}) {
+        const auto itemFlag = prefix + '\x01' + '\x01' + flag + motion + std::string(5, '\0') + suffix;
+        checkInventory(144, itemFlag);
+    }
+
     const auto disconnect = prepare(5, std::string_view("\0\x01", 2), {});
     require(disconnect.commit == Commit::ConnectionService && !disconnect.replacement &&
                 prepare(5, {}, {}).commit == Commit::Discard,
             "well-formed terminal control uses the connection gate and invalid control is discarded");
-    for (auto id : {94U, 156U, 305U}) {
+    for (auto id : {30U, 94U, 147U, 156U, 305U}) {
         require(prepare(id, {}, {}).commit == Commit::Discard, "explicit no-data route");
     }
-    for (auto id : {18U, 27U, 30U, 701U}) {
+    for (auto id : {18U, 27U, 701U}) {
         require(prepare(id, {}, player).commit == Commit::Unaccepted,
                 "unsupported frames reach the phase-aware router");
     }
