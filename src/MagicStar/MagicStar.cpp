@@ -54,6 +54,7 @@
 #    include "MagicStar/PacketAdapters/p2168_start_game.h"
 #    include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
+#    include "MagicStar/Runtime/P2168RecipeDelivery.h"
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
@@ -435,6 +436,7 @@ bool DiscardP2193ForwardedRequest(std::uint32_t id) {
 using P2168InventoryState =
     P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
 using P2168InventoryBatch = P2168InventoryState::Batch;
+using P2168RecipeState = P2168RecipeDelivery<packet_adapters::P1001BodyPacket>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 
 packet_adapters::P2168InventoryStatus ConvertP2168BoundInventory(
@@ -513,7 +515,6 @@ std::optional<std::string> Sha256Lowercase(std::string_view body) {
 struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
-    std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
 };
 
 struct AuthenticatedPlayerIdentity {
@@ -784,10 +785,12 @@ public:
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
         std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
-    bool BeginP2168RecipeSend(NetworkIdentifier const&, LatestConnectionSelection const&);
-    void FinishP2168RecipeSend(
+    P2168RecipeRoute RouteP2168RecipeSend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
-        std::shared_ptr<const packet_adapters::P2168RecipeCatalog>);
+        P2168RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    bool AdvanceP2168RecipeSend(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168RecipeState::Catalog,
+        P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
     bool CommitP2168ItemRegistrySend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&
@@ -939,8 +942,7 @@ private:
         P2193DimensionTransition p2193_dimension_transition;
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2168InventoryState p2168_inventory;
-        std::shared_ptr<const packet_adapters::P2168RecipeCatalog> recipe_catalog;
-        bool recipe_send_pending = false;
+        P2168RecipeState p2168_recipes;
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
@@ -2372,7 +2374,6 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   if (!selected.peer || stopping) return selected;
   if (match->p2168_inventory.ready()) {
     selected.item_binding = match->p2168_inventory.binding();
-    selected.recipe_catalog = match->recipe_catalog;
   }
   if (selected.protocol == 2193 && IsLatestLoginProtocolReady(2193) &&
       match->loginState == LatestLoginState::Forwarded &&
@@ -2528,35 +2529,30 @@ bool MagicStar::CommitP2168ItemRegistrySend(
   return record && record->p2168_inventory.releaseBatchOrPublish(binding, pending);
 }
 
-bool MagicStar::BeginP2168RecipeSend(
-    NetworkIdentifier const& source, LatestConnectionSelection const& expected) {
+P2168RecipeRoute MagicStar::RouteP2168RecipeSend(
+    NetworkIdentifier const& source, LatestConnectionSelection const& expected,
+    P2168RecipeTraffic traffic, P2168RecipeState::PendingPacket& packet,
+    P2168RecipeState::Catalog& catalog) {
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || !record->p2168_inventory.ready() ||
-      record->p2168_inventory.binding() != expected.item_binding ||
-      record->recipe_catalog != expected.recipe_catalog ||
-      record->recipe_send_pending) {
-    return false;
+  if (!record || !expected.item_binding ||
+      record->p2168_inventory.binding() != expected.item_binding) {
+    return P2168RecipeRoute::Rejected;
   }
-  // Keep catalogue updates and their references ordered without calling the
-  // native sender under the ingress lock.
-  record->recipe_send_pending = true;
-  return true;
+  return record->p2168_recipes.route(traffic, packet, catalog);
 }
 
-void MagicStar::FinishP2168RecipeSend(
+bool MagicStar::AdvanceP2168RecipeSend(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    std::shared_ptr<const packet_adapters::P2168RecipeCatalog> next_catalog) {
+    P2168RecipeState::Catalog published, P2168RecipeState::PendingPacket& next,
+    P2168RecipeState::Catalog& catalog) {
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || !record->recipe_send_pending ||
-      record->recipe_catalog != expected.recipe_catalog) {
-    return;
-  }
-  if (next_catalog) record->recipe_catalog = std::move(next_catalog);
-  record->recipe_send_pending = false;
+  if (!record || record->p2168_inventory.binding() != expected.item_binding) return false;
+  record->p2168_recipes.sent(std::move(published), next, catalog);
+  return true;
 }
 
 void MagicStar::MarkLatestClosing(IngressRecord& record,
@@ -2577,6 +2573,7 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   }
   record.loginState = LatestLoginState::Closing;
   record.pending_start_game.reset();
+  record.p2168_recipes.close();
   (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
 }
 
@@ -2635,6 +2632,7 @@ void MagicStar::BeginNativeClose(LatestConnectionSelection const& expected) noex
     std::scoped_lock lock(mIngressMutex);
     if (auto* record = mIngressConnections.findExact(expected)) {
       record->loginState = LatestLoginState::Closing;
+      record->p2168_recipes.close();
       (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
     }
   } catch (...) {}
@@ -5287,6 +5285,77 @@ void SendP2168ItemRegistry(
 }
 
 template <typename NativeSend>
+void SendP2168Recipes(
+    MagicStar& plugin,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId,
+    LatestConnectionSelection const& selected,
+    NativeSend& origin
+) {
+    using Status = packet_adapters::P2225InventoryConversionStatus;
+    const auto reject = [&](MinecraftPacketIds id) {
+        plugin.getSelf().getLogger().warn(
+            "MagicStar p2168_join stage=outbound_rejected sequence={} packet_id={}",
+            selected.sequence, static_cast<int>(id));
+        plugin.rejectLatestStartGame(source, recipientSubId, selected);
+    };
+    if (!selected.item_binding || recipientSubId != SubClientId::PrimaryClient ||
+        packet.mSenderSubId != SubClientId::PrimaryClient) {
+        reject(packet.getId());
+        return;
+    }
+    try {
+        BinaryStream stream;
+        packet.write(stream);
+        auto pending = std::make_unique<packet_adapters::P1001BodyPacket>(
+            packet, std::move(stream.mBuffer));
+        P2168RecipeState::Catalog catalog;
+        const auto traffic = packet.getId() == MinecraftPacketIds::CraftingData
+                                 ? P2168RecipeTraffic::Directory : P2168RecipeTraffic::Unlocks;
+        switch (plugin.RouteP2168RecipeSend(source, selected, traffic, pending, catalog)) {
+        case P2168RecipeRoute::Deferred:
+            return;
+        case P2168RecipeRoute::Rejected:
+            reject(packet.getId());
+            return;
+        case P2168RecipeRoute::Ready:
+            break;
+        }
+        while (pending) {
+            std::string target;
+            P2168RecipeState::Catalog published;
+            Status status;
+            const auto id = pending->getId();
+            if (id == MinecraftPacketIds::CraftingData) {
+                using Catalog = packet_adapters::P2168RecipeCatalog;
+                auto next = catalog ? std::make_shared<Catalog>(*catalog) : std::make_shared<Catalog>();
+                status = packet_adapters::ConvertP2225CraftingDataToP2168(
+                    pending->body(), *selected.item_binding, target, nullptr, next.get());
+                published = std::move(next);
+            } else {
+                status = packet_adapters::ConvertP2225RecipeUnlocksToP2168(pending->body(), *catalog, target);
+            }
+            if (status != Status::Converted || !plugin.IsLatestConnectionCurrent(source, selected)) {
+                reject(id);
+                return;
+            }
+            const packet_adapters::P1001BodyPacket projected(*pending, std::move(target));
+            origin(source, projected, recipientSubId);
+            pending.reset();
+            if (!plugin.AdvanceP2168RecipeSend(source, selected, std::move(published), pending, catalog)) {
+                // An identity collision can invalidate a still-retained record.
+                // Retire that sender so it cannot later expose a stuck queue.
+                plugin.rejectLatestStartGame(source, recipientSubId, selected);
+                return;
+            }
+        }
+    } catch (...) {
+        plugin.rejectLatestStartGame(source, recipientSubId, selected);
+    }
+}
+
+template <typename NativeSend>
 void DispatchLatestSend(
     MagicStar& plugin,
     NetworkIdentifier const& source,
@@ -5813,8 +5882,11 @@ void DispatchLatestSend(
         SendP2168ItemRegistry(plugin, source, packet, recipientSubId, selected, origin);
         return;
       }
+      if (id == MinecraftPacketIds::CraftingData || id == MinecraftPacketIds::UnlockedRecipes) {
+        SendP2168Recipes(plugin, source, packet, recipientSubId, selected, origin);
+        return;
+      }
       try {
-        std::shared_ptr<const packet_adapters::P2168RecipeCatalog> next_catalog;
         if (disposition == LatestStartGameDisposition::Convert) {
           std::optional<BinaryStream> stream;
           const auto nativeBody = [&]() -> std::string& {
@@ -6053,31 +6125,6 @@ void DispatchLatestSend(
                             packet_adapters::P2225InventoryConversionStatus::
                                 Converted;
               break;
-            case MinecraftPacketIds::CraftingData: {
-              if (!selected.item_binding ||
-                  recipientSubId != SubClientId::PrimaryClient ||
-                  packet.mSenderSubId != SubClientId::PrimaryClient) {
-                break;
-              }
-              auto catalog = selected.recipe_catalog
-                                 ? std::make_shared<packet_adapters::P2168RecipeCatalog>(
-                                       *selected.recipe_catalog)
-                                 : std::make_shared<packet_adapters::P2168RecipeCatalog>();
-              success = packet_adapters::ConvertP2225CraftingDataToP2168(
-                            nativeBody(), *selected.item_binding, target,
-                            nullptr, catalog.get()) ==
-                        packet_adapters::P2225InventoryConversionStatus::Converted;
-              if (success) next_catalog = std::move(catalog);
-              break;
-            }
-            case MinecraftPacketIds::UnlockedRecipes:
-              success = selected.recipe_catalog &&
-                        recipientSubId == SubClientId::PrimaryClient &&
-                        packet.mSenderSubId == SubClientId::PrimaryClient &&
-                        packet_adapters::ConvertP2225RecipeUnlocksToP2168(
-                            nativeBody(), *selected.recipe_catalog, target) ==
-                            packet_adapters::P2225InventoryConversionStatus::Converted;
-              break;
             case MinecraftPacketIds::AddPlayer:
               success = selected.item_binding &&
                         packet_adapters::ConvertP2225AddPlayerToP2168(
@@ -6220,12 +6267,6 @@ void DispatchLatestSend(
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         }
-        const bool recipe_send = id == MinecraftPacketIds::CraftingData ||
-                                 id == MinecraftPacketIds::UnlockedRecipes;
-        if (recipe_send && !plugin.BeginP2168RecipeSend(source, selected)) {
-          plugin.rejectLatestStartGame(source, recipientSubId, selected);
-          return;
-        }
         if (id == MinecraftPacketIds::StartGame) {
           if (!forwardedUniqueId) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
@@ -6248,9 +6289,6 @@ void DispatchLatestSend(
         origin(source, *converted, recipientSubId);
         if (id == MinecraftPacketIds::LegacyTelemetryEvent) {
           plugin.ObserveP2168Telemetry(selected, packet_adapters::P2168TelemetryStatus::Converted);
-        }
-        if (recipe_send) {
-          plugin.FinishP2168RecipeSend(source, selected, std::move(next_catalog));
         }
       } catch (...) {
         plugin.rejectLatestStartGame(source, recipientSubId, selected);
