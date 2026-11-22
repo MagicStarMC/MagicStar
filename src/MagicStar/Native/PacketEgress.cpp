@@ -619,6 +619,19 @@ void SendP2168Packet(
       // The pinned retail runtimes do not implement development capture.
       return;
     }
+    if (id == MinecraftPacketIds::ClientboundMatchmakingState ||
+        id == MinecraftPacketIds::ClientboundPlayAudioContent) {
+      // 2168 has no recipient packet for either optional notification.
+      return;
+    }
+    if (id == MinecraftPacketIds::ClientboundStonecutterSetRecipe) {
+      // The legacy screen selects locally and requests the recipe by network ID.
+      return;
+    }
+    if (id == MinecraftPacketIds::SetPassengerOfBlock) {
+      // Actor spawns already omit the block seat for 2168.
+      return;
+    }
     if (id == MinecraftPacketIds::StartGame &&
         (recipientSubId != SubClientId::PrimaryClient ||
          packet.mSenderSubId != SubClientId::PrimaryClient)) return;
