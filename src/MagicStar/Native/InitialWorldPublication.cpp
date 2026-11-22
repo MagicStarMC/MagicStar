@@ -122,6 +122,31 @@ bool MagicStar::CommitP2168ItemRegistrySend(
   return record && record->p2168_inventory.releaseBatchOrPublish(binding, pending);
 }
 
+packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
+    LatestConnectionSelection const& expected, packet_adapters::P2193WorldRoute route,
+    P2193WorldPublication::Selection const& selected,
+    packet_adapters::P2193PreparedWorldPayload& projected) {
+  using Disposition = packet_adapters::P2193WorldSendDisposition;
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record) return Disposition::Reject;
+  if (projected.announcedRuntimeId && record->authenticated_player &&
+      record->authenticated_player->runtime_id != *projected.announcedRuntimeId) return Disposition::Reject;
+
+  const auto publication = record->p2193_world.commit(
+      route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded},
+      selected, std::move(projected.itemRegistry));
+  if (publication != Disposition::Forward) return publication;
+  // Native send may immediately reenter for the next packet on this generation.
+  if (projected.announcedRuntimeId) {
+    record->startGameRuntimeId = *projected.announcedRuntimeId;
+    record->startGameForwarded = true;
+  } else if (route.payload == packet_adapters::P2193WorldPayload::Spawn) {
+    record->spawnForwarded = true;
+  }
+  return Disposition::Forward;
+}
+
 } // namespace magicstar
 
 #endif
