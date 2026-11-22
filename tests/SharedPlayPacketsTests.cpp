@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/p2168_ingress.h"
+#include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
 #include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #include "MagicStar/PacketAdapters/p2193_world_content.h"
@@ -65,7 +66,33 @@ packet_adapters::P2168PreparedItemRegistry makeP2168EquipmentRegistry() {
     return registry;
 }
 
-void checkP2168IngressPreparation() {
+void checkP2168InventoryEgress(const packet_adapters::P2168ItemBinding& binding) {
+    using namespace packet_adapters;
+    using Status = P2168InventoryStatus;
+    const std::string emptyInventory(12, '\0');
+    const std::string transaction(4, '\0');
+    const std::string_view targetTransaction("\0\0\x01\0\x01\0", 6);
+    std::string body;
+    require(ConvertP2168BootstrapInventory(30, transaction, body) == Status::Converted &&
+                body == targetTransaction &&
+                ConvertP2168BoundInventory(30, transaction, body, binding) == Status::Converted &&
+                body == targetTransaction,
+            "bound and early transactions should project the same empty transaction");
+    require(ConvertP2168BootstrapInventory(50, emptyInventory, body) == Status::Converted &&
+                body == emptyInventory &&
+                ConvertP2168BoundInventory(50, emptyInventory, body, binding) == Status::Converted &&
+                body == emptyInventory,
+            "bound and early slots should preserve the empty item sentinel");
+    require(ConvertP2168BootstrapInventory(49, emptyInventory, body) == Status::Unsupported &&
+                ConvertP2168BootstrapInventory(50, {}, body) == Status::Malformed &&
+                body == emptyInventory,
+            "the queue needs to distinguish deferrable content from a malformed slot");
+    require(ConvertP2168BoundInventory(49, emptyInventory, body, binding) == Status::Converted &&
+                body == emptyInventory,
+            "inventory content requires a binding before projection");
+}
+
+void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& binding) {
     using namespace packet_adapters;
     using Commit = P2168IngressCommit;
     const P2168IngressPlayerView player{12, 34, std::string_view{"verified-player"}};
@@ -149,8 +176,7 @@ void checkP2168IngressPreparation() {
     require(prepare(56, block, player).commit == Commit::BoundPlayer &&
                 prepare(56, block, P2168IngressPlayerView{12, 34, {}}).commit == Commit::Unaccepted,
             "block actor data requires a bound player and the live identity check");
-    const auto registry = makeP2168EquipmentRegistry();
-    const P2168TransactionResolvers equipmentResolvers{{registry.binding.get()}, {}};
+    const P2168TransactionResolvers equipmentResolvers{{&binding}, {}};
     constexpr std::uint64_t equipmentRuntime = 0x10000000cULL;
     const P2168IngressPlayerView equipmentPlayer{equipmentRuntime, {}, player.boundUuid};
     const auto equipmentTail = std::string(8, '\0') + std::string("\x03\x04\0", 3);
@@ -230,7 +256,9 @@ void checkP2168IngressPreparation() {
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
-    checkP2168IngressPreparation();
+    const auto registry = makeP2168EquipmentRegistry();
+    checkP2168IngressPreparation(*registry.binding);
+    checkP2168InventoryEgress(*registry.binding);
     const auto is_notification = [](std::uint32_t id) {
         return P2193SharedPlayNotificationBody(id) != P2193NotificationBody::Unrouted;
     };
