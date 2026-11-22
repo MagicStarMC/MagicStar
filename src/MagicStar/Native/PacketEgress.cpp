@@ -62,6 +62,7 @@
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/ServerNetworkSystem.h"
 #include "mc/network/packet/ActorEventPacket.h"
+#include "mc/network/packet/AddActorPacket.h"
 #include "mc/network/packet/AgentAnimationPacket.h"
 #include "mc/network/packet/ClientboundAttributeLayerSyncPacket.h"
 #include "mc/network/packet/ClientboundControlSchemeSetPacket.h"
@@ -80,12 +81,15 @@
 #include "mc/network/packet/PlayStatusPacket.h"
 #include "mc/network/packet/PlayerActionPacket.h"
 #include "mc/network/packet/PlayerLocationPacket.h"
+#include "mc/network/packet/RemoveActorPacket.h"
+#include "mc/network/packet/SetActorDataPacket.h"
 #include "mc/network/packet/SetDefaultGameTypePacket.h"
 #include "mc/network/packet/SetLastHurtByPacket.h"
 #include "mc/network/packet/ShowStoreOfferPacket.h"
 #include "mc/network/packet/StartGamePacket.h"
 #include "mc/network/packet/StructureTemplateDataResponsePacket.h"
 #include "mc/network/packet/SubChunkPacket.h"
+#include "mc/world/actor/DataItem.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
 
 #include <algorithm>
@@ -606,6 +610,9 @@ void SendP2168Packet(
     bool omitted = false;
     std::uint64_t forwardedRuntimeId = 0;
     std::optional<std::int64_t> forwardedUniqueId;
+    std::optional<std::uint64_t> chestMinecartUpdate;
+    const bool primary = recipientSubId == SubClientId::PrimaryClient &&
+                         packet.mSenderSubId == SubClientId::PrimaryClient;
     const auto skipUnadapted = [&] {
       return recipientSubId == SubClientId::PrimaryClient &&
              packet.mSenderSubId == SubClientId::PrimaryClient &&
@@ -791,6 +798,12 @@ void SendP2168Packet(
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
             return;
           }
+        }
+        if (id == MinecraftPacketIds::RemoveActor) {
+          const auto& removal = static_cast<const RemoveActorPacket&>(packet);
+          plugin.RemoveP2168ChestMinecart(selected, removal.mEntityId.get().rawID);
+        } else if (id == MinecraftPacketIds::ChangeDimension) {
+          plugin.ClearP2168ChestMinecarts(selected);
         }
         origin(source, packet, recipientSubId);
         return;
@@ -1087,12 +1100,21 @@ void SendP2168Packet(
                           packet_adapters::P2225ActorDataConversionStatus::
                               Converted;
             break;
-          case MinecraftPacketIds::SetActorData:
-            success =
-                packet_adapters::ConvertP2225ActorDataToP2168(nativeBody(),
-                                                              target) ==
-                packet_adapters::P2225ActorDataConversionStatus::Converted;
+          case MinecraftPacketIds::SetActorData: {
+            const auto& body = nativeBody();
+            std::string_view actor_type;
+            const auto& update = static_cast<const SetActorDataPacket&>(packet);
+            if (primary && std::ranges::any_of(*update.mPackedItems, [](const auto& item) {
+                  return item && item->getId() == static_cast<DataItem::ID>(ActorDataIDs::DisplayTileRuntimeId) &&
+                         item->getType() == DataItemType::Int;
+                }) && plugin.IsP2168ChestMinecart(selected, update.mId.get().rawID)) {
+              actor_type = packet_adapters::kP2168ChestMinecartType;
+              chestMinecartUpdate = update.mId.get().rawID;
+            }
+            success = packet_adapters::ConvertP2225ActorDataToP2168(body, target, actor_type) ==
+                      packet_adapters::P2225ActorDataConversionStatus::Converted;
             break;
+          }
           case MinecraftPacketIds::Animate:
             success = packet_adapters::ConvertP2225AnimateToP2168(
                           nativeBody(), target) ==
@@ -1223,6 +1245,12 @@ void SendP2168Packet(
         }
         return;
       }
+      if (id == MinecraftPacketIds::AddActor && primary) {
+        const auto& spawn = static_cast<const AddActorPacket&>(packet);
+        if (!plugin.PublishP2168ActorIdentity(selected, spawn.mEntityId.get().rawID,
+                                              spawn.mRuntimeId.get().rawID, spawn.mActorType.get())) return;
+      }
+      if (chestMinecartUpdate && !plugin.IsP2168ChestMinecart(selected, *chestMinecartUpdate)) return;
       origin(source, *converted, recipientSubId);
       if (id == MinecraftPacketIds::LegacyTelemetryEvent) {
         plugin.ObserveP2168Telemetry(selected, packet_adapters::P2168TelemetryStatus::Converted);
@@ -1548,6 +1576,45 @@ void DispatchLatestSend(
 }
 
 } // namespace
+
+bool MagicStar::PublishP2168ActorIdentity(LatestConnectionSelection const& expected,
+                                         std::int64_t unique_id, std::uint64_t runtime_id,
+                                         std::string_view actor_type) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
+  if (!record) return false;
+  auto& minecarts = record->p2168_chest_minecarts;
+  std::erase_if(minecarts, [&](const auto& actor) {
+    return actor.unique_id == unique_id || actor.runtime_id == runtime_id;
+  });
+  // Native send can reenter with the first SetActorData for this actor.
+  if (actor_type == packet_adapters::kP2168ChestMinecartType) {
+    minecarts.push_back({unique_id, runtime_id});
+  }
+  return true;
+}
+
+bool MagicStar::IsP2168ChestMinecart(LatestConnectionSelection const& expected, std::uint64_t runtime_id) {
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
+  return record && std::ranges::any_of(record->p2168_chest_minecarts, [&](const auto& actor) {
+    return actor.runtime_id == runtime_id;
+  });
+}
+
+void MagicStar::RemoveP2168ChestMinecart(LatestConnectionSelection const& expected, std::int64_t unique_id) {
+  std::scoped_lock lock(mIngressMutex);
+  if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
+    std::erase_if(record->p2168_chest_minecarts, [&](const auto& actor) { return actor.unique_id == unique_id; });
+  }
+}
+
+void MagicStar::ClearP2168ChestMinecarts(LatestConnectionSelection const& expected) {
+  std::scoped_lock lock(mIngressMutex);
+  if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
+    record->p2168_chest_minecarts.clear();
+  }
+}
 
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,

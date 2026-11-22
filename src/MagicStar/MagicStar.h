@@ -294,6 +294,11 @@ public:
     void ObserveP2168FilteredLevelEvent(
         LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;
     void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
+    bool PublishP2168ActorIdentity(LatestConnectionSelection const&, std::int64_t unique_id,
+                                  std::uint64_t runtime_id, std::string_view actor_type);
+    bool IsP2168ChestMinecart(LatestConnectionSelection const&, std::uint64_t runtime_id);
+    void RemoveP2168ChestMinecart(LatestConnectionSelection const&, std::int64_t unique_id);
+    void ClearP2168ChestMinecarts(LatestConnectionSelection const&);
     bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
     void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
@@ -371,6 +376,11 @@ private:
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2168InventoryState p2168_inventory;
         P2168RecipeState p2168_recipes;
+        struct ChestMinecart {
+            std::int64_t unique_id;
+            std::uint64_t runtime_id;
+        };
+        std::vector<ChestMinecart> p2168_chest_minecarts;
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
