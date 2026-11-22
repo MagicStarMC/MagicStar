@@ -93,6 +93,7 @@
 #    include "MagicStar/PacketAdapters/p2168_actor.h"
 #    include "MagicStar/PacketAdapters/p2168_player_auth_input.h"
 #    include "MagicStar/PacketAdapters/p2168_sound.h"
+#    include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
 #    include "MagicStar/PacketAdapters/P2225InitialWorldToP2168.h"
 #    include <fstream>
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
@@ -6333,14 +6334,10 @@ void DispatchLatestSend(
               break;
             }
             case MinecraftPacketIds::FullChunkData:
-              success = packet_adapters::ConvertP2225LevelChunkToP2168(
-                            nativeBody(), target) ==
-                        packet_adapters::P2225ChunkConversionStatus::Converted;
-              break;
             case MinecraftPacketIds::SubChunkPacket:
-              success = packet_adapters::ConvertP2225SubChunkToP2168(
-                            nativeBody(), target) ==
-                        packet_adapters::P2225ChunkConversionStatus::Converted;
+            case MinecraftPacketIds::DimensionDataPacket:
+              success = packet_adapters::PrepareP2168TerrainEgress(
+                  static_cast<std::uint32_t>(id), nativeBody(), target);
               break;
             case MinecraftPacketIds::UpdateBlock:
             case MinecraftPacketIds::UpdateBlockSynced:
@@ -6349,9 +6346,8 @@ void DispatchLatestSend(
                 target = **broadcastBlockBody;
                 success = true;
               } else {
-                success = packet_adapters::ConvertP2225BlockUpdateToP2168(
-                              static_cast<std::uint32_t>(id), nativeBody(), target) ==
-                          packet_adapters::P2225ChunkConversionStatus::Converted;
+                success = packet_adapters::PrepareP2168TerrainEgress(
+                    static_cast<std::uint32_t>(id), nativeBody(), target);
                 if (success && broadcastBlockBody) broadcastBlockBody->emplace(target);
               }
               break;
@@ -6366,11 +6362,6 @@ void DispatchLatestSend(
                   packet_adapters::ConvertP2225MoveActorDeltaToP2168(
                       nativeBody(), target) ==
                   packet_adapters::PlayerMovementConversionStatus::Converted;
-              break;
-            case MinecraftPacketIds::DimensionDataPacket:
-              success = packet_adapters::convertP2225DimensionDataToP2168(
-                            nativeBody(), target) ==
-                        packet_adapters::DimensionData2168Status::Converted;
               break;
             case MinecraftPacketIds::CameraPresets: {
               // Native target-10 fixtures establish the shared 2168/1001

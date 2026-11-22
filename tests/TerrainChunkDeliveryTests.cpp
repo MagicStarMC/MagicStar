@@ -1,3 +1,4 @@
+#include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
 #include "MagicStar/PacketAdapters/p2225_block_updates.h"
 
 #include <stdexcept>
@@ -77,7 +78,7 @@ void runTerrainChunkDeliveryTests() {
                                      layeredSubChunk(source, other_source) + tail);
 
   std::string converted;
-  require(ConvertP2225LevelChunkToP2168(inline_body, converted) == Status::Converted,
+  require(PrepareP2168TerrainEgress(58, inline_body, converted),
           "2168 terrain should convert both inline storages");
   auto expected = levelChunk(2, uniformSubChunk(target) +
                                     layeredSubChunk(target, other_target_2168) + tail);
@@ -94,7 +95,7 @@ void runTerrainChunkDeliveryTests() {
 
   const auto source_subchunk = subChunk(uniformSubChunk(source) + tail);
   const auto target_subchunk = subChunk(uniformSubChunk(target) + tail);
-  require(ConvertP2225SubChunkToP2168(source_subchunk, converted) == Status::Converted &&
+  require(PrepareP2168TerrainEgress(174, source_subchunk, converted) &&
               converted == target_subchunk &&
               ConvertP2225SubChunkToP2193(source_subchunk, converted) == Status::Converted &&
               converted == target_subchunk,
@@ -102,7 +103,7 @@ void runTerrainChunkDeliveryTests() {
 
   for (const auto packet : {21U, 110U, 172U}) {
     const auto delta = blockUpdate(packet, other_source);
-    require(ConvertP2225BlockUpdateToP2168(packet, delta, converted) == Status::Converted &&
+    require(PrepareP2168TerrainEgress(packet, delta, converted) &&
                 converted == blockUpdate(packet, other_target_2168) &&
                 detail::ConvertBlockUpdate<detail::P2193ChunkTarget>(packet, delta, converted) ==
                     Status::Converted && converted == delta,
@@ -112,11 +113,24 @@ void runTerrainChunkDeliveryTests() {
   auto request_mode = levelChunk(0, tail);
   auto legacy_request = request_mode;
   legacy_request.pop_back();
-  require(ConvertP2225LevelChunkToP2168(request_mode, converted) == Status::Converted &&
+  require(PrepareP2168TerrainEgress(58, request_mode, converted) &&
               converted == legacy_request &&
               ConvertP2225LevelChunkToP2193(request_mode, converted) == Status::Converted &&
               converted == legacy_request,
           "request-mode LevelChunk bytes should be preserved");
+
+  auto dimensions = "\x01\x09" "overworld" "\x7f\x80\x06"s;
+  dimensions.append(21, '\0');
+  auto target_dimensions = "\x01\x09" "overworld" "\x80\x05\x7f"s;
+  target_dimensions.append(18, '\0');
+  require(PrepareP2168TerrainEgress(180, dimensions, converted) &&
+              converted == target_dimensions,
+          "2168 dimension data should preserve the projected height interval");
+  dimensions.back() = '\x01';
+  require(!PrepareP2168TerrainEgress(180, dimensions, converted) &&
+              !PrepareP2168TerrainEgress(136, request_mode, converted) &&
+              converted == target_dimensions,
+          "unsupported dimension settings and unrouted cache bodies should retain the output");
 
   const auto truncated_storage = levelChunk(2, uniformSubChunk(source) + "\x09\x01"s);
   const auto missing_tail = levelChunk(1, uniformSubChunk(source));
