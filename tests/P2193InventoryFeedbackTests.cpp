@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
+#include "MagicStar/Runtime/P2193WorldPublication.h"
 
 #include <array>
 #include <cstddef>
@@ -50,6 +51,67 @@ P2193PreparedItemRegistry makeFixtureRegistry() {
   return registry;
 }
 
+void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
+  using Disposition = P2193WorldSendDisposition;
+  constexpr P2193WorldPrerequisites packsPending{false, false};
+  constexpr P2193WorldPrerequisites enteringWorld{true, false};
+  constexpr P2193WorldPrerequisites started{true, true};
+  constexpr auto start = DescribeP2193WorldPacket(11);
+  constexpr auto items = DescribeP2193WorldPacket(162);
+  constexpr auto biomes = DescribeP2193WorldPacket(122);
+  constexpr auto spawn = DescribeP2193WorldPacket(2);
+  constexpr auto transaction = DescribeP2193WorldPacket(30);
+  constexpr auto recipes = DescribeP2193WorldPacket(52);
+  constexpr auto unlocks = DescribeP2193WorldPacket(199);
+
+  P2193WorldPublication world;
+  require(world.select(start, packsPending).disposition == Disposition::Reject &&
+              world.select(start, enteringWorld).disposition == Disposition::Forward &&
+              world.select(items, enteringWorld).disposition == Disposition::Reject,
+          "pack stack confirmation gates StartGame and the registry follows it");
+  const auto early = world.select(transaction, started);
+  require(early.disposition == Disposition::Forward && !early.itemBinding &&
+              world.select(transaction, enteringWorld).disposition == Disposition::Skip,
+          "valid empty transactions may precede the published item registry");
+  require(world.select(recipes, started).disposition == Disposition::Skip &&
+              world.select(biomes, started).disposition == Disposition::Reject,
+          "bind-dependent packets and biomes require the item registry");
+  const auto registrySend = world.select(items, started);
+  require(world.commit(items, started, registrySend, {}) == Disposition::Reject &&
+              world.commit(items, started, registrySend, registry.binding) == Disposition::Forward &&
+              world.itemBinding() == registry.binding,
+          "pre-send registry publication requires a prepared binding");
+  require(world.select(items, started).disposition == Disposition::Reject &&
+              world.select(start, started).disposition == Disposition::Reject &&
+              world.commit(transaction, started, early, {}) == Disposition::Skip,
+          "duplicates and the unbound in-flight transaction cannot replace current state");
+  require(world.select(spawn, started).disposition == Disposition::Reject &&
+              world.commit(biomes, started, world.select(biomes, started), {}) == Disposition::Forward &&
+              world.biomesForwarded() &&
+              world.select(spawn, started).disposition == Disposition::Forward,
+          "spawn is available once the biome catalogue is published");
+  require(PrepareP2193WorldPayload(spawn, std::string("\0\0\0\x03", 4), {}).disposition ==
+              Disposition::Forward &&
+              PrepareP2193WorldPayload(spawn, "wrong body", {}).disposition == Disposition::Reject,
+          "the world spawn lane only accepts the spawn status");
+
+  const auto firstRecipes = world.select(recipes, started);
+  require(firstRecipes.disposition == Disposition::Forward && !firstRecipes.recipeCatalog &&
+              world.commit(recipes, started, firstRecipes, {}) == Disposition::Forward &&
+              world.select(unlocks, started).disposition == Disposition::Skip &&
+              world.commit(recipes, started, firstRecipes, {}) == Disposition::Skip,
+          "the reserved recipe directory is hidden during a reentrant send");
+  const auto catalog = std::make_shared<const P2193RecipeCatalog>();
+  world.completeRecipeSend(catalog);
+  require(world.select(unlocks, started).recipeCatalog == catalog &&
+              world.commit(recipes, started, firstRecipes, {}) == Disposition::Skip,
+          "send completion publishes only the current catalogue");
+  const P2193WorldPublication replacement;
+  require(!replacement.itemBinding() && !replacement.biomesForwarded() &&
+              replacement.select(recipes, started).disposition == Disposition::Skip,
+          "a replacement connection starts with its own world publication");
+}
+
 }  // namespace
 
 void runP2193InventoryFeedbackTests() {
@@ -61,6 +123,7 @@ void runP2193InventoryFeedbackTests() {
   constexpr auto apple_target = "\0\0\0\1\0\1\0\0\10\x72\3\1\0\0\1\5\0\12"
                                 "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"sv;
   const auto registry = makeFixtureRegistry();
+  checkWorldPublication(registry);
   const auto& binding = *registry.binding;
   const auto convert = [&](std::string_view body, std::string& output) {
     return ConvertP2225InventoryTransactionToP2193(body, output, binding);
