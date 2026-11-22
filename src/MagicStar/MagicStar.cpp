@@ -1,6 +1,7 @@
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Native/HookControlOperation.h"
 #include "MagicStar/Native/NetworkIdentity.h"
+#include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
@@ -392,6 +393,7 @@ enum class NativeHookLifecycle {
     Inactive,
     Active,
     RemovalPending,
+    Stopping,
 };
 
 using native::sessionIdentity;
@@ -711,6 +713,11 @@ public:
     bool disable();
     bool unload();
 
+    [[nodiscard]] auto enterNativeCallback() noexcept { return mCallbacks.tryEnter(); }
+    [[nodiscard]] bool isStopping() const noexcept {
+        return mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Stopping;
+    }
+
     // Called by the RequestNetworkSettings hook. Rejection is delegated to the
     // native version-mismatch path because disconnectClient is unsafe this early.
     RequestDisposition processRequest(NetworkIdentifier const& source,
@@ -753,7 +760,10 @@ public:
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute);
-    void FinishP2193Close(LatestConnectionSelection const&) noexcept;
+    void BeginNativeClose(LatestConnectionSelection const&) noexcept;
+    void FinishNativeClose(LatestConnectionSelection const&) noexcept;
+    bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
+    bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
         BatchedNetworkPeer const*);
     void RejectLatestIngressSelection(
@@ -871,10 +881,12 @@ private:
     bool validateAbi();
     bool validateBdsImage();
     bool installHooks();
-    bool uninstallHooks();
-    [[nodiscard]] bool hasInstalledHooks() const;
+    bool removeRuntimeListeners();
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    bool uninstallHistoricalHooks();
+#endif
     void eraseIngress(SessionIdentity const& identity) noexcept;
-    void stopRuntimeAdmission() noexcept;
+    void stopRuntimeAdmission(CallbackGate::Generation) noexcept;
     void revokeAdmissionsLocked() noexcept;
     void clearRuntimeState();
     // The caller holds mIngressMutex when committing a request admission.
@@ -882,6 +894,7 @@ private:
     [[nodiscard]] std::optional<SessionInsertResult> BeginRequestSession(
         const SessionIdentity& identity, int protocol, std::uint64_t admission);
 
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     template <typename NativeHook>
     bool tryUnhook(char const* failureToken, char const* exceptionToken) {
         try {
@@ -894,18 +907,16 @@ private:
         }
         return false;
     }
+#endif
 
     ll::mod::NativeMod&                                  mSelf;
     ProtocolRegistry                                     mRegistry;
     SessionMap<SessionKey>                               mSessions;
     std::atomic_flag                                     mHookControlBusy{};
-    std::shared_ptr<CallbackGate>                        mEventCallbacks;
+    CallbackGate                                        mCallbacks;
     std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
     std::atomic<NativeHookLifecycle>                     mHookLifecycle{NativeHookLifecycle::Inactive};
-    bool                                                 mNativeCallbacksExposed = false;
-    bool                                                 mRequestHookInstalled = false;
-    bool                                                 mConnectionClosedHookInstalled = false;
-    bool                                                 mIngressReceiveHookInstalled = false;
+    native::ResidentHooks                               mResidentHooks;
     struct IngressRecord {
         std::weak_ptr<BatchedNetworkPeer> peer;
         SessionIdentity identity;
@@ -966,7 +977,6 @@ private:
     void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     std::atomic_bool mP2193LoginReady{false};
-    bool mLatestLoginHookInstalled = false;
     bool validateLatestStartGameAbi();
     bool validateP2168StartGameAbi();
     bool validateP2168InitialWorldAbi();
@@ -989,8 +999,6 @@ private:
     IngressRecord* FindP2168RegistrySendRecord(SessionIdentity const&, LatestConnectionSelection const&);
     std::atomic_bool mP2168BootstrapReady{false};
     std::atomic_bool mLatestStartGameReady{false};
-    bool mLatestStartGameHookInstalled = false;
-    bool mLatestRosterBroadcastHookInstalled = false;
     MovementPositionProbe mLatestMovementProbe;
     std::atomic_bool mLatestMovementProbeEnabled{false};
     std::atomic_uint64_t mLatestPositionTick{0};
@@ -1180,16 +1188,19 @@ void MagicStar::revokeAdmissionsLocked() noexcept {
 #endif
 }
 
-void MagicStar::stopRuntimeAdmission() noexcept {
+void MagicStar::stopRuntimeAdmission(CallbackGate::Generation registration) noexcept {
     try {
         std::size_t count;
         {
             std::scoped_lock lock(mIngressMutex);
+            if (!mCallbacks.ownsRegistration(registration)) return;
+            mHookLifecycle.store(NativeHookLifecycle::Stopping, std::memory_order_release);
+            mCallbacks.close();
             revokeAdmissionsLocked();
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             mP2168Disconnects.clear();
             // Native teardown may send terminal controls until its peer closes.
-            count = mIngressConnections.retainP2193TerminalRoutes();
+            count = mIngressConnections.closeForShutdown();
 #else
             count = mIngressConnections.clear();
 #endif
@@ -2191,8 +2202,19 @@ LL_TYPE_INSTANCE_HOOK(
     std::string& outData,
     std::shared_ptr<std::chrono::steady_clock::time_point> const& timepointPtr
 ) {
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   auto& plugin = MagicStar::getInstance();
+  auto callback = plugin.enterNativeCallback();
+  if (!callback) {
+    auto status = origin(outData, timepointPtr);
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    if (status == NetworkPeer::DataStatus::HasData && plugin.BlocksInactiveLegacyIngress(this)) {
+      outData.clear();
+      return NetworkPeer::DataStatus::BrokenData;
+    }
+#endif
+    return status;
+  }
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   auto captured = plugin.CaptureLatestIngressSelection(this);
   using Status = NetworkPeer::DataStatus;
   // A rejected frame has already been consumed by the native peer. Keep
@@ -2224,7 +2246,7 @@ LL_TYPE_INSTANCE_HOOK(
 #else
     auto status = origin(outData, timepointPtr);
     if (status == NetworkPeer::DataStatus::HasData) {
-        MagicStar::getInstance().observeIngress(this, outData);
+        plugin.observeIngress(this, outData);
     }
     return status;
 #endif
@@ -2249,6 +2271,14 @@ LL_STATIC_HOOK(
     }
     auto& request = static_cast<RequestNetworkSettingsPacket&>(*packet);
     auto& plugin = MagicStar::getInstance();
+    auto admission = plugin.enterNativeCallback();
+    if (!admission) {
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+        if (plugin.BlocksInactiveLegacyIngress(source)) return;
+#endif
+        origin(dispatcher, source, callback, packet);
+        return;
+    }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     LatestConnectionSelection captured;
     auto disposition = plugin.processRequest(source, request, captured);
@@ -2302,11 +2332,32 @@ LL_STATIC_HOOK(
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+bool MagicStar::BlocksInactiveLegacyIngress(NetworkIdentifier const& source) noexcept {
+  try {
+    const auto identity = sessionIdentity(source);
+    std::scoped_lock lock(mIngressMutex);
+    const auto found = mIngressConnections.findIdentity(identity);
+    return found.status == IngressIdentityStatus::Collision ||
+           (found.record && OwnsLatestIngress(found.record->protocol, found.record->loginState));
+  } catch (...) { return true; }
+}
+
+bool MagicStar::BlocksInactiveLegacyIngress(BatchedNetworkPeer const* peer) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    const auto* record = mIngressConnections.findPeer(peer);
+    return record && OwnsLatestIngress(record->protocol, record->loginState) &&
+           IngressLedger::retain(peer, *record);
+  } catch (...) { return true; }
+}
+
 LatestConnectionSelection MagicStar::SelectLatestConnection(
     NetworkIdentifier const& source) {
   LatestConnectionSelection selected;
   selected.connection_identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
+  const bool stopping = isStopping();
+  if (stopping) mIngressConnections.purgeExpired();
   const auto found = mIngressConnections.findIdentity(selected.connection_identity);
   // Ambiguity includes native peers, even before protocol filtering.
   if (found.status == IngressIdentityStatus::Collision) {
@@ -2323,7 +2374,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   }
   selected.disposition = LatestStartGameDisposition::Reject;
   selected.peer = IngressLedger::retain(found.address, *match);
-  if (!selected.peer) return selected;
+  if (!selected.peer || stopping) return selected;
   if (match->p2168_inventory.ready()) {
     selected.item_binding = match->p2168_inventory.binding();
     selected.recipe_catalog = match->recipe_catalog;
@@ -2503,6 +2554,7 @@ void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
   // The level thread owns the native disconnect. A reconnect may have reused
   // the endpoint since reception. Both the generation and native peer must match.
   try {
+    if (isStopping()) return;
     request.selection.disposition = LatestStartGameDisposition::Reject;
     if (!request.source || !IsLatestConnectionCurrent(*request.source, request.selection)) return;
     if (auto network = ll::service::getNetworkSystem()) {
@@ -2548,14 +2600,30 @@ void MagicStar::RejectLatestIngressSelection(
   } catch (...) {}
 }
 
-void MagicStar::FinishP2193Close(LatestConnectionSelection const& expected) noexcept {
+void MagicStar::BeginNativeClose(LatestConnectionSelection const& expected) noexcept {
   try {
     std::scoped_lock lock(mIngressMutex);
-    if (expected.protocol == 2193 &&
-        mIngressConnections.eraseExact(expected) == IngressGenerationRemoval::LastIdentityBinding) {
-      auto const& identity = expected.connection_identity;
-      (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+    if (auto* record = mIngressConnections.findExact(expected)) {
+      record->loginState = LatestLoginState::Closing;
+      (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
     }
+  } catch (...) {}
+}
+
+void MagicStar::FinishNativeClose(LatestConnectionSelection const& expected) noexcept {
+  try {
+    IngressGenerationRemoval removed;
+    {
+      std::scoped_lock lock(mIngressMutex);
+      removed = mIngressConnections.eraseExact(expected);
+      if (removed == IngressGenerationRemoval::LastIdentityBinding) {
+        auto const& identity = expected.connection_identity;
+        mLatestMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+        (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+      }
+    }
+    if (removed != IngressGenerationRemoval::Unmatched)
+      getSelf().getLogger().info("MagicStar ingress status=close sequence={}", expected.sequence);
   } catch (...) {}
 }
 
@@ -5111,6 +5179,21 @@ bool ValidateLegacyLocatorBar(const LocatorBarPacket& packet) {
     });
 }
 
+bool IsP2193TerminalControl(Packet const& packet) {
+    if (packet.getId() == MinecraftPacketIds::Disconnect) {
+        auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
+        return reason >= Connection::DisconnectFailReason::Unknown &&
+               reason <= Connection::DisconnectFailReason::UnsupportedTransport;
+    }
+    if (packet.getId() == MinecraftPacketIds::PlayStatus) {
+        auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
+        return status >= PlayStatus::LoginFailedClientOld &&
+               status <= PlayStatus::LoginFailedEditorMismatchVanillaToEditor &&
+               status != PlayStatus::PlayerSpawn;
+    }
+    return false;
+}
+
 template <typename NativeSend>
 void DispatchLatestSend(
     MagicStar& plugin,
@@ -5140,6 +5223,10 @@ void DispatchLatestSend(
           plugin.RejectLatestIngressSelection(selected);
         }
       };
+      if (plugin.isStopping()) {
+        if (IsP2193TerminalControl(packet)) sendControl();
+        return;
+      }
       const auto wire_id = static_cast<std::uint32_t>(id);
       if (id == MinecraftPacketIds::PlaySound || id == MinecraftPacketIds::StopSound ||
           id == MinecraftPacketIds::ClientboundUpdateSoundData || id == MinecraftPacketIds::RecordStarted) {
@@ -5296,12 +5383,9 @@ void DispatchLatestSend(
           return; // The current route delivers only uncached chunks.
         case MinecraftPacketIds::PlayerVideoCapturePacket:
           return; // The pinned retail runtimes omit development capture.
-        case MinecraftPacketIds::Disconnect: {
-          auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
-          if (reason >= Connection::DisconnectFailReason::Unknown &&
-              reason <= Connection::DisconnectFailReason::UnsupportedTransport) sendControl();
+        case MinecraftPacketIds::Disconnect:
+          if (IsP2193TerminalControl(packet)) sendControl();
           return;
-        }
         case MinecraftPacketIds::PlayStatus: {
           auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
           if (status == PlayStatus::PlayerSpawn) {
@@ -5309,8 +5393,7 @@ void DispatchLatestSend(
             return;
           }
           if (status != PlayStatus::LoginSuccess) {
-            if (status >= PlayStatus::LoginFailedClientOld &&
-                status <= PlayStatus::LoginFailedEditorMismatchVanillaToEditor) sendControl();
+            if (IsP2193TerminalControl(packet)) sendControl();
             return;
           }
           send = Send::LoginSuccess;
@@ -5363,6 +5446,7 @@ void DispatchLatestSend(
       plugin.rejectLatestStartGame(source, recipientSubId, selected);
       return;
     }
+    if (plugin.isStopping()) return;
     if (id == MinecraftPacketIds::PlayStatus || id == MinecraftPacketIds::Disconnect) {
         // Rejection emits these controls; routing them back into rejection would recurse.
         std::optional<packet_adapters::P1001BodyPacket> projected;
@@ -6368,10 +6452,6 @@ public:
         );
     }
 
-    static bool unhook(bool suspendThreads = true) {
-        return ll::memory::unhook(target_, ll::memory::toFuncPtr(&LatestStartGameSendHook::detour), suspendThreads);
-    }
-
     static void SendOriginal(
         NetworkSystem& network, NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId
     ) {
@@ -6380,6 +6460,11 @@ public:
 
     void detour(NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId) {
         auto& plugin = MagicStar::getInstance();
+        auto callback = plugin.enterNativeCallback();
+        if (!callback && !plugin.isStopping()) {
+            SendOriginal(*this, source, packet, recipientSubId);
+            return;
+        }
         LatestConnectionSelection selected;
         try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
         DispatchLatestSend(plugin, source, packet, recipientSubId, selected,
@@ -6399,6 +6484,11 @@ LL_TYPE_INSTANCE_HOOK(
     Packet const& packet
 ) {
     auto& plugin = MagicStar::getInstance();
+    auto callback = plugin.enterNativeCallback();
+    if (!callback && !plugin.isStopping()) {
+        origin(recipients, packet);
+        return;
+    }
     auto id = packet.getId();
     bool legacyCovered = id == MinecraftPacketIds::PlayerList ||
                          id == MinecraftPacketIds::SetActorData ||
@@ -6457,6 +6547,11 @@ LL_TYPE_INSTANCE_HOOK(
     std::shared_ptr<LoginPacket> packet
 ) {
   auto& plugin = MagicStar::getInstance();
+  auto callback = plugin.enterNativeCallback();
+  if (!callback) {
+    if (!plugin.BlocksInactiveLegacyIngress(source)) origin(source, std::move(packet));
+    return;
+  }
   LatestConnectionSelection captured;
   if (plugin.processLatestLogin(source, packet, captured)) {
     if (captured.peer &&
@@ -6760,22 +6855,28 @@ LL_TYPE_INSTANCE_HOOK(
     Json::Value const&                          sessionSummary
 ) {
     auto& plugin = MagicStar::getInstance();
+    auto callback = plugin.enterNativeCallback();
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    const auto closing = plugin.SelectLatestConnection(source);
-    const bool owned = closing.protocol == 2193 && closing.peer;
+    LatestConnectionSelection closing;
+    try {
+        if (callback || plugin.isStopping()) closing = plugin.SelectLatestConnection(source);
+    } catch (...) {
+        closing.disposition = LatestStartGameDisposition::Reject;
+    }
+    const bool owned = static_cast<bool>(closing.peer);
     struct FinishClose {
         MagicStar& plugin;
         LatestConnectionSelection const* selection;
-        ~FinishClose() { if (selection) plugin.FinishP2193Close(*selection); }
+        ~FinishClose() { if (selection) plugin.FinishNativeClose(*selection); }
     } finish{plugin, owned ? &closing : nullptr};
     if (owned) {
         // Native teardown may emit its last controls before it returns.
-        plugin.RejectLatestIngressSelection(closing);
-    } else if (closing.disposition != LatestStartGameDisposition::Reject || closing.peer) {
+        plugin.BeginNativeClose(closing);
+    } else if (callback && closing.disposition != LatestStartGameDisposition::Reject) {
         plugin.onConnectionClosed(source);
     }
 #else
-    plugin.onConnectionClosed(source);
+    if (callback) plugin.onConnectionClosed(source);
 #endif
     origin(
         source,
@@ -8912,8 +9013,9 @@ bool MagicStar::validateAbi() {
 }
 
 bool MagicStar::installHooks() {
-    // Use LL's suspension policy for code patches; it does not drain in-flight callbacks.
     auto& logger = getSelf().getLogger();
+    using native::NetworkHook;
+    const bool reuseBaseHooks = mResidentHooks.installed(NetworkHook::IngressReceive);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     {
         std::scoped_lock lock(mIngressMutex);
@@ -8940,57 +9042,46 @@ bool MagicStar::installHooks() {
     bool p2168_bootstrap_verified = false;
 #endif
     try {
-        // Resolve the implementation from the public native factory: this
-        // packet's named dispatcher specialization is absent in current SDKs.
-        auto request = MinecraftPackets::createPacket(MinecraftPacketIds::RequestNetworkSettings);
-        if (!request || request->getId() != MinecraftPacketIds::RequestNetworkSettings
-            || !request->mHandler) {
-            logger.error(
-                "MagicStar disabled: native request dispatcher unavailable packet={} handler={}",
-                static_cast<bool>(request), request && request->mHandler
-            );
-            return false;
+        if (!mResidentHooks.installed(NetworkHook::RequestSettings)) {
+            // The packet's named dispatcher specialization is absent in the SDK.
+            auto request = MinecraftPackets::createPacket(MinecraftPacketIds::RequestNetworkSettings);
+            if (!request || request->getId() != MinecraftPacketIds::RequestNetworkSettings || !request->mHandler) {
+                logger.error("MagicStar disabled: native request dispatcher unavailable packet={} handler={}",
+                             static_cast<bool>(request), request && request->mHandler);
+                return false;
+            }
+            auto table = *reinterpret_cast<void* const* const*>(request->mHandler);
+            gRequestDispatcherTarget = reinterpret_cast<std::uintptr_t>(table[kRequestDispatcherHandleSlot]);
+            if (!gRequestDispatcherTarget) {
+                logger.error("MagicStar disabled: native request dispatcher target missing");
+                return false;
+            }
         }
-        auto table = *reinterpret_cast<void* const* const*>(request->mHandler);
-        gRequestDispatcherTarget = reinterpret_cast<std::uintptr_t>(table[kRequestDispatcherHandleSlot]);
-        if (!gRequestDispatcherTarget) {
-            logger.error("MagicStar disabled: native request dispatcher target missing");
-            return false;
-        }
-        int requestResult = RequestNetworkSettingsHook::hook();
+        int requestResult = mResidentHooks.ensure(NetworkHook::RequestSettings, [] { return RequestNetworkSettingsHook::hook(); });
         if (requestResult != 0) {
             logger.error("MagicStar disabled: RequestNetworkSettings hook failed ({})", requestResult);
             return false;
         }
-        mRequestHookInstalled = true;
-        mNativeCallbacksExposed = true;
-
-        int closeResult = ConnectionClosedHook::hook();
+        int closeResult = mResidentHooks.ensure(NetworkHook::ConnectionClose, [] { return ConnectionClosedHook::hook(); });
         if (closeResult != 0) {
             logger.error("MagicStar disabled: connection-close hook failed ({})", closeResult);
-            (void)uninstallHooks();
             return false;
         }
-        mConnectionClosedHookInstalled = true;
 
-        int receiveResult = IngressReceiveHook::hook();
+        int receiveResult = mResidentHooks.ensure(NetworkHook::IngressReceive, [] { return IngressReceiveHook::hook(); });
         if (receiveResult != 0) {
             logger.error("MagicStar disabled: ingress receive hook failed ({})", receiveResult);
-            (void)uninstallHooks();
             return false;
         }
-        mIngressReceiveHookInstalled = true;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         if (latest_login_requested || p2193_login_requested) {
             static_assert(sizeof(LoginPacketPayload) == 16);
             static_assert(offsetof(LoginPacketPayload, mClientNetworkVersion) == 0);
-            int loginResult = LatestLoginHook::hook();
+            int loginResult = mResidentHooks.ensure(NetworkHook::LegacyLogin, [] { return LatestLoginHook::hook(); });
             if (loginResult != 0) {
                 logger.error("MagicStar latest_login stage=hook_failed");
-                (void)uninstallHooks();
                 return false;
             }
-            mLatestLoginHookInstalled = true;
             if (latest_world_requested) {
                 // This non-admitting diagnostic must never gate the established1001 route.
                 std::array<char, 9> codecProbe{};
@@ -9012,38 +9103,30 @@ bool MagicStar::installHooks() {
             }
             if (latest_world_requested || p2193_login_requested) {
                 if ((!latest_world_verified && !p2168_bootstrap_verified && !p2193_login_requested) ||
-                    LatestStartGameSendHook::hook() != 0) {
+                    mResidentHooks.ensure(NetworkHook::SingleSend, [] { return LatestStartGameSendHook::hook(); }) != 0) {
                     logger.error("MagicStar latest_start_game stage=install_rejected");
-                    (void)uninstallHooks();
                     return false;
                 }
-                mLatestStartGameHookInstalled = true;
-                if (LatestRosterBroadcastHook::hook() != 0) {
+                if (mResidentHooks.ensure(NetworkHook::Broadcast, [] { return LatestRosterBroadcastHook::hook(); }) != 0) {
                     logger.error("MagicStar latest_player_list stage=broadcast_install_rejected");
-                    (void)uninstallHooks();
                     return false;
                 }
-                mLatestRosterBroadcastHookInstalled = true;
             }
         }
 #endif
     } catch (...) {
         logger.error("MagicStar disabled: exception while installing ABI hooks");
-        (void)uninstallHooks();
         return false;
     }
 
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     {
         std::scoped_lock lock(mIngressMutex);
-        ++mRequestAdmissionEpoch;
-        mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        const bool shared_hooks_ready = mRequestHookInstalled &&
-            mConnectionClosedHookInstalled && mIngressReceiveHookInstalled &&
-            mLatestLoginHookInstalled && mLatestStartGameHookInstalled &&
-            mLatestRosterBroadcastHookInstalled;
+        if (isStopping()) return false;
+        const bool shared_hooks_ready = mResidentHooks.installed(NetworkHook::LegacyLogin) &&
+            mResidentHooks.installed(NetworkHook::SingleSend) && mResidentHooks.installed(NetworkHook::Broadcast);
         mLatestLoginReady.store(
-            latest_login_requested && mLatestLoginHookInstalled &&
+            latest_login_requested && mResidentHooks.installed(NetworkHook::LegacyLogin) &&
                 (!latest_world_requested || latest_world_verified),
             std::memory_order_release);
         mP2193LoginReady.store(shared_hooks_ready && p2193_login_requested,
@@ -9052,9 +9135,10 @@ bool MagicStar::installHooks() {
                                    std::memory_order_release);
         mP2168BootstrapReady.store(shared_hooks_ready && p2168_bootstrap_verified,
                                   std::memory_order_release);
-#endif
     }
-    logger.info("MagicStar F001 hooks installed: request-settings, connection-close, ingress-receive");
+#endif
+    logger.info("MagicStar F001 hooks {}: request-settings, connection-close, ingress-receive",
+                reuseBaseHooks ? "reused" : "installed");
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     logger.info("MagicStar latest_login stage={}", mLatestLoginReady.load(std::memory_order_acquire) ? "ready" : "unavailable");
     logger.info("MagicStar latest_start_game stage={}", IsLatestWorldProtocolReady(1001) ? "ready" : "unavailable");
@@ -9364,41 +9448,8 @@ bool MagicStar::installHooks() {
     return true;
 }
 
-bool MagicStar::hasInstalledHooks() const {
-    bool hasOwnership = mRequestHookInstalled || mConnectionClosedHookInstalled
-        || mIngressReceiveHookInstalled;
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    hasOwnership = hasOwnership || mLatestLoginHookInstalled || mLatestStartGameHookInstalled || mLatestRosterBroadcastHookInstalled;
-#endif
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    hasOwnership = hasOwnership || mLoginHookInstalled || mOutboundSendHookInstalled
-        || mOutboundBroadcastHookInstalled || mInboundReceiveHookInstalled || mStageProbeSendHookInstalled || mStageProbeInboundHookInstalled
-        || mStageDiagnosticAuthHookInstalled || mStageDiagnosticValidationHookInstalled;
-#endif
-    return hasOwnership;
-}
-
-bool MagicStar::uninstallHooks() {
-    {
-        std::scoped_lock lock(mIngressMutex);
-        mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
-        revokeAdmissionsLocked();
-    }
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    if (mLatestRosterBroadcastHookInstalled && tryUnhook<LatestRosterBroadcastHook>(
-            "MagicStar latest_player_list stage=broadcast_unhook_failed", "MagicStar latest_player_list stage=broadcast_unhook_exception")) {
-        mLatestRosterBroadcastHookInstalled = false;
-    }
-    if (!mLatestRosterBroadcastHookInstalled && mLatestStartGameHookInstalled && tryUnhook<LatestStartGameSendHook>(
-            "MagicStar latest_start_game stage=unhook_failed", "MagicStar latest_start_game stage=unhook_exception")) {
-        mLatestStartGameHookInstalled = false;
-    }
-    if (mLatestLoginHookInstalled && tryUnhook<LatestLoginHook>(
-            "MagicStar latest_login stage=unhook_failed", "MagicStar latest_login stage=unhook_exception")) {
-        mLatestLoginHookInstalled = false;
-    }
-#endif
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+bool MagicStar::uninstallHistoricalHooks() {
     mLoginCanaryReady.store(false, std::memory_order_release);
     mInventoryAdapterReady.store(false, std::memory_order_release);
     mSoundAdapterReady.store(false, std::memory_order_release);
@@ -9441,21 +9492,11 @@ bool MagicStar::uninstallHooks() {
             "MagicStar p1001 login canary stage=unhook_exception")) {
         mLoginHookInstalled = false;
     }
-#endif
-    if (mIngressReceiveHookInstalled && tryUnhook<IngressReceiveHook>(
-            "MagicStar ingress status=receive_unhook_failed", "MagicStar ingress status=receive_unhook_exception")) {
-        mIngressReceiveHookInstalled = false;
-    }
-    if (mConnectionClosedHookInstalled && tryUnhook<ConnectionClosedHook>(
-            "MagicStar F001 status=close_unhook_failed", "MagicStar F001 status=close_unhook_exception")) {
-        mConnectionClosedHookInstalled = false;
-    }
-    if (mRequestHookInstalled && tryUnhook<RequestNetworkSettingsHook>(
-            "MagicStar F001 status=request_unhook_failed", "MagicStar F001 status=request_unhook_exception")) {
-        mRequestHookInstalled = false;
-    }
-    return !hasInstalledHooks();
+    return !mLoginHookInstalled && !mOutboundSendHookInstalled && !mOutboundBroadcastHookInstalled &&
+           !mInboundReceiveHookInstalled && !mStageProbeSendHookInstalled && !mStageProbeInboundHookInstalled &&
+           !mStageDiagnosticAuthHookInstalled && !mStageDiagnosticValidationHookInstalled;
 }
+#endif
 
 bool MagicStar::IsRequestAdmissionCurrentLocked(std::uint64_t admission) const {
     return admission == mRequestAdmissionEpoch &&
@@ -9656,100 +9697,121 @@ bool MagicStar::enable() {
     native::HookControlOperation operation(mHookControlBusy);
     if (!operation) return false;
 
-    auto lifecycle = mHookLifecycle.load(std::memory_order_acquire);
-    if (lifecycle == NativeHookLifecycle::Active) {
-        return true;
-    }
-    if (lifecycle == NativeHookLifecycle::RemovalPending) {
-        getSelf().getLogger().warn("MagicStar F001 status=enable_refused_removal_pending");
+    const auto lifecycle = mHookLifecycle.load(std::memory_order_acquire);
+    if (lifecycle == NativeHookLifecycle::Active) return true;
+    if (lifecycle != NativeHookLifecycle::Inactive) {
+        getSelf().getLogger().warn("MagicStar F001 status=enable_refused_lifecycle_pending");
         return false;
     }
 
-    auto events = std::make_shared<CallbackGate>();
-    mListeners.reserve(4);
-    if (!validateAbi() || !installHooks()) {
-        clearRuntimeState();
-        if (!hasInstalledHooks()) {
-            mHookLifecycle.store(NativeHookLifecycle::Inactive, std::memory_order_release);
-        }
-        getSelf().getLogger().error(
-            "MagicStar extension disabled; BDS retains its native protocol"
-        );
+    auto& logger = getSelf().getLogger();
+    if (!validateAbi()) {
+        logger.error("MagicStar extension disabled; BDS retains its native protocol");
         return true;
     }
 
-    mEventCallbacks = events;
-    auto& eventBus = ll::event::EventBus::getInstance();
-    mListeners.push_back(eventBus.emplaceListener<ll::event::ServerStoppingEvent>(
-        [this, events](ll::event::ServerStoppingEvent&) {
-            if (auto callback = events->tryEnter()) {
-                events->close();
-                stopRuntimeAdmission();
+    mListeners.reserve(4);
+    const auto registration = mCallbacks.prepare();
+    const auto abandonSetup = [&] {
+        {
+            std::scoped_lock lock(mIngressMutex);
+            mCallbacks.close();
+            revokeAdmissionsLocked();
+            if (!isStopping())
+                mHookLifecycle.store(NativeHookLifecycle::RemovalPending, std::memory_order_release);
+        }
+        if (!removeRuntimeListeners() || isStopping()) return false;
+        clearRuntimeState();
+        mHookLifecycle.store(NativeHookLifecycle::Inactive, std::memory_order_release);
+        logger.error("MagicStar extension disabled; BDS retains its native protocol");
+        return true;
+    };
+
+    try {
+        auto& eventBus = ll::event::EventBus::getInstance();
+        auto stopping = eventBus.emplaceListener<ll::event::ServerStoppingEvent>(
+            [this, registration](ll::event::ServerStoppingEvent&) { stopRuntimeAdmission(registration); }
+        );
+        mListeners.push_back(stopping);
+        if (!stopping || isStopping() || !installHooks()) return abandonSetup();
+
+        auto playerConnectListener = eventBus.emplaceListener<ll::event::PlayerConnectEvent>(
+            [this, registration](ll::event::PlayerConnectEvent& event) {
+                if (auto callback = mCallbacks.tryEnter(registration)) onPlayerConnect(event);
             }
-        }
-    ));
-    auto playerConnectListener = eventBus.emplaceListener<ll::event::PlayerConnectEvent>(
-        [this, events](ll::event::PlayerConnectEvent& event) {
-            if (auto callback = events->tryEnter()) onPlayerConnect(event);
-        }
-    );
-    mListeners.push_back(playerConnectListener);
-    mListeners.push_back(eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
-        [this, events](ll::event::ServerLevelTickEvent& event) {
-            if (auto callback = events->tryEnter()) onServerTick(event);
-        }
-    ));
+        );
+        mListeners.push_back(playerConnectListener);
+        auto tick = eventBus.emplaceListener<ll::event::ServerLevelTickEvent>(
+            [this, registration](ll::event::ServerLevelTickEvent& event) {
+                if (auto callback = mCallbacks.tryEnter(registration)) onServerTick(event);
+            }
+        );
+        mListeners.push_back(tick);
+        if (!playerConnectListener || !tick) return abandonSetup();
+
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    if (mLatestMovementProbeEnabled.load(std::memory_order_acquire)) {
-        mListeners.push_back(eventBus.emplaceListener<ll::event::PlayerAttackEvent>(
-            [this, events](ll::event::PlayerAttackEvent& event) {
-                if (auto callback = events->tryEnter()) observeLatestAttack(event);
-            }
-        ));
-    }
+        if (mLatestMovementProbeEnabled.load(std::memory_order_acquire)) {
+            mListeners.push_back(eventBus.emplaceListener<ll::event::PlayerAttackEvent>(
+                [this, registration](ll::event::PlayerAttackEvent& event) {
+                    if (auto callback = mCallbacks.tryEnter(registration)) observeLatestAttack(event);
+                }
+            ));
+        }
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    bool stageDiagnosticPlayerConnectListenerAvailable = static_cast<bool>(playerConnectListener);
-    if (mStageDiagnosticFault == StageDiagnosticFault::PlayerConnectListenerUnavailable
-        && mStageDiagnosticAuthHookInstalled
-        && mStageDiagnosticValidationHookInstalled
-        && stageDiagnosticPlayerConnectListenerAvailable) {
-        stageDiagnosticPlayerConnectListenerAvailable = false;
-        getSelf().getLogger().warn(
-            "MagicStar stage_diagnostic status=fault_injected "
-            "fault=player_connect_listener_unavailable"
-        );
-    }
-    if (mStageProbeInboundHookInstalled) {
-        mStageProbeReady.store(true, std::memory_order_release);
-        if (mStageProbeSendHookInstalled) {
-            getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=ready");
-        } else {
-            getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=unavailable");
+        bool stageDiagnosticPlayerConnectListenerAvailable = static_cast<bool>(playerConnectListener);
+        if (mStageDiagnosticFault == StageDiagnosticFault::PlayerConnectListenerUnavailable
+            && mStageDiagnosticAuthHookInstalled
+            && mStageDiagnosticValidationHookInstalled
+            && stageDiagnosticPlayerConnectListenerAvailable) {
+            stageDiagnosticPlayerConnectListenerAvailable = false;
+            getSelf().getLogger().warn(
+                "MagicStar stage_diagnostic status=fault_injected "
+                "fault=player_connect_listener_unavailable"
+            );
         }
-    }
-    if (mStageDiagnosticAuthHookInstalled
-        && mStageDiagnosticValidationHookInstalled
-        && mStageProbeInboundHookInstalled
-        && mStageProbeSendHookInstalled
-        && stageDiagnosticPlayerConnectListenerAvailable) {
-        mStageDiagnosticReady.store(true, std::memory_order_release);
-        getSelf().getLogger().info("MagicStar stage_diagnostic status=ready");
-    } else if (mStageDiagnosticAuthHookInstalled
-               || mStageDiagnosticValidationHookInstalled) {
-        uninstallStageDiagnosticHooks();
-        if (stageDiagnosticPlayerConnectListenerAvailable) {
-            getSelf().getLogger().warn("MagicStar stage_diagnostic status=hooks_incomplete");
-        } else {
-            getSelf().getLogger().warn("MagicStar stage_diagnostic status=listener_unavailable");
+        if (mStageProbeInboundHookInstalled) {
+            mStageProbeReady.store(true, std::memory_order_release);
+            if (mStageProbeSendHookInstalled) {
+                getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=ready");
+            } else {
+                getSelf().getLogger().info("MagicStar p1001 stage_probe status=ready send_hook=unavailable");
+            }
         }
-    }
+        if (mStageDiagnosticAuthHookInstalled
+            && mStageDiagnosticValidationHookInstalled
+            && mStageProbeInboundHookInstalled
+            && mStageProbeSendHookInstalled
+            && stageDiagnosticPlayerConnectListenerAvailable) {
+            mStageDiagnosticReady.store(true, std::memory_order_release);
+            getSelf().getLogger().info("MagicStar stage_diagnostic status=ready");
+        } else if (mStageDiagnosticAuthHookInstalled
+                   || mStageDiagnosticValidationHookInstalled) {
+            uninstallStageDiagnosticHooks();
+            if (stageDiagnosticPlayerConnectListenerAvailable) {
+                getSelf().getLogger().warn("MagicStar stage_diagnostic status=hooks_incomplete");
+            } else {
+                getSelf().getLogger().warn("MagicStar stage_diagnostic status=listener_unavailable");
+            }
+        }
 #endif
+    } catch (...) {
+        logger.error("MagicStar F001 status=listener_setup_exception");
+        return abandonSetup();
+    }
 
-    getSelf().getLogger().info(
-        "MagicStar enabled: canonical p{}, cross-version adapters pending, Ping untouched", kCanonicalProtocol
-    );
+    {
+        std::scoped_lock lock(mIngressMutex);
+        if (isStopping()) return false;
+        ++mRequestAdmissionEpoch;
+        mHookLifecycle.store(NativeHookLifecycle::Active, std::memory_order_release);
+        const auto activated = mCallbacks.activate(registration);
+        assert(activated);
+        (void)activated;
+    }
+
+    logger.info("MagicStar enabled: canonical p{}, cross-version adapters pending, Ping untouched", kCanonicalProtocol);
     return true;
 }
 
@@ -9759,7 +9821,7 @@ bool MagicStar::disable() {
 
     bool latestConnectionsActive = false;
     bool historicalConnectionsActive = false;
-    bool eventsBusy = false;
+    bool callbacksBusy = false;
     {
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
         std::scoped_lock lock(mIngressMutex, mRouteAdmissionMutex);
@@ -9768,16 +9830,17 @@ bool MagicStar::disable() {
 #else
         std::scoped_lock lock(mIngressMutex);
 #endif
+        // leaveGameSync still owns final sends and connection close after the
+        // loader calls disable. The stop generation has already sealed work.
+        if (isStopping()) return true;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mIngressConnections.purgeExpired();
-        // A live reload must keep serving its owners. ServerStopping has already
-        // revoked admission and marked retained peers Closing for the final sends.
         latestConnectionsActive = mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
             mIngressConnections.hasLoginOwners();
 #endif
         if (!latestConnectionsActive && !historicalConnectionsActive) {
-            eventsBusy = mEventCallbacks && !mEventCallbacks->tryCloseWhenIdle();
-            if (!eventsBusy) revokeAdmissionsLocked();
+            callbacksBusy = !mCallbacks.tryCloseWhenIdle();
+            if (!callbacksBusy) revokeAdmissionsLocked();
         }
     }
     if (latestConnectionsActive) {
@@ -9788,14 +9851,21 @@ bool MagicStar::disable() {
         getSelf().getLogger().warn("MagicStar p1001 lifecycle status=disable_refused_connections_active");
         return false;
     }
-    if (eventsBusy) {
+    if (callbacksBusy) {
         getSelf().getLogger().warn("MagicStar F001 status=disable_retry_callbacks_active");
         return false;
     }
-    if (!uninstallHooks()) {
-        getSelf().getLogger().warn("MagicStar F001 status=disable_refused_hooks_installed");
-        return false;
-    }
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    if (!uninstallHistoricalHooks()) return false;
+#endif
+    if (!removeRuntimeListeners()) return false;
+    clearRuntimeState();
+    mHookLifecycle.store(NativeHookLifecycle::Inactive, std::memory_order_release);
+    return true;
+}
+
+bool MagicStar::removeRuntimeListeners() {
     auto& eventBus = ll::event::EventBus::getInstance();
     for (auto listener = mListeners.begin(); listener != mListeners.end();) {
         try {
@@ -9809,37 +9879,21 @@ bool MagicStar::disable() {
         }
         ++listener;
     }
-    if (!mListeners.empty()) return false;
-    clearRuntimeState();
-    mEventCallbacks.reset();
-    mHookLifecycle.store(NativeHookLifecycle::Inactive, std::memory_order_release);
-    return true;
+    return mListeners.empty();
 }
 
 bool MagicStar::unload() {
     native::HookControlOperation operation(mHookControlBusy);
     if (!operation) return false;
 
-    // The pinned host does not fence already dispatched detours or listener
-    // snapshots before freeing the DLL. Keep their code resident until exit.
-    if (mNativeCallbacksExposed) {
+    // The host does not fence already dispatched detours or listener
+    // snapshots before freeing the DLL. Their code belongs to this process.
+    if (mResidentHooks.mayHavePublished() || mCallbacks.wasPrepared()) {
         getSelf().getLogger().warn("MagicStar F001 status=unload_requires_restart");
         return false;
     }
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    {
-        std::scoped_lock lock(mIngressMutex);
-        mIngressConnections.purgeExpired();
-        if (mIngressConnections.hasLoginOwners()) return false;
-    }
-#endif
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    if (!mProtocolRoutes.empty()) {
-        return false;
-    }
-#endif
-    return mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Inactive
-        && !hasInstalledHooks() && mListeners.empty();
+    return mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Inactive &&
+           mListeners.empty();
 }
 
 } // namespace magicstar

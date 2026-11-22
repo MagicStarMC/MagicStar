@@ -68,16 +68,26 @@ void checkIngressOwnership() {
     require(connections.findUnique(terminal), "purge must remove weak-expired reverse entries");
 
     auto passive = std::make_shared<FixturePeer>();
-    require(connections.bind(passive, {{}, {"passive", "token"}, 0, 2193}).has_value(),
-            "bind a passive observation");
-    require(connections.hasLoginOwners() && connections.retainP2193TerminalRoutes() == 2,
-            "stop only retains live owned 2193 routes");
+    const auto witness = connections.bind(passive, {{}, owner, 0, 2225});
+    require(witness.has_value(), "bind a live native collision witness");
+    auto unadmitted = std::make_shared<FixturePeer>();
+    require(connections.bind(unadmitted, {{}, {"passive", "token"}, 0, 2168}).has_value(),
+            "bind a passive 2168 ingress record");
+    require(connections.hasLoginOwners() && connections.closeForShutdown() == 4,
+            "stop retains every live identity including collision witnesses");
     const auto* pending = connections.findExact(terminal);
     require(pending && pending->loginState == Phase::Closing && connections.hasLoginOwners() &&
-                connections.findIdentity(replaced).status == Identity::Missing,
-            "terminal delivery can still find the exact closing 2193 peer");
-    require(connections.eraseExact(terminal) == Removal::LastIdentityBinding && !connections.hasLoginOwners(),
-            "native teardown releases the last identity and clears the ownership guard");
+                !connections.findUnique(terminal) && connections.findIdentity(owner).status == Identity::Collision,
+            "terminal delivery must refuse an ambiguous retained 2193 owner");
+    const FixtureConnections::Selection legacy{2168, *next, replacement, replaced};
+    require(connections.findExact(legacy)->loginState == Phase::Closing &&
+                connections.findPeer(unadmitted.get())->loginState == Phase::None,
+            "owned 2168 routes enter closing and passive guards remain passive");
+    require(connections.eraseExact({2225, *witness, passive, owner}) == Removal::IdentityRetained &&
+                connections.findUnique(terminal), "exact native close releases only its own collision witness");
+    require(connections.eraseExact(terminal) == Removal::LastIdentityBinding &&
+                connections.eraseExact(legacy) == Removal::LastIdentityBinding && !connections.hasLoginOwners(),
+            "closing generations retire independently without admitting passive peers");
 }
 
 void checkIngressCapacity() {

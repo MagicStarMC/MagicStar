@@ -166,19 +166,14 @@ public:
         return false;
     }
 
-    [[nodiscard]] std::size_t retainP2193TerminalRoutes() {
-        const auto before = mByPeer.size();
-        for (auto it = mByPeer.begin(); it != mByPeer.end();) {
-            auto& record = it->second;
-            if (record.protocol == 2193 && record.loginState != LatestLoginState::None &&
-                !record.peer.expired()) {
-                record.loginState = LatestLoginState::Closing;
-                ++it;
-            } else {
-                it = remove(it);
-            }
+    [[nodiscard]] std::size_t closeForShutdown() {
+        purgeExpired();
+        // Native and passive bindings also witness ambiguous identities.
+        // Keep them until the host closes their connections.
+        for (auto& [peer, record] : mByPeer) {
+            if (record.loginState != LatestLoginState::None) record.loginState = LatestLoginState::Closing;
         }
-        return before - mByPeer.size();
+        return mByPeer.size();
     }
 
 private:
