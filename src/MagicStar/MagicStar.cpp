@@ -2768,12 +2768,22 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     if (prepared.commit != Commit::Unaccepted) {
       std::unique_lock lock(mIngressMutex);
       auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
-      if (prepared.commit == Commit::ConnectionService) {
+      if (prepared.commit == Commit::ConnectionService || prepared.commit == Commit::AnnouncedPlayer) {
         if (!record) return NetworkPeer::DataStatus::NoData;
         const auto session = mSessions.lookup(record->identity.ownerKey);
         if (!session || session->protocol != 2168 ||
             session->connectionToken != record->identity.connectionToken) {
           return NetworkPeer::DataStatus::NoData;
+        }
+        if (prepared.commit == Commit::AnnouncedPlayer) {
+          // StartGame can reach the client before PlayerConnect is published.
+          // BDS still decides when to accept the initialization or respawn.
+          const bool samePlayer = record->startGameForwarded && snapshot.player_runtime_id &&
+              record->startGameRuntimeId == *snapshot.player_runtime_id;
+          const bool joiningOrAuthenticated = session->state == SessionState::LoginForwarded ||
+              session->state == SessionState::Authenticated;
+          return samePlayer && joiningOrAuthenticated ? NetworkPeer::DataStatus::HasData
+                                                      : NetworkPeer::DataStatus::NoData;
         }
         // Disconnect belongs to the connection before a player is bound.
         if (packet_id == 5 && session->state == SessionState::LoginForwarded) {
@@ -2787,6 +2797,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       }
 
       const bool inventory = prepared.commit == Commit::BoundPlayerAndItemBinding;
+      const bool animation = prepared.commit == Commit::SpawnedPlayer;
       const bool same_binding = record && selected.item_binding &&
           record->p2168_inventory.ready() && record->p2168_inventory.binding() == selected.item_binding;
       bool forward = false;
@@ -2795,6 +2806,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
       } else if (record && snapshot.player_runtime_id && record->startGameForwarded &&
                  record->startGameRuntimeId == *snapshot.player_runtime_id &&
                  (!inventory || (authenticatedPlayer && same_binding)) &&
+                 (!animation || (authenticatedPlayer && record->spawnForwarded)) &&
                  (prepared.commit == Commit::CurrentPlayer ||
                   (record->authenticated_player == authenticatedPlayer &&
                    (packet_id != 74 ||
@@ -2814,7 +2826,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
         }
         return NetworkPeer::DataStatus::HasData;
       }
-      if (inventory) return NetworkPeer::DataStatus::NoData;
+      if (inventory || animation) return NetworkPeer::DataStatus::NoData;
     }
     // A rejected request has made no native state change. Once the primary
     // player has entered the world, only a failed session handshake is fatal.
