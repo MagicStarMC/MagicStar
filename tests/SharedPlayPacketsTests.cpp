@@ -1,3 +1,4 @@
+#include "MagicStar/PacketAdapters/p2168_ingress.h"
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #include "MagicStar/PacketAdapters/p2193_world_content.h"
 #include "MagicStar/PacketAdapters/p2168_map.h"
@@ -13,10 +14,58 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void checkP2168IngressPreparation() {
+    using namespace packet_adapters;
+    using Commit = P2168IngressCommit;
+    const P2168IngressPlayerView player{12, 34, std::string_view{"verified-player"}};
+    const P2168TransactionResolvers noBindings{};
+    const auto prepare = [&](std::uint32_t header, std::string_view body,
+                             const P2168IngressPlayerView& sender) {
+        std::string frame;
+        wire::appendVarUInt32(frame, header);
+        const auto headerSize = frame.size();
+        frame.append(body);
+        return PrepareP2168IngressPayload(frame, header, headerSize, sender, noBindings);
+    };
+    const auto handshake = prepare(4, {}, {});
+    require(handshake.commit == Commit::CurrentBinding && !handshake.replacement,
+            "the handshake uses the current binding gate and preserves the original frame");
+    require(prepare(4, "trailing", {}).commit == Commit::Unaccepted,
+            "a malformed handshake must use the failure policy");
+    const auto cache = prepare(129, std::string_view("\x01", 1), {});
+    require(cache.commit == Commit::CurrentBinding &&
+                cache.replacement == std::string("\x81\x01\0", 3),
+            "cache negotiation rewrites only the body after the canonical header");
+    require(prepare(135, {}, {}).commit == Commit::Unaccepted,
+            "cache blob replies follow the existing unsupported policy");
+    const auto request = prepare(60, std::string_view("\x03", 1), player);
+    require(request.commit == Commit::CurrentPlayer && !request.replacement,
+            "difficulty requires a current player with the original body");
+    require(prepare(60 | 0x400U, std::string_view("\x03", 1), player).commit == Commit::Unaccepted &&
+                prepare(60, std::string_view("\x03", 1), {}).commit == Commit::Unaccepted,
+            "the player route requires primary and published runtime identity");
+    const auto block = std::string(3, '\0') + std::string("\x0a\0\x03\0\x02\0", 6);
+    require(prepare(56, block, player).commit == Commit::BoundPlayer &&
+                prepare(56, block, P2168IngressPlayerView{12, 34, {}}).commit == Commit::Unaccepted,
+            "block actor data requires a bound player and the live identity check");
+    const auto disconnect = prepare(5, std::string_view("\0\x01", 2), {});
+    require(disconnect.commit == Commit::ConnectionService && !disconnect.replacement &&
+                prepare(5, {}, {}).commit == Commit::Discard,
+            "well-formed terminal control uses the connection gate and invalid control is discarded");
+    for (auto id : {94U, 156U, 305U}) {
+        require(prepare(id, {}, {}).commit == Commit::Discard, "explicit no-data route");
+    }
+    for (auto id : {18U, 27U, 30U, 701U}) {
+        require(prepare(id, {}, player).commit == Commit::Unaccepted,
+                "unsupported frames reach the phase-aware router");
+    }
+}
+
 } // namespace
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
+    checkP2168IngressPreparation();
     const auto is_notification = [](std::uint32_t id) {
         return P2193SharedPlayNotificationBody(id) != P2193NotificationBody::Unrouted;
     };
