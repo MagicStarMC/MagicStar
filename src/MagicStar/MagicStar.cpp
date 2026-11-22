@@ -1723,12 +1723,16 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                          session->connectionToken == captured.connection_identity.connectionToken;
                 };
                 const auto binding = record.p2193_world.itemBinding();
+                const auto boundPlayer = record.authenticated_player;
                 const auto runtime = record.startGameRuntimeId;
                 const auto simulation = mLatestLevelThread;
-                if (!binding || !authenticated()) return DataStatus::NoData;
+                if (!binding || !boundPlayer || boundPlayer->runtime_id != runtime || !authenticated())
+                  return DataStatus::NoData;
                 const auto ownsInput = [&] {
                   const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
-                  return current && current->p2193_world.itemBinding() == binding &&
+                  return current && current->spawnForwarded &&
+                         current->authenticated_player == boundPlayer &&
+                         current->p2193_world.itemBinding() == binding &&
                          current->startGameRuntimeId == runtime && authenticated();
                 };
                 const auto blockAtPlayer = [&](const std::array<std::int32_t, 3>& coordinates)
@@ -6178,13 +6182,14 @@ void DispatchLatestSend(
             case MinecraftPacketIds::InventoryContent:
             case MinecraftPacketIds::InventoryTransaction:
             case MinecraftPacketIds::InventorySlot: {
+              if (recipientSubId != SubClientId::PrimaryClient ||
+                  packet.mSenderSubId != SubClientId::PrimaryClient) return;
               using Status = packet_adapters::P2168InventoryStatus;
               if (selected.item_binding) {
                 success = ConvertP2168BoundInventory(id, nativeBody(), target, *selected.item_binding) == Status::Converted;
                 break;
               }
-              if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
-                  nativeBody().empty() || nativeBody().size() > packet_adapters::kP2168InventoryBodyBudget) break;
+              if (nativeBody().empty() || nativeBody().size() > packet_adapters::kP2168InventoryBodyBudget) break;
               auto status = Status::Unsupported;
               if (id == MinecraftPacketIds::InventoryTransaction) {
                 packet_adapters::P2168BootstrapTransactionShape shape;
@@ -6202,6 +6207,8 @@ void DispatchLatestSend(
               break;
             }
             case MinecraftPacketIds::ItemStackResponse:
+              if (recipientSubId != SubClientId::PrimaryClient ||
+                  packet.mSenderSubId != SubClientId::PrimaryClient) return;
               success = selected.item_binding &&
                         packet_adapters::P2225ItemStackResponseToP2168(
                             nativeBody(), target) ==
