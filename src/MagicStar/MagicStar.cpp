@@ -768,7 +768,8 @@ public:
     enum class P2193CommandCatalog { Pending, Published };
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
-        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute);
+        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
+        std::optional<std::string>* broadcastBlockBody);
     void BeginNativeClose(LatestConnectionSelection const&) noexcept;
     void FinishNativeClose(LatestConnectionSelection const&) noexcept;
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
@@ -1402,7 +1403,8 @@ bool MagicStar::AdvanceP2193RecipeSend(
 }
 
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
-    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route) {
+    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
+    std::optional<std::string>* broadcastBlockBody) {
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
   using Disposition = P2193WorldSendDisposition;
   const auto phases = [](const IngressRecord& record) {
@@ -1419,12 +1421,19 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     runtimeId = record->startGameRuntimeId;
   }
 
-  BinaryStream native;
-  packet.write(native);
-  auto projected = packet_adapters::PrepareP2193WorldPayload(
-      route, std::move(native.mBuffer),
-      {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
-  if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+  if (route.payload != packet_adapters::P2193WorldPayload::BlockUpdate) broadcastBlockBody = nullptr;
+  packet_adapters::P2193PreparedWorldPayload projected;
+  if (broadcastBlockBody && *broadcastBlockBody) {
+    projected = {Disposition::Forward, **broadcastBlockBody};
+  } else {
+    BinaryStream native;
+    packet.write(native);
+    projected = packet_adapters::PrepareP2193WorldPayload(
+        route, std::move(native.mBuffer),
+        {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
+    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
+  }
   auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
   {
     std::scoped_lock lock(mIngressMutex);
@@ -5452,7 +5461,8 @@ void DispatchLatestSend(
     Packet const& packet,
     SubClientId recipientSubId,
     LatestConnectionSelection const& selected,
-    NativeSend&& origin
+    NativeSend&& origin,
+    std::optional<std::string>* broadcastBlockBody = nullptr
 ) {
     try {
         if (!plugin.IsLatestConnectionCurrent(source, selected)) { return; }
@@ -5601,7 +5611,7 @@ void DispatchLatestSend(
       auto sendWorld = [&](packet_adapters::P2193WorldRoute route) {
         if (disposition == LatestStartGameDisposition::Reject) return;
         try {
-          auto prepared = plugin.PrepareP2193WorldPacket(selected, packet, route);
+          auto prepared = plugin.PrepareP2193WorldPacket(selected, packet, route, broadcastBlockBody);
           if (prepared.disposition == P2193WorldSendDisposition::Skip) return;
           if (prepared.packet && plugin.IsLatestConnectionCurrent(source, selected)) {
             origin(source, *prepared.packet, recipientSubId);
@@ -6314,10 +6324,15 @@ void DispatchLatestSend(
             case MinecraftPacketIds::UpdateBlock:
             case MinecraftPacketIds::UpdateBlockSynced:
             case MinecraftPacketIds::UpdateSubChunkBlocks:
-              success =
-                  packet_adapters::ConvertP2225BlockUpdateToP2168(
-                      static_cast<std::uint32_t>(id), nativeBody(), target) ==
-                  packet_adapters::P2225ChunkConversionStatus::Converted;
+              if (broadcastBlockBody && *broadcastBlockBody) {
+                target = **broadcastBlockBody;
+                success = true;
+              } else {
+                success = packet_adapters::ConvertP2225BlockUpdateToP2168(
+                              static_cast<std::uint32_t>(id), nativeBody(), target) ==
+                          packet_adapters::P2225ChunkConversionStatus::Converted;
+                if (success && broadcastBlockBody) broadcastBlockBody->emplace(target);
+              }
               break;
             case MinecraftPacketIds::MovePlayer:
               success =
@@ -6653,6 +6668,11 @@ void native::sendBroadcast(
         LatestConnectionSelection selection;
     };
     std::vector<Target> targets;
+    const bool reuseBlockBody = id == MinecraftPacketIds::UpdateBlock ||
+                                id == MinecraftPacketIds::UpdateBlockSynced ||
+                                id == MinecraftPacketIds::UpdateSubChunkBlocks;
+    std::size_t blockTargets2168 = 0;
+    std::size_t blockTargets2193 = 0;
     // A recipient can bind a 2193 route while a mixed broadcast is collected.
     // Use the captured generation at the final native send in this mode.
     bool split = plugin.IsLatestLoginProtocolReady(2193);
@@ -6665,6 +6685,12 @@ void native::sendBroadcast(
             if (selection.disposition != LatestStartGameDisposition::PassOriginal
                 && (selection.protocol != 1001 || legacyCovered
                     || selection.disposition != LatestStartGameDisposition::Convert)) { split = true; }
+            if (reuseBlockBody) {
+                blockTargets2168 += selection.protocol == 2168 &&
+                    selection.disposition == LatestStartGameDisposition::Convert;
+                blockTargets2193 += selection.protocol == 2193 &&
+                    selection.disposition == LatestStartGameDisposition::Joining;
+            }
             targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
@@ -6673,13 +6699,19 @@ void native::sendBroadcast(
         [](auto const& reference) -> NetworkSystem& { return reference.get(); },
         static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
     );
+    // These projections depend only on this broadcast's body and a fixed
+    // target block table. The packet header and admission remain per recipient.
+    std::optional<std::string> blockBody2168;
+    std::optional<std::string> blockBody2193;
     for (auto const& target : targets) {
-        // Never reuse a converted body across protocols or a rebound recipient.
         if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
+            std::optional<std::string>* blockBody = nullptr;
+            if (target.selection.protocol == 2168 && blockTargets2168 > 1) blockBody = &blockBody2168;
+            if (target.selection.protocol == 2193 && blockTargets2193 > 1) blockBody = &blockBody2193;
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
                 [&network, sendOriginal](NetworkIdentifier const& source, Packet const& outgoing, SubClientId subId) {
                     sendOriginal(network, source, outgoing, subId);
-                });
+                }, blockBody);
         }
     }
 }
