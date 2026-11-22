@@ -72,6 +72,7 @@ target("MagicStar")
         "src/MagicStar/Native/HookManager.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
+        "src/MagicStar/Native/PacketIngress.cpp",
         "src/MagicStar/ProtocolRegistry.cpp"
     )
     add_includedirs("src")
