@@ -328,7 +328,6 @@ using native::snapshotOutboundIdentifier;
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-using packet_adapters::P2193WorldSendDisposition;
 using native::Sha256Lowercase;
 
 bool DiscardP2193ForwardedRequest(std::uint32_t id) {
@@ -866,60 +865,6 @@ bool MagicStar::AdvanceP2193RecipeSend(
   if (!record || record->p2193_world.itemBinding() != binding) return false;
   record->p2193_recipes.advance(std::move(published), next, catalog);
   return true;
-}
-
-P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
-    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
-    std::optional<std::string>* broadcastBlockBody) {
-  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
-  using Disposition = P2193WorldSendDisposition;
-  const auto phases = [](const IngressRecord& record) {
-    return P2193WorldPrerequisites{record.p2193_resources.stackConfirmed(), record.startGameForwarded};
-  };
-  std::uint64_t runtimeId = 0;
-  P2193WorldPublication::Selection selected;
-  {
-    std::scoped_lock lock(mIngressMutex);
-    const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-    if (!record) return {};
-    selected = record->p2193_world.select(route, phases(*record));
-    if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
-    runtimeId = record->startGameRuntimeId;
-  }
-
-  if (route.payload != packet_adapters::P2193WorldPayload::BlockUpdate) broadcastBlockBody = nullptr;
-  packet_adapters::P2193PreparedWorldPayload projected;
-  if (broadcastBlockBody && *broadcastBlockBody) {
-    projected = {Disposition::Forward, **broadcastBlockBody};
-  } else {
-    BinaryStream native;
-    packet.write(native);
-    projected = packet_adapters::PrepareP2193WorldPayload(
-        route, std::move(native.mBuffer),
-        {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
-    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
-    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
-  }
-  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
-  {
-    std::scoped_lock lock(mIngressMutex);
-    auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-    if (!record) return {};
-    if (projected.announcedRuntimeId && record->authenticated_player &&
-        record->authenticated_player->runtime_id != *projected.announcedRuntimeId) return {};
-
-    const auto publication = record->p2193_world.commit(
-        route, phases(*record), selected, std::move(projected.itemRegistry));
-    if (publication != Disposition::Forward) return {publication, {}};
-    // Native send may immediately reenter for the next packet on this generation.
-    if (projected.announcedRuntimeId) {
-      record->startGameRuntimeId = *projected.announcedRuntimeId;
-      record->startGameForwarded = true;
-    } else if (route.payload == packet_adapters::P2193WorldPayload::Spawn) {
-      record->spawnForwarded = true;
-    }
-  }
-  return {Disposition::Forward, std::move(outgoing)};
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(

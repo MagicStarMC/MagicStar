@@ -1536,6 +1536,42 @@ void DispatchLatestSend(
 
 } // namespace
 
+P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
+    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
+    std::optional<std::string>* broadcastBlockBody) {
+  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
+  using Disposition = P2193WorldSendDisposition;
+  std::uint64_t runtimeId = 0;
+  P2193WorldPublication::Selection selected;
+  {
+    std::scoped_lock lock(mIngressMutex);
+    const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+    if (!record) return {};
+    selected = record->p2193_world.select(
+        route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
+    if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
+    runtimeId = record->startGameRuntimeId;
+  }
+
+  if (route.payload != packet_adapters::P2193WorldPayload::BlockUpdate) broadcastBlockBody = nullptr;
+  packet_adapters::P2193PreparedWorldPayload projected;
+  if (broadcastBlockBody && *broadcastBlockBody) {
+    projected = {Disposition::Forward, **broadcastBlockBody};
+  } else {
+    BinaryStream native;
+    packet.write(native);
+    projected = packet_adapters::PrepareP2193WorldPayload(
+        route, std::move(native.mBuffer),
+        {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
+    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
+  }
+  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
+  const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
+  if (publication != Disposition::Forward) return {publication, {}};
+  return {Disposition::Forward, std::move(outgoing)};
+}
+
 void native::sendSingle(
     NetworkSystem& network,
     NetworkIdentifier const& source,

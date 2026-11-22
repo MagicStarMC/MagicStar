@@ -424,6 +424,9 @@ private:
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
         packet_adapters::P2168PreparedIngress&, std::string&);
+    packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
+        LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
+        P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
     void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
     std::vector<P2168DisconnectRequest> mP2168Disconnects;
