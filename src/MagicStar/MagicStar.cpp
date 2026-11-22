@@ -77,7 +77,7 @@
 #    include "MagicStar/PacketAdapters/p2193_gameplay.h"
 #    include "MagicStar/PacketAdapters/p2193_actor_catalog.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
-#    include "MagicStar/PacketAdapters/p2168_transaction_reply.h"
+#    include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
 #    include "MagicStar/PacketAdapters/p2168_crafting_data.h"
 #    include "MagicStar/PacketAdapters/p2168_available_commands.h"
@@ -439,21 +439,6 @@ using P2168InventoryBatch = P2168InventoryState::Batch;
 using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
 using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
-
-packet_adapters::P2168InventoryStatus ConvertP2168BoundInventory(
-    MinecraftPacketIds id, std::string_view body, std::string& target,
-    const packet_adapters::P2168ItemBinding& binding) {
-  switch (id) {
-    case MinecraftPacketIds::InventoryContent:
-      return packet_adapters::P2225InventoryContentToP2168(body, target, binding);
-    case MinecraftPacketIds::InventorySlot:
-      return packet_adapters::P2225InventorySlotToP2168(body, target, binding);
-    case MinecraftPacketIds::InventoryTransaction:
-      return packet_adapters::P2225InventoryTransactionToP2168(body, target, binding);
-    default:
-      return packet_adapters::P2168InventoryStatus::Unsupported;
-  }
-}
 
 static_assert(static_cast<int>(MinecraftPacketIds::ItemRegistryPacket) == 162,
               "MagicStar requires the pinned item registry wire ID");
@@ -5274,6 +5259,31 @@ bool IsP2193TerminalControl(Packet const& packet) {
     return false;
 }
 
+P2168InventoryDelivery PrepareP2168InventoryPacket(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
+    LatestConnectionSelection const& selected, std::uint32_t packet_id,
+    std::string&& native, std::string& target) {
+    using Delivery = P2168InventoryDelivery;
+    using Status = packet_adapters::P2168InventoryStatus;
+    if (selected.item_binding) {
+      const auto status = packet_adapters::ConvertP2168BoundInventory(
+          packet_id, native, target, *selected.item_binding);
+      return status == Status::Converted ? Delivery::kImmediate : Delivery::kRejected;
+    }
+    if (native.empty() || native.size() > packet_adapters::kP2168InventoryBodyBudget)
+      return Delivery::kRejected;
+
+    auto status = packet_adapters::ConvertP2168BootstrapInventory(packet_id, native, target);
+    auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(native));
+    std::shared_ptr<const packet_adapters::P2168ItemBinding> binding;
+    const auto delivery = plugin.RouteP2168EarlyInventory(source, selected, status, saved, binding);
+    if (delivery != Delivery::kImmediate) return delivery;
+    if (binding) {
+      status = packet_adapters::ConvertP2168BoundInventory(packet_id, saved->body(), target, *binding);
+    }
+    return status == Status::Converted ? Delivery::kImmediate : Delivery::kRejected;
+}
+
 template <typename NativeSend>
 void SendP2168ItemRegistry(
     MagicStar& plugin,
@@ -5321,7 +5331,8 @@ void SendP2168ItemRegistry(
         if (pending.empty()) break;
         for (const auto& saved : pending) {
           std::string target;
-          const auto status = ConvertP2168BoundInventory(saved->getId(), saved->body(), target, *binding);
+          const auto status = packet_adapters::ConvertP2168BoundInventory(
+              static_cast<std::uint32_t>(saved->getId()), saved->body(), target, *binding);
           if (status != packet_adapters::P2168InventoryStatus::Converted ||
               !plugin.IsLatestConnectionCurrent(source, selected)) {
             plugin.getSelf().getLogger().warn(
@@ -6220,26 +6231,10 @@ void DispatchLatestSend(
             case MinecraftPacketIds::InventorySlot: {
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) return;
-              using Status = packet_adapters::P2168InventoryStatus;
-              if (selected.item_binding) {
-                success = ConvertP2168BoundInventory(id, nativeBody(), target, *selected.item_binding) == Status::Converted;
-                break;
-              }
-              if (nativeBody().empty() || nativeBody().size() > packet_adapters::kP2168InventoryBodyBudget) break;
-              auto status = Status::Unsupported;
-              if (id == MinecraftPacketIds::InventoryTransaction) {
-                packet_adapters::P2168BootstrapTransactionShape shape;
-                status = packet_adapters::P2225BootstrapInventoryTransactionToP2168(nativeBody(), target, shape);
-              } else if (id == MinecraftPacketIds::InventorySlot) {
-                status = packet_adapters::P2225EmptyInventorySlotToP2168(nativeBody(), target);
-              }
-              auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(nativeBody()));
-              std::shared_ptr<const packet_adapters::P2168ItemBinding> binding;
-              const auto delivery = plugin.RouteP2168EarlyInventory(source, selected, status, saved, binding);
+              const auto delivery = PrepareP2168InventoryPacket(
+                  plugin, source, packet, selected, static_cast<std::uint32_t>(id), std::move(nativeBody()), target);
               if (delivery == P2168InventoryDelivery::kDeferred) return;
-              if (delivery == P2168InventoryDelivery::kRejected) break;
-              if (binding) status = ConvertP2168BoundInventory(id, saved->body(), target, *binding);
-              success = status == Status::Converted;
+              success = delivery == P2168InventoryDelivery::kImmediate;
               break;
             }
             case MinecraftPacketIds::ItemStackResponse:
