@@ -1,0 +1,514 @@
+#pragma once
+
+#ifndef MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    define MAGICSTAR_P1001_LOGIN_CANARY_BUILD 0
+#endif
+
+#ifndef MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    define MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD 0
+#endif
+
+#include "MagicStar/Native/HookManager.h"
+#include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/Runtime/CallbackGate.h"
+#include "MagicStar/Runtime/IngressConnections.h"
+#include "mc/network/NetworkIdentifier.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/MovementPositionProbe.h"
+#    include "mc/common/SubClientId.h"
+#endif
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
+#    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
+#    include "MagicStar/Runtime/P2193DimensionTransition.h"
+#    include "MagicStar/Runtime/P2193SoundOutbox.h"
+#    include "MagicStar/Runtime/P2193WorldPublication.h"
+#    include "MagicStar/Runtime/RecipeDelivery.h"
+#    include "mc/network/NetworkPeer.h"
+#    include <thread>
+#endif
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/ConnectionProtocolRoutes.h"
+#    include <array>
+#    include <cstddef>
+#    include <unordered_map>
+#endif
+
+class BatchedNetworkPeer;
+class Level;
+class LoginPacket;
+class Packet;
+class RequestNetworkSettingsPacket;
+class StartGamePacket;
+enum class MinecraftPacketIds : int;
+
+namespace ll::event {
+class ListenerBase;
+}
+namespace ll::event::inline player {
+class PlayerAttackEvent;
+class PlayerConnectEvent;
+}
+namespace ll::event::inline world {
+class ServerLevelTickEvent;
+}
+namespace ll::mod {
+class NativeMod;
+}
+
+namespace magicstar {
+
+enum class RequestDisposition {
+    PassOriginal,
+    NativeVersionReject,
+    Drop,
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    ForwardCanonicalCanary,
+#endif
+};
+
+enum class NativeHookLifecycle {
+    Inactive,
+    Active,
+    RemovalPending,
+    Stopping,
+};
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+enum class StageDiagnosticStage : std::size_t {
+    NativeAuthSuccessCallbackEntry,
+    NativeLoginValidationEntry,
+    ServerToClientHandshakeSendCallUncorrelated,
+    ClientToServerHandshakeHandleUncorrelated,
+    PlayerConnectEventUncorrelated,
+    Count,
+};
+
+enum class StageDiagnosticFault {
+    Unset,
+    AuthHookInstallFailure,
+    ValidationHookInstallFailure,
+    PlayerConnectListenerUnavailable,
+    Invalid,
+};
+
+enum class P1001OutboundDisposition {
+    PassOriginal,
+    Convert,
+    Reject,
+};
+
+// Temporary samples describe one recipient connection; none of these scalar values are logged.
+struct RespawnBindingSample {
+    std::uint64_t runtimeId = 0;
+    std::array<float, 3> position{};
+};
+#endif
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+namespace packet_adapters {
+class P2168RecipeCatalog;
+enum class P2168LevelEventStatus;
+enum class P2168TelemetryStatus;
+}
+
+struct P2193PreparedWorldPacket {
+  packet_adapters::P2193WorldSendDisposition disposition = packet_adapters::P2193WorldSendDisposition::Reject;
+  std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
+};
+enum class LatestStartGameDisposition {
+  PassOriginal,
+  Negotiating,
+  Joining,
+  Convert,
+  Reject
+};
+
+using P2168InventoryState =
+    P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
+using P2168InventoryBatch = P2168InventoryState::Batch;
+using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
+using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
+using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
+
+struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
+    LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
+    std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
+};
+
+struct AuthenticatedPlayerIdentity {
+  std::string uuid;
+  std::uint64_t runtime_id;
+  bool operator==(AuthenticatedPlayerIdentity const&) const = default;
+};
+
+struct P2168StartGameIdentity {
+  std::uint64_t runtime_id;
+  std::int64_t unique_id;
+  bool operator==(P2168StartGameIdentity const&) const = default;
+};
+
+struct P2168StartGameReservation {
+  P2168StartGameIdentity player;
+  bool cancelled = false;
+};
+
+enum class P2168StartGameSend { Reserved, Coalesced, Rejected };
+
+struct P2168IngressSelection {
+  LatestConnectionSelection connection;
+  std::optional<std::uint64_t> player_runtime_id;
+  std::optional<std::int64_t> player_unique_id;
+  std::optional<AuthenticatedPlayerIdentity> authenticated_player;
+  std::thread::id simulation_thread;
+};
+
+enum class P2168DisconnectRoute { Transport, Player };
+
+struct P2168DisconnectRequest {
+    LatestConnectionSelection selection;
+    std::shared_ptr<const NetworkIdentifier> source;
+    P2168DisconnectRoute route;
+};
+#endif
+
+class MagicStar {
+public:
+    using SessionKey = std::string;
+
+    static MagicStar& getInstance();
+
+    MagicStar();
+
+    [[nodiscard]] ll::mod::NativeMod& getSelf() const { return mSelf; }
+
+    bool load();
+    bool enable();
+    bool disable();
+    bool unload();
+
+    [[nodiscard]] auto enterNativeCallback() noexcept { return mCallbacks.tryEnter(); }
+    [[nodiscard]] bool isStopping() const noexcept {
+        return mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Stopping;
+    }
+
+    // Called by the RequestNetworkSettings hook. Rejection is delegated to the
+    // native version-mismatch path because disconnectClient is unsafe this early.
+    RequestDisposition processRequest(NetworkIdentifier const& source,
+                                      RequestNetworkSettingsPacket const& packet
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+                                      ,
+                                      LatestConnectionSelection& captured
+#endif
+    );
+
+    void bindIngress(NetworkIdentifier const& source, std::shared_ptr<BatchedNetworkPeer> const& peer,
+                     int protocol, std::uint64_t admission) noexcept;
+    void observeIngress(BatchedNetworkPeer const* peer, std::string_view frame
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+                        , LatestConnectionSelection const& captured
+#endif
+    ) noexcept;
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    NetworkPeer::DataStatus prepareLatestIngressFrame(
+        BatchedNetworkPeer const* peer, std::string& frame,
+        LatestConnectionSelection const& captured) noexcept;
+    bool processLatestLogin(NetworkIdentifier const& source,
+                            std::shared_ptr<LoginPacket> const& packet,
+                            LatestConnectionSelection& captured) noexcept;
+    bool IsLatestLoginProtocolReady(int protocol) const;
+    bool IsLatestWorldProtocolReady(int protocol) const;
+    bool IsLatestLoginCurrent(LatestConnectionSelection const&,
+                              LatestLoginState);
+    bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
+    bool CanOmitP2193Registration(LatestConnectionSelection const&);
+    std::optional<std::uint64_t> P2193PlayNotificationRuntime(
+        LatestConnectionSelection const&, MinecraftPacketIds);
+    P2193SoundDelivery::Decision QueueP2193Sound(
+        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193SoundPacket);
+    P2193SoundDelivery::PacketPtr NextP2193Sound(LatestConnectionSelection const&);
+    bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
+    P2193WorldPublication::Selection SelectP2193RecipeSend(
+        LatestConnectionSelection const&, packet_adapters::P2193WorldRoute);
+    RecipeRoute RouteP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, RecipeTraffic,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
+    bool AdvanceP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, P2193RecipeState::Catalog,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
+    enum class P2193CommandCatalog { Pending, Published };
+    bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
+    P2193PreparedWorldPacket PrepareP2193WorldPacket(
+        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
+        std::optional<std::string>* broadcastBlockBody);
+    void BeginNativeClose(LatestConnectionSelection const&) noexcept;
+    void FinishNativeClose(LatestConnectionSelection const&) noexcept;
+    bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
+    bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
+    LatestConnectionSelection CaptureLatestIngressSelection(
+        BatchedNetworkPeer const*);
+    void RejectLatestIngressSelection(
+        LatestConnectionSelection const&) noexcept;
+    LatestConnectionSelection SelectLatestConnection(NetworkIdentifier const&);
+    bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
+    bool IsP2168BootstrapAnnouncementCurrent(
+        NetworkIdentifier const&, LatestConnectionSelection const&);
+    bool BindLatestPlayerIdentity(
+        LatestConnectionSelection const&, AuthenticatedPlayerIdentity const&);
+    P2168StartGameSend ReserveP2168StartGame(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        P2168StartGameIdentity);
+    void CompleteP2168StartGame(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
+    bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
+    P2168InventoryDelivery RouteP2168EarlyInventory(
+        NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
+        std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
+    RecipeRoute RouteP2168RecipeSend(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    bool AdvanceP2168RecipeSend(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168RecipeState::Catalog,
+        P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    bool CommitP2168ItemRegistrySend(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&
+    );
+    void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
+    void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
+    void ObserveP2168FilteredLevelEvent(
+        LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;
+    void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
+    bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
+    void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
+    void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
+    void markLatestStartGameForwarded(
+        NetworkIdentifier const& source, LatestConnectionSelection const& expected,
+        std::uint64_t runtimeId, SubClientId recipientSubId
+    ) noexcept;
+#endif
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    bool processLogin(NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet);
+    void noteRespawnBinding(NetworkIdentifier const&, MinecraftPacketIds, std::string_view, SubClientId) noexcept;
+    void observeRespawnReady(NetworkIdentifier const&, Packet const&, SubClientId) noexcept;
+    [[nodiscard]] P1001OutboundDisposition outboundDisposition(NetworkIdentifier const& source);
+    void rejectP1001Outbound(NetworkIdentifier const& source, SubClientId recipientSubId);
+    [[nodiscard]] bool shouldAdaptOutbound(MinecraftPacketIds id) const;
+    [[nodiscard]] bool processP1001InboundFrame(NetworkIdentifier const& source, std::string& packetFrame);
+    void recordStage(char const* stage, NetworkIdentifier const& source);
+    void recordStageDiagnostic(StageDiagnosticStage stage);
+#endif
+
+    void onConnectionClosed(NetworkIdentifier const& source);
+    void onPlayerConnect(ll::event::PlayerConnectEvent& event);
+    void onServerTick(ll::event::ServerLevelTickEvent& event);
+
+private:
+    bool installHooks();
+    bool removeRuntimeListeners();
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    bool uninstallHistoricalHooks();
+#endif
+    void eraseIngress(SessionIdentity const& identity) noexcept;
+    void stopRuntimeAdmission(CallbackGate::Generation) noexcept;
+    void revokeAdmissionsLocked() noexcept;
+    void clearRuntimeState();
+    // The caller holds mIngressMutex when committing a request admission.
+    [[nodiscard]] bool IsRequestAdmissionCurrentLocked(std::uint64_t admission) const;
+    [[nodiscard]] std::optional<SessionInsertResult> BeginRequestSession(
+        const SessionIdentity& identity, int protocol, std::uint64_t admission);
+
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    template <typename NativeHook>
+    bool tryUnhook(char const* failureToken, char const* exceptionToken);
+#endif
+
+    ll::mod::NativeMod&                                  mSelf;
+    ProtocolRegistry                                     mRegistry;
+    SessionMap<SessionKey>                               mSessions;
+    std::atomic_flag                                     mHookControlBusy{};
+    CallbackGate                                        mCallbacks;
+    std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
+    std::atomic<NativeHookLifecycle>                     mHookLifecycle{NativeHookLifecycle::Inactive};
+    native::HookManager                                 mNativeHooks;
+    struct IngressRecord {
+        std::weak_ptr<BatchedNetworkPeer> peer;
+        SessionIdentity identity;
+        std::uint64_t sequence;
+        NetworkIdentifier::Type transport;
+        int protocol;
+        bool firstFrameObserved = false;
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+        LatestLoginState loginState = LatestLoginState::None;
+        std::shared_ptr<const NetworkIdentifier> disconnect_source;
+        unsigned discarded_frame_observations = 0;
+        bool prediction_observed = false;
+        unsigned telemetry_outcomes_observed = 0;
+        unsigned filtered_level_event_observations = 0;
+        unsigned unadapted_egress_observations = 0;
+        packet_adapters::P2193ResourceExchange p2193_resources;
+        P2193WorldPublication p2193_world;
+        P2193RecipeState p2193_recipes;
+        bool spawnForwarded = false;
+        P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
+        P2193DimensionTransition p2193_dimension_transition;
+        std::optional<P2193SoundDelivery> p2193_sound_outbox;
+        P2168InventoryState p2168_inventory;
+        P2168RecipeState p2168_recipes;
+        bool movementFrameObserved = false;
+        bool startGameForwarded = false;
+        std::uint64_t startGameRuntimeId = 0;
+        std::optional<std::int64_t> startGamePlayerUniqueId;
+        std::optional<P2168StartGameReservation> pending_start_game;
+        std::optional<AuthenticatedPlayerIdentity> authenticated_player;
+        std::optional<std::uint64_t> loadingEndTick;
+        bool initialPositionReported = false;
+        std::uint8_t joinSendObservations = 0;
+        bool blockDefinitionsObserved = false;
+        std::uint8_t inventoryObservations = 0;
+        struct AttackHealth {
+            std::uint64_t runtimeId;
+            std::int64_t uniqueId;
+            std::uint64_t tick;
+            int health;
+        };
+        std::uint64_t attackRuntimeId = 0;
+        std::uint64_t attackInputTick = 0;
+        std::optional<AttackHealth> attackHealth;
+        std::uint8_t attackObservations = 0;
+#endif
+    };
+    using IngressLedger = IngressConnections<BatchedNetworkPeer, IngressRecord>;
+    std::mutex mIngressMutex;
+    IngressLedger mIngressConnections;
+    std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    bool armLatestLogin(SessionIdentity const& identity,
+                        std::shared_ptr<BatchedNetworkPeer> const& peer,
+                        int expected_protocol, std::uint64_t admission,
+                        LatestConnectionSelection& captured);
+    void noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept;
+    void sampleLatestPositions(Level& level, std::uint64_t tick) noexcept;
+    void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
+    std::atomic_bool mLatestLoginReady{false};
+    std::atomic_bool mP2193LoginReady{false};
+    bool validateLatestStartGameAbi();
+    bool validateP2168StartGameAbi();
+    bool validateP2168InitialWorldAbi();
+    bool ValidateP2168BootstrapAbi();
+    bool validateLatestResourcePacksAbi();
+    bool validateLatestPlayerAuthInputAbi();
+    bool validateLatestPlayerMovementAbi();
+    bool validateLatestChunkAbi();
+    bool validateLatestInventoryAbi();
+    bool validateLatestInventoryTransactionAbi();
+    bool validateLatestPlayerListAbi();
+    bool validateLatestBlockRegistryAbi();
+    NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
+    void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
+    void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
+    std::vector<P2168DisconnectRequest> mP2168Disconnects;
+    // Caller holds mIngressMutex through the associated phase transition.
+    IngressRecord* FindLatestLoginRecord(LatestConnectionSelection const&, LatestLoginState);
+    // Requires mIngressMutex; shares generation and readiness checks for both transitions.
+    IngressRecord* FindP2168RegistrySendRecord(SessionIdentity const&, LatestConnectionSelection const&);
+    std::atomic_bool mP2168BootstrapReady{false};
+    std::atomic_bool mLatestStartGameReady{false};
+    MovementPositionProbe mLatestMovementProbe;
+    std::atomic_bool mLatestMovementProbeEnabled{false};
+    std::atomic_uint64_t mLatestPositionTick{0};
+    std::thread::id mLatestLevelThread; // Protected by mIngressMutex, observed from actual level ticks.
+#endif
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    ConnectionProtocolRoutes                              mProtocolRoutes;
+    std::mutex                                            mRouteAdmissionMutex;
+    [[nodiscard]] bool validateLoginCanaryAbi();
+    [[nodiscard]] bool validateStartGameAdapterAbi();
+    [[nodiscard]] bool validateBlockStateHashAbi();
+    [[nodiscard]] bool validateBiomeAdapterAbi();
+    [[nodiscard]] bool validateBossEventAdapterAbi();
+    [[nodiscard]] bool validateGraphicsAdapterAbi();
+    [[nodiscard]] bool validateAttributeLayerAdapterAbi();
+    void verifyOutboundSnapshot(NetworkIdentifier const& source);
+    void noteMovementInput(SessionIdentity const& identity);
+    void sampleMovementPositions(Level& level);
+    [[nodiscard]] bool validateChunkRequestAdapterAbi();
+    [[nodiscard]] bool validateChunkDeliveryAbi();
+    [[nodiscard]] bool validateSubChunkStorageAbi();
+    [[nodiscard]] bool validateClientCacheAdapterAbi();
+    [[nodiscard]] bool validatePredictionAdapterAbi();
+    [[nodiscard]] bool validateDiagnosticsAdapterAbi();
+    [[nodiscard]] bool validateInventoryAdapterAbi();
+    [[nodiscard]] bool validateInventorySlotAbi();
+    [[nodiscard]] bool validateNonAirItemAdapterAbi();
+    [[nodiscard]] bool validateSoundAdapterAbi();
+    [[nodiscard]] bool validateTransactionAdapterAbi();
+    [[nodiscard]] bool validatePlayerAuthInputAdapterAbi();
+    [[nodiscard]] bool bindNegotiatedProtocol(SessionIdentity const& identity, int protocol,
+                                              std::uint64_t admission);
+    void uninstallStageDiagnosticHooks();
+    std::atomic_bool                                      mLoginCanaryReady{false};
+    bool                                                  mLoginHookInstalled = false;
+    std::atomic_bool                                      mStartGameAdapterReady{false};
+    bool                                                  mOutboundSendHookInstalled = false;
+    std::atomic_bool                                      mInventoryAdapterReady{false};
+    std::atomic_bool                                      mSoundAdapterReady{false};
+    std::atomic_bool                                      mTransactionAdapterReady{false};
+    std::atomic_bool                                      mPlayerAuthInputAdapterReady{false};
+    struct RespawnBindingRecord {
+        std::string connectionToken;
+        std::uint64_t sequence = 0;
+        std::optional<RespawnBindingSample> startGame;
+        std::optional<RespawnBindingSample> ready;
+        bool reported = false;
+    };
+    std::mutex mRespawnBindingMutex;
+    std::unordered_map<std::string, RespawnBindingRecord> mRespawnBindings;
+    std::uint64_t mRespawnBindingSequence = 0;
+    void sampleRespawnBindings(Level& level) noexcept;
+    std::atomic_bool mRespawnBindingReady{false};
+    void clearRespawnBindings();
+    void eraseRespawnBinding(SessionIdentity const& identity);
+    bool validateRespawnBindingAbi();
+    bool validateInitialLoadingAbi();
+    MovementPositionProbe                                 mMovementProbe;
+    std::atomic_bool                                      mMovementProbeEnabled{false};
+    std::atomic_uint64_t                                  mMovementProbeTick{0};
+    std::atomic_bool                                      mOutboundSnapshotVerified{false};
+    std::mutex                                            mOutboundSnapshotMutex;
+    bool                                                  mOutboundBroadcastHookInstalled = false;
+    std::atomic_bool                                      mChunkRequestAdapterReady{false};
+    std::atomic_bool                                      mInboundBoundaryObserved{false};
+    bool                                                  mInboundReceiveHookInstalled = false;
+    std::array<std::atomic_uint64_t, 6>                  mStageProbeCounters{};
+    std::atomic_bool                                      mStageProbeReady{false};
+    bool                                                  mStageProbeInboundHookInstalled = false;
+    bool                                                  mStageProbeSendHookInstalled = false;
+    std::array<
+        std::atomic_uint64_t,
+        static_cast<std::size_t>(StageDiagnosticStage::Count)
+    >                                                     mStageDiagnosticCounters{};
+    std::atomic_bool                                      mStageDiagnosticReady{false};
+    bool                                                  mStageDiagnosticAuthHookInstalled = false;
+    bool                                                  mStageDiagnosticValidationHookInstalled = false;
+    StageDiagnosticFault                                  mStageDiagnosticFault =
+        StageDiagnosticFault::Unset;
+#endif
+};
+
+} // namespace magicstar
