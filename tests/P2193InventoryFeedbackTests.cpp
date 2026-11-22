@@ -74,6 +74,7 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
               world.select(transaction, enteringWorld).disposition == Disposition::Skip,
           "valid empty transactions may precede the published item registry");
   require(world.select(recipes, started).disposition == Disposition::Skip &&
+              world.select(unlocks, started).disposition == Disposition::Skip &&
               world.select(biomes, started).disposition == Disposition::Reject,
           "bind-dependent packets and biomes require the item registry");
   const auto registrySend = world.select(items, started);
@@ -85,6 +86,11 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
               world.select(start, started).disposition == Disposition::Reject &&
               world.commit(transaction, started, early, {}) == Disposition::Skip,
           "duplicates and the unbound in-flight transaction cannot replace current state");
+  require(world.select(recipes, enteringWorld).disposition == Disposition::Skip &&
+              world.select(unlocks, packsPending).disposition == Disposition::Skip &&
+              world.select(recipes, started).itemBinding == registry.binding &&
+              world.select(unlocks, started).itemBinding == registry.binding,
+          "recipe traffic needs pack, StartGame and item binding state before either biome or spawn");
   require(world.select(spawn, started).disposition == Disposition::Reject &&
               world.commit(biomes, started, world.select(biomes, started), {}) == Disposition::Forward &&
               world.biomesForwarded() &&
@@ -95,17 +101,6 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
               PrepareP2193WorldPayload(spawn, "wrong body", {}).disposition == Disposition::Reject,
           "the world spawn lane only accepts the spawn status");
 
-  const auto firstRecipes = world.select(recipes, started);
-  require(firstRecipes.disposition == Disposition::Forward && !firstRecipes.recipeCatalog &&
-              world.commit(recipes, started, firstRecipes, {}) == Disposition::Forward &&
-              world.select(unlocks, started).disposition == Disposition::Skip &&
-              world.commit(recipes, started, firstRecipes, {}) == Disposition::Skip,
-          "the reserved recipe directory is hidden during a reentrant send");
-  const auto catalog = std::make_shared<const P2193RecipeCatalog>();
-  world.completeRecipeSend(catalog);
-  require(world.select(unlocks, started).recipeCatalog == catalog &&
-              world.commit(recipes, started, firstRecipes, {}) == Disposition::Skip,
-          "send completion publishes only the current catalogue");
   const P2193WorldPublication replacement;
   require(!replacement.itemBinding() && !replacement.biomesForwarded() &&
               replacement.select(recipes, started).disposition == Disposition::Skip,

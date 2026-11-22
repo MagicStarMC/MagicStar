@@ -1,5 +1,7 @@
+#include "MagicStar/PacketAdapters/p2168_crafting_data.h"
+#include "MagicStar/PacketAdapters/p2193_crafting_directory.h"
 #include "MagicStar/Runtime/P2168InventoryBootstrap.h"
-#include "MagicStar/Runtime/P2168RecipeDelivery.h"
+#include "MagicStar/Runtime/RecipeDelivery.h"
 
 #include <cstddef>
 #include <memory>
@@ -175,9 +177,9 @@ void testBodyBudgetAcrossBatches() {
 }
 
 void testRecipeDeliveryOrder() {
-    using Recipes = P2168RecipeDelivery<MockPacket>;
-    using Traffic = P2168RecipeTraffic;
-    using Route = P2168RecipeRoute;
+    using Recipes = RecipeDelivery<MockPacket, packet_adapters::P2168RecipeCatalog>;
+    using Traffic = RecipeTraffic;
+    using Route = RecipeRoute;
     using ConvertStatus = packet_adapters::P2225InventoryConversionStatus;
     Recipes recipes;
     Recipes::Catalog catalog;
@@ -200,7 +202,7 @@ void testRecipeDeliveryOrder() {
     auto first = std::make_shared<packet_adapters::P2168RecipeCatalog>();
     require(first->Insert("first"), "first recipe fixture");
     Recipes::PendingPacket next;
-    recipes.sent(first, next, catalog);
+    recipes.advance(first, next, catalog);
     std::string projected;
     require(next && next->body() == initial && catalog == first &&
                 packet_adapters::ConvertP2225RecipeUnlocksToP2168(next->body(), *catalog, projected) ==
@@ -209,25 +211,25 @@ void testRecipeDeliveryOrder() {
     require(recipes.route(Traffic::Unlocks, anotherUnlock, catalog) == Route::Deferred && !anotherUnlock,
             "unlock sent reentrantly during draining joined the tail");
     next.reset();
-    recipes.sent({}, next, catalog);
+    recipes.advance({}, next, catalog);
     require(next && next->body() == clear &&
                 packet_adapters::ConvertP2225RecipeUnlocksToP2168(next->body(), *catalog, projected) ==
                     ConvertStatus::Converted && projected == clear,
             "empty clear delivered before the replacement directory");
     next.reset();
-    recipes.sent({}, next, catalog);
+    recipes.advance({}, next, catalog);
     require(next && next->body() == "replacing directory" && catalog == first,
             "replacement waited for earlier unlocks and received the previous directory");
     auto second = std::make_shared<packet_adapters::P2168RecipeCatalog>();
     require(second->Insert("second"), "replacement recipe fixture");
     next.reset();
-    recipes.sent(second, next, catalog);
+    recipes.advance(second, next, catalog);
     require(next && next->body() == later && catalog == second &&
                 packet_adapters::ConvertP2225RecipeUnlocksToP2168(next->body(), *catalog, projected) ==
                     ConvertStatus::Converted && projected == std::string("\2\0\0\0\1\6second", 12),
             "later unlock used the publication preceding it in the queue");
     next.reset();
-    recipes.sent({}, next, catalog);
+    recipes.advance({}, next, catalog);
     require(!next, "one sender drained the full recipe queue");
     require(recipes.route(Traffic::Unlocks, directory, catalog) == Route::Ready && catalog == second,
             "drained recipe lane allowed a new sender");
@@ -238,14 +240,14 @@ void testRecipeDeliveryOrder() {
     catalog.reset();
     require(recipes.route(Traffic::Directory, directory, catalog) == Route::Ready && !catalog,
             "closed recipe state cannot provide previous publication");
-    recipes.sent(first, next, catalog);
+    recipes.advance(first, next, catalog);
     require(!next, "queued unlocks did not survive close");
 }
 
 void testRecipeDrainBudgets() {
-    using Recipes = P2168RecipeDelivery<MockPacket>;
-    using Traffic = P2168RecipeTraffic;
-    using Route = P2168RecipeRoute;
+    using Recipes = RecipeDelivery<MockPacket, packet_adapters::P2168RecipeCatalog>;
+    using Traffic = RecipeTraffic;
+    using Route = RecipeRoute;
     Recipes recipes;
     Recipes::Catalog catalog;
     auto directory = std::make_unique<MockPacket>("directory");
@@ -257,7 +259,7 @@ void testRecipeDrainBudgets() {
     }
     auto published = std::make_shared<packet_adapters::P2168RecipeCatalog>();
     Recipes::PendingPacket next;
-    recipes.sent(published, next, catalog);
+    recipes.advance(published, next, catalog);
     auto overflow = std::make_unique<MockPacket>("a");
     require(next && recipes.route(Traffic::Unlocks, overflow, catalog) == Route::Rejected && overflow,
             "popping a packet did not reset the drain count");
@@ -269,10 +271,56 @@ void testRecipeDrainBudgets() {
             "early body fit byte budget");
     require(recipes.route(Traffic::Directory, directory, catalog) == Route::Ready, "full early queue needs its directory");
     next.reset();
-    recipes.sent(published, next, catalog);
+    recipes.advance(published, next, catalog);
     require(next && next->body().size() == budget &&
                 recipes.route(Traffic::Directory, overflow, catalog) == Route::Rejected && overflow,
             "popping a body did not reset the drain bytes");
+}
+
+void testSkippedRecipeDirectories() {
+    using Recipes = RecipeDelivery<MockPacket, packet_adapters::P2193RecipeCatalog>;
+    using Traffic = RecipeTraffic;
+    using Route = RecipeRoute;
+    Recipes recipes;
+    Recipes::Catalog catalog;
+    Recipes::PendingPacket next;
+    auto initial = std::make_unique<MockPacket>("initial");
+    auto unsupported = std::make_unique<MockPacket>("unsupported");
+    auto added = std::make_unique<MockPacket>("added");
+    auto good = std::make_unique<MockPacket>("valid");
+    auto replacement = std::make_unique<MockPacket>("unsupported replacement");
+    auto clear = std::make_unique<MockPacket>("clear");
+    require(recipes.route(Traffic::Unlocks, initial, catalog) == Route::Deferred &&
+                recipes.route(Traffic::Directory, unsupported, catalog) == Route::Ready && !catalog,
+            "early unlocks waited for the first attempted directory");
+    recipes.advance({}, next, catalog);
+    require(!next && !catalog, "skipping the first directory retained the early unlocks");
+    require(recipes.route(Traffic::Directory, unsupported, catalog) == Route::Ready &&
+                recipes.route(Traffic::Unlocks, added, catalog) == Route::Deferred &&
+                recipes.route(Traffic::Directory, good, catalog) == Route::Deferred &&
+                recipes.route(Traffic::Directory, replacement, catalog) == Route::Deferred &&
+                recipes.route(Traffic::Unlocks, clear, catalog) == Route::Deferred,
+            "retry admitted a new directory and retained its reentrant traffic");
+    recipes.advance({}, next, catalog);
+    require(next && next->body() == "valid" && !catalog,
+            "the earliest usable directory attempt overtook dependent unlocks");
+    const auto published = std::make_shared<const packet_adapters::P2193RecipeCatalog>();
+    next.reset();
+    recipes.advance(published, next, catalog);
+    require(next && next->body() == "initial" && catalog == published,
+            "initial unlocks survived both skipped directories");
+    next.reset();
+    recipes.advance({}, next, catalog);
+    require(next && next->body() == "added" && catalog == published,
+            "initial unlocks stayed ahead of later additions");
+    next.reset();
+    recipes.advance({}, next, catalog);
+    require(next && next->body() == "unsupported replacement" && catalog == published,
+            "post-publication replacement retained its FIFO position");
+    next.reset();
+    recipes.advance({}, next, catalog);
+    require(next && next->body() == "clear" && catalog == published,
+            "skipped replacement left the prior directory for the clear");
 }
 
 } // namespace
@@ -284,6 +332,7 @@ void runInventoryBootstrapTests() {
     testBodyBudgetAcrossBatches();
     testRecipeDeliveryOrder();
     testRecipeDrainBudgets();
+    testSkippedRecipeDirectories();
 }
 
 } // namespace magicstar::tests

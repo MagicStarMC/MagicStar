@@ -1,10 +1,8 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/p2193_world_egress.h"
-#include "MagicStar/Runtime/P2193RecipePublication.h"
 
 #include <memory>
-#include <optional>
 #include <utility>
 
 namespace magicstar {
@@ -22,12 +20,10 @@ class P2193WorldPublication {
 
 public:
     using Binding = std::shared_ptr<const packet_adapters::P2193ItemBinding>;
-    using Catalog = P2193RecipePublication::CatalogPtr;
 
     struct Selection {
         Disposition disposition = Disposition::Reject;
         Binding itemBinding{};
-        Catalog recipeCatalog{};
     };
 
     [[nodiscard]] const Binding& itemBinding() const { return mItemBinding; }
@@ -38,12 +34,6 @@ public:
         if (selection.disposition != Disposition::Forward) return selection;
         if (route.requirement == Require::BoundFeedback || observesBinding(route))
             selection.itemBinding = mItemBinding;
-        if (route.payload == Payload::RecipeDirectory || route.payload == Payload::RecipeUnlocks) {
-            auto catalog = mRecipes.snapshot();
-            if (!catalog || (route.payload == Payload::RecipeUnlocks && !*catalog))
-                return {Disposition::Skip};
-            selection.recipeCatalog = std::move(*catalog);
-        }
         return selection;
     }
 
@@ -58,10 +48,6 @@ public:
             return Disposition::Reject;
         if (observesBinding(route) && mItemBinding != prepared.itemBinding)
             return Disposition::Skip;
-        if (route.payload == Payload::RecipeDirectory && !mRecipes.begin(prepared.recipeCatalog))
-            return Disposition::Skip;
-        if (route.payload == Payload::RecipeUnlocks && mRecipes.snapshot() != std::optional{prepared.recipeCatalog})
-            return Disposition::Skip;
         if (route.payload == Payload::ItemRegistry) {
             if (!registry) return Disposition::Reject;
             mItemBinding = std::move(registry);
@@ -69,10 +55,6 @@ public:
             mBiomesForwarded = true;
         }
         return Disposition::Forward;
-    }
-
-    void completeRecipeSend(Catalog catalog) {
-        (void)mRecipes.finish(std::move(catalog));
     }
 
 private:
@@ -105,7 +87,6 @@ private:
     }
 
     Binding mItemBinding;
-    P2193RecipePublication mRecipes;
     bool mBiomesForwarded = false;
 };
 

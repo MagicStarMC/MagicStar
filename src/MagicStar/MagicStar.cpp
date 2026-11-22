@@ -54,7 +54,7 @@
 #    include "MagicStar/PacketAdapters/p2168_start_game.h"
 #    include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
-#    include "MagicStar/Runtime/P2168RecipeDelivery.h"
+#    include "MagicStar/Runtime/RecipeDelivery.h"
 #    include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/PacketAdapters/p2193_initial_world.h"
@@ -395,7 +395,6 @@ using packet_adapters::P2193WorldSendDisposition;
 struct P2193PreparedWorldPacket {
   P2193WorldSendDisposition disposition = P2193WorldSendDisposition::Reject;
   std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
-  P2193WorldPublication::Catalog published_on_send;
 };
 enum class LatestStartGameDisposition {
   PassOriginal,
@@ -436,7 +435,8 @@ bool DiscardP2193ForwardedRequest(std::uint32_t id) {
 using P2168InventoryState =
     P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
 using P2168InventoryBatch = P2168InventoryState::Batch;
-using P2168RecipeState = P2168RecipeDelivery<packet_adapters::P1001BodyPacket>;
+using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
+using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 
 packet_adapters::P2168InventoryStatus ConvertP2168BoundInventory(
@@ -757,7 +757,14 @@ public:
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193SoundPacket);
     P2193SoundDelivery::PacketPtr NextP2193Sound(LatestConnectionSelection const&);
     bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
-    void CompleteP2193RecipeSend(LatestConnectionSelection const&, P2193WorldPublication::Catalog);
+    P2193WorldPublication::Selection SelectP2193RecipeSend(
+        LatestConnectionSelection const&, packet_adapters::P2193WorldRoute);
+    RecipeRoute RouteP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, RecipeTraffic,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
+    bool AdvanceP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, P2193RecipeState::Catalog,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
     enum class P2193CommandCatalog { Pending, Published };
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
@@ -785,9 +792,9 @@ public:
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
         std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
-    P2168RecipeRoute RouteP2168RecipeSend(
+    RecipeRoute RouteP2168RecipeSend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
-        P2168RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+        RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
     bool AdvanceP2168RecipeSend(
         NetworkIdentifier const&, LatestConnectionSelection const&, P2168RecipeState::Catalog,
         P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
@@ -937,6 +944,7 @@ private:
         unsigned unadapted_egress_observations = 0;
         packet_adapters::P2193ResourceExchange p2193_resources;
         P2193WorldPublication p2193_world;
+        P2193RecipeState p2193_recipes;
         bool spawnForwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
@@ -1363,11 +1371,34 @@ bool MagicStar::SetP2193CommandCatalog(
   return true;
 }
 
-void MagicStar::CompleteP2193RecipeSend(
-    LatestConnectionSelection const& expected, P2193WorldPublication::Catalog catalog) {
+P2193WorldPublication::Selection MagicStar::SelectP2193RecipeSend(
+    LatestConnectionSelection const& expected, packet_adapters::P2193WorldRoute route) {
+  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record) return {};
+  return record->p2193_world.select(
+      route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
+}
+
+RecipeRoute MagicStar::RouteP2193RecipeSend(
+    LatestConnectionSelection const& expected, P2193WorldPublication::Binding const& binding,
+    RecipeTraffic traffic, P2193RecipeState::PendingPacket& packet, P2193RecipeState::Catalog& catalog) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (record && record->protocol == 2193) record->p2193_world.completeRecipeSend(std::move(catalog));
+  if (!record || record->p2193_world.itemBinding() != binding) return RecipeRoute::Rejected;
+  return record->p2193_recipes.route(traffic, packet, catalog);
+}
+
+bool MagicStar::AdvanceP2193RecipeSend(
+    LatestConnectionSelection const& expected, P2193WorldPublication::Binding const& binding,
+    P2193RecipeState::Catalog published, P2193RecipeState::PendingPacket& next,
+    P2193RecipeState::Catalog& catalog) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record || record->p2193_world.itemBinding() != binding) return false;
+  record->p2193_recipes.advance(std::move(published), next, catalog);
+  return true;
 }
 
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
@@ -1392,7 +1423,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   packet.write(native);
   auto projected = packet_adapters::PrepareP2193WorldPayload(
       route, std::move(native.mBuffer),
-      {runtimeId, selected.itemBinding.get(), selected.recipeCatalog.get(), Sha256Lowercase});
+      {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
   if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
   auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
   {
@@ -1413,7 +1444,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       record->spawnForwarded = true;
     }
   }
-  return {Disposition::Forward, std::move(outgoing), std::move(projected.nextRecipes)};
+  return {Disposition::Forward, std::move(outgoing)};
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -2529,16 +2560,16 @@ bool MagicStar::CommitP2168ItemRegistrySend(
   return record && record->p2168_inventory.releaseBatchOrPublish(binding, pending);
 }
 
-P2168RecipeRoute MagicStar::RouteP2168RecipeSend(
+RecipeRoute MagicStar::RouteP2168RecipeSend(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    P2168RecipeTraffic traffic, P2168RecipeState::PendingPacket& packet,
+    RecipeTraffic traffic, P2168RecipeState::PendingPacket& packet,
     P2168RecipeState::Catalog& catalog) {
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
   if (!record || !expected.item_binding ||
       record->p2168_inventory.binding() != expected.item_binding) {
-    return P2168RecipeRoute::Rejected;
+    return RecipeRoute::Rejected;
   }
   return record->p2168_recipes.route(traffic, packet, catalog);
 }
@@ -2551,7 +2582,7 @@ bool MagicStar::AdvanceP2168RecipeSend(
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
   if (!record || record->p2168_inventory.binding() != expected.item_binding) return false;
-  record->p2168_recipes.sent(std::move(published), next, catalog);
+  record->p2168_recipes.advance(std::move(published), next, catalog);
   return true;
 }
 
@@ -2574,6 +2605,7 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   record.loginState = LatestLoginState::Closing;
   record.pending_start_game.reset();
   record.p2168_recipes.close();
+  record.p2193_recipes.close();
   (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
 }
 
@@ -2633,6 +2665,7 @@ void MagicStar::BeginNativeClose(LatestConnectionSelection const& expected) noex
     if (auto* record = mIngressConnections.findExact(expected)) {
       record->loginState = LatestLoginState::Closing;
       record->p2168_recipes.close();
+      record->p2193_recipes.close();
       (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
     }
   } catch (...) {}
@@ -2999,6 +3032,7 @@ void MagicStar::rejectLatestStartGame(
             auto* record = mIngressConnections.findExact(expected);
             if (record && record->identity == identity && record->loginState != LatestLoginState::Closing) {
                 record->loginState = LatestLoginState::Closing;
+                record->p2193_recipes.close();
                 matched = true;
             }
             if (matched) { (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken); }
@@ -5312,14 +5346,14 @@ void SendP2168Recipes(
             packet, std::move(stream.mBuffer));
         P2168RecipeState::Catalog catalog;
         const auto traffic = packet.getId() == MinecraftPacketIds::CraftingData
-                                 ? P2168RecipeTraffic::Directory : P2168RecipeTraffic::Unlocks;
+                                 ? RecipeTraffic::Directory : RecipeTraffic::Unlocks;
         switch (plugin.RouteP2168RecipeSend(source, selected, traffic, pending, catalog)) {
-        case P2168RecipeRoute::Deferred:
+        case RecipeRoute::Deferred:
             return;
-        case P2168RecipeRoute::Rejected:
+        case RecipeRoute::Rejected:
             reject(packet.getId());
             return;
-        case P2168RecipeRoute::Ready:
+        case RecipeRoute::Ready:
             break;
         }
         while (pending) {
@@ -5353,6 +5387,58 @@ void SendP2168Recipes(
     } catch (...) {
         plugin.rejectLatestStartGame(source, recipientSubId, selected);
     }
+}
+
+template <typename NativeSend>
+void SendP2193Recipes(
+    MagicStar& plugin,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId,
+    LatestConnectionSelection const& selected,
+    NativeSend& origin
+) {
+    using Disposition = P2193WorldSendDisposition;
+    using packet_adapters::DescribeP2193WorldPacket;
+    auto id = packet.getId();
+    const auto route = DescribeP2193WorldPacket(static_cast<std::uint32_t>(id));
+    try {
+        const auto world = plugin.SelectP2193RecipeSend(selected, route);
+        if (world.disposition == Disposition::Skip) return;
+        if (world.disposition == Disposition::Forward) {
+            BinaryStream stream;
+            packet.write(stream);
+            auto pending = std::make_unique<packet_adapters::P1001BodyPacket>(
+                packet, std::move(stream.mBuffer));
+            P2193RecipeState::Catalog catalog;
+            const auto traffic = id == MinecraftPacketIds::CraftingData
+                                     ? RecipeTraffic::Directory : RecipeTraffic::Unlocks;
+            const auto decision = plugin.RouteP2193RecipeSend(selected, world.itemBinding, traffic, pending, catalog);
+            if (decision == RecipeRoute::Deferred) return;
+            if (decision == RecipeRoute::Ready) {
+                for (;;) {
+                    id = pending->getId();
+                    auto projection = packet_adapters::PrepareP2193WorldPayload(
+                        DescribeP2193WorldPacket(static_cast<std::uint32_t>(id)),
+                        std::string(pending->body()), {0, world.itemBinding.get(), catalog.get(), nullptr});
+                    if (projection.disposition == Disposition::Reject) break;
+                    if (projection.disposition == Disposition::Forward) {
+                        if (!plugin.IsLatestConnectionCurrent(source, selected)) break;
+                        const packet_adapters::P1001BodyPacket outgoing(*pending, std::move(projection.bytes));
+                        origin(source, outgoing, recipientSubId);
+                    }
+                    pending.reset();
+                    if (!plugin.AdvanceP2193RecipeSend(
+                            selected, world.itemBinding, std::move(projection.nextRecipes), pending, catalog)) break;
+                    if (!pending) return;
+                }
+            }
+        }
+        plugin.getSelf().getLogger().info(
+            "MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
+            selected.sequence, static_cast<int>(id));
+    } catch (...) {}
+    plugin.rejectLatestStartGame(source, recipientSubId, selected);
 }
 
 template <typename NativeSend>
@@ -5515,8 +5601,6 @@ void DispatchLatestSend(
           if (prepared.disposition == P2193WorldSendDisposition::Skip) return;
           if (prepared.packet && plugin.IsLatestConnectionCurrent(source, selected)) {
             origin(source, *prepared.packet, recipientSubId);
-            if (prepared.published_on_send)
-              plugin.CompleteP2193RecipeSend(selected, std::move(prepared.published_on_send));
             if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
                 id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
                 id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
@@ -5544,6 +5628,11 @@ void DispatchLatestSend(
           return; // The current route delivers only uncached chunks.
         case MinecraftPacketIds::PlayerVideoCapturePacket:
           return; // The pinned retail runtimes omit development capture.
+        case MinecraftPacketIds::CraftingData:
+        case MinecraftPacketIds::UnlockedRecipes:
+          if (disposition != LatestStartGameDisposition::Reject)
+            SendP2193Recipes(plugin, source, packet, recipientSubId, selected, origin);
+          return;
         case MinecraftPacketIds::Disconnect:
           if (IsP2193TerminalControl(packet)) sendControl();
           return;
