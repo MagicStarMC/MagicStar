@@ -5919,35 +5919,21 @@ void DispatchLatestSend(
                       nativeBody(), *selected.item_binding, target) ==
                       packet_adapters::P2168UpdateTradeStatus::kConverted;
               break;
-            case MinecraftPacketIds::LevelSoundEvent: {
-              if (static_cast<unsigned>(recipientSubId) != 0 ||
-                  static_cast<unsigned>(packet.mSenderSubId) != 0) {
+            case MinecraftPacketIds::LevelSoundEvent:
+            case MinecraftPacketIds::PlaySound:
+            case MinecraftPacketIds::ClientboundUpdateSoundData:
+            case MinecraftPacketIds::RecordStarted: {
+              if (id == MinecraftPacketIds::LevelSoundEvent &&
+                  (recipientSubId != SubClientId::PrimaryClient ||
+                   packet.mSenderSubId != SubClientId::PrimaryClient)) {
                 break;
               }
-              const auto sound_status =
-                  packet_adapters::ConvertP2225LevelSoundEventToP2168(
-                      nativeBody(), target);
-              success = sound_status ==
-                        packet_adapters::SoundConversionStatus::Converted;
-              omitted = sound_status == packet_adapters::SoundConversionStatus::Omitted ||
-                        sound_status == packet_adapters::SoundConversionStatus::Unsupported;
+              const auto sound_status = packet_adapters::PrepareP2168SoundEgress(
+                  static_cast<std::uint32_t>(id), nativeBody(), target);
+              success = sound_status == packet_adapters::P2168SoundEgressStatus::Converted;
+              omitted = sound_status == packet_adapters::P2168SoundEgressStatus::Omitted;
               break;
             }
-            case MinecraftPacketIds::PlaySound:
-              success = packet_adapters::ConvertP2225PlaySoundToP2168(
-                            nativeBody(), target) ==
-                        packet_adapters::SoundConversionStatus::Converted;
-              break;
-            case MinecraftPacketIds::ClientboundUpdateSoundData:
-              success = packet_adapters::ConvertP2225SoundUpdateToP2168(
-                            nativeBody(), target) ==
-                        packet_adapters::SoundConversionStatus::Converted;
-              break;
-            case MinecraftPacketIds::RecordStarted:
-              omitted = packet_adapters::ValidateP2225RecordStartedForP2168(
-                            nativeBody()) ==
-                        packet_adapters::SoundConversionStatus::Omitted;
-              break;
             case MinecraftPacketIds::MapData: {
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) {
