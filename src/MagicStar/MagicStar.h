@@ -121,6 +121,7 @@ struct RespawnBindingSample {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 namespace packet_adapters {
 class P2168RecipeCatalog;
+struct P2168PreparedIngress;
 enum class P2168LevelEventStatus;
 enum class P2168TelemetryStatus;
 }
@@ -420,6 +421,9 @@ private:
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
+    NetworkPeer::DataStatus CommitP2168IngressFrame(
+        P2168IngressSelection const&, std::uint32_t packet_id,
+        packet_adapters::P2168PreparedIngress&, std::string&);
     void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
     std::vector<P2168DisconnectRequest> mP2168Disconnects;
