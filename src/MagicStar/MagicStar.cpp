@@ -522,6 +522,19 @@ struct AuthenticatedPlayerIdentity {
   bool operator==(AuthenticatedPlayerIdentity const&) const = default;
 };
 
+struct P2168StartGameIdentity {
+  std::uint64_t runtime_id;
+  std::int64_t unique_id;
+  bool operator==(P2168StartGameIdentity const&) const = default;
+};
+
+struct P2168StartGameReservation {
+  P2168StartGameIdentity player;
+  bool cancelled = false;
+};
+
+enum class P2168StartGameSend { Reserved, Coalesced, Rejected };
+
 struct P2168IngressSelection {
   LatestConnectionSelection connection;
   std::optional<std::uint64_t> player_runtime_id;
@@ -762,9 +775,11 @@ public:
         NetworkIdentifier const&, LatestConnectionSelection const&);
     bool BindLatestPlayerIdentity(
         LatestConnectionSelection const&, AuthenticatedPlayerIdentity const&);
-    bool IsP2168StartGamePlayerCurrent(
+    P2168StartGameSend ReserveP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
-        std::uint64_t runtime_id, std::int64_t unique_id);
+        P2168StartGameIdentity);
+    void CompleteP2168StartGame(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
     bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
@@ -787,8 +802,7 @@ public:
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-        std::uint64_t runtimeId, SubClientId recipientSubId,
-        std::optional<std::int64_t> uniqueId = std::nullopt
+        std::uint64_t runtimeId, SubClientId recipientSubId
     ) noexcept;
 #endif
 
@@ -931,6 +945,7 @@ private:
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
         std::optional<std::int64_t> startGamePlayerUniqueId;
+        std::optional<P2168StartGameReservation> pending_start_game;
         std::optional<AuthenticatedPlayerIdentity> authenticated_player;
         std::optional<std::uint64_t> loadingEndTick;
         bool initialPositionReported = false;
@@ -2406,37 +2421,68 @@ bool MagicStar::BindLatestPlayerIdentity(
   auto* record = selected.protocol == 2168
       ? FindP2168RegistrySendRecord(selected.connection_identity, selected)
       : FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
-  if (!record || player.runtime_id == 0 ||
-      (record->startGameForwarded &&
-       record->startGameRuntimeId != player.runtime_id) ||
-      (record->authenticated_player &&
-       *record->authenticated_player != player)) {
-    return false;
-  }
+  if (!record) return false;
   const auto session = mSessions.lookup(record->identity.ownerKey);
-  if (!session || session->state != SessionState::Authenticated ||
-      session->protocol != selected.protocol ||
-      session->connectionToken != record->identity.connectionToken) {
+  const bool matching_identity = session && session->state == SessionState::Authenticated &&
+      session->protocol == selected.protocol && session->connectionToken == record->identity.connectionToken &&
+      player.runtime_id != 0 &&
+      (!record->startGameForwarded || record->startGameRuntimeId == player.runtime_id) &&
+      (!record->authenticated_player || *record->authenticated_player == player);
+  if (const auto& reserved = record->pending_start_game;
+      reserved && (reserved->cancelled || !matching_identity ||
+                   reserved->player.runtime_id != player.runtime_id)) {
+    MarkLatestClosing(*record, selected);
     return false;
   }
+  if (!matching_identity) return false;
   // PlayerConnect and StartGame may arrive in either order. Each independently
   // records the native runtime ID; neither may replace the other's identity.
   record->authenticated_player = player;
   return true;
 }
 
-bool MagicStar::IsP2168StartGamePlayerCurrent(
+P2168StartGameSend MagicStar::ReserveP2168StartGame(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,
-    std::uint64_t runtime_id, std::int64_t unique_id) {
+    P2168StartGameIdentity player) {
   const auto identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
-  const auto* record = FindP2168RegistrySendRecord(identity, selected);
-  return record && runtime_id != 0 &&
-         (!record->startGameForwarded ||
-          (record->startGameRuntimeId == runtime_id &&
-           record->startGamePlayerUniqueId == unique_id)) &&
-         (!record->authenticated_player ||
-          record->authenticated_player->runtime_id == runtime_id);
+  auto* record = FindP2168RegistrySendRecord(identity, selected);
+  if (!record) return P2168StartGameSend::Rejected;
+
+  auto& reserved = record->pending_start_game;
+  if (player.runtime_id == 0 ||
+      (record->startGameForwarded &&
+       (record->startGameRuntimeId != player.runtime_id ||
+        record->startGamePlayerUniqueId != player.unique_id)) ||
+      (record->authenticated_player && record->authenticated_player->runtime_id != player.runtime_id) ||
+      (reserved && (reserved->cancelled || reserved->player != player))) {
+    MarkLatestClosing(*record, selected);
+    return P2168StartGameSend::Rejected;
+  }
+  if (reserved) return P2168StartGameSend::Coalesced;
+  reserved = P2168StartGameReservation{player};
+  return P2168StartGameSend::Reserved;
+}
+
+void MagicStar::CompleteP2168StartGame(
+    NetworkIdentifier const& source, LatestConnectionSelection const& selected,
+    P2168StartGameIdentity player) noexcept {
+  try {
+    const auto identity = sessionIdentity(source);
+    std::scoped_lock lock(mIngressMutex);
+    auto* exact = mIngressConnections.findExact(selected);
+    if (!exact || exact->identity != identity ||
+        !exact->pending_start_game || exact->pending_start_game->player != player) return;
+
+    // Release the original reservation even if a second generation now owns
+    // the same address. Publication still requires a unique retained peer.
+    const auto reserved = std::exchange(exact->pending_start_game, std::nullopt);
+    if (reserved->cancelled || !FindP2168RegistrySendRecord(identity, selected)) return;
+    exact->startGameForwarded = true;
+    exact->startGameRuntimeId = player.runtime_id;
+    exact->startGamePlayerUniqueId = player.unique_id;
+  } catch (...) {
+  }
 }
 
 bool MagicStar::BeginP2168ItemRegistrySend(
@@ -2516,6 +2562,9 @@ void MagicStar::FinishP2168RecipeSend(
 void MagicStar::MarkLatestClosing(IngressRecord& record,
                                   LatestConnectionSelection const& selected) {
   if (record.loginState == LatestLoginState::Closing) return;
+  // Disconnect scheduling can allocate. Invalidate an in-flight publication
+  // before that step, keeping its slot occupied until the caller unwinds.
+  if (record.pending_start_game) record.pending_start_game->cancelled = true;
   // Before admission, RequestNetworkSettings still owns the native version
   // rejection. Only schedule a disconnect once MagicStar has taken the route.
   if (record.protocol == 2168 && record.loginState != LatestLoginState::None) {
@@ -2527,6 +2576,7 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
     mP2168Disconnects.push_back({selected, record.disconnect_source, route});
   }
   record.loginState = LatestLoginState::Closing;
+  record.pending_start_game.reset();
   (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
 }
 
@@ -2969,8 +3019,7 @@ void MagicStar::rejectLatestStartGame(
 
 void MagicStar::markLatestStartGameForwarded(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    std::uint64_t runtimeId, SubClientId recipientSubId,
-    std::optional<std::int64_t> uniqueId) noexcept {
+    std::uint64_t runtimeId, SubClientId recipientSubId) noexcept {
   if (!expected.peer || runtimeId == 0 ||
       recipientSubId != SubClientId::PrimaryClient) {
     return;
@@ -2978,24 +3027,14 @@ void MagicStar::markLatestStartGameForwarded(
   try {
     auto identity = sessionIdentity(source);
     std::scoped_lock lock(mIngressMutex);
-    auto* bound = expected.protocol == 2168 ? mIngressConnections.findUnique(expected)
-                                           : mIngressConnections.findExact(expected);
+    auto* bound = mIngressConnections.findExact(expected);
     if (!bound || bound->loginState != LatestLoginState::Forwarded || bound->identity != identity ||
         mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
         !IsLatestWorldProtocolReady(bound->protocol)) return;
     auto& record = *bound;
-    if (record.protocol == 2168 &&
-        (!uniqueId ||
-         (record.startGameForwarded &&
-          (record.startGameRuntimeId != runtimeId || record.startGamePlayerUniqueId != uniqueId)) ||
-         (record.authenticated_player && record.authenticated_player->runtime_id != runtimeId))) {
-      MarkLatestClosing(record, expected);
-      return;
-    }
     record.startGameForwarded = true;
     if (record.startGameRuntimeId == 0) {
       record.startGameRuntimeId = runtimeId;
-      record.startGamePlayerUniqueId = uniqueId;
     }
   } catch (...) {
   }
@@ -5571,6 +5610,9 @@ void DispatchLatestSend(
         // The pinned retail runtimes do not implement development capture.
         return;
       }
+      if (id == MinecraftPacketIds::StartGame &&
+          (recipientSubId != SubClientId::PrimaryClient ||
+           packet.mSenderSubId != SubClientId::PrimaryClient)) return;
       try {
         if (id == MinecraftPacketIds::ContainerOpen ||
             id == MinecraftPacketIds::ContainerClose) {
@@ -6182,11 +6224,23 @@ void DispatchLatestSend(
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         }
-        if (id == MinecraftPacketIds::StartGame &&
-            (!forwardedUniqueId ||
-             !plugin.IsP2168StartGamePlayerCurrent(
-                 source, selected, forwardedRuntimeId, *forwardedUniqueId))) {
-          plugin.rejectLatestStartGame(source, recipientSubId, selected);
+        if (id == MinecraftPacketIds::StartGame) {
+          if (!forwardedUniqueId) {
+            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          const P2168StartGameIdentity player{forwardedRuntimeId, *forwardedUniqueId};
+          switch (plugin.ReserveP2168StartGame(source, selected, player)) {
+            case P2168StartGameSend::Reserved:
+              origin(source, *converted, recipientSubId);
+              plugin.CompleteP2168StartGame(source, selected, player);
+              break;
+            case P2168StartGameSend::Rejected:
+              plugin.rejectLatestStartGame(source, recipientSubId, selected);
+              break;
+            case P2168StartGameSend::Coalesced:
+              break;
+          }
           return;
         }
         origin(source, *converted, recipientSubId);
@@ -6195,10 +6249,6 @@ void DispatchLatestSend(
         }
         if (recipe_send) {
           plugin.FinishP2168RecipeSend(source, selected, std::move(next_catalog));
-        }
-        if (id == MinecraftPacketIds::StartGame) {
-          plugin.markLatestStartGameForwarded(
-              source, selected, forwardedRuntimeId, recipientSubId, forwardedUniqueId);
         }
       } catch (...) {
         plugin.rejectLatestStartGame(source, recipientSubId, selected);
