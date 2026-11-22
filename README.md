@@ -28,8 +28,12 @@ BDS 1.26.60.6 默认使用 **NetherNet**。默认传输下，插件加载、镜�
 ## 构建
 
 安装最新官方 xmake 包配方后执行 `xmake f -c -y --tests=n --p1001_login_canary=n`、
-`xmake build MagicStar` 和 `xmake package MagicStar`。LL 依赖固定为 26.60.6，
-BDS 镜像固定为 1.26.60.6，运行时数据固定为 26.60.6-server.13。
+`xmake build MagicStar` 和 `xmake package MagicStar`。默认版和隔离版共用同一份后端配置，
+其中分别记录 LeviLamina 依赖、BDS 安装包、官方镜像版本和 SHA-256、运行时数据、游戏版本标签及原生协议。
+[当前后端配置](config/backend-profile.lua)
+
+更新后端配置后运行 `xmake sync-backend-profile`，生成 C++ 常量并同步 `tooth.json` 的 Windows 服务端依赖。
+配置时会检查这两个文件与后端配置的一致性。服务端启动时复核实际 LeviLamina 版本、原生协议和官方 BDS 镜像摘要。
 
 `p1001_login_canary=y` 在当前最新 SDK 下会明确拒绝配置。以下实验说明属于旧 p975 后端的
 历史实现，不能用于当前构建，也不代表最新版后端已支持旧客户端。不会以构建或登录前探测替代实机世界验收。

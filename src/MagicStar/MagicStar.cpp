@@ -278,15 +278,15 @@ namespace {
 
 constexpr int kCanonicalProtocol = ProtocolRegistry::kCanonicalProtocol;
 constexpr int kNativeRejectProtocol = 0;
-constexpr char kTargetBdsSha256[] =
-    "D7B26D6C5E8F3E910F66E8CBF7E1DFDE06E570032349BF7ABDD070DEB6E9D884";
 
+static_assert(kCanonicalProtocol == 2225,
+              "Update the native wire adapters before selecting another backend protocol");
 static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
-              "MagicStar requires the LL 26.60 RequestNetworkSettings payload layout");
+              "MagicStar requires the native RequestNetworkSettings payload layout");
 static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) == 0,
               "MagicStar requires the protocol field at payload offset zero");
 static_assert(sizeof(NetworkIdentifier) == 176,
-              "MagicStar requires the LL 26.60 NetworkIdentifier layout");
+              "MagicStar requires the native NetworkIdentifier layout");
 static_assert(sizeof(IPacketHandlerDispatcher) == sizeof(void*),
               "MagicStar requires the Windows x64 dispatcher interface layout");
 
@@ -8829,7 +8829,7 @@ bool MagicStar::validateBdsImage() {
                 hex[i * 2]     = digits[digest[i] >> 4];
                 hex[i * 2 + 1] = digits[digest[i] & 0x0F];
             }
-            ok = std::string(hex, 64) == kTargetBdsSha256;
+            ok = std::string_view(hex, 64) == backend::kBdsImageSha256;
         } while (false);
 
         if (hash) {
@@ -8873,14 +8873,25 @@ bool MagicStar::validateBdsImage() {
 
 bool MagicStar::validateAbi() {
     auto& logger = getSelf().getLogger();
-    auto llProtocol  = ll::getNetworkProtocolVersion();
+    const auto llProtocol = ll::getNetworkProtocolVersion();
+    const auto loaderVersion = ll::getLoaderVersion().to_string();
 
     logger.info(
-        "MagicStar ABI target: canonical_protocol={}, ll_reported_protocol={}, bds_sha256={}",
+        "MagicStar ABI target: canonical_protocol={}, ll_reported_protocol={}, bds_sha256={}, "
+        "bds_version={}, ll_version={}, ll_reported_version={}",
         kCanonicalProtocol,
         llProtocol,
-        kTargetBdsSha256
+        backend::kBdsImageSha256,
+        backend::kBdsImageVersion,
+        backend::kLeviLaminaVersion,
+        loaderVersion
     );
+
+    if (loaderVersion != backend::kLeviLaminaVersion) {
+        logger.error("MagicStar disabled: LeviLamina version {} does not match pinned version {}",
+                     loaderVersion, backend::kLeviLaminaVersion);
+        return false;
+    }
 
     if (llProtocol != kCanonicalProtocol) {
         logger.error(

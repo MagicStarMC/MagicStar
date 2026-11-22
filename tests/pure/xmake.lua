@@ -5,4 +5,5 @@ if is_plat("windows") then
     set_runtimes("MD")
 end
 
+includes("../../config/backend-profile.lua")
 includes("../cpp-targets.lua")

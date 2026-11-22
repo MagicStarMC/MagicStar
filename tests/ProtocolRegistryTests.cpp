@@ -26,10 +26,15 @@ void runProtocolRegistryTests() {
         {1001, "1.26.30", false},
         {2168, "1.26.40", false},
         {2193, "1.26.50", false},
-        {2225, "1.26.60", true},
+        {2225, "1.26.60", false},
     }};
-    require(registry.canonicalProtocol() == 2225, "canonical protocol must be 2225");
+    const auto canonical = registry.find(backend::kProtocol);
+    require(registry.canonicalProtocol() == backend::kProtocol, "canonical protocol must follow the backend");
+    require(canonical && canonical->id == backend::kProtocol && canonical->gameVersion == backend::kGameVersion &&
+            canonical->enabled && registry.isEnabled(backend::kProtocol),
+            "the current backend protocol must be known and enabled by default");
     for (auto const& expected : expectedProtocols) {
+        if (expected.id == registry.canonicalProtocol()) continue;
         auto protocol = std::to_string(expected.id);
         auto descriptor = registry.find(expected.id);
         require(descriptor.has_value() && registry.isKnown(expected.id), protocol + " must be known");
@@ -40,6 +45,7 @@ void runProtocolRegistryTests() {
     }
 
     for (auto unknown : {-1, 0, 1002, 2226}) {
+        if (unknown == registry.canonicalProtocol()) continue;
         require(!registry.find(unknown).has_value() && !registry.isKnown(unknown) && !registry.isEnabled(unknown),
                 std::to_string(unknown) + " must be unknown and disabled");
     }

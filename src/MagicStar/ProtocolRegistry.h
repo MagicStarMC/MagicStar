@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MagicStar/BackendProfile.h"
+
 #include <chrono>
 #include <cstddef>
 #include <mutex>
@@ -19,7 +21,7 @@ struct ProtocolDescriptor {
 
 class ProtocolRegistry {
 public:
-    static constexpr int kCanonicalProtocol = 2225;
+    static constexpr int kCanonicalProtocol = backend::kProtocol;
 
     [[nodiscard]] std::optional<ProtocolDescriptor> find(int protocol) const noexcept;
     [[nodiscard]] bool isKnown(int protocol) const noexcept;

@@ -44,6 +44,7 @@ local protocol_sources = {
 
 local function add_test_target(name)
     target(name)
+    add_rules("magicstar.backend_profile")
     set_kind("binary")
     set_default(false)
     set_languages("c++20")

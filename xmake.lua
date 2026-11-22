@@ -3,6 +3,9 @@ add_rules("mode.debug", "mode.release")
 set_xmakever("3.0.0")
 set_license("MIT")
 
+includes("config/backend-profile.lua")
+local backend = magicstar_backend_profile
+
 option("levimc_repo")
     set_default(os.getenv("MAGICSTAR_LEVIMC_REPO") or "https://github.com/LiteLDev/xmake-repo.git")
     set_showmenu(true)
@@ -15,18 +18,6 @@ option("target_type")
     set_default("server")
     set_showmenu(true)
     set_values("server")
-option_end()
-
-option("bds_version")
-    set_default("1.26.60.6")
-    set_showmenu(true)
-    set_description("Official BDS fixture version targeted by the server plugin")
-option_end()
-
-option("bds_sha256")
-    set_default("D7B26D6C5E8F3E910F66E8CBF7E1DFDE06E570032349BF7ABDD070DEB6E9D884")
-    set_showmenu(true)
-    set_description("SHA-256 of the official BDS fixture")
 option_end()
 
 option("tests")
@@ -47,12 +38,8 @@ option("latest_p1001_login_canary")
     set_description("Build the isolated latest-backend p1001 Login path")
 option_end()
 
-add_requires("levilamina 26.60.6", {configs = {target_type = "server"}})
+add_requires("levilamina " .. backend.levilamina_version, {configs = {target_type = "server"}})
 add_requires("levibuildscript 0.6.1")
-
-if has_config("p1001_login_canary") then
-    raise("The p975 login canary requires its original SDK; it has not been migrated to LeviLamina 26.60.6")
-end
 
 if is_plat("windows") then
     set_toolchains("clang-cl")
@@ -60,6 +47,13 @@ if is_plat("windows") then
 end
 
 target("MagicStar")
+    add_rules("magicstar.backend_profile")
+    on_load(function ()
+        import("core.project.config")
+        if config.get("p1001_login_canary") then
+            raise("The p975 login canary requires its original SDK. Current LeviLamina: " .. backend.levilamina_version)
+        end
+    end)
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker", {
         modVersion = "0.1.0",
@@ -77,10 +71,7 @@ target("MagicStar")
         "src/MagicStar/ProtocolRegistry.cpp"
     )
     add_includedirs("src")
-    add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_CANONICAL_PROTOCOL=2225")
-    if has_config("p1001_login_canary") then
-        add_defines("MAGICSTAR_P1001_LOGIN_CANARY_BUILD=1")
-    end
+    add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE")
     if has_config("latest_p1001_login_canary") then
         add_defines("MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
     end
