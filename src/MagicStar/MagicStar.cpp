@@ -418,18 +418,6 @@ bool OwnsLatestIngress(int protocol, LatestLoginState state) {
          ((protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
 }
 
-bool IsP2193ServerboundPacket(std::uint32_t id) {
-  // Server and both-direction entries from the pinned 2193 coverage matrix.
-  constexpr std::array<std::uint32_t, 90> ids{
-      1, 4, 5, 8, 9, 18, 19, 27, 30, 31, 32, 33, 34, 35, 36, 37, 39, 40, 41, 44,
-      45, 47, 48, 53, 55, 56, 60, 62, 64, 68, 69, 74, 75, 77, 78, 84, 90, 92, 93, 94,
-      97, 98, 101, 102, 105, 109, 113, 115, 123, 125, 129, 131, 132, 135, 138, 139, 140, 141, 144, 147,
-      152, 154, 155, 156, 171, 173, 175, 177, 178, 184, 185, 190, 193, 194, 305, 306, 307, 312, 315, 321,
-      322, 323, 326, 329, 332, 340, 342, 343, 350, 351,
-  };
-  return std::binary_search(ids.begin(), ids.end(), id);
-}
-
 bool DiscardP2193ForwardedRequest(std::uint32_t id) {
   switch (id) {
     case 18:  // MoveActorAbsolute, superseded by authenticated input
@@ -881,6 +869,8 @@ public:
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
         LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;
+    void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
+    bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
     void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
     void markLatestStartGameForwarded(
@@ -1023,10 +1013,11 @@ private:
         bool prediction_observed = false;
         unsigned telemetry_outcomes_observed = 0;
         unsigned filtered_level_event_observations = 0;
+        unsigned unadapted_egress_observations = 0;
         packet_adapters::P2193ResourceExchange p2193_resources;
         std::shared_ptr<const packet_adapters::P2193ItemBinding> p2193_item_binding;
         bool p2193_biomes_forwarded = false;
-        bool p2193_spawn_forwarded = false;
+        bool spawnForwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
@@ -1419,7 +1410,7 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
   if (packet_adapters::IsP2193DataDrivenUiNotification(static_cast<std::uint32_t>(packet_id)) ||
       packet_id == MinecraftPacketIds::StructureTemplateDataExportResponse ||
       packet_id == MinecraftPacketIds::NpcDialoguePacket) {
-    if (!record->p2193_spawn_forwarded) return std::nullopt;
+    if (!record->spawnForwarded) return std::nullopt;
     const auto session = mSessions.lookup(record->identity.ownerKey);
     if (!session || session->state != SessionState::Authenticated || session->protocol != 2193 ||
         session->connectionToken != record->identity.connectionToken) return std::nullopt;
@@ -1428,11 +1419,11 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
     case MinecraftPacketIds::ContainerOpen:
     case MinecraftPacketIds::ContainerClose:
     case MinecraftPacketIds::ContainerSetData:
-      if (!record->p2193_spawn_forwarded || !record->p2193_item_binding) return std::nullopt;
+      if (!record->spawnForwarded || !record->p2193_item_binding) return std::nullopt;
       break;
     case MinecraftPacketIds::ChangeDimension:
     case MinecraftPacketIds::PlayerAction:
-      if (!record->p2193_spawn_forwarded) return std::nullopt;
+      if (!record->spawnForwarded) return std::nullopt;
       break;
     case MinecraftPacketIds::UpdateSoftEnum:
       if (record->p2193_command_catalog != P2193CommandCatalog::Published) return std::nullopt;
@@ -1465,7 +1456,7 @@ bool MagicStar::PublishP2193DimensionChange(
     LatestConnectionSelection const& expected, const P2193DimensionChange& change) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->p2193_spawn_forwarded) return false;
+  if (!record || record->protocol != 2193 || !record->spawnForwarded) return false;
   record->p2193_dimension_transition.publish(change);
   return true;
 }
@@ -1780,7 +1771,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     } else if (id == MinecraftPacketIds::BiomeDefinitionList) {
       record->p2193_biomes_forwarded = true;
     } else if (id == MinecraftPacketIds::PlayStatus) {
-      record->p2193_spawn_forwarded = true;
+      record->spawnForwarded = true;
     }
   }
   return {Disposition::Forward, std::move(outgoing), std::move(next_catalog)};
@@ -1969,7 +1960,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             }
             if (session->state != SessionState::Authenticated) return DataStatus::NoData;
             if (camera_request) {
-              return record.p2193_spawn_forwarded && record.startGameForwarded &&
+              return record.spawnForwarded && record.startGameForwarded &&
                              record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
                              packet_adapters::ValidateP2193CameraRequest(frame)
                          ? DataStatus::HasData : DataStatus::NoData;
@@ -1992,7 +1983,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                      session->connectionToken == candidate.identity.connectionToken;
             };
             if (!authenticated(record)) return DataStatus::NoData;
-            if (!record.p2193_spawn_forwarded &&
+            if (!record.spawnForwarded &&
                 (world_edit || permission_request || wire_id == 93 || wire_id == 138 || wire_id == 351))
               return DataStatus::NoData;
             if (wire_id == 74) {
@@ -2050,7 +2041,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
             if ((chat_or_command || player_control || pack_setting || block_actor_data || data_driven_ui ||
                  *header == 47 || *header == 123 || *header == 307) &&
-                !record.p2193_spawn_forwarded) return DataStatus::NoData;
+                !record.spawnForwarded) return DataStatus::NoData;
             bool valid;
             if (chat_or_command) valid = packet_adapters::ValidateP2193ChatCommandRequest(*header, body);
             else if (player_control) valid = packet_adapters::ValidateP2193PlayerControlRequest(
@@ -2074,7 +2065,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 break;
               }
               case MinecraftPacketIds::PlayerAuthInputPacket: {
-                if (!record.p2193_spawn_forwarded) break;
+                if (!record.spawnForwarded) break;
                 using Status = packet_adapters::PlayerMovementInputStatus;
                 const auto movement = packet_adapters::inspectP2225PlayerMovementInputBody(body);
                 if (movement == Status::Valid) return DataStatus::HasData;
@@ -2084,7 +2075,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               case MinecraftPacketIds::InventoryTransaction:
               case MinecraftPacketIds::ItemStackRequest:
               case MinecraftPacketIds::PlayerEquipment: {
-                if (!record.p2193_spawn_forwarded) break;
+                if (!record.spawnForwarded) break;
                 const auto authenticated = [&] {
                   const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
                   return session && session->protocol == 2193 &&
@@ -2145,7 +2136,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 return DataStatus::HasData;
               }
               case MinecraftPacketIds::PlayerAction: {
-                if (!record.p2193_spawn_forwarded) break;
+                if (!record.spawnForwarded) break;
                 const auto action = packet_adapters::ReadP2225PlayerActionBody(body);
                 if (!action) break;
                 if (action->runtime_id != record.startGameRuntimeId || !action->clientAction())
@@ -2153,12 +2144,12 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 return DataStatus::HasData;
               }
               case MinecraftPacketIds::ClientMovementPredictionSyncPacket:
-                if (record.p2193_spawn_forwarded &&
+                if (record.spawnForwarded &&
                     packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
                   return DataStatus::HasData;
                 break;
               case MinecraftPacketIds::Animate: {
-                if (!record.p2193_spawn_forwarded) break;
+                if (!record.spawnForwarded) break;
                 std::string converted;
                 if (packet_adapters::ConvertP2168AnimateFrameToP2225(frame, converted) !=
                     packet_adapters::AnimateConversionStatus::Converted) break;
@@ -2176,9 +2167,9 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 if (packet_adapters::InspectBootstrapControlFrame(frame, control) !=
                     packet_adapters::BootstrapControlStatus::kValidated) break;
                 if (id == MinecraftPacketIds::RequestChunkRadius) return DataStatus::HasData;
-                if (id == MinecraftPacketIds::Interact && record.p2193_spawn_forwarded)
+                if (id == MinecraftPacketIds::Interact && record.spawnForwarded)
                   return DataStatus::HasData;
-                if (id == MinecraftPacketIds::SetLocalPlayerAsInit && record.p2193_spawn_forwarded &&
+                if (id == MinecraftPacketIds::SetLocalPlayerAsInit && record.spawnForwarded &&
                     control.player_runtime_id == record.startGameRuntimeId) return DataStatus::HasData;
                 if (id == MinecraftPacketIds::ServerboundLoadingScreenPacket &&
                     control.loading_screen_type.value_or(0) > 0) {
@@ -2195,11 +2186,15 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               case MinecraftPacketIds::ClientCacheStatus:
               case MinecraftPacketIds::RequestNetworkSettings:
                 break;
-              default:
-                // A known pending gameplay direction cannot be delivered to BDS.
-                if (record.p2193_spawn_forwarded && IsP2193ServerboundPacket(*header))
+              default: {
+                if (!record.spawnForwarded) break;
+                const auto session = mSessions.lookup(record.identity.ownerKey);
+                if (session && session->state == SessionState::Authenticated &&
+                    session->protocol == 2193 && session->connectionToken == record.identity.connectionToken) {
                   return DataStatus::NoData;
+                }
                 break;
+              }
             }
           }
         }
@@ -3457,6 +3452,36 @@ void MagicStar::ObserveP2168FilteredLevelEvent(
         "MagicStar p2168_gameplay stage=level_event_filtered sequence={} event_id={} event_data={} status={}",
         selected.sequence, event_id, event_data, static_cast<int>(status));
   } catch (...) {}
+}
+
+void MagicStar::MarkP2168SpawnForwarded(LatestConnectionSelection const& selected) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    if (auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected)) {
+      record->spawnForwarded = true;
+    }
+  } catch (...) {}
+}
+
+bool MagicStar::SkipP2168UnadaptedEgress(
+    LatestConnectionSelection const& selected, MinecraftPacketIds id) {
+  {
+    std::scoped_lock lock(mIngressMutex);
+    auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
+    if (!record || !record->startGameForwarded || !record->spawnForwarded ||
+        !record->p2168_inventory.ready() || !record->authenticated_player ||
+        record->authenticated_player->runtime_id != record->startGameRuntimeId) return false;
+    const auto session = mSessions.lookup(record->identity.ownerKey);
+    if (!session || session->state != SessionState::Authenticated ||
+        session->protocol != 2168 || session->connectionToken != record->identity.connectionToken) return false;
+    if (record->unadapted_egress_observations >= 8) return true;
+    ++record->unadapted_egress_observations;
+  }
+  try {
+    getSelf().getLogger().info("MagicStar p2168_gameplay stage=unadapted_egress_skipped sequence={} packet_id={}",
+                              selected.sequence, static_cast<int>(id));
+  } catch (...) {}
+  return true;
 }
 
 void MagicStar::observeLatestJoinSend(NetworkIdentifier const& source,
@@ -6147,6 +6172,11 @@ void DispatchLatestSend(
         if (plugin.IsLatestConnectionCurrent(source, selected)) {
           const Packet& control = projected ? static_cast<const Packet&>(*projected) : packet;
           origin(source, control, recipientSubId);
+          if (selected.protocol == 2168 && recipientSubId == SubClientId::PrimaryClient &&
+              packet.mSenderSubId == SubClientId::PrimaryClient && id == MinecraftPacketIds::PlayStatus &&
+              static_cast<const PlayStatusPacket&>(packet).mStatus == PlayStatus::PlayerSpawn) {
+            plugin.MarkP2168SpawnForwarded(selected);
+          }
         }
         return;
     }
@@ -6455,8 +6485,14 @@ void DispatchLatestSend(
       try {
         std::shared_ptr<const packet_adapters::P2168RecipeCatalog> next_catalog;
         if (disposition == LatestStartGameDisposition::Convert) {
-          BinaryStream stream;
-          packet.write(stream);
+          std::optional<BinaryStream> stream;
+          const auto nativeBody = [&]() -> std::string& {
+            if (!stream) {
+              stream.emplace();
+              packet.write(*stream);
+            }
+            return stream->mBuffer;
+          };
           std::string target;
           bool success = false;
           switch (id) {
@@ -6464,7 +6500,7 @@ void DispatchLatestSend(
               success = recipientSubId == SubClientId::PrimaryClient &&
                         packet.mSenderSubId == SubClientId::PrimaryClient &&
                         packet_adapters::ConvertP2225PrimitiveShapesToP2168(
-                            stream.mBuffer, target);
+                            nativeBody(), target);
               break;
             case MinecraftPacketIds::ClientboundAttributeLayerSyncPacket: {
               if (recipientSubId != SubClientId::PrimaryClient ||
@@ -6473,7 +6509,7 @@ void DispatchLatestSend(
               }
               using Status = packet_adapters::P2168AttributeLayerStatus;
               const auto status = packet_adapters::ConvertP2225AttributeLayerToP2168(
-                  stream.mBuffer, target);
+                  nativeBody(), target);
               success = status == Status::kConverted ||
                         status == Status::kConvertedWithOmissions;
               omitted = status == Status::kOmitted;
@@ -6485,7 +6521,7 @@ void DispatchLatestSend(
                 break;
               }
               const auto status = packet_adapters::ConvertP2225BossEventToP2168(
-                  stream.mBuffer, target);
+                  nativeBody(), target);
               success = status == packet_adapters::P2168BossEventStatus::kConverted;
               omitted = status == packet_adapters::P2168BossEventStatus::kOmittedRequest;
               break;
@@ -6494,7 +6530,7 @@ void DispatchLatestSend(
               if (recipientSubId != SubClientId::PrimaryClient ||
                   packet.mSenderSubId != SubClientId::PrimaryClient) return;
               const auto status = packet_adapters::ConvertP2225LegacyTelemetryToP2168(
-                  stream.mBuffer, selected.item_binding.get(), target);
+                  nativeBody(), selected.item_binding.get(), target);
               success = status == packet_adapters::P2168TelemetryStatus::Converted;
               // BDS has already applied the kill. Only the optional client
               // telemetry notification depends on this projection.
@@ -6508,8 +6544,8 @@ void DispatchLatestSend(
               success = recipientSubId == SubClientId::PrimaryClient &&
                         packet.mSenderSubId == SubClientId::PrimaryClient &&
                         selected.item_binding &&
-                        packet_adapters::ValidateP2168UpdateEquip(stream.mBuffer);
-              if (success) target = stream.mBuffer;
+                        packet_adapters::ValidateP2168UpdateEquip(nativeBody());
+              if (success) target = nativeBody();
               break;
             case MinecraftPacketIds::LevelEvent: {
               if (static_cast<unsigned>(recipientSubId) != 0 ||
@@ -6517,88 +6553,88 @@ void DispatchLatestSend(
                 break;
               }
               using Status = packet_adapters::P2168LevelEventStatus;
-              const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(stream.mBuffer, target);
+              const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(nativeBody(), target);
               success = event_status == Status::kValidated;
               // A valid presentation effect may have no verified 2168 mapping.
               omitted = event_status == Status::kOmitted || event_status == Status::kUnsupported;
               if (!success && event_status != Status::kOmitted) {
-                plugin.ObserveP2168FilteredLevelEvent(selected, event_status, stream.mBuffer);
+                plugin.ObserveP2168FilteredLevelEvent(selected, event_status, nativeBody());
               }
               break;
             }
             case MinecraftPacketIds::LevelEventGeneric:
-              success =
-                  static_cast<unsigned>(recipientSubId) == 0 &&
-                  static_cast<unsigned>(packet.mSenderSubId) == 0 &&
-                  packet_adapters::InspectP2168LevelEventGeneric(
-                      stream.mBuffer) ==
-                      packet_adapters::P2168LevelEventStatus::kValidated;
-              if (success) target = stream.mBuffer;
+              if (recipientSubId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient) {
+                using Status = packet_adapters::P2168LevelEventStatus;
+                const auto status = packet_adapters::InspectP2168LevelEventGeneric(nativeBody());
+                success = status == Status::kValidated;
+                omitted = status == Status::kUnsupported;
+                if (success) target = nativeBody();
+              }
               break;
             case MinecraftPacketIds::CameraSpline:
               success =
                   static_cast<unsigned>(recipientSubId) == 0 &&
                   static_cast<unsigned>(packet.mSenderSubId) == 0 &&
                   packet_adapters::InspectP2168EmptyCameraSpline(
-                      stream.mBuffer) ==
+                      nativeBody()) ==
                       packet_adapters::P2168OptionalBootstrapStatus::kValidated;
-              if (success) target = stream.mBuffer;
+              if (success) target = nativeBody();
               break;
             case MinecraftPacketIds::AvailableCommands:
               success =
                   packet_adapters::ConvertP2225AvailableCommandsToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::AvailableCommandsConversionStatus::Converted;
               break;
             case MinecraftPacketIds::ResourcePacksInfo:
               success =
                   packet_adapters::ConvertP2225ResourcePacksInfoToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::ResourcePackConversionStatus::Converted;
               break;
             case MinecraftPacketIds::ResourcePackStack:
               success =
                   packet_adapters::ConvertP2225ResourcePackStackToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::ResourcePackConversionStatus::Converted;
               break;
             case MinecraftPacketIds::ResourcePackDataInfo:
               success =
                   packet_adapters::ConvertP2225ResourcePackDataInfoToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::ResourcePackConversionStatus::Converted;
               break;
             case MinecraftPacketIds::ResourcePackChunkData:
               success =
                   packet_adapters::ConvertP2225ResourcePackChunkDataToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::ResourcePackConversionStatus::Converted;
               break;
             case MinecraftPacketIds::PlayerList:
               success = packet_adapters::ConvertP2225PlayerListToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::PlayerListConversionStatus::Converted;
               break;
             case MinecraftPacketIds::PlayerSkin:
               success = static_cast<unsigned>(recipientSubId) == 0 &&
                         static_cast<unsigned>(packet.mSenderSubId) == 0 &&
                         packet_adapters::ConvertP2225PlayerSkinToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                             packet_adapters::P2168PlayerSkinStatus::kConverted;
               break;
             case MinecraftPacketIds::BlockActorData:
               success = static_cast<unsigned>(recipientSubId) == 0 &&
                         static_cast<unsigned>(packet.mSenderSubId) == 0 &&
-                        packet_adapters::ValidateP2168BlockActorData(stream.mBuffer);
-              if (success) target = stream.mBuffer;
+                        packet_adapters::ValidateP2168BlockActorData(nativeBody());
+              if (success) target = nativeBody();
               break;
             case MinecraftPacketIds::PositionTrackingDBServerBroadcast:
               success =
                   recipientSubId == SubClientId::PrimaryClient &&
                   packet.mSenderSubId == SubClientId::PrimaryClient &&
                   packet_adapters::ValidateP2168PositionTrackingBroadcast(
-                      stream.mBuffer);
-              if (success) target = stream.mBuffer;
+                      nativeBody());
+              if (success) target = nativeBody();
               break;
             case MinecraftPacketIds::UpdateTrade:
               success =
@@ -6606,7 +6642,7 @@ void DispatchLatestSend(
                   packet.mSenderSubId == SubClientId::PrimaryClient &&
                   selected.item_binding &&
                   packet_adapters::ConvertP2225UpdateTradeToP2168(
-                      stream.mBuffer, *selected.item_binding, target) ==
+                      nativeBody(), *selected.item_binding, target) ==
                       packet_adapters::P2168UpdateTradeStatus::kConverted;
               break;
             case MinecraftPacketIds::LevelSoundEvent: {
@@ -6616,26 +6652,26 @@ void DispatchLatestSend(
               }
               const auto sound_status =
                   packet_adapters::ConvertP2225LevelSoundEventToP2168(
-                      stream.mBuffer, target);
+                      nativeBody(), target);
               success = sound_status ==
                         packet_adapters::SoundConversionStatus::Converted;
-              omitted = sound_status ==
-                        packet_adapters::SoundConversionStatus::Omitted;
+              omitted = sound_status == packet_adapters::SoundConversionStatus::Omitted ||
+                        sound_status == packet_adapters::SoundConversionStatus::Unsupported;
               break;
             }
             case MinecraftPacketIds::PlaySound:
               success = packet_adapters::ConvertP2225PlaySoundToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::SoundConversionStatus::Converted;
               break;
             case MinecraftPacketIds::ClientboundUpdateSoundData:
               success = packet_adapters::ConvertP2225SoundUpdateToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::SoundConversionStatus::Converted;
               break;
             case MinecraftPacketIds::RecordStarted:
               omitted = packet_adapters::ValidateP2225RecordStartedForP2168(
-                            stream.mBuffer) ==
+                            nativeBody()) ==
                         packet_adapters::SoundConversionStatus::Omitted;
               break;
             case MinecraftPacketIds::MapData: {
@@ -6644,7 +6680,7 @@ void DispatchLatestSend(
                 break;
               }
               const auto status = packet_adapters::ConvertP2225MapToP2168(
-                  stream.mBuffer, target);
+                  nativeBody(), target);
               success = status == packet_adapters::P2168MapStatus::kConverted ||
                         status == packet_adapters::P2168MapStatus::kProjectedMarkers;
               break;
@@ -6652,13 +6688,13 @@ void DispatchLatestSend(
             case MinecraftPacketIds::PlayerEquipment:
               success = selected.item_binding &&
                         packet_adapters::P2225MobEquipmentToP2168(
-                            stream.mBuffer, target, *selected.item_binding) ==
+                            nativeBody(), target, *selected.item_binding) ==
                             packet_adapters::P2168InventoryStatus::Converted;
               break;
             case MinecraftPacketIds::MobArmorEquipment:
               success = selected.item_binding &&
                         packet_adapters::P2225MobArmourEquipmentToP2168(
-                            stream.mBuffer, target, *selected.item_binding) ==
+                            nativeBody(), target, *selected.item_binding) ==
                             packet_adapters::P2168InventoryStatus::Converted;
               break;
             case MinecraftPacketIds::InventoryContent:
@@ -6666,19 +6702,19 @@ void DispatchLatestSend(
             case MinecraftPacketIds::InventorySlot: {
               using Status = packet_adapters::P2168InventoryStatus;
               if (selected.item_binding) {
-                success = ConvertP2168BoundInventory(id, stream.mBuffer, target, *selected.item_binding) == Status::Converted;
+                success = ConvertP2168BoundInventory(id, nativeBody(), target, *selected.item_binding) == Status::Converted;
                 break;
               }
               if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
-                  stream.mBuffer.empty() || stream.mBuffer.size() > packet_adapters::kP2168InventoryBodyBudget) break;
+                  nativeBody().empty() || nativeBody().size() > packet_adapters::kP2168InventoryBodyBudget) break;
               auto status = Status::Unsupported;
               if (id == MinecraftPacketIds::InventoryTransaction) {
                 packet_adapters::P2168BootstrapTransactionShape shape;
-                status = packet_adapters::P2225BootstrapInventoryTransactionToP2168(stream.mBuffer, target, shape);
+                status = packet_adapters::P2225BootstrapInventoryTransactionToP2168(nativeBody(), target, shape);
               } else if (id == MinecraftPacketIds::InventorySlot) {
-                status = packet_adapters::P2225EmptyInventorySlotToP2168(stream.mBuffer, target);
+                status = packet_adapters::P2225EmptyInventorySlotToP2168(nativeBody(), target);
               }
-              auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(stream.mBuffer));
+              auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(nativeBody()));
               std::shared_ptr<const packet_adapters::P2168ItemBinding> binding;
               const auto delivery = plugin.RouteP2168EarlyInventory(source, selected, status, saved, binding);
               if (delivery == P2168InventoryDelivery::kDeferred) return;
@@ -6690,13 +6726,13 @@ void DispatchLatestSend(
             case MinecraftPacketIds::ItemStackResponse:
               success = selected.item_binding &&
                         packet_adapters::P2225ItemStackResponseToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                             packet_adapters::P2168InventoryStatus::Converted;
               break;
             case MinecraftPacketIds::CreativeContent:
               success = selected.item_binding &&
                         packet_adapters::ConvertP2225CreativeContentToP2168(
-                            stream.mBuffer, *selected.item_binding, target) ==
+                            nativeBody(), *selected.item_binding, target) ==
                             packet_adapters::P2225InventoryConversionStatus::
                                 Converted;
               break;
@@ -6711,7 +6747,7 @@ void DispatchLatestSend(
                                        *selected.recipe_catalog)
                                  : std::make_shared<packet_adapters::P2168RecipeCatalog>();
               success = packet_adapters::ConvertP2225CraftingDataToP2168(
-                            stream.mBuffer, *selected.item_binding, target,
+                            nativeBody(), *selected.item_binding, target,
                             nullptr, catalog.get()) ==
                         packet_adapters::P2225InventoryConversionStatus::Converted;
               if (success) next_catalog = std::move(catalog);
@@ -6722,50 +6758,50 @@ void DispatchLatestSend(
                         recipientSubId == SubClientId::PrimaryClient &&
                         packet.mSenderSubId == SubClientId::PrimaryClient &&
                         packet_adapters::ConvertP2225RecipeUnlocksToP2168(
-                            stream.mBuffer, *selected.recipe_catalog, target) ==
+                            nativeBody(), *selected.recipe_catalog, target) ==
                             packet_adapters::P2225InventoryConversionStatus::Converted;
               break;
             case MinecraftPacketIds::AddPlayer:
               success = selected.item_binding &&
                         packet_adapters::ConvertP2225AddPlayerToP2168(
-                            stream.mBuffer, target, *selected.item_binding) ==
+                            nativeBody(), target, *selected.item_binding) ==
                             packet_adapters::P2225ActorDataConversionStatus::
                                 Converted;
               break;
             case MinecraftPacketIds::AddActor:
               success =
-                  packet_adapters::ConvertP2225AddActorToP2168(stream.mBuffer,
+                  packet_adapters::ConvertP2225AddActorToP2168(nativeBody(),
                                                                target) ==
                   packet_adapters::P2225ActorDataConversionStatus::Converted;
               break;
             case MinecraftPacketIds::AddItemActor:
               success = selected.item_binding &&
                         packet_adapters::ConvertP2225AddItemActorToP2168(
-                            stream.mBuffer, target, *selected.item_binding) ==
+                            nativeBody(), target, *selected.item_binding) ==
                             packet_adapters::P2225ActorDataConversionStatus::
                                 Converted;
               break;
             case MinecraftPacketIds::SetActorData:
               success =
-                  packet_adapters::ConvertP2225ActorDataToP2168(stream.mBuffer,
+                  packet_adapters::ConvertP2225ActorDataToP2168(nativeBody(),
                                                                 target) ==
                   packet_adapters::P2225ActorDataConversionStatus::Converted;
               break;
             case MinecraftPacketIds::Animate:
               success = packet_adapters::ConvertP2225AnimateToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::AnimateConversionStatus::Converted;
               break;
             case MinecraftPacketIds::UpdateAbilitiesPacket:
               success =
                   packet_adapters::ConvertP2225UpdateAbilitiesToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::P2225ActorDataConversionStatus::Converted;
               break;
             case MinecraftPacketIds::StartGame: {
               packet_adapters::P2225StartGameSourceMetadata metadata;
               success = packet_adapters::ConvertP2225StartGameToP2168Vanilla(
-                            stream.mBuffer, target, metadata, Sha256Lowercase) ==
+                            nativeBody(), target, metadata, Sha256Lowercase) ==
                         packet_adapters::StartGameConversionStatus::Converted;
               if (success) {
                 auto const& native =
@@ -6803,12 +6839,12 @@ void DispatchLatestSend(
             }
             case MinecraftPacketIds::FullChunkData:
               success = packet_adapters::ConvertP2225LevelChunkToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::P2225ChunkConversionStatus::Converted;
               break;
             case MinecraftPacketIds::SubChunkPacket:
               success = packet_adapters::ConvertP2225SubChunkToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::P2225ChunkConversionStatus::Converted;
               break;
             case MinecraftPacketIds::UpdateBlock:
@@ -6816,34 +6852,36 @@ void DispatchLatestSend(
             case MinecraftPacketIds::UpdateSubChunkBlocks:
               success =
                   packet_adapters::ConvertP2225BlockUpdateToP2168(
-                      static_cast<std::uint32_t>(id), stream.mBuffer, target) ==
+                      static_cast<std::uint32_t>(id), nativeBody(), target) ==
                   packet_adapters::P2225ChunkConversionStatus::Converted;
               break;
             case MinecraftPacketIds::MovePlayer:
               success =
-                  packet_adapters::ConvertP2225MovePlayerToP2168(stream.mBuffer,
+                  packet_adapters::ConvertP2225MovePlayerToP2168(nativeBody(),
                                                                  target) ==
                   packet_adapters::PlayerMovementConversionStatus::Converted;
               break;
             case MinecraftPacketIds::MoveDeltaActor:
               success =
                   packet_adapters::ConvertP2225MoveActorDeltaToP2168(
-                      stream.mBuffer, target) ==
+                      nativeBody(), target) ==
                   packet_adapters::PlayerMovementConversionStatus::Converted;
               break;
             case MinecraftPacketIds::DimensionDataPacket:
               success = packet_adapters::convertP2225DimensionDataToP2168(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::DimensionData2168Status::Converted;
               break;
             case MinecraftPacketIds::CameraPresets:
               // Native target-10 fixtures establish the shared 2168/1001
               // camera format.
               success = packet_adapters::convertP2225CameraPresetsToP1001(
-                            stream.mBuffer, target) ==
+                            nativeBody(), target) ==
                         packet_adapters::CameraPresetsStatus::Converted;
               break;
             default:
+              if (recipientSubId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient &&
+                  plugin.SkipP2168UnadaptedEgress(selected, id)) return;
               break;
           }
           if (omitted) {
