@@ -1,0 +1,149 @@
+#include "MagicStar/PacketAdapters/p2225_block_updates.h"
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace magicstar::tests {
+namespace {
+
+using namespace packet_adapters;
+using namespace std::string_literals;
+using Status = P2225ChunkConversionStatus;
+
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+void appendPaletteId(std::string& bytes, std::uint32_t id) {
+  wire::appendVarUInt32(bytes, (id << 1) ^ (0U - (id >> 31)));
+}
+
+std::string uniformSubChunk(std::uint32_t id) {
+  auto bytes = "\x09\x01\xfc\x01"s;
+  appendPaletteId(bytes, id);
+  return bytes;
+}
+
+std::string layeredSubChunk(std::uint32_t first, std::uint32_t second) {
+  auto bytes = "\x09\x02\xfd\x03"s;
+  bytes.append(512, static_cast<char>(0xaa));
+  bytes.push_back('\x04');
+  appendPaletteId(bytes, first);
+  appendPaletteId(bytes, second);
+  bytes.push_back('\x01');
+  appendPaletteId(bytes, first);
+  return bytes;
+}
+
+std::string levelChunk(std::uint32_t count, std::string_view payload) {
+  auto bytes = "\x01\x04\x02"s;
+  wire::appendVarUInt32(bytes, count);
+  bytes.append(3, '\0');
+  wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(payload.size()));
+  bytes.append(payload);
+  bytes.push_back('\0');
+  return bytes;
+}
+
+std::string subChunk(std::string_view storage) {
+  auto bytes = "\0\x02"s;
+  bytes.append(12, '\0');
+  bytes += "\x01\0\0\0\x01\x01"s;
+  wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(storage.size()));
+  bytes.append(storage);
+  bytes.append(5, '\0');
+  return bytes;
+}
+
+std::string blockUpdate(std::uint32_t packet, std::uint32_t block) {
+  std::string bytes;
+  if (packet == 172) bytes += "\x01\x04\x02\x01"s;
+  bytes += "\x01\x04\x02"s;
+  wire::appendVarUInt32(bytes, block);
+  bytes.append(packet == 21 ? 2 : 4, '\0');
+  return bytes;
+}
+
+}  // namespace
+
+void runTerrainChunkDeliveryTests() {
+  constexpr std::uint32_t source = 0x0012287bU;
+  constexpr std::uint32_t other_source = 0x00b73913U;
+  constexpr std::uint32_t target = 0xe31b2e5cU;
+  constexpr std::uint32_t other_target_2168 = 0xeaafaa3bU;
+  auto tail = "\x01\x02\xff\x00\x0a\x00\x00"s;
+  auto inline_body = levelChunk(2, uniformSubChunk(source) +
+                                     layeredSubChunk(source, other_source) + tail);
+
+  std::string converted;
+  require(ConvertP2225LevelChunkToP2168(inline_body, converted) == Status::Converted,
+          "2168 terrain should convert both inline storages");
+  auto expected = levelChunk(2, uniformSubChunk(target) +
+                                    layeredSubChunk(target, other_target_2168) + tail);
+  expected.pop_back();
+  require(converted == expected, "2168 should preserve packed voxels, Y and one tail");
+
+  auto aliased = inline_body;
+  require(ConvertP2225LevelChunkToP2193(aliased, aliased) == Status::Converted,
+          "2193 should convert inline terrain in place");
+  expected = levelChunk(2, uniformSubChunk(target) +
+                               layeredSubChunk(target, other_source) + tail);
+  expected.pop_back();
+  require(aliased == expected, "2193 should use its own mapping for inline terrain");
+
+  const auto source_subchunk = subChunk(uniformSubChunk(source) + tail);
+  const auto target_subchunk = subChunk(uniformSubChunk(target) + tail);
+  require(ConvertP2225SubChunkToP2168(source_subchunk, converted) == Status::Converted &&
+              converted == target_subchunk &&
+              ConvertP2225SubChunkToP2193(source_subchunk, converted) == Status::Converted &&
+              converted == target_subchunk,
+          "inline and requested terrain should map the same block");
+
+  for (const auto packet : {21U, 110U, 172U}) {
+    const auto delta = blockUpdate(packet, other_source);
+    require(ConvertP2225BlockUpdateToP2168(packet, delta, converted) == Status::Converted &&
+                converted == blockUpdate(packet, other_target_2168) &&
+                detail::ConvertBlockUpdate<detail::P2193ChunkTarget>(packet, delta, converted) ==
+                    Status::Converted && converted == delta,
+            "incremental updates should agree with each target's inline palette");
+  }
+
+  auto request_mode = levelChunk(0, tail);
+  auto legacy_request = request_mode;
+  legacy_request.pop_back();
+  require(ConvertP2225LevelChunkToP2168(request_mode, converted) == Status::Converted &&
+              converted == legacy_request &&
+              ConvertP2225LevelChunkToP2193(request_mode, converted) == Status::Converted &&
+              converted == legacy_request,
+          "request-mode LevelChunk bytes should be preserved");
+
+  const auto truncated_storage = levelChunk(2, uniformSubChunk(source) + "\x09\x01"s);
+  const auto missing_tail = levelChunk(1, uniformSubChunk(source));
+  const auto unknown = levelChunk(1, uniformSubChunk(0xffffffffU) + tail);
+  auto cached = inline_body;
+  cached[5] = '\x01';
+  auto biome_update = inline_body;
+  biome_update.back() = '\x01';
+  converted = "original";
+  require(ConvertP2225LevelChunkToP1001(inline_body, converted) == Status::Unsupported &&
+              ConvertP2225LevelChunkToP2168(truncated_storage, converted) == Status::Malformed &&
+              ConvertP2225LevelChunkToP2193(missing_tail, converted) == Status::Malformed &&
+              ConvertP2225LevelChunkToP2168(unknown, converted) == Status::Unsupported &&
+              ConvertP2225LevelChunkToP2193(unknown, converted) == Status::Unsupported &&
+              ConvertP2225LevelChunkToP2168(cached, converted) == Status::Unsupported &&
+              ConvertP2225LevelChunkToP2193(biome_update, converted) == Status::Unsupported &&
+              converted == "original",
+          "inline conversion should reject invalid terrain and retain the previous output");
+
+  auto growing_payload = uniformSubChunk(source) + uniformSubChunk(source);
+  // At this size the source envelope is seven header bytes, four length bytes and the final flag.
+  growing_payload.resize(kP2225ChunkBodyBudget - 12, '\0');
+  auto output_over_budget = levelChunk(2, growing_payload);
+  require(output_over_budget.size() == kP2225ChunkBodyBudget &&
+              ConvertP2225LevelChunkToP2168(output_over_budget, converted) == Status::TooLarge &&
+              converted == "original",
+          "inline palette growth must obey the aggregate output budget");
+}
+
+}  // namespace magicstar::tests
