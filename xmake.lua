@@ -67,6 +67,9 @@ target("MagicStar")
     add_files(
         "src/MagicStar/MagicStar.cpp",
         "src/MagicStar/MemoryOperators.cpp",
+        "src/MagicStar/Native/BackendAbiValidator.cpp",
+        "src/MagicStar/Native/BdsImageVerifier.cpp",
+        "src/MagicStar/Native/HookManager.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",
         "src/MagicStar/ProtocolRegistry.cpp"
     )

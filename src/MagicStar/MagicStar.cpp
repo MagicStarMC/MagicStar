@@ -1,12 +1,13 @@
 #include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/Native/BackendAbiValidator.h"
 #include "MagicStar/Native/HookControlOperation.h"
+#include "MagicStar/Native/HookManager.h"
+#include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
-#include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
 
-#include "ll/api/Versions.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/player/PlayerConnectEvent.h"
 #include "ll/api/event/server/ServerStoppingEvent.h"
@@ -20,7 +21,6 @@
 #include "mc/network/BatchedNetworkPeer.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
-#include "mc/network/IPacketHandlerDispatcher.h"
 #include "mc/network/MinecraftPackets.h"
 #include "mc/network/ServerNetworkHandler.h"
 #include "mc/network/connection/DisconnectFailReason.h"
@@ -270,8 +270,10 @@
 
 #if defined(_WIN32)
 #    include <Windows.h>
-#    include <bcrypt.h>
-#    pragma comment(lib, "bcrypt.lib")
+#    if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#        include <bcrypt.h>
+#        pragma comment(lib, "bcrypt.lib")
+#    endif
 #endif
 
 namespace magicstar {
@@ -282,20 +284,6 @@ constexpr int kNativeRejectProtocol = 0;
 
 static_assert(kCanonicalProtocol == 2225,
               "Update the native wire adapters before selecting another backend protocol");
-static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
-              "MagicStar requires the native RequestNetworkSettings payload layout");
-static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) == 0,
-              "MagicStar requires the protocol field at payload offset zero");
-static_assert(sizeof(NetworkIdentifier) == 176,
-              "MagicStar requires the native NetworkIdentifier layout");
-static_assert(sizeof(IPacketHandlerDispatcher) == sizeof(void*),
-              "MagicStar requires the Windows x64 dispatcher interface layout");
-
-// The public interface declares the virtual destructor before handle. Our
-// Windows x64 compiler emits vcall{8}; LL's slot helper misses this short thunk.
-constexpr std::size_t kRequestDispatcherHandleSlot = 1;
-
-std::uintptr_t gRequestDispatcherTarget = 0;
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 std::optional<packet_adapters::P1001StackRequestItemIdentity> resolveLatestStackRequestItem(
@@ -878,8 +866,6 @@ public:
     }
 
 private:
-    bool validateAbi();
-    bool validateBdsImage();
     bool installHooks();
     bool removeRuntimeListeners();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -916,7 +902,7 @@ private:
     CallbackGate                                        mCallbacks;
     std::vector<std::shared_ptr<ll::event::ListenerBase>> mListeners;
     std::atomic<NativeHookLifecycle>                     mHookLifecycle{NativeHookLifecycle::Inactive};
-    native::ResidentHooks                               mResidentHooks;
+    native::HookManager                                 mNativeHooks;
     struct IngressRecord {
         std::weak_ptr<BatchedNetworkPeer> peer;
         SessionIdentity identity;
@@ -2193,21 +2179,18 @@ bool MagicStar::processLatestLogin(
 }
 #endif
 
-LL_TYPE_INSTANCE_HOOK(
-    IngressReceiveHook,
-    ll::memory::HookPriority::Normal,
-    BatchedNetworkPeer,
-    &BatchedNetworkPeer::$_receivePacket,
-    NetworkPeer::DataStatus,
+NetworkPeer::DataStatus native::receiveIngress(
+    BatchedNetworkPeer& peer,
     std::string& outData,
-    std::shared_ptr<std::chrono::steady_clock::time_point> const& timepointPtr
+    std::shared_ptr<std::chrono::steady_clock::time_point> const& timepointPtr,
+    IngressReceiveOrigin const& origin
 ) {
   auto& plugin = MagicStar::getInstance();
   auto callback = plugin.enterNativeCallback();
   if (!callback) {
-    auto status = origin(outData, timepointPtr);
+    auto status = (peer.*origin)(outData, timepointPtr);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    if (status == NetworkPeer::DataStatus::HasData && plugin.BlocksInactiveLegacyIngress(this)) {
+    if (status == NetworkPeer::DataStatus::HasData && plugin.BlocksInactiveLegacyIngress(&peer)) {
       outData.clear();
       return NetworkPeer::DataStatus::BrokenData;
     }
@@ -2215,14 +2198,14 @@ LL_TYPE_INSTANCE_HOOK(
     return status;
   }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-  auto captured = plugin.CaptureLatestIngressSelection(this);
+  auto captured = plugin.CaptureLatestIngressSelection(&peer);
   using Status = NetworkPeer::DataStatus;
   // A rejected frame has already been consumed by the native peer. Keep
   // reading its batch without starving other peers on a long run of drops.
   for (unsigned consumed = 0; consumed < 16; ++consumed) {
     Status status;
     try {
-      status = origin(outData, timepointPtr);
+      status = (peer.*origin)(outData, timepointPtr);
     } catch (...) {
       if (!captured.peer) throw;
       plugin.RejectLatestIngressSelection(captured);
@@ -2235,8 +2218,8 @@ LL_TYPE_INSTANCE_HOOK(
       }
       return status;
     }
-    plugin.observeIngress(this, outData, captured);
-    status = plugin.prepareLatestIngressFrame(this, outData, captured);
+    plugin.observeIngress(&peer, outData, captured);
+    status = plugin.prepareLatestIngressFrame(&peer, outData, captured);
     if (status == Status::HasData) return status;
     outData.clear();
     if (status == Status::BrokenData) return status;
@@ -2244,23 +2227,20 @@ LL_TYPE_INSTANCE_HOOK(
   }
   return Status::NoData;
 #else
-    auto status = origin(outData, timepointPtr);
+    auto status = (peer.*origin)(outData, timepointPtr);
     if (status == NetworkPeer::DataStatus::HasData) {
-        plugin.observeIngress(this, outData);
+        plugin.observeIngress(&peer, outData);
     }
     return status;
 #endif
 }
 
-LL_STATIC_HOOK(
-    RequestNetworkSettingsHook,
-    ll::memory::HookPriority::High,
-    gRequestDispatcherTarget,
-    void,
+void native::handleRequestSettings(
     IPacketHandlerDispatcher const* dispatcher,
     NetworkIdentifier const& source,
     NetEventCallback& callback,
-    std::shared_ptr<Packet>& packet
+    std::shared_ptr<Packet>& packet,
+    RequestSettingsOrigin const& origin
 ) {
     if (!packet) {
         return;
@@ -6433,60 +6413,38 @@ void DispatchLatestSend(
     }
 }
 
-struct LatestStartGameSendHook : public NetworkSystem {
-private:
-    using NativeSend = decltype(&NetworkSystem::send);
-    inline static ll::memory::FuncPtr target_{};
-    inline static NativeSend original_send_{};
-
-public:
-    static int hook(bool suspendThreads = true) {
-        if (!target_) { target_ = ll::memory::resolveIdentifier<NativeSend>(&NetworkSystem::send); }
-        return ll::memory::hookEx(
-            target_,
-            ll::memory::toFuncPtr(&LatestStartGameSendHook::detour),
-            reinterpret_cast<ll::memory::FuncPtr*>(&original_send_),
-            ll::memory::HookPriority::Normal,
-            ll::memory::RegisterSaveOptions::SaveNone,
-            suspendThreads
-        );
-    }
-
-    static void SendOriginal(
-        NetworkSystem& network, NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId
-    ) {
-        (network.*original_send_)(source, packet, recipientSubId);
-    }
-
-    void detour(NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId) {
-        auto& plugin = MagicStar::getInstance();
-        auto callback = plugin.enterNativeCallback();
-        if (!callback && !plugin.isStopping()) {
-            SendOriginal(*this, source, packet, recipientSubId);
-            return;
-        }
-        LatestConnectionSelection selected;
-        try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
-        DispatchLatestSend(plugin, source, packet, recipientSubId, selected,
-            [this](NetworkIdentifier const& target, Packet const& outgoing, SubClientId subId) {
-                SendOriginal(*this, target, outgoing, subId);
-            });
-    }
-};
-
-LL_TYPE_INSTANCE_HOOK(
-    LatestRosterBroadcastHook,
-    ll::memory::HookPriority::Normal,
-    LoopbackPacketSender,
-    &LoopbackPacketSender::$sendToClients,
-    void,
-    std::vector<NetworkIdentifierWithSubId> const& recipients,
-    Packet const& packet
+void native::sendSingle(
+    NetworkSystem& network,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId,
+    SingleSend sendOriginal
 ) {
     auto& plugin = MagicStar::getInstance();
     auto callback = plugin.enterNativeCallback();
     if (!callback && !plugin.isStopping()) {
-        origin(recipients, packet);
+        sendOriginal(network, source, packet, recipientSubId);
+        return;
+    }
+    LatestConnectionSelection selected;
+    try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
+    DispatchLatestSend(plugin, source, packet, recipientSubId, selected,
+        [&network, sendOriginal](NetworkIdentifier const& target, Packet const& outgoing, SubClientId subId) {
+            sendOriginal(network, target, outgoing, subId);
+        });
+}
+
+void native::sendBroadcast(
+    LoopbackPacketSender& sender,
+    std::vector<NetworkIdentifierWithSubId> const& recipients,
+    Packet const& packet,
+    BroadcastOrigin const& origin,
+    SingleSend sendOriginal
+) {
+    auto& plugin = MagicStar::getInstance();
+    auto callback = plugin.enterNativeCallback();
+    if (!callback && !plugin.isStopping()) {
+        (sender.*origin)(recipients, packet);
         return;
     }
     auto id = packet.getId();
@@ -6521,35 +6479,32 @@ LL_TYPE_INSTANCE_HOOK(
             targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
-    if (!split) { origin(recipients, packet); return; }
+    if (!split) { (sender.*origin)(recipients, packet); return; }
     auto& network = std::visit(
         [](auto const& reference) -> NetworkSystem& { return reference.get(); },
-        static_cast<ClientOrServerNetworkSystemRef::BaseT&>(mNetwork.get())
+        static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
     );
     for (auto const& target : targets) {
         // Never reuse a converted body across protocols or a rebound recipient.
         if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                [&network](NetworkIdentifier const& source, Packet const& outgoing, SubClientId subId) {
-                    LatestStartGameSendHook::SendOriginal(network, source, outgoing, subId);
+                [&network, sendOriginal](NetworkIdentifier const& source, Packet const& outgoing, SubClientId subId) {
+                    sendOriginal(network, source, outgoing, subId);
                 });
         }
     }
 }
 
-LL_TYPE_INSTANCE_HOOK(
-    LatestLoginHook,
-    ll::memory::HookPriority::High,
-    ServerNetworkHandler,
-    &ServerNetworkHandler::$handle,
-    void,
+void native::handleLegacyLogin(
+    ServerNetworkHandler& handler,
     NetworkIdentifier const& source,
-    std::shared_ptr<LoginPacket> packet
+    std::shared_ptr<LoginPacket> packet,
+    LegacyLoginOrigin const& origin
 ) {
   auto& plugin = MagicStar::getInstance();
   auto callback = plugin.enterNativeCallback();
   if (!callback) {
-    if (!plugin.BlocksInactiveLegacyIngress(source)) origin(source, std::move(packet));
+    if (!plugin.BlocksInactiveLegacyIngress(source)) (handler.*origin)(source, std::move(packet));
     return;
   }
   LatestConnectionSelection captured;
@@ -6560,7 +6515,7 @@ LL_TYPE_INSTANCE_HOOK(
       return;
     }
     try {
-      origin(source, std::move(packet));
+      (handler.*origin)(source, std::move(packet));
     } catch (...) {
       if (!captured.peer) {
         throw;
@@ -6841,18 +6796,15 @@ LL_TYPE_INSTANCE_HOOK(
 }
 #endif
 
-LL_TYPE_INSTANCE_HOOK(
-    ConnectionClosedHook,
-    ll::memory::HookPriority::High,
-    NetworkSystem,
-    &NetworkSystem::$onConnectionClosed,
-    void,
-    NetworkIdentifier const&                    source,
-    Connection::DisconnectFailReason const     reason,
-    std::string const&                          messageFromServer,
-    std::string const&                          messageBodyOverride,
-    bool                                        skipDisconnectMessage,
-    Json::Value const&                          sessionSummary
+void native::closeConnection(
+    NetworkSystem& network,
+    NetworkIdentifier const& source,
+    Connection::DisconnectFailReason reason,
+    std::string const& messageFromServer,
+    std::string const& messageBodyOverride,
+    bool skipDisconnectMessage,
+    Json::Value const& sessionSummary,
+    ConnectionCloseOrigin const& origin
 ) {
     auto& plugin = MagicStar::getInstance();
     auto callback = plugin.enterNativeCallback();
@@ -6878,7 +6830,7 @@ LL_TYPE_INSTANCE_HOOK(
 #else
     if (callback) plugin.onConnectionClosed(source);
 #endif
-    origin(
+    (network.*origin)(
         source,
         reason,
         messageFromServer,
@@ -8851,171 +8803,8 @@ void MagicStar::uninstallStageDiagnosticHooks() {
 }
 #endif
 
-bool MagicStar::validateBdsImage() {
-#if defined(_WIN32)
-    auto& logger = getSelf().getLogger();
-    std::array<wchar_t, 32768> path{};
-    DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length == 0 || length >= path.size()) {
-        logger.error("MagicStar disabled: unable to resolve BDS executable path for SHA-256 verification");
-        return false;
-    }
-
-    auto hashFile = [](std::wstring const& candidate) {
-        HANDLE file = CreateFileW(
-            candidate.c_str(),
-            GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            nullptr
-        );
-        if (file == INVALID_HANDLE_VALUE) {
-            return false;
-        }
-
-        BCRYPT_ALG_HANDLE algorithm = nullptr;
-        BCRYPT_HASH_HANDLE hash = nullptr;
-        PUCHAR hashObject = nullptr;
-        bool ok = false;
-        do {
-            if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) {
-                break;
-            }
-            ULONG objectLength = 0;
-            ULONG resultLength = 0;
-            if (BCryptGetProperty(
-                    algorithm,
-                    BCRYPT_OBJECT_LENGTH,
-                    reinterpret_cast<PUCHAR>(&objectLength),
-                    sizeof(objectLength),
-                    &resultLength,
-                    0
-                ) != 0
-                || objectLength == 0) {
-                break;
-            }
-            hashObject = static_cast<PUCHAR>(HeapAlloc(GetProcessHeap(), 0, objectLength));
-            if (!hashObject
-                || BCryptCreateHash(algorithm, &hash, hashObject, objectLength, nullptr, 0, 0) != 0) {
-                break;
-            }
-
-            std::array<BYTE, 64 * 1024> buffer{};
-            DWORD bytesRead = 0;
-            for (;;) {
-                if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, nullptr)) {
-                    break;
-                }
-                if (bytesRead == 0) {
-                    ok = true;
-                    break;
-                }
-                if (BCryptHashData(hash, buffer.data(), bytesRead, 0) != 0) {
-                    break;
-                }
-            }
-            if (!ok) {
-                break;
-            }
-
-            std::array<BYTE, 32> digest{};
-            if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0) {
-                break;
-            }
-            char hex[65]{};
-            static constexpr char digits[] = "0123456789ABCDEF";
-            for (std::size_t i = 0; i < digest.size(); ++i) {
-                hex[i * 2]     = digits[digest[i] >> 4];
-                hex[i * 2 + 1] = digits[digest[i] & 0x0F];
-            }
-            ok = std::string_view(hex, 64) == backend::kBdsImageSha256;
-        } while (false);
-
-        if (hash) {
-            BCryptDestroyHash(hash);
-        }
-        if (hashObject) {
-            HeapFree(GetProcessHeap(), 0, hashObject);
-        }
-        if (algorithm) {
-            BCryptCloseAlgorithmProvider(algorithm, 0);
-        }
-        CloseHandle(file);
-        return ok;
-    };
-
-    std::wstring currentPath(path.data(), length);
-    std::vector<std::wstring> candidates{currentPath};
-    auto separator = currentPath.find_last_of(L"\\/");
-    if (separator != std::wstring::npos) {
-        auto directory = currentPath.substr(0, separator + 1);
-        // LeviLamina's Windows preloader runs from bedrock_server_mod.exe while
-        // retaining the exact official image beside it as bedrock_server.exe.bak.
-        candidates.push_back(directory + L"bedrock_server.exe.bak");
-        candidates.push_back(directory + L"bedrock_server.exe");
-    }
-
-    for (auto const& candidate : candidates) {
-        if (hashFile(candidate)) {
-            logger.info("MagicStar verified the pinned BDS SHA-256 image");
-            return true;
-        }
-    }
-
-    logger.error("MagicStar disabled: no loaded or sibling BDS image matches pinned SHA-256");
-    return false;
-#else
-    getSelf().getLogger().error("MagicStar disabled: BDS executable SHA-256 verification requires Windows BCrypt");
-    return false;
-#endif
-}
-
-bool MagicStar::validateAbi() {
-    auto& logger = getSelf().getLogger();
-    const auto llProtocol = ll::getNetworkProtocolVersion();
-    const auto loaderVersion = ll::getLoaderVersion().to_string();
-
-    logger.info(
-        "MagicStar ABI target: canonical_protocol={}, ll_reported_protocol={}, bds_sha256={}, "
-        "bds_version={}, ll_version={}, ll_reported_version={}",
-        kCanonicalProtocol,
-        llProtocol,
-        backend::kBdsImageSha256,
-        backend::kBdsImageVersion,
-        backend::kLeviLaminaVersion,
-        loaderVersion
-    );
-
-    if (loaderVersion != backend::kLeviLaminaVersion) {
-        logger.error("MagicStar disabled: LeviLamina version {} does not match pinned version {}",
-                     loaderVersion, backend::kLeviLaminaVersion);
-        return false;
-    }
-
-    if (llProtocol != kCanonicalProtocol) {
-        logger.error(
-            "MagicStar disabled: LeviLamina target protocol {} does not match canonical protocol {}",
-            llProtocol,
-            kCanonicalProtocol
-        );
-        return false;
-    }
-
-    if (sizeof(RequestNetworkSettingsPacketPayload) != sizeof(int)
-        || offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) != 0
-        || sizeof(NetworkIdentifier) != 176) {
-        logger.error("MagicStar disabled: generated network ABI layout check failed");
-        return false;
-    }
-    return validateBdsImage();
-}
-
 bool MagicStar::installHooks() {
     auto& logger = getSelf().getLogger();
-    using native::NetworkHook;
-    const bool reuseBaseHooks = mResidentHooks.installed(NetworkHook::IngressReceive);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     {
         std::scoped_lock lock(mIngressMutex);
@@ -9042,46 +8831,10 @@ bool MagicStar::installHooks() {
     bool p2168_bootstrap_verified = false;
 #endif
     try {
-        if (!mResidentHooks.installed(NetworkHook::RequestSettings)) {
-            // The packet's named dispatcher specialization is absent in the SDK.
-            auto request = MinecraftPackets::createPacket(MinecraftPacketIds::RequestNetworkSettings);
-            if (!request || request->getId() != MinecraftPacketIds::RequestNetworkSettings || !request->mHandler) {
-                logger.error("MagicStar disabled: native request dispatcher unavailable packet={} handler={}",
-                             static_cast<bool>(request), request && request->mHandler);
-                return false;
-            }
-            auto table = *reinterpret_cast<void* const* const*>(request->mHandler);
-            gRequestDispatcherTarget = reinterpret_cast<std::uintptr_t>(table[kRequestDispatcherHandleSlot]);
-            if (!gRequestDispatcherTarget) {
-                logger.error("MagicStar disabled: native request dispatcher target missing");
-                return false;
-            }
-        }
-        int requestResult = mResidentHooks.ensure(NetworkHook::RequestSettings, [] { return RequestNetworkSettingsHook::hook(); });
-        if (requestResult != 0) {
-            logger.error("MagicStar disabled: RequestNetworkSettings hook failed ({})", requestResult);
-            return false;
-        }
-        int closeResult = mResidentHooks.ensure(NetworkHook::ConnectionClose, [] { return ConnectionClosedHook::hook(); });
-        if (closeResult != 0) {
-            logger.error("MagicStar disabled: connection-close hook failed ({})", closeResult);
-            return false;
-        }
-
-        int receiveResult = mResidentHooks.ensure(NetworkHook::IngressReceive, [] { return IngressReceiveHook::hook(); });
-        if (receiveResult != 0) {
-            logger.error("MagicStar disabled: ingress receive hook failed ({})", receiveResult);
-            return false;
-        }
+        if (!mNativeHooks.installCore(logger)) return false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         if (latest_login_requested || p2193_login_requested) {
-            static_assert(sizeof(LoginPacketPayload) == 16);
-            static_assert(offsetof(LoginPacketPayload, mClientNetworkVersion) == 0);
-            int loginResult = mResidentHooks.ensure(NetworkHook::LegacyLogin, [] { return LatestLoginHook::hook(); });
-            if (loginResult != 0) {
-                logger.error("MagicStar latest_login stage=hook_failed");
-                return false;
-            }
+            if (!mNativeHooks.installLegacyLogin(logger)) return false;
             if (latest_world_requested) {
                 // This non-admitting diagnostic must never gate the established1001 route.
                 std::array<char, 9> codecProbe{};
@@ -9102,15 +8855,11 @@ bool MagicStar::installHooks() {
                 }
             }
             if (latest_world_requested || p2193_login_requested) {
-                if ((!latest_world_verified && !p2168_bootstrap_verified && !p2193_login_requested) ||
-                    mResidentHooks.ensure(NetworkHook::SingleSend, [] { return LatestStartGameSendHook::hook(); }) != 0) {
+                if (!latest_world_verified && !p2168_bootstrap_verified && !p2193_login_requested) {
                     logger.error("MagicStar latest_start_game stage=install_rejected");
                     return false;
                 }
-                if (mResidentHooks.ensure(NetworkHook::Broadcast, [] { return LatestRosterBroadcastHook::hook(); }) != 0) {
-                    logger.error("MagicStar latest_player_list stage=broadcast_install_rejected");
-                    return false;
-                }
+                if (!mNativeHooks.installLegacyWorld(logger)) return false;
             }
         }
 #endif
@@ -9123,11 +8872,9 @@ bool MagicStar::installHooks() {
     {
         std::scoped_lock lock(mIngressMutex);
         if (isStopping()) return false;
-        const bool shared_hooks_ready = mResidentHooks.installed(NetworkHook::LegacyLogin) &&
-            mResidentHooks.installed(NetworkHook::SingleSend) && mResidentHooks.installed(NetworkHook::Broadcast);
+        const bool shared_hooks_ready = mNativeHooks.legacyWorldInstalled();
         mLatestLoginReady.store(
-            latest_login_requested && mResidentHooks.installed(NetworkHook::LegacyLogin) &&
-                (!latest_world_requested || latest_world_verified),
+            latest_login_requested && (!latest_world_requested || latest_world_verified),
             std::memory_order_release);
         mP2193LoginReady.store(shared_hooks_ready && p2193_login_requested,
                               std::memory_order_release);
@@ -9137,8 +8884,6 @@ bool MagicStar::installHooks() {
                                   std::memory_order_release);
     }
 #endif
-    logger.info("MagicStar F001 hooks {}: request-settings, connection-close, ingress-receive",
-                reuseBaseHooks ? "reused" : "installed");
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     logger.info("MagicStar latest_login stage={}", mLatestLoginReady.load(std::memory_order_acquire) ? "ready" : "unavailable");
     logger.info("MagicStar latest_start_game stage={}", IsLatestWorldProtocolReady(1001) ? "ready" : "unavailable");
@@ -9705,7 +9450,7 @@ bool MagicStar::enable() {
     }
 
     auto& logger = getSelf().getLogger();
-    if (!validateAbi()) {
+    if (!native::validateBackendAbi(logger)) {
         logger.error("MagicStar extension disabled; BDS retains its native protocol");
         return true;
     }
@@ -9888,7 +9633,7 @@ bool MagicStar::unload() {
 
     // The host does not fence already dispatched detours or listener
     // snapshots before freeing the DLL. Their code belongs to this process.
-    if (mResidentHooks.mayHavePublished() || mCallbacks.wasPrepared()) {
+    if (mNativeHooks.mayHavePublished() || mCallbacks.wasPrepared()) {
         getSelf().getLogger().warn("MagicStar F001 status=unload_requires_restart");
         return false;
     }
