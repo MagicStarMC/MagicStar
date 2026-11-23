@@ -121,9 +121,12 @@ public:
             } else {
                 auto perWord = 32U / layer.bits;
                 auto mask = (1U << layer.bits) - 1U;
-                for (std::size_t position = 0; position < 4096; ++position) {
-                    auto word = wire::little32(layer.words.substr((position / perWord) * 4, 4));
-                    ++references[(word >> ((position % perWord) * layer.bits)) & mask];
+                std::size_t position = 0;
+                for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {
+                    auto word = wire::little32(layer.words.substr(wordOffset, 4));
+                    for (unsigned slot = 0; slot < perWord && position < 4096; ++slot, ++position) {
+                        ++references[(word >> (slot * layer.bits)) & mask];
+                    }
                 }
             }
             std::vector<std::optional<std::uint32_t>> targets(layer.paletteSize);
