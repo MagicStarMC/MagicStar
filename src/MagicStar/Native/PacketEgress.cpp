@@ -452,9 +452,15 @@ void SendP2168Packet(
         if (id == MinecraftPacketIds::ActorEvent) {
           const auto& event = static_cast<const ActorEventPacket&>(packet);
           using EventDisposition = packet_adapters::P2168ActorEventDisposition;
-          const auto eventDisposition = packet_adapters::ClassifyP2168ActorEvent(
-              static_cast<std::uint8_t>(event.mEventId), event.mData,
-              selected.item_binding.get());
+          // Dropped item merges carry the new unsigned byte count directly.
+          const bool stackSizeUpdate =
+              event.mEventId == ActorEvent::UpdateStackSize &&
+              std::in_range<std::uint8_t>(event.mData);
+          const auto eventDisposition = stackSizeUpdate
+              ? EventDisposition::Forward
+              : packet_adapters::ClassifyP2168ActorEvent(
+                    static_cast<std::uint8_t>(event.mEventId), event.mData,
+                    selected.item_binding.get());
           if (eventDisposition != EventDisposition::Forward) {
             if (eventDisposition == EventDisposition::OmitWhenSpawned && skipUnadapted()) return;
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
