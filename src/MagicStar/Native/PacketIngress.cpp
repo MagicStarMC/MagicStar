@@ -6,6 +6,7 @@
 #include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "MagicStar/PacketAdapters/p2168_ingress.h"
 #    include "MagicStar/PacketAdapters/p2193_gameplay.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -253,6 +254,74 @@ std::optional<NetworkPeer::DataStatus> MagicStar::PrepareP2193InventoryIngress(
   replacement.append(converted);
   frame.swap(replacement);
   return DataStatus::HasData;
+}
+
+NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
+    P2168IngressSelection const& snapshot, std::string& frame) noexcept {
+  const auto& selected = snapshot.connection;
+  try {
+    std::size_t offset = 0;
+    const auto header =
+        packet_adapters::wire::readVarUInt<std::uint32_t>(frame, offset);
+    if (!header || *header > 0x3fffU) {
+      RejectLatestIngressSelection(selected);
+      return NetworkPeer::DataStatus::BrokenData;
+    }
+    const auto packet_id = *header & 0x3ffU;
+    packet_adapters::P2168ItemAccess access{
+        selected.item_binding.get(), native::ResolveNumericItem,
+        native::ResolveNamedItem};
+    packet_adapters::P2168TransactionResolvers transaction;
+    transaction.item = access;
+    transaction.block = [&](const std::array<std::int32_t, 3>& coordinates)
+        -> std::optional<std::uint32_t> {
+      // The snapshot retains no map references. World access stays on the
+      // observed simulation thread and never loads a chunk for a client claim.
+      if (std::this_thread::get_id() != snapshot.simulation_thread ||
+          (*header >> 10) != 0 || !snapshot.player_runtime_id) {
+        return std::nullopt;
+      }
+      {
+        std::scoped_lock lock(mIngressMutex);
+        auto* record = FindP2168RegistrySendRecord(
+            selected.connection_identity, selected);
+        if (!record || !record->startGameForwarded ||
+            record->startGameRuntimeId != *snapshot.player_runtime_id ||
+            mLatestLevelThread != snapshot.simulation_thread) {
+          return std::nullopt;
+        }
+      }
+      const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
+      if (!session || session->protocol != 2168 ||
+          session->state != SessionState::Authenticated ||
+          session->connectionToken != selected.connection_identity.connectionToken) {
+        return std::nullopt;
+      }
+      auto level = ll::service::getLevel();
+      if (!level) return std::nullopt;
+      auto player = level->getRuntimePlayer(
+          ActorRuntimeID{*snapshot.player_runtime_id});
+      if (!player) return std::nullopt;
+      auto& source = player->getDimensionBlockSource();
+      BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
+      if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
+      return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
+    };
+
+    const auto& authenticatedPlayer = snapshot.authenticated_player;
+    const auto boundUuid =
+        authenticatedPlayer && snapshot.player_runtime_id == authenticatedPlayer->runtime_id
+            ? std::optional<std::string_view>{authenticatedPlayer->uuid}
+            : std::nullopt;
+    const packet_adapters::P2168IngressPlayerView player{
+        snapshot.player_runtime_id, snapshot.player_unique_id, boundUuid};
+    auto prepared = packet_adapters::PrepareP2168IngressPayload(
+        frame, *header, offset, player, transaction);
+    return CommitP2168IngressFrame(snapshot, packet_id, prepared, frame);
+  } catch (...) {
+    RejectLatestIngressSelection(selected);
+    return NetworkPeer::DataStatus::BrokenData;
+  }
 }
 
 NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(

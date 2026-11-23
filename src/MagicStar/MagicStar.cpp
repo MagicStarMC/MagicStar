@@ -23,6 +23,7 @@
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "MagicStar/Native/PacketBodyDigest.h"
 #    include "MagicStar/NativeBlockRegistrySnapshot.h"
@@ -260,36 +261,6 @@ constexpr int kCanonicalProtocol = ProtocolRegistry::kCanonicalProtocol;
 static_assert(kCanonicalProtocol == 2225,
               "Update the native wire adapters before selecting another backend protocol");
 
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-std::optional<packet_adapters::P1001StackRequestItemIdentity> resolveLatestStackRequestItem(
-    std::int16_t itemId, std::uint32_t aux
-) {
-    auto level = ll::service::getLevel();
-    if (!level || aux > 32767) { return std::nullopt; }
-    auto definition = level->getItemRegistry().getItem(itemId).lock();
-    if (!definition.get()) { return std::nullopt; }
-    ItemStack item;
-    item.reinit(*definition.get(), 1, static_cast<int>(aux));
-    if (item.isNull() || item.getId() != itemId) { return std::nullopt; }
-    return packet_adapters::P1001StackRequestItemIdentity{
-        item.getTypeName(), item.mBlock ? static_cast<std::uint32_t>(item.mBlock->mNetworkId) : 0
-    };
-}
-
-std::optional<packet_adapters::ItemIdentity> ResolveLatestNamedItem(
-    std::string_view name, std::uint32_t metadata) {
-  auto level = ll::service::getLevel();
-  if (!level || metadata > 32767) return std::nullopt;
-  auto definition = level->getItemRegistry().getItem(HashedString(name)).lock();
-  if (!definition.get()) return std::nullopt;
-  ItemStack item;
-  item.reinit(*definition.get(), 1, static_cast<int>(metadata));
-  if (item.isNull() || item.getTypeName() != name) return std::nullopt;
-  return packet_adapters::ItemIdentity{
-      item.getTypeName(),
-      item.mBlock ? static_cast<std::uint32_t>(item.mBlock->mNetworkId) : 0};
-}
-#endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 constexpr int kP1001Protocol = 1001;
@@ -1106,7 +1077,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 if (!record.spawnForwarded) break;
                 const auto status = PrepareP2193InventoryIngress(
                     captured, record, lock, id, frame, offset,
-                    resolveLatestStackRequestItem, ResolveLatestNamedItem);
+                    native::ResolveNumericItem, native::ResolveNamedItem);
                 if (status) return *status;
                 break;
               }
@@ -1221,7 +1192,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           auto packetId = *header & 0x3ffU;
           packet_adapters::P1001TransactionResolvers transactionResolvers;
           if (packetId == 30 || packetId == 31 || packetId == 144) {
-            transactionResolvers.item = resolveLatestStackRequestItem;
+            transactionResolvers.item = native::ResolveNumericItem;
             transactionResolvers.block =
                 [&](std::array<std::int32_t, 3> const& coordinates)
                 -> std::optional<std::uint32_t> {
@@ -1402,7 +1373,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               inventoryStatus =
                   packet_adapters::convertP1001ItemStackRequestFrameToP2225(
                       frame, converted, &inventoryCounts,
-                      resolveLatestStackRequestItem);
+                      native::ResolveNumericItem);
             }
             accepted =
                 inventoryStatus ==
@@ -1722,73 +1693,6 @@ void MagicStar::RejectLatestIngressSelection(
   } catch (...) {}
 }
 
-NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
-    P2168IngressSelection const& snapshot, std::string& frame) noexcept {
-  const auto& selected = snapshot.connection;
-  try {
-    std::size_t offset = 0;
-    const auto header =
-        packet_adapters::wire::readVarUInt<std::uint32_t>(frame, offset);
-    if (!header || *header > 0x3fffU) {
-      RejectLatestIngressSelection(selected);
-      return NetworkPeer::DataStatus::BrokenData;
-    }
-    const auto packet_id = *header & 0x3ffU;
-    packet_adapters::P2168ItemAccess access{
-        selected.item_binding.get(), resolveLatestStackRequestItem,
-        ResolveLatestNamedItem};
-    packet_adapters::P2168TransactionResolvers transaction;
-    transaction.item = access;
-    transaction.block = [&](const std::array<std::int32_t, 3>& coordinates)
-        -> std::optional<std::uint32_t> {
-      // The snapshot retains no map references. World access stays on the
-      // observed simulation thread and never loads a chunk for a client claim.
-      if (std::this_thread::get_id() != snapshot.simulation_thread ||
-          (*header >> 10) != 0 || !snapshot.player_runtime_id) {
-        return std::nullopt;
-      }
-      {
-        std::scoped_lock lock(mIngressMutex);
-        auto* record = FindP2168RegistrySendRecord(
-            selected.connection_identity, selected);
-        if (!record || !record->startGameForwarded ||
-            record->startGameRuntimeId != *snapshot.player_runtime_id ||
-            mLatestLevelThread != snapshot.simulation_thread) {
-          return std::nullopt;
-        }
-      }
-      const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
-      if (!session || session->protocol != 2168 ||
-          session->state != SessionState::Authenticated ||
-          session->connectionToken != selected.connection_identity.connectionToken) {
-        return std::nullopt;
-      }
-      auto level = ll::service::getLevel();
-      if (!level) return std::nullopt;
-      auto player = level->getRuntimePlayer(
-          ActorRuntimeID{*snapshot.player_runtime_id});
-      if (!player) return std::nullopt;
-      auto& source = player->getDimensionBlockSource();
-      BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
-      if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
-      return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
-    };
-
-    const auto& authenticatedPlayer = snapshot.authenticated_player;
-    const auto boundUuid =
-        authenticatedPlayer && snapshot.player_runtime_id == authenticatedPlayer->runtime_id
-            ? std::optional<std::string_view>{authenticatedPlayer->uuid}
-            : std::nullopt;
-    const packet_adapters::P2168IngressPlayerView player{
-        snapshot.player_runtime_id, snapshot.player_unique_id, boundUuid};
-    auto prepared = packet_adapters::PrepareP2168IngressPayload(
-        frame, *header, offset, player, transaction);
-    return CommitP2168IngressFrame(snapshot, packet_id, prepared, frame);
-  } catch (...) {
-    RejectLatestIngressSelection(selected);
-    return NetworkPeer::DataStatus::BrokenData;
-  }
-}
 
 void MagicStar::ObserveP2168Telemetry(LatestConnectionSelection const& selected,
                                       packet_adapters::P2168TelemetryStatus status) noexcept {
@@ -2758,7 +2662,7 @@ bool MagicStar::validateLatestInventoryAbi() {
         ItemStack stone;
         stone.reinit(std::string_view{"minecraft:stone"}, 2, 0);
         if (stone.isNull()) { return false; }
-        auto identity = resolveLatestStackRequestItem(stone.getId(), 0);
+        auto identity = native::ResolveNumericItem(stone.getId(), 0);
         if (!identity || identity->identifier != "minecraft:stone") {
             logger.warn("MagicStar latest_inventory_request stage=results_guard_rejected phase=item_identity resolved={} named={} item_id={}",
                 identity.has_value(), identity && identity->identifier == "minecraft:stone", stone.getId());
@@ -2792,7 +2696,7 @@ bool MagicStar::validateLatestInventoryAbi() {
             results.append("\1\0\0\0\0\0", 6);
             expectedResults.append("\1\0\0\0\0\0", 6);
             auto resultStatus = packet_adapters::convertP1001ItemStackRequestBodyToP2225(
-                results, target, nullptr, resolveLatestStackRequestItem);
+                results, target, nullptr, native::ResolveNumericItem);
             if (itemCount == 0) {
                 if (resultStatus != packet_adapters::ItemStackRequestConversionStatus::Unsupported) { return false; }
                 continue;
@@ -2820,7 +2724,7 @@ bool MagicStar::validateLatestInventoryAbi() {
             }
             for (std::size_t end = 0; end < results.size(); ++end) {
                 if (packet_adapters::convertP1001ItemStackRequestBodyToP2225(
-                        std::string_view(results).substr(0, end), target, nullptr, resolveLatestStackRequestItem)
+                        std::string_view(results).substr(0, end), target, nullptr, native::ResolveNumericItem)
                         == packet_adapters::ItemStackRequestConversionStatus::Converted || target != expectedResults) { return false; }
             }
             logger.info("MagicStar latest_inventory_request stage=native_results_verified items={} bytes={} target_bytes={}",
@@ -2982,7 +2886,7 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
         if (!verify(0, 1)) { throw 0; }
         phase = "use_item_and_embedded";
         packet_adapters::P1001TransactionResolvers resolvers{
-            resolveLatestStackRequestItem,
+            native::ResolveNumericItem,
             [](auto const&) -> std::optional<std::uint32_t> { return 2150698529U; }
         };
         // Independent pinned Go writers generated these two standalone uses and
@@ -3062,7 +2966,7 @@ bool MagicStar::validateLatestInventoryTransactionAbi() {
             std::string target;
             bool converted = fixture.id == MinecraftPacketIds::InventoryTransaction
                 ? packet_adapters::convertP1001InventoryTransactionBodyToP2225(fixture.body, target, resolvers) == Status::Converted
-                : packet_adapters::convertP1001ItemStackRequestBodyToP2225(fixture.body, target, nullptr, resolveLatestStackRequestItem)
+                : packet_adapters::convertP1001ItemStackRequestBodyToP2225(fixture.body, target, nullptr, native::ResolveNumericItem)
                     == packet_adapters::ItemStackRequestConversionStatus::Converted;
             if (!converted) { throw 0; }
             auto decoded = MinecraftPackets::createPacket(fixture.id);
