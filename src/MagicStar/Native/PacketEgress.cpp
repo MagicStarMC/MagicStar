@@ -4,6 +4,7 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
+#include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #include "MagicStar/PacketAdapters/P2225ActorData.h"
@@ -229,129 +230,6 @@ void SendP2168ItemRegistry(
 }
 
 template <typename NativeSend>
-void SendP2168Recipes(
-    MagicStar& plugin,
-    NetworkIdentifier const& source,
-    Packet const& packet,
-    SubClientId recipientSubId,
-    LatestConnectionSelection const& selected,
-    NativeSend& origin
-) {
-    using Status = packet_adapters::P2225InventoryConversionStatus;
-    const auto reject = [&](MinecraftPacketIds id) {
-        plugin.getSelf().getLogger().warn(
-            "MagicStar p2168_join stage=outbound_rejected sequence={} packet_id={}",
-            selected.sequence, static_cast<int>(id));
-        plugin.rejectLatestStartGame(source, recipientSubId, selected);
-    };
-    if (!selected.item_binding || recipientSubId != SubClientId::PrimaryClient ||
-        packet.mSenderSubId != SubClientId::PrimaryClient) {
-        reject(packet.getId());
-        return;
-    }
-    try {
-        BinaryStream stream;
-        packet.write(stream);
-        auto pending = std::make_unique<packet_adapters::P1001BodyPacket>(
-            packet, std::move(stream.mBuffer));
-        P2168RecipeState::Catalog catalog;
-        const auto traffic = packet.getId() == MinecraftPacketIds::CraftingData
-                                 ? RecipeTraffic::Directory : RecipeTraffic::Unlocks;
-        switch (plugin.RouteP2168RecipeSend(source, selected, traffic, pending, catalog)) {
-        case RecipeRoute::Deferred:
-            return;
-        case RecipeRoute::Rejected:
-            reject(packet.getId());
-            return;
-        case RecipeRoute::Ready:
-            break;
-        }
-        while (pending) {
-            std::string target;
-            P2168RecipeState::Catalog published;
-            Status status;
-            const auto id = pending->getId();
-            if (id == MinecraftPacketIds::CraftingData) {
-                using Catalog = packet_adapters::P2168RecipeCatalog;
-                auto next = catalog ? std::make_shared<Catalog>(*catalog) : std::make_shared<Catalog>();
-                status = packet_adapters::ConvertP2225CraftingDataToP2168(
-                    pending->body(), *selected.item_binding, target, nullptr, next.get());
-                published = std::move(next);
-            } else {
-                status = packet_adapters::ConvertP2225RecipeUnlocksToP2168(pending->body(), *catalog, target);
-            }
-            if (status != Status::Converted || !plugin.IsLatestConnectionCurrent(source, selected)) {
-                reject(id);
-                return;
-            }
-            const packet_adapters::P1001BodyPacket projected(*pending, std::move(target));
-            origin(source, projected, recipientSubId);
-            pending.reset();
-            if (!plugin.AdvanceP2168RecipeSend(source, selected, std::move(published), pending, catalog)) {
-                // An identity collision can invalidate a still-retained record.
-                // Retire that sender so it cannot later expose a stuck queue.
-                plugin.rejectLatestStartGame(source, recipientSubId, selected);
-                return;
-            }
-        }
-    } catch (...) {
-        plugin.rejectLatestStartGame(source, recipientSubId, selected);
-    }
-}
-
-template <typename NativeSend>
-void SendP2193Recipes(
-    MagicStar& plugin,
-    NetworkIdentifier const& source,
-    Packet const& packet,
-    SubClientId recipientSubId,
-    LatestConnectionSelection const& selected,
-    NativeSend& origin
-) {
-    using Disposition = P2193WorldSendDisposition;
-    using packet_adapters::DescribeP2193WorldPacket;
-    auto id = packet.getId();
-    const auto route = DescribeP2193WorldPacket(static_cast<std::uint32_t>(id));
-    try {
-        const auto world = plugin.SelectP2193RecipeSend(selected, route);
-        if (world.disposition == Disposition::Skip) return;
-        if (world.disposition == Disposition::Forward) {
-            BinaryStream stream;
-            packet.write(stream);
-            auto pending = std::make_unique<packet_adapters::P1001BodyPacket>(
-                packet, std::move(stream.mBuffer));
-            P2193RecipeState::Catalog catalog;
-            const auto traffic = id == MinecraftPacketIds::CraftingData
-                                     ? RecipeTraffic::Directory : RecipeTraffic::Unlocks;
-            const auto decision = plugin.RouteP2193RecipeSend(selected, world.itemBinding, traffic, pending, catalog);
-            if (decision == RecipeRoute::Deferred) return;
-            if (decision == RecipeRoute::Ready) {
-                for (;;) {
-                    id = pending->getId();
-                    auto projection = packet_adapters::PrepareP2193WorldPayload(
-                        DescribeP2193WorldPacket(static_cast<std::uint32_t>(id)),
-                        std::string(pending->body()), {0, world.itemBinding.get(), catalog.get(), nullptr});
-                    if (projection.disposition == Disposition::Reject) break;
-                    if (projection.disposition == Disposition::Forward) {
-                        if (!plugin.IsLatestConnectionCurrent(source, selected)) break;
-                        const packet_adapters::P1001BodyPacket outgoing(*pending, std::move(projection.bytes));
-                        origin(source, outgoing, recipientSubId);
-                    }
-                    pending.reset();
-                    if (!plugin.AdvanceP2193RecipeSend(
-                            selected, world.itemBinding, std::move(projection.nextRecipes), pending, catalog)) break;
-                    if (!pending) return;
-                }
-            }
-        }
-        plugin.getSelf().getLogger().info(
-            "MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
-            selected.sequence, static_cast<int>(id));
-    } catch (...) {}
-    plugin.rejectLatestStartGame(source, recipientSubId, selected);
-}
-
-template <typename NativeSend>
 void SendP2193Packet(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
@@ -532,7 +410,7 @@ void SendP2193Packet(
       case MinecraftPacketIds::CraftingData:
       case MinecraftPacketIds::UnlockedRecipes:
         if (disposition != LatestStartGameDisposition::Reject)
-          SendP2193Recipes(plugin, source, packet, recipientSubId, selected, origin);
+          plugin.SendP2193Recipes(source, packet, recipientSubId, selected, origin);
         return;
       case MinecraftPacketIds::Disconnect:
         if (IsP2193TerminalControl(packet)) sendControl();
@@ -851,7 +729,7 @@ void SendP2168Packet(
       return;
     }
     if (id == MinecraftPacketIds::CraftingData || id == MinecraftPacketIds::UnlockedRecipes) {
-      SendP2168Recipes(plugin, source, packet, recipientSubId, selected, origin);
+      plugin.SendP2168Recipes(source, packet, recipientSubId, selected, origin);
       return;
     }
     try {
@@ -1668,9 +1546,7 @@ void native::sendSingle(
     LatestConnectionSelection selected;
     try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
     DispatchLatestSend(plugin, source, packet, recipientSubId, selected,
-        [&network, sendOriginal](NetworkIdentifier const& target, Packet const& outgoing, SubClientId subId) {
-            sendOriginal(network, target, outgoing, subId);
-        });
+        PacketSend{network, sendOriginal});
 }
 
 void native::sendBroadcast(
@@ -1744,9 +1620,7 @@ void native::sendBroadcast(
             if (target.selection.protocol == 2168 && blockTargets2168 > 1) blockBody = &blockBody2168;
             if (target.selection.protocol == 2193 && blockTargets2193 > 1) blockBody = &blockBody2193;
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                [&network, sendOriginal](NetworkIdentifier const& source, Packet const& outgoing, SubClientId subId) {
-                    sendOriginal(network, source, outgoing, subId);
-                }, blockBody);
+                PacketSend{network, sendOriginal}, blockBody);
         }
     }
 }

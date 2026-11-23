@@ -73,6 +73,10 @@ class NativeMod;
 
 namespace magicstar {
 
+namespace native {
+struct PacketSend;
+}
+
 enum class RequestDisposition {
     PassOriginal,
     NativeVersionReject,
@@ -245,14 +249,9 @@ public:
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193SoundPacket);
     P2193SoundDelivery::PacketPtr NextP2193Sound(LatestConnectionSelection const&);
     bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
-    P2193WorldPublication::Selection SelectP2193RecipeSend(
-        LatestConnectionSelection const&, packet_adapters::P2193WorldRoute);
-    RecipeRoute RouteP2193RecipeSend(
-        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, RecipeTraffic,
-        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
-    bool AdvanceP2193RecipeSend(
-        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, P2193RecipeState::Catalog,
-        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
+    void SendP2193Recipes(
+        NetworkIdentifier const&, Packet const&, SubClientId,
+        LatestConnectionSelection const&, native::PacketSend const&);
     enum class P2193CommandCatalog { Pending, Published };
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
@@ -281,12 +280,9 @@ public:
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
         std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
-    RecipeRoute RouteP2168RecipeSend(
-        NetworkIdentifier const&, LatestConnectionSelection const&,
-        RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
-    bool AdvanceP2168RecipeSend(
-        NetworkIdentifier const&, LatestConnectionSelection const&, P2168RecipeState::Catalog,
-        P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    void SendP2168Recipes(
+        NetworkIdentifier const&, Packet const&, SubClientId,
+        LatestConnectionSelection const&, native::PacketSend const&);
     bool CommitP2168ItemRegistrySend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&
@@ -444,6 +440,20 @@ private:
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
+    RecipeRoute RouteP2168RecipeSend(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    bool AdvanceP2168RecipeSend(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168RecipeState::Catalog,
+        P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
+    P2193WorldPublication::Selection SelectP2193RecipeSend(
+        LatestConnectionSelection const&, packet_adapters::P2193WorldRoute);
+    RecipeRoute RouteP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, RecipeTraffic,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
+    bool AdvanceP2193RecipeSend(
+        LatestConnectionSelection const&, P2193WorldPublication::Binding const&, P2193RecipeState::Catalog,
+        P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
     void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
     std::vector<P2168DisconnectRequest> mP2168Disconnects;

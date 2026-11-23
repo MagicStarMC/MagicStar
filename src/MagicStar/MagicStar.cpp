@@ -835,36 +835,6 @@ bool MagicStar::SetP2193CommandCatalog(
   return true;
 }
 
-P2193WorldPublication::Selection MagicStar::SelectP2193RecipeSend(
-    LatestConnectionSelection const& expected, packet_adapters::P2193WorldRoute route) {
-  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
-  std::scoped_lock lock(mIngressMutex);
-  const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record) return {};
-  return record->p2193_world.select(
-      route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
-}
-
-RecipeRoute MagicStar::RouteP2193RecipeSend(
-    LatestConnectionSelection const& expected, P2193WorldPublication::Binding const& binding,
-    RecipeTraffic traffic, P2193RecipeState::PendingPacket& packet, P2193RecipeState::Catalog& catalog) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->p2193_world.itemBinding() != binding) return RecipeRoute::Rejected;
-  return record->p2193_recipes.route(traffic, packet, catalog);
-}
-
-bool MagicStar::AdvanceP2193RecipeSend(
-    LatestConnectionSelection const& expected, P2193WorldPublication::Binding const& binding,
-    P2193RecipeState::Catalog published, P2193RecipeState::PendingPacket& next,
-    P2193RecipeState::Catalog& catalog) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->p2193_world.itemBinding() != binding) return false;
-  record->p2193_recipes.advance(std::move(published), next, catalog);
-  return true;
-}
-
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
     BatchedNetworkPeer const* peer) {
   std::scoped_lock lock(mIngressMutex);
@@ -1677,32 +1647,6 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
   }
   auto* record = mIngressConnections.findUnique(expected);
   return record && record->loginState == LatestLoginState::Forwarded ? record : nullptr;
-}
-
-RecipeRoute MagicStar::RouteP2168RecipeSend(
-    NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    RecipeTraffic traffic, P2168RecipeState::PendingPacket& packet,
-    P2168RecipeState::Catalog& catalog) {
-  const auto identity = sessionIdentity(source);
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || !expected.item_binding ||
-      record->p2168_inventory.binding() != expected.item_binding) {
-    return RecipeRoute::Rejected;
-  }
-  return record->p2168_recipes.route(traffic, packet, catalog);
-}
-
-bool MagicStar::AdvanceP2168RecipeSend(
-    NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    P2168RecipeState::Catalog published, P2168RecipeState::PendingPacket& next,
-    P2168RecipeState::Catalog& catalog) {
-  const auto identity = sessionIdentity(source);
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindP2168RegistrySendRecord(identity, expected);
-  if (!record || record->p2168_inventory.binding() != expected.item_binding) return false;
-  record->p2168_recipes.advance(std::move(published), next, catalog);
-  return true;
 }
 
 void MagicStar::MarkLatestClosing(IngressRecord& record,
