@@ -188,39 +188,43 @@ void native::handleLegacyLogin(
   }
 }
 
-std::optional<NetworkPeer::DataStatus> MagicStar::PrepareP2193InventoryIngress(
-    LatestConnectionSelection const& captured, IngressRecord const& record, std::unique_lock<std::mutex>& lock,
-    MinecraftPacketIds id, std::string& frame, std::size_t body_offset,
-    packet_adapters::P2193NumericItemResolver resolve_item, packet_adapters::P2168NamedItemResolver resolve_name) {
-  using DataStatus = NetworkPeer::DataStatus;
-  const auto authenticated = [&] {
-    const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
-    return session && session->protocol == 2193 &&
-           session->state == SessionState::Authenticated &&
-           session->connectionToken == captured.connection_identity.connectionToken;
-  };
+std::optional<P2193InventoryIngressSelection> MagicStar::SelectP2193InventoryIngress(
+    LatestConnectionSelection const& captured, IngressRecord const& record) {
   const auto binding = record.p2193_world.itemBinding();
-  const auto boundPlayer = record.authenticated_player;
-  const auto runtime = record.startGameRuntimeId;
-  const auto simulation = mLatestLevelThread;
-  if (!binding || !boundPlayer || boundPlayer->runtime_id != runtime || !authenticated())
-    return DataStatus::NoData;
+  const auto& player = record.authenticated_player;
+  if (!binding || !player || player->runtime_id != record.startGameRuntimeId) return std::nullopt;
+  const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
+  if (!session || session->protocol != 2193 || session->state != SessionState::Authenticated ||
+      session->connectionToken != captured.connection_identity.connectionToken) return std::nullopt;
+  return P2193InventoryIngressSelection{captured, binding, *player, mLatestLevelThread};
+}
 
-  const auto ownsInput = [&] {
-    const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
-    return current && current->spawnForwarded &&
-           current->authenticated_player == boundPlayer &&
-           current->p2193_world.itemBinding() == binding &&
-           current->startGameRuntimeId == runtime && authenticated();
-  };
+bool MagicStar::IsP2193InventoryInputCurrentLocked(P2193InventoryIngressSelection const& snapshot) {
+  const auto& selected = snapshot.connection;
+  const auto* current = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+  if (!current || !current->spawnForwarded || current->authenticated_player != snapshot.player ||
+      current->p2193_world.itemBinding() != snapshot.item_binding ||
+      current->startGameRuntimeId != snapshot.player.runtime_id) return false;
+  const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
+  return session && session->protocol == 2193 && session->state == SessionState::Authenticated &&
+         session->connectionToken == selected.connection_identity.connectionToken;
+}
+
+P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
+    P2193InventoryIngressSelection const& snapshot, MinecraftPacketIds id,
+    std::string const& frame, std::size_t body_offset,
+    packet_adapters::P2193NumericItemResolver resolve_item, packet_adapters::P2168NamedItemResolver resolve_name) {
+  const auto runtime = snapshot.player.runtime_id;
+  const auto& binding = snapshot.item_binding;
   const auto blockAtPlayer = [&](const std::array<std::int32_t, 3>& coordinates)
       -> std::optional<std::uint32_t> {
     // Use the authenticated player's loaded world to recover the
     // native source of any many-to-one display projection.
-    if (std::this_thread::get_id() != simulation) return std::nullopt;
+    if (std::this_thread::get_id() != snapshot.simulation_thread) return std::nullopt;
     {
       std::scoped_lock check(mIngressMutex);
-      if (mLatestLevelThread != simulation || !ownsInput()) return std::nullopt;
+      if (mLatestLevelThread != snapshot.simulation_thread || !IsP2193InventoryInputCurrentLocked(snapshot))
+        return std::nullopt;
     }
     auto level = ll::service::getLevel();
     if (!level) return std::nullopt;
@@ -233,8 +237,6 @@ std::optional<NetworkPeer::DataStatus> MagicStar::PrepareP2193InventoryIngress(
   };
   const auto body = std::string_view(frame).substr(body_offset);
   std::string converted;
-  // Native item and block resolution can reenter game code.
-  lock.unlock();
   using Status = packet_adapters::P2193InventoryStatus;
   Status status;
   if (id == MinecraftPacketIds::PlayerEquipment) {
@@ -247,13 +249,38 @@ std::optional<NetworkPeer::DataStatus> MagicStar::PrepareP2193InventoryIngress(
         ? packet_adapters::ConvertP2193TransactionToP2225(body, converted, access)
         : packet_adapters::ConvertP2193GameplayInputToP2225(body, converted, access);
   }
-  lock.lock();
-  if (!ownsInput() || status == Status::Unsupported) return DataStatus::NoData;
-  if (status != Status::Converted) return std::nullopt;
-  std::string replacement(frame.substr(0, body_offset));
-  replacement.append(converted);
-  frame.swap(replacement);
-  return DataStatus::HasData;
+  P2193PreparedInventoryIngress prepared{status, {}, {}};
+  if (status == Status::Converted) {
+    try {
+      prepared.frame = frame.substr(0, body_offset);
+      prepared.frame.append(converted);
+    } catch (...) {
+      // The former locked path discarded stale input before assembling its
+      // frame. Preserve that ordering for failures while allocating outside.
+      prepared.assembly_error = std::current_exception();
+    }
+  }
+  return prepared;
+}
+
+NetworkPeer::DataStatus MagicStar::CommitP2193InventoryIngress(
+    P2193InventoryIngressSelection const& snapshot, MinecraftPacketIds id,
+    P2193PreparedInventoryIngress& prepared, std::string& frame) {
+  using DataStatus = NetworkPeer::DataStatus;
+  using Status = packet_adapters::P2193InventoryStatus;
+  std::unique_lock lock(mIngressMutex);
+  if (!IsP2193InventoryInputCurrentLocked(snapshot) || prepared.status == Status::Unsupported)
+    return DataStatus::NoData;
+  if (prepared.status == Status::Converted) {
+    if (prepared.assembly_error) std::rethrow_exception(prepared.assembly_error);
+    frame.swap(prepared.frame);
+    return DataStatus::HasData;
+  }
+  lock.unlock();
+  RejectLatestIngressSelection(snapshot.connection);
+  getSelf().getLogger().info("MagicStar p2193_join stage=ingress_rejected sequence={} packet_id={}",
+                             snapshot.connection.sequence, static_cast<std::uint32_t>(id));
+  return DataStatus::BrokenData;
 }
 
 NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
