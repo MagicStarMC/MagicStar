@@ -1075,11 +1075,13 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               case MinecraftPacketIds::ItemStackRequest:
               case MinecraftPacketIds::PlayerEquipment: {
                 if (!record.spawnForwarded) break;
-                const auto status = PrepareP2193InventoryIngress(
-                    captured, record, lock, id, frame, offset,
+                const auto snapshot = SelectP2193InventoryIngress(captured, record);
+                if (!snapshot) return DataStatus::NoData;
+                lock.unlock();
+                auto prepared = PrepareP2193InventoryIngress(
+                    *snapshot, id, frame, offset,
                     native::ResolveNumericItem, native::ResolveNamedItem);
-                if (status) return *status;
-                break;
+                return CommitP2193InventoryIngress(*snapshot, id, prepared, frame);
               }
               case MinecraftPacketIds::PlayerAction: {
                 if (!record.spawnForwarded) break;

@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -130,6 +131,7 @@ class P2168RecipeCatalog;
 struct P2168PreparedIngress;
 enum class P2168LevelEventStatus;
 enum class P2168TelemetryStatus;
+enum class P2193InventoryStatus;
 }
 
 struct P2193PreparedWorldPacket {
@@ -181,6 +183,19 @@ struct P2168IngressSelection {
   std::optional<std::int64_t> player_unique_id;
   std::optional<AuthenticatedPlayerIdentity> authenticated_player;
   std::thread::id simulation_thread;
+};
+
+struct P2193InventoryIngressSelection {
+  LatestConnectionSelection connection;
+  P2193WorldPublication::Binding item_binding;
+  AuthenticatedPlayerIdentity player;
+  std::thread::id simulation_thread;
+};
+
+struct P2193PreparedInventoryIngress {
+  packet_adapters::P2193InventoryStatus status;
+  std::string frame;
+  std::exception_ptr assembly_error;
 };
 
 enum class P2168DisconnectRoute { Transport, Player };
@@ -428,11 +443,17 @@ private:
     bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
-    // The caller owns mIngressMutex on entry and on normal return.
-    std::optional<NetworkPeer::DataStatus> PrepareP2193InventoryIngress(
-        LatestConnectionSelection const&, IngressRecord const&, std::unique_lock<std::mutex>&,
-        MinecraftPacketIds, std::string& frame, std::size_t body_offset,
+    // The caller holds mIngressMutex while selecting or checking the snapshot.
+    std::optional<P2193InventoryIngressSelection> SelectP2193InventoryIngress(
+        LatestConnectionSelection const&, IngressRecord const&);
+    bool IsP2193InventoryInputCurrentLocked(P2193InventoryIngressSelection const&);
+    P2193PreparedInventoryIngress PrepareP2193InventoryIngress(
+        P2193InventoryIngressSelection const&, MinecraftPacketIds,
+        std::string const& frame, std::size_t body_offset,
         packet_adapters::P2193NumericItemResolver, packet_adapters::P2168NamedItemResolver);
+    NetworkPeer::DataStatus CommitP2193InventoryIngress(
+        P2193InventoryIngressSelection const&, MinecraftPacketIds,
+        P2193PreparedInventoryIngress&, std::string& frame);
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
