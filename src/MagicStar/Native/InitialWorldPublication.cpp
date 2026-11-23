@@ -3,6 +3,17 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 
 #include "MagicStar/Native/NetworkIdentity.h"
+#include "MagicStar/Native/PacketBodyDigest.h"
+#include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
+#include "MagicStar/PacketAdapters/p2168_item_registry.h"
+#include "ll/api/mod/NativeMod.h"
+#include "mc/deps/core/utility/BinaryStream.h"
+#include "mc/network/MinecraftPacketIds.h"
+
+#include <memory>
+#include <string>
 
 #include <utility>
 
@@ -77,6 +88,100 @@ void MagicStar::CompleteP2168StartGame(
     exact->startGamePlayerUniqueId = player.unique_id;
   } catch (...) {
   }
+}
+
+P2168InventoryDelivery MagicStar::PrepareP2168InventoryPacket(
+    NetworkIdentifier const& source, Packet const& packet,
+    LatestConnectionSelection const& selected, std::uint32_t packet_id,
+    std::string&& native, std::string& target) {
+    using Delivery = P2168InventoryDelivery;
+    using Status = packet_adapters::P2168InventoryStatus;
+    if (selected.item_binding) {
+      const auto status = packet_adapters::ConvertP2168BoundInventory(
+          packet_id, native, target, *selected.item_binding);
+      return status == Status::Converted ? Delivery::kImmediate : Delivery::kRejected;
+    }
+    if (native.empty() || native.size() > packet_adapters::kP2168InventoryBodyBudget)
+      return Delivery::kRejected;
+
+    auto status = packet_adapters::ConvertP2168BootstrapInventory(packet_id, native, target);
+    auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(native));
+    std::shared_ptr<const packet_adapters::P2168ItemBinding> binding;
+    const auto delivery = RouteP2168EarlyInventory(source, selected, status, saved, binding);
+    if (delivery != Delivery::kImmediate) return delivery;
+    if (binding) {
+      status = packet_adapters::ConvertP2168BoundInventory(packet_id, saved->body(), target, *binding);
+    }
+    return status == Status::Converted ? Delivery::kImmediate : Delivery::kRejected;
+}
+
+void MagicStar::SendP2168ItemRegistry(
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId,
+    LatestConnectionSelection const& selected,
+    native::PacketSend const& origin
+) {
+    try {
+      // A single binding is published for the primary player's connection.
+      if (selected.disposition != LatestStartGameDisposition::Convert ||
+          recipientSubId != SubClientId::PrimaryClient ||
+          packet.mSenderSubId != SubClientId::PrimaryClient) {
+        rejectLatestStartGame(source, recipientSubId, selected);
+        return;
+      }
+      BinaryStream stream;
+      packet.write(stream);
+      packet_adapters::P2168PreparedItemRegistry prepared;
+      if (packet_adapters::PrepareP2168ItemRegistry(
+              stream.mBuffer, native::Sha256Lowercase, prepared) !=
+          packet_adapters::P2168ItemRegistryStatus::Converted) {
+        rejectLatestStartGame(source, recipientSubId, selected);
+        return;
+      }
+      packet_adapters::P1001BodyPacket registry_packet(
+          packet, std::move(prepared.body));
+      const auto binding = std::move(prepared.binding);
+      if (!BeginP2168ItemRegistrySend(source, selected) ||
+          !IsLatestConnectionCurrent(source, selected)) {
+        rejectLatestStartGame(source, recipientSubId, selected);
+        return;
+      }
+      // The native send runs without the ingress lock; publication rechecks
+      // this generation.
+      origin(source, registry_packet, recipientSubId);
+      std::size_t flushed = 0;
+      for (;;) {
+        P2168InventoryBatch pending;
+        if (!CommitP2168ItemRegistrySend(source, selected, binding, pending)) {
+          rejectLatestStartGame(source, recipientSubId, selected);
+          return;
+        }
+        if (pending.empty()) break;
+        for (const auto& saved : pending) {
+          std::string target;
+          const auto status = packet_adapters::ConvertP2168BoundInventory(
+              static_cast<std::uint32_t>(saved->getId()), saved->body(), target, *binding);
+          if (status != packet_adapters::P2168InventoryStatus::Converted ||
+              !IsLatestConnectionCurrent(source, selected)) {
+            getSelf().getLogger().warn(
+                "MagicStar p2168_join stage=deferred_inventory_rejected sequence={} packet_id={} bytes={} status={}",
+                selected.sequence, static_cast<int>(saved->getId()), saved->body().size(), static_cast<int>(status));
+            rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          packet_adapters::P1001BodyPacket projected(*saved, std::move(target));
+          origin(source, projected, recipientSubId);
+          ++flushed;
+        }
+      }
+      if (flushed) {
+        getSelf().getLogger().info("MagicStar p2168_join stage=inventory_flushed sequence={} packets={}",
+                                          selected.sequence, flushed);
+      }
+    } catch (...) {
+      rejectLatestStartGame(source, recipientSubId, selected);
+    }
 }
 
 bool MagicStar::BeginP2168ItemRegistrySend(

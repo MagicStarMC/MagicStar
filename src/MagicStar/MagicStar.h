@@ -291,17 +291,15 @@ public:
         P2168StartGameIdentity);
     void CompleteP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
-    bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
-    P2168InventoryDelivery RouteP2168EarlyInventory(
-        NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
-        std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
+    void SendP2168ItemRegistry(
+        NetworkIdentifier const&, Packet const&, SubClientId,
+        LatestConnectionSelection const&, native::PacketSend const&);
+    P2168InventoryDelivery PrepareP2168InventoryPacket(
+        NetworkIdentifier const&, Packet const&, LatestConnectionSelection const&,
+        std::uint32_t packet_id, std::string&& native, std::string& target);
     void SendP2168Recipes(
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
-    bool CommitP2168ItemRegistrySend(
-        NetworkIdentifier const&, LatestConnectionSelection const&,
-        std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&
-    );
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
@@ -461,6 +459,13 @@ private:
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
+    bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
+    P2168InventoryDelivery RouteP2168EarlyInventory(
+        NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
+        std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
+    bool CommitP2168ItemRegistrySend(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&);
     RecipeRoute RouteP2168RecipeSend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
