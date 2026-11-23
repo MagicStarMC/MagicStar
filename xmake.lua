@@ -72,6 +72,7 @@ target("MagicStar")
         "src/MagicStar/Native/ConnectionClose.cpp",
         "src/MagicStar/Native/HookManager.cpp",
         "src/MagicStar/Native/InitialWorldPublication.cpp",
+        "src/MagicStar/Native/ItemRegistryAccess.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
         "src/MagicStar/Native/PacketIngress.cpp",
