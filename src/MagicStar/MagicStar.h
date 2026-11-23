@@ -30,6 +30,8 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/p2168_item.h"
+#    include "MagicStar/PacketAdapters/p2193_item.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
@@ -430,6 +432,11 @@ private:
     bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
+    // The caller owns mIngressMutex on entry and on normal return.
+    std::optional<NetworkPeer::DataStatus> PrepareP2193InventoryIngress(
+        LatestConnectionSelection const&, IngressRecord const&, std::unique_lock<std::mutex>&,
+        MinecraftPacketIds, std::string& frame, std::size_t body_offset,
+        packet_adapters::P2193NumericItemResolver, packet_adapters::P2168NamedItemResolver);
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,

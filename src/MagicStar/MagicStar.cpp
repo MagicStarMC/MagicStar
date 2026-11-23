@@ -59,8 +59,6 @@
 #    include "MagicStar/PacketAdapters/p2193_chat_commands.h"
 #    include "MagicStar/PacketAdapters/p2193_item_registry.h"
 #    include "MagicStar/PacketAdapters/p2193_actor.h"
-#    include "MagicStar/PacketAdapters/p2193_inventory.h"
-#    include "MagicStar/PacketAdapters/p2193_gameplay.h"
 #    include "MagicStar/PacketAdapters/p2193_actor_catalog.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_creative_content.h"
@@ -1136,68 +1134,11 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
               case MinecraftPacketIds::ItemStackRequest:
               case MinecraftPacketIds::PlayerEquipment: {
                 if (!record.spawnForwarded) break;
-                const auto authenticated = [&] {
-                  const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
-                  return session && session->protocol == 2193 &&
-                         session->state == SessionState::Authenticated &&
-                         session->connectionToken == captured.connection_identity.connectionToken;
-                };
-                const auto binding = record.p2193_world.itemBinding();
-                const auto boundPlayer = record.authenticated_player;
-                const auto runtime = record.startGameRuntimeId;
-                const auto simulation = mLatestLevelThread;
-                if (!binding || !boundPlayer || boundPlayer->runtime_id != runtime || !authenticated())
-                  return DataStatus::NoData;
-                const auto ownsInput = [&] {
-                  const auto* current = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
-                  return current && current->spawnForwarded &&
-                         current->authenticated_player == boundPlayer &&
-                         current->p2193_world.itemBinding() == binding &&
-                         current->startGameRuntimeId == runtime && authenticated();
-                };
-                const auto blockAtPlayer = [&](const std::array<std::int32_t, 3>& coordinates)
-                    -> std::optional<std::uint32_t> {
-                  // Use the authenticated player's loaded world to recover the
-                  // native source of any many-to-one display projection.
-                  if (std::this_thread::get_id() != simulation) return std::nullopt;
-                  {
-                    std::scoped_lock check(mIngressMutex);
-                    if (mLatestLevelThread != simulation || !ownsInput()) return std::nullopt;
-                  }
-                  auto level = ll::service::getLevel();
-                  if (!level) return std::nullopt;
-                  auto player = level->getRuntimePlayer(ActorRuntimeID{runtime});
-                  if (!player) return std::nullopt;
-                  auto& source = player->getDimensionBlockSource();
-                  const BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
-                  if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
-                  return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
-                };
-                std::string converted;
-                // Native item and block resolution can reenter game code.
-                lock.unlock();
-                using Status = packet_adapters::P2193InventoryStatus;
-                Status status;
-                if (id == MinecraftPacketIds::PlayerEquipment) {
-                  status = packet_adapters::ConvertP2193EquipmentBodyToP2225(
-                      body, converted, runtime, *binding, resolveLatestStackRequestItem);
-                } else if (id == MinecraftPacketIds::ItemStackRequest) {
-                  status = packet_adapters::ConvertP2193StackRequestToP2225(
-                      body, converted, *binding, ResolveLatestNamedItem);
-                } else {
-                  const packet_adapters::P2193InteractionAccess access{
-                      *binding, resolveLatestStackRequestItem, blockAtPlayer, ResolveLatestNamedItem};
-                  status = id == MinecraftPacketIds::InventoryTransaction
-                      ? packet_adapters::ConvertP2193TransactionToP2225(body, converted, access)
-                      : packet_adapters::ConvertP2193GameplayInputToP2225(body, converted, access);
-                }
-                lock.lock();
-                if (!ownsInput() || status == Status::Unsupported) return DataStatus::NoData;
-                if (status != Status::Converted) break;
-                std::string native(frame.substr(0, offset));
-                native.append(converted);
-                frame.swap(native);
-                return DataStatus::HasData;
+                const auto status = PrepareP2193InventoryIngress(
+                    captured, record, lock, id, frame, offset,
+                    resolveLatestStackRequestItem, ResolveLatestNamedItem);
+                if (status) return *status;
+                break;
               }
               case MinecraftPacketIds::PlayerAction: {
                 if (!record.spawnForwarded) break;
