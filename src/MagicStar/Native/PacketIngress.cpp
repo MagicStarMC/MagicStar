@@ -7,6 +7,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
+#    include "MagicStar/Native/LoadedBlockAccess.h"
 #    include "MagicStar/PacketAdapters/p2168_ingress.h"
 #    include "MagicStar/PacketAdapters/p2193_gameplay.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -188,6 +189,18 @@ void native::handleLegacyLogin(
   }
 }
 
+std::optional<std::uint32_t> native::ReadLoadedPlayerBlockNetworkId(
+    std::uint64_t runtimeId, const std::array<std::int32_t, 3>& coordinates) {
+  auto level = ll::service::getLevel();
+  if (!level) return std::nullopt;
+  auto player = level->getRuntimePlayer(ActorRuntimeID{runtimeId});
+  if (!player) return std::nullopt;
+  auto& source = player->getDimensionBlockSource();
+  const BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
+  if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
+  return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
+}
+
 std::optional<P2193InventoryIngressSelection> MagicStar::SelectP2193InventoryIngress(
     LatestConnectionSelection const& captured, IngressRecord const& record) {
   const auto binding = record.p2193_world.itemBinding();
@@ -226,14 +239,7 @@ P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
       if (mLatestLevelThread != snapshot.simulation_thread || !IsP2193InventoryInputCurrentLocked(snapshot))
         return std::nullopt;
     }
-    auto level = ll::service::getLevel();
-    if (!level) return std::nullopt;
-    auto player = level->getRuntimePlayer(ActorRuntimeID{runtime});
-    if (!player) return std::nullopt;
-    auto& source = player->getDimensionBlockSource();
-    const BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
-    if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
-    return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
+    return native::ReadLoadedPlayerBlockNetworkId(runtime, coordinates);
   };
   const auto body = std::string_view(frame).substr(body_offset);
   std::string converted;
@@ -324,15 +330,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
           session->connectionToken != selected.connection_identity.connectionToken) {
         return std::nullopt;
       }
-      auto level = ll::service::getLevel();
-      if (!level) return std::nullopt;
-      auto player = level->getRuntimePlayer(
-          ActorRuntimeID{*snapshot.player_runtime_id});
-      if (!player) return std::nullopt;
-      auto& source = player->getDimensionBlockSource();
-      BlockPos position{coordinates[0], coordinates[1], coordinates[2]};
-      if (!source.hasChunksAt(position, 0, true)) return std::nullopt;
-      return static_cast<std::uint32_t>(source.getBlock(position).mNetworkId);
+      return native::ReadLoadedPlayerBlockNetworkId(
+          *snapshot.player_runtime_id, coordinates);
     };
 
     const auto& authenticatedPlayer = snapshot.authenticated_player;
