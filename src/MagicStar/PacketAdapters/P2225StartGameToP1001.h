@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
-#include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/p2225_start_game_reader.h"
 
 namespace magicstar::packet_adapters {
 
@@ -12,151 +12,149 @@ struct P2225StartGameRegistryFields {
 };
 inline constexpr std::uint64_t kP1001BlockStateChecksum = 17428865979533043624ULL;
 
+namespace detail {
+class P1001StartGameProjection {
+public:
+    static constexpr bool allows_nil_rule = false;
+
+    explicit P1001StartGameProjection(std::string_view body) : body_(body) {
+        converted_.reserve(body.size());
+    }
+
+    template <class Member, class Value>
+    void Field(Member StartGameSnapshot::*, const Value&) {}
+
+    void Field(std::int32_t StartGameSnapshot::* member, std::int32_t value) {
+        if (member == &StartGameSnapshot::editor_world_type || member == &StartGameSnapshot::education_offer) {
+            unsupported_world_ |= value != 0;
+        }
+    }
+
+    void Field(bool StartGameSnapshot::* member, bool value) {
+        if (member == &StartGameSnapshot::created_in_editor || member == &StartGameSnapshot::exported_from_editor ||
+            member == &StartGameSnapshot::education_features_enabled) {
+            unsupported_world_ |= value;
+        }
+        if (member == &StartGameSnapshot::hashes) registry_.hashes = value;
+    }
+
+    void Field(std::uint8_t StartGameSnapshot::* member, std::uint8_t value) {
+        if (member == &StartGameSnapshot::editor_migration) unsupported_world_ |= value != 0;
+        if (member == &StartGameSnapshot::player_permissions) invalid_body_ |= value > 3;
+        if (member == &StartGameSnapshot::chat_restriction) invalid_body_ |= value > 2;
+    }
+
+    void Field(std::uint64_t StartGameSnapshot::* member, std::uint64_t value) {
+        if (member == &StartGameSnapshot::checksum) registry_.checksum = value;
+    }
+
+    void Rule(std::string_view, bool, const decltype(StartGameRule::value)&) {}
+    void Experiment(std::string_view, bool) {}
+
+    bool BlockDefinition(StartGameCursor& cursor, std::string_view) {
+        ReadLegacyNetworkNbtCompound(cursor);
+        return true;
+    }
+
+    bool PlayerProperties(StartGameCursor& cursor) {
+        ReadLegacyNetworkNbtCompound(cursor);
+        return true;
+    }
+
+    void JoinInformation(StartGameCursor& cursor) { ReadLegacyStartGameJoinInformation(cursor); }
+
+    bool Migration(std::size_t begin, std::size_t end) {
+        if (!CopyThrough(begin)) return false;
+        copied_ = end;
+        return true;
+    }
+
+    bool IntegerRule(std::size_t begin, std::size_t end, std::uint32_t bits) {
+        std::string encoded;
+        wire::appendVarUInt32(encoded, bits);
+        return Replace(begin, end, encoded);
+    }
+
+    bool Permission(std::size_t begin, std::size_t end, std::uint8_t value) {
+        const char encoded = static_cast<char>(value << 1);
+        return Replace(begin, end, std::string_view(&encoded, 1));
+    }
+
+    bool BlockList(std::size_t begin, std::size_t end, std::uint32_t count) {
+        registry_.blockProperties = count;
+        return Replace(begin, end, std::string_view("\0", 1));
+    }
+
+    bool Checksum(std::size_t begin, std::size_t end) {
+        std::array<char, 8> encoded{};
+        for (unsigned index = 0; index < encoded.size(); ++index) {
+            encoded[index] = static_cast<char>(kP1001BlockStateChecksum >> (8 * index));
+        }
+        return Replace(begin, end, std::string_view(encoded.data(), encoded.size()));
+    }
+
+    bool GenerationAndLogging(std::size_t generation, const StartGameCursor& cursor) {
+        const auto logging = cursor.offset();
+        if (!CopyThrough(logging)) return false;
+        if (cursor.valid()) converted_[converted_.size() - (logging - generation)] = '\0';
+        if (converted_.size() == kStartGameBodyBudget) return false;
+        converted_.push_back('\0'); // The old schema retains the Education chat logging field.
+        return true;
+    }
+
+    StartGameConversionStatus Finish(std::string& output, P2225StartGameRegistryFields& registry) {
+        using Status = StartGameConversionStatus;
+        if (invalid_body_) return Status::InvalidCanonicalBody;
+        if (unsupported_world_) return Status::UnsupportedWorld;
+        if (!registry_.hashes) return Status::UnsupportedPalette;
+        if (!CopyThrough(body_.size())) return Status::CapacityExceeded;
+        output.swap(converted_);
+        registry = registry_;
+        return Status::Converted;
+    }
+
+private:
+    // Keep edits in wire order. An earlier expansion can exhaust the budget
+    // before a later malformed field or target policy has been read.
+    bool CopyThrough(std::size_t end) {
+        const auto length = end - copied_;
+        if (length > kStartGameBodyBudget - converted_.size()) return false;
+        converted_.append(body_.substr(copied_, length));
+        copied_ = end;
+        return true;
+    }
+
+    bool Replace(std::size_t begin, std::size_t end, std::string_view bytes) {
+        if (!CopyThrough(begin) || bytes.size() > kStartGameBodyBudget - converted_.size()) {
+            return false;
+        }
+        converted_.append(bytes);
+        copied_ = end;
+        return true;
+    }
+
+    std::string_view body_;
+    std::string converted_;
+    std::size_t copied_ = 0;
+    P2225StartGameRegistryFields registry_;
+    bool unsupported_world_ = false;
+    bool invalid_body_ = false;
+};
+} // namespace detail
+
 // Registry output describes the source; target metadata comes from the exact native1001 oracle.
 [[nodiscard]] inline StartGameConversionStatus convertP2225StartGameToP1001(
     std::string_view body, std::string& output, P2225StartGameRegistryFields& registry
 ) {
-    if (body.size() > kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
+    using Status = StartGameConversionStatus;
+    if (body.size() > kStartGameBodyBudget) return Status::CapacityExceeded;
     detail::StartGameCursor cursor(body);
-    std::string converted;
-    converted.reserve(body.size());
-    std::size_t copied = 0;
-    auto copyThrough = [&](std::size_t end) {
-        auto length = end - copied;
-        if (length > kStartGameBodyBudget - converted.size()) { return false; }
-        converted.append(body.substr(copied, length));
-        copied = end;
-        return true;
-    };
-    cursor.var64();
-    cursor.var64();
-    cursor.vars(1);
-    for (unsigned index = 0; index < 5; ++index) { cursor.finiteFloat(); }
-    cursor.skip(10);
-    cursor.string();
-    cursor.vars(3);
-    cursor.booleans(1);
-    cursor.vars(4);
-    cursor.booleans(1);
-    auto editorWorld = cursor.signed32();
-    auto created = cursor.boolean();
-    auto exported = cursor.boolean();
-    auto migrationOffset = cursor.offset();
-    auto migration = cursor.byte();
-    if (!copyThrough(migrationOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-    copied = cursor.offset();
-    cursor.vars(1);
-    auto educationOffer = cursor.var32();
-    auto educationFeatures = cursor.boolean();
-    cursor.string();
-    cursor.finiteFloat();
-    cursor.finiteFloat();
-    cursor.booleans(3);
-    cursor.vars(2);
-    cursor.booleans(2);
-    auto rules = cursor.count(cursor.var32(), 3);
-    for (std::uint32_t index = 0; index < rules && cursor.valid(); ++index) {
-        cursor.string();
-        cursor.booleans(1);
-        switch (cursor.var32()) {
-        case 1: cursor.booleans(1); break;
-        case 2: {
-            auto valueOffset = cursor.offset();
-            auto value = cursor.little32();
-            if (!copyThrough(valueOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-            std::string encoded;
-            wire::appendVarUInt32(encoded, value);
-            if (encoded.size() > kStartGameBodyBudget - converted.size()) {
-                return StartGameConversionStatus::CapacityExceeded;
-            }
-            converted.append(encoded);
-            copied = cursor.offset();
-            break;
-        }
-        case 3: cursor.finiteFloat(); break;
-        default: return StartGameConversionStatus::InvalidCanonicalBody;
-        }
-    }
-    auto experiments = cursor.count(cursor.little32(), 2);
-    for (std::uint32_t index = 0; index < experiments && cursor.valid(); ++index) {
-        cursor.string();
-        cursor.booleans(1);
-    }
-    cursor.booleans(3);
-    auto permissionOffset = cursor.offset();
-    auto permission = cursor.byte();
-    if (!copyThrough(permissionOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-    if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
-    converted.push_back(static_cast<char>(permission << 1));
-    copied = cursor.offset();
-    cursor.skip(4);
-    cursor.booleans(10);
-    cursor.string();
-    cursor.skip(8);
-    cursor.booleans(1);
-    cursor.string();
-    cursor.string();
-    if (cursor.boolean()) { cursor.booleans(1); }
-    auto chatRestriction = cursor.byte();
-    cursor.booleans(1);
-    cursor.vars(1); // Editor policy exists in both schemas.
-    cursor.booleans(1); // Anonymous editor drops exists in both schemas.
-    cursor.string();
-    cursor.string();
-    cursor.string();
-    cursor.booleans(1);
-    cursor.vars(1);
-    cursor.booleans(1);
-    cursor.skip(8);
-    cursor.vars(1);
-    auto blocksOffset = cursor.offset();
-    auto blocks = cursor.count(cursor.var32(), 4);
-    for (std::uint32_t index = 0; index < blocks && cursor.valid(); ++index) {
-        cursor.string();
-        detail::ReadLegacyNetworkNbtCompound(cursor);
-    }
-    if (!copyThrough(blocksOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-    if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
-    converted.push_back('\0');
-    copied = cursor.offset();
-    cursor.string();
-    cursor.booleans(1);
-    cursor.string();
-    detail::ReadLegacyNetworkNbtCompound(cursor);
-    auto checksumOffset = cursor.offset();
-    std::uint64_t checksum = 0;
-    for (unsigned shift = 0; shift < 64; shift += 8) {
-        checksum |= static_cast<std::uint64_t>(cursor.byte()) << shift;
-    }
-    if (!copyThrough(checksumOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-    if (converted.size() > kStartGameBodyBudget - 8) { return StartGameConversionStatus::CapacityExceeded; }
-    for (unsigned shift = 0; shift < 64; shift += 8) {
-        converted.push_back(static_cast<char>(kP1001BlockStateChecksum >> shift));
-    }
-    copied = cursor.offset();
-    cursor.skip(16);
-    auto generationOffset = cursor.offset();
-    cursor.booleans(1);
-    auto hashes = cursor.boolean();
-    cursor.booleans(1);
-    auto loggingOffset = cursor.offset();
-    if (!copyThrough(loggingOffset)) { return StartGameConversionStatus::CapacityExceeded; }
-    if (cursor.valid()) { converted[converted.size() - (loggingOffset - generationOffset)] = '\0'; }
-    if (converted.size() == kStartGameBodyBudget) { return StartGameConversionStatus::CapacityExceeded; }
-    converted.push_back('\0'); // p1001's obsolete Education chat logging field.
-    detail::ReadLegacyStartGameJoinInformation(cursor);
-    for (unsigned index = 0; index < 4; ++index) { cursor.string(); }
-    if (!cursor.finished() || chatRestriction > 2 || permission > 3) {
-        return StartGameConversionStatus::InvalidCanonicalBody;
-    }
-    if (editorWorld != 0 || created || exported || migration != 0 || educationOffer != 0 || educationFeatures) {
-        return StartGameConversionStatus::UnsupportedWorld;
-    }
-    if (!hashes) { return StartGameConversionStatus::UnsupportedPalette; }
-    if (!copyThrough(body.size())) { return StartGameConversionStatus::CapacityExceeded; }
-    output.swap(converted);
-    registry = {checksum, blocks, hashes};
-    return StartGameConversionStatus::Converted;
+    detail::P1001StartGameProjection projection(body);
+    const auto status = detail::Visit2225StartGameThroughJoin(cursor, projection);
+    if (status != Status::Converted) return status;
+    if (!detail::VisitComplete2225StartGameTelemetry(cursor, projection))
+        return Status::InvalidCanonicalBody;
+    return projection.Finish(output, registry);
 }
 
 } // namespace magicstar::packet_adapters
