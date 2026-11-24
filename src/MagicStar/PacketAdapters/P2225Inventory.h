@@ -6,6 +6,7 @@
 #include "MagicStar/PacketAdapters/p2225_inventory_slot_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
 #include "MagicStar/PacketAdapters/p2225_item.h"
+#include "MagicStar/PacketAdapters/p2225_stack_response_reader.h"
 
 namespace magicstar::packet_adapters {
 
@@ -91,24 +92,6 @@ inline bool copyP2225InventoryItem(P2225InventoryCursor& cursor,
     return false;
   }
   WriteP1001InventoryItem(item, writer);
-  return true;
-}
-
-inline bool copyP2225FullContainerName(P2225InventoryCursor& cursor,
-                                       P2225InventoryWriter& writer,
-                                       bool& unsupported) {
-  auto start = cursor.offset();
-  auto name = cursor.byte();
-  if (cursor.boolean()) {
-    (void)cursor.take(4);
-  }
-  if (!cursor.valid() || name > 70) {
-    return false;
-  }
-  if (name > 66) {
-    unsupported = true;
-  }
-  writer.append(cursor.since(start));
   return true;
 }
 
@@ -274,77 +257,55 @@ convertP2225InventorySlotToP1001(std::string_view body, std::string& output) {
 convertP2225ItemStackResponseToP1001(std::string_view body,
                                      std::string& output) {
   using Status = P2225InventoryConversionStatus;
+  using Read = detail::P2225StackResponseRead;
   if (body.size() > kP2225InventoryBodyBudget) {
     return Status::TooLarge;
   }
-  detail::P2225InventoryCursor cursor(body);
   detail::P2225InventoryWriter writer;
-  auto responses = cursor.var32();
-  if (!cursor.countFits(responses, 3)) {
-    return Status::Malformed;
-  }
-  writer.append(cursor.since(0));
-  bool unsupported = false;
-  for (std::uint32_t response = 0; response < responses; ++response) {
-    auto start = cursor.offset();
-    auto status = cursor.byte();
-    (void)cursor.signed32();
-    writer.append(cursor.since(start));
-    auto hasContainers = cursor.boolean();
-    auto containers = hasContainers ? cursor.var32() : 0;
-    if (status > 67 || !cursor.countFits(containers, 3)) {
-      return Status::Malformed;
+  struct Visitor {
+    detail::P2225InventoryWriter& writer;
+
+    static Read CheckStatus(std::uint8_t status) {
+      return status <= 67 ? Read::Valid : Read::Malformed;
     }
-    if (status == 0) {
-      writer.var32(containers);
-    } else if (containers != 0) {
-      unsupported = true;
+    static Read CheckContainer(std::uint8_t container) {
+      if (container > 70) return Read::Malformed;
+      return container <= 66 ? Read::Valid : Read::Unsupported;
     }
-    for (std::uint32_t container = 0; container < containers; ++container) {
-      if (!detail::copyP2225FullContainerName(cursor, writer, unsupported)) {
-        return Status::Malformed;
-      }
-      start = cursor.offset();
-      auto slots = cursor.var32();
-      if (!cursor.countFits(slots, 7)) {
-        return Status::Malformed;
-      }
-      writer.append(cursor.since(start));
-      for (std::uint32_t slot = 0; slot < slots; ++slot) {
-        writer.append(cursor.take(3));
-        auto hasStackId = cursor.boolean();
-        start = cursor.offset();
-        if (hasStackId) {
-          (void)cursor.signed32();
-          writer.append(cursor.since(start));
-        } else {
-          writer.zero();
-        }
-        start = cursor.offset();
-        auto customName = cursor.slice();
-        writer.append(cursor.since(start));
-        auto hasFilteredName = cursor.boolean();
-        if (hasFilteredName) {
-          start = cursor.offset();
-          auto filteredName = cursor.slice();
-          // Legacy empty filtered names fall back to the custom name.
-          if (filteredName.empty() && !customName.empty()) {
-            unsupported = true;
-          }
-          writer.append(cursor.since(start));
-        } else {
-          writer.zero();
-        }
-        start = cursor.offset();
-        auto durability = cursor.signed32();
-        if (!cursor.valid() || durability < -32768 || durability > 32767) {
-          return Status::Malformed;
-        }
-        writer.append(cursor.since(start));
+    void BeginBatch(std::uint32_t count) const { writer.var32(count); }
+    void Response(std::string_view status_and_request_id,
+                  std::optional<std::uint32_t> container_count) const {
+      writer.append(status_and_request_id);
+      const auto count = container_count.value_or(0);
+      if (status_and_request_id.front() == '\0') {
+        writer.var32(count);
+      } else if (count != 0) {
+        writer.unsupported();
       }
     }
-  }
-  return writer.finish(cursor, unsupported, output);
+    void Container(std::string_view container_bytes,
+                   std::uint32_t slot_count) const {
+      writer.append(container_bytes);
+      writer.var32(slot_count);
+    }
+    void Slot(const detail::P2225StackResponseSlotView& slot) const {
+      constexpr std::string_view empty_field("\0", 1);
+      writer.append(slot.address_and_count_bytes);
+      writer.append(slot.stack_id_bytes.value_or(empty_field));
+      writer.append(slot.custom_name_bytes);
+      // A legacy empty filtered name falls back to the custom name.
+      if (slot.filtered_name_bytes == empty_field &&
+          slot.custom_name_bytes != empty_field) {
+        writer.unsupported();
+      }
+      writer.append(slot.filtered_name_bytes.value_or(empty_field));
+      writer.append(slot.durability_bytes);
+    }
+  };
+  const auto read = detail::ReadP2225StackResponse(body, Visitor{writer});
+  if (read == Read::Malformed) return Status::Malformed;
+  if (read == Read::Unsupported) return Status::Unsupported;
+  return writer.finish(output);
 }
 
 }  // namespace magicstar::packet_adapters
