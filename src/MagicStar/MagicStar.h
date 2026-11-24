@@ -284,8 +284,8 @@ public:
     bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
     bool IsP2168BootstrapAnnouncementCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&);
-    bool BindLatestPlayerIdentity(
-        LatestConnectionSelection const&, AuthenticatedPlayerIdentity const&);
+    void PublishLatestPlayerConnect(
+        LatestConnectionSelection const&, std::optional<AuthenticatedPlayerIdentity>);
     P2168StartGameSend ReserveP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         P2168StartGameIdentity);
@@ -480,7 +480,8 @@ private:
     bool AdvanceP2193RecipeSend(
         LatestConnectionSelection const&, P2193WorldPublication::Binding const&, P2193RecipeState::Catalog,
         P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
-    void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&);
+    void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&,
+                           std::optional<P2168DisconnectRoute> = std::nullopt);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
     std::vector<P2168DisconnectRequest> mP2168Disconnects;
     // Caller holds mIngressMutex through the associated phase transition.

@@ -482,24 +482,23 @@ void MagicStar::onPlayerConnect(ll::event::PlayerConnectEvent& event) {
     recordStageDiagnostic(StageDiagnosticStage::PlayerConnectEventUncorrelated);
     recordStage("player_connect_event", event.networkIdentifier());
 #endif
-    auto identity = sessionIdentity(event.networkIdentifier());
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto selected = SelectLatestConnection(event.networkIdentifier());
-#endif
-    (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    std::optional<AuthenticatedPlayerIdentity> authenticatedPlayer;
     if ((selected.protocol == 2168 &&
          selected.disposition == LatestStartGameDisposition::Convert) ||
         (selected.protocol == 2193 &&
          selected.disposition == LatestStartGameDisposition::Joining)) {
       const auto& player = event.self();
-      if (player.getClientSubId() != SubClientId::PrimaryClient ||
-          !BindLatestPlayerIdentity(
-              selected, {player.getUuid().asString(),
-                         player.getRuntimeID().rawID})) {
-        RejectLatestIngressSelection(selected);
+      if (player.getClientSubId() == SubClientId::PrimaryClient) {
+        authenticatedPlayer = AuthenticatedPlayerIdentity{
+            player.getUuid().asString(), player.getRuntimeID().rawID};
       }
     }
+    PublishLatestPlayerConnect(selected, std::move(authenticatedPlayer));
+#else
+    auto identity = sessionIdentity(event.networkIdentifier());
+    (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
 #endif
 }
 
@@ -1623,7 +1622,8 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
 }
 
 void MagicStar::MarkLatestClosing(IngressRecord& record,
-                                  LatestConnectionSelection const& selected) {
+                                  LatestConnectionSelection const& selected,
+                                  std::optional<P2168DisconnectRoute> p2168Route) {
   if (record.loginState == LatestLoginState::Closing) return;
   // Disconnect scheduling can allocate. Invalidate an in-flight publication
   // before that step, keeping its slot occupied until the caller unwinds.
@@ -1631,12 +1631,14 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   // Before admission, RequestNetworkSettings still owns the native version
   // rejection. Only schedule a disconnect once MagicStar has taken the route.
   if (record.protocol == 2168 && record.loginState != LatestLoginState::None) {
-    const auto session = mSessions.lookup(record.identity.ownerKey);
-    const auto route = session && session->protocol == 2168 &&
-                               session->connectionToken == record.identity.connectionToken &&
-                               session->state == SessionState::Authenticated
-                           ? P2168DisconnectRoute::Player : P2168DisconnectRoute::Transport;
-    mP2168Disconnects.push_back({selected, record.disconnect_source, route});
+    if (!p2168Route) {
+      const auto session = mSessions.lookup(record.identity.ownerKey);
+      p2168Route = session && session->protocol == 2168 &&
+                           session->connectionToken == record.identity.connectionToken &&
+                           session->state == SessionState::Authenticated
+                       ? P2168DisconnectRoute::Player : P2168DisconnectRoute::Transport;
+    }
+    mP2168Disconnects.push_back({selected, record.disconnect_source, *p2168Route});
   }
   record.loginState = LatestLoginState::Closing;
   record.pending_start_game.reset();

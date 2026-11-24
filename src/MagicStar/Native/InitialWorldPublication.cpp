@@ -19,31 +19,63 @@
 
 namespace magicstar {
 
-bool MagicStar::BindLatestPlayerIdentity(
+void MagicStar::PublishLatestPlayerConnect(
     LatestConnectionSelection const& selected,
-    AuthenticatedPlayerIdentity const& player) {
+    std::optional<AuthenticatedPlayerIdentity> player) {
   std::scoped_lock lock(mIngressMutex);
-  auto* record = selected.protocol == 2168
-      ? FindP2168RegistrySendRecord(selected.connection_identity, selected)
-      : FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
-  if (!record) return false;
-  const auto session = mSessions.lookup(record->identity.ownerKey);
-  const bool matching_identity = session && session->state == SessionState::Authenticated &&
-      session->protocol == selected.protocol && session->connectionToken == record->identity.connectionToken &&
-      player.runtime_id != 0 &&
-      (!record->startGameForwarded || record->startGameRuntimeId == player.runtime_id) &&
-      (!record->authenticated_player || *record->authenticated_player == player);
-  if (const auto& reserved = record->pending_start_game;
-      reserved && (reserved->cancelled || !matching_identity ||
-                   reserved->player.runtime_id != player.runtime_id)) {
-    MarkLatestClosing(*record, selected);
-    return false;
+  const auto& identity = selected.connection_identity;
+  if (selected.protocol != 2168 && selected.protocol != 2193) {
+    // The native path can have a session before it has an ingress record.
+    if (selected.sequence == 0 &&
+        selected.disposition == LatestStartGameDisposition::Reject) return;
+    const auto current = mIngressConnections.findIdentity(identity);
+    if (current.status == IngressIdentityStatus::Collision ||
+        (current.record ? current.record->sequence : 0) != selected.sequence ||
+        (current.record && current.record->protocol != selected.protocol)) return;
+    const auto session = mSessions.lookup(identity.ownerKey);
+    if (session && session->connectionToken == identity.connectionToken &&
+        (session->protocol == ProtocolRegistry::kCanonicalProtocol ||
+         session->protocol == 1001) &&
+        (selected.protocol == 0 || selected.protocol == session->protocol)) {
+      (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
+    }
+    return;
   }
-  if (!matching_identity) return false;
+
+  if (selected.protocol == 2193 &&
+      selected.disposition != LatestStartGameDisposition::Joining) return;
+  auto* record = selected.protocol == 2168
+      ? FindP2168RegistrySendRecord(identity, selected)
+      : FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+  if (!record) return;
+  const auto session = mSessions.lookup(identity.ownerKey);
+  if (!session) {
+    // The ingress generation is still current even if its session expired.
+    MarkLatestClosing(*record, selected);
+    return;
+  }
+  if (session->protocol != selected.protocol ||
+      session->connectionToken != identity.connectionToken ||
+      (session->state != SessionState::LoginForwarded &&
+       session->state != SessionState::Authenticated)) return;
+
+  const auto& reserved = record->pending_start_game;
+  if (!player || player->runtime_id == 0 ||
+      (record->startGameForwarded && record->startGameRuntimeId != player->runtime_id) ||
+      (record->authenticated_player && record->authenticated_player != player) ||
+      (reserved && (reserved->cancelled || reserved->player.runtime_id != player->runtime_id))) {
+    // This event already owns a BDS player, even if publication fails.
+    MarkLatestClosing(*record, selected, P2168DisconnectRoute::Player);
+    return;
+  }
+
   // PlayerConnect and StartGame may arrive in either order. Each independently
   // records the native runtime ID; neither may replace the other's identity.
-  record->authenticated_player = player;
-  return true;
+  if (!mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken)) {
+    MarkLatestClosing(*record, selected);
+    return;
+  }
+  record->authenticated_player = std::move(player);
 }
 
 P2168StartGameSend MagicStar::ReserveP2168StartGame(
