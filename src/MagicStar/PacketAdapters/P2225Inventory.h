@@ -2,6 +2,7 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P2225_INVENTORY_H_
 
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
+#include "MagicStar/PacketAdapters/p2225_inventory_slot_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
 #include "MagicStar/PacketAdapters/p2225_item.h"
 
@@ -42,7 +43,14 @@ class P2225InventoryWriter {
     if (!cursor.finished()) {
       return Status::Malformed;
     }
-    if (unsupported || unsupported_) {
+    if (unsupported) {
+      return Status::Unsupported;
+    }
+    return finish(output);
+  }
+  P2225InventoryConversionStatus finish(std::string& output) {
+    using Status = P2225InventoryConversionStatus;
+    if (unsupported_) {
       return Status::Unsupported;
     }
     if (too_large_) {
@@ -234,30 +242,27 @@ convertP2225InventorySlotToP1001(std::string_view body, std::string& output) {
   if (body.size() > kP2225InventoryBodyBudget) {
     return Status::TooLarge;
   }
-  detail::P2225InventoryCursor cursor(body);
+  P2225InventorySlotView slot;
+  if (!ReadP2225InventorySlot(body, slot)) {
+    return Status::Malformed;
+  }
+  const auto container = slot.container_id.value_or(0);
+  if (container > 70) {
+    return Status::Malformed;
+  }
+  if (container > 66) {
+    return Status::Unsupported;
+  }
   detail::P2225InventoryWriter writer;
   // Native Cereal writes this uint8 directly, including the None sentinel.
   // The legacy packet expects an unsigned varint for the same value.
-  writer.var32(cursor.byte());
-  auto prefixStart = cursor.offset();
-  (void)cursor.var32();
-  auto hasContainer = cursor.boolean();
-  writer.append(cursor.since(prefixStart));
-  bool unsupported = false;
-  if (hasContainer &&
-      !detail::copyP2225FullContainerName(cursor, writer, unsupported)) {
-    return Status::Malformed;
+  writer.var32(slot.window_id);
+  writer.append(slot.header_bytes.substr(1));
+  if (slot.storage_item) {
+    detail::WriteP1001InventoryItem(*slot.storage_item, writer);
   }
-  auto start = cursor.offset();
-  auto hasStorage = cursor.boolean();
-  writer.append(cursor.since(start));
-  if (hasStorage && !detail::copyP2225InventoryItem(cursor, writer)) {
-    return Status::Malformed;
-  }
-  if (!detail::copyP2225InventoryItem(cursor, writer)) {
-    return Status::Malformed;
-  }
-  return writer.finish(cursor, unsupported, output);
+  detail::WriteP1001InventoryItem(slot.item, writer);
+  return writer.finish(output);
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus
