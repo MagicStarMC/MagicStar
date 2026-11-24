@@ -2,6 +2,7 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P2225_INVENTORY_H_
 
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
+#include "MagicStar/PacketAdapters/p2225_equipment_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_content_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_slot_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
@@ -161,18 +162,19 @@ convertP2225MobEquipmentToP1001(std::string_view body, std::string& output) {
   if (body.size() > kP2225InventoryBodyBudget) {
     return Status::TooLarge;
   }
-  std::size_t offset = 0;
-  if (!wire::readVarUInt<std::uint64_t>(body, offset)) {
-    return Status::Malformed;
-  }
-  detail::P2225InventoryCursor cursor(body.substr(offset));
   detail::P2225InventoryWriter writer;
-  writer.append(body.substr(0, offset));
-  if (!detail::copyP2225InventoryItem(cursor, writer)) {
-    return Status::Malformed;
-  }
-  writer.append(cursor.take(3));
-  return writer.finish(cursor, false, output);
+  const auto status = detail::VisitP2225Equipment(
+      body, detail::P2225EquipmentLayout::HeldItem,
+      [&](std::string_view bytes) {
+        writer.append(bytes);
+        return Status::Converted;
+      },
+      [&](const P2225ItemInstanceNewView& item) {
+        detail::WriteP1001InventoryItem(item, writer);
+        return Status::Converted;
+      });
+  if (status != Status::Converted) return status;
+  return writer.finish(output);
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus
