@@ -75,6 +75,7 @@ class NativeMod;
 namespace magicstar {
 
 namespace native {
+struct BroadcastTerrainReuse;
 struct PacketSend;
 }
 
@@ -277,7 +278,7 @@ public:
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
     void SendP2193WorldPacket(
         NetworkIdentifier const&, Packet const&, SubClientId, LatestConnectionSelection const&,
-        packet_adapters::P2193WorldRoute, std::optional<std::string>* broadcastBlockBody,
+        packet_adapters::P2193WorldRoute, native::BroadcastTerrainReuse,
         native::PacketSend const&);
     void FinishNativeClose(IngressSelection<BatchedNetworkPeer> const&) noexcept;
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
@@ -474,7 +475,7 @@ private:
         std::string&) noexcept;
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
-        std::optional<std::string>* broadcastBlockBody);
+        native::BroadcastTerrainReuse);
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);

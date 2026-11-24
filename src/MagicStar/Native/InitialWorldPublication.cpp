@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 
+#include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
@@ -203,7 +204,7 @@ bool MagicStar::CommitP2168ItemRegistrySend(
 
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
-    std::optional<std::string>* broadcastBlockBody) {
+    native::BroadcastTerrainReuse terrain) {
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
   using Disposition = packet_adapters::P2193WorldSendDisposition;
   std::uint64_t runtimeId = 0;
@@ -221,19 +222,30 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   using Payload = packet_adapters::P2193WorldPayload;
   if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
       route.payload != Payload::SubChunk) {
-    broadcastBlockBody = nullptr;
+    terrain = {};
   }
   packet_adapters::P2193PreparedWorldPayload projected;
-  if (broadcastBlockBody && *broadcastBlockBody) {
-    projected = {Disposition::Forward, **broadcastBlockBody};
+  if (terrain.projected && *terrain.projected) {
+    projected = {Disposition::Forward, **terrain.projected};
   } else {
-    BinaryStream native;
-    packet.write(native);
-    projected = packet_adapters::PrepareP2193WorldPayload(
-        route, std::move(native.mBuffer),
-        {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
+    constexpr auto target = native::TerrainProjectionTarget::P2193;
+    if (auto shared = terrain.source ? terrain.source->Take(target) : std::nullopt) {
+      projected = packet_adapters::PrepareP2193TerrainPayload(route, *shared);
+    } else {
+      BinaryStream stream;
+      packet.write(stream);
+      if (terrain.source) {
+        projected = packet_adapters::PrepareP2193TerrainPayload(route, stream.mBuffer);
+        if (projected.disposition == Disposition::Forward)
+          terrain.source->Remember(target, std::move(stream.mBuffer));
+      } else {
+        projected = packet_adapters::PrepareP2193WorldPayload(
+            route, std::move(stream.mBuffer),
+            {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
+      }
+    }
     if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
-    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
+    if (terrain.projected) terrain.projected->emplace(projected.bytes);
   }
   auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
   const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
@@ -291,7 +303,7 @@ void MagicStar::ReleaseP2193SpawnSend(LatestConnectionSelection const& expected)
 void MagicStar::SendP2193WorldPacket(
     NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId,
     LatestConnectionSelection const& selected, packet_adapters::P2193WorldRoute route,
-    std::optional<std::string>* broadcastBlockBody, native::PacketSend const& origin) {
+    native::BroadcastTerrainReuse terrain, native::PacketSend const& origin) {
   using Disposition = packet_adapters::P2193WorldSendDisposition;
   if (selected.disposition == LatestStartGameDisposition::Reject) return;
   struct SpawnSendScope {
@@ -312,7 +324,7 @@ void MagicStar::SendP2193WorldPacket(
     }
 
     if (reservation == Disposition::Forward) {
-      auto prepared = PrepareP2193WorldPacket(selected, packet, route, broadcastBlockBody);
+      auto prepared = PrepareP2193WorldPacket(selected, packet, route, terrain);
       if (prepared.disposition == Disposition::Skip) return;
       if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
         origin(source, *prepared.packet, recipientSubId);

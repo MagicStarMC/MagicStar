@@ -1,6 +1,7 @@
 #include "MagicStar/MagicStar.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
@@ -151,7 +152,7 @@ void SendP2193Packet(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
     MinecraftPacketIds id, NativeSend& origin,
-    std::optional<std::string>* broadcastBlockBody
+    native::BroadcastTerrainReuse terrain
 ) {
     const auto disposition = selected.disposition;
     if (recipientSubId != SubClientId::PrimaryClient ||
@@ -308,7 +309,7 @@ void SendP2193Packet(
         auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
         if (status == PlayStatus::PlayerSpawn) {
           plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected,
-              packet_adapters::DescribeP2193WorldPacket(wire_id), broadcastBlockBody, origin);
+              packet_adapters::DescribeP2193WorldPacket(wire_id), terrain, origin);
           return;
         }
         if (status != PlayStatus::LoginSuccess) {
@@ -338,7 +339,7 @@ void SendP2193Packet(
       default: {
         const auto route = packet_adapters::DescribeP2193WorldPacket(wire_id);
         if (route.payload != packet_adapters::P2193WorldPayload::Unrouted)
-          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected, route, broadcastBlockBody, origin);
+          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected, route, terrain, origin);
         return;
       }
     }
@@ -372,7 +373,7 @@ void SendP2168Packet(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
     MinecraftPacketIds id, NativeSend& origin,
-    std::optional<std::string>* broadcastBlockBody
+    native::BroadcastTerrainReuse terrain
 ) {
     const auto disposition = selected.disposition;
     std::optional<packet_adapters::P1001BodyPacket> converted;
@@ -944,16 +945,27 @@ void SendP2168Packet(
           case MinecraftPacketIds::SubChunkPacket:
           case MinecraftPacketIds::UpdateBlock:
           case MinecraftPacketIds::UpdateBlockSynced:
-          case MinecraftPacketIds::UpdateSubChunkBlocks:
-            if (broadcastBlockBody && *broadcastBlockBody) {
-              target = **broadcastBlockBody;
+          case MinecraftPacketIds::UpdateSubChunkBlocks: {
+            if (terrain.projected && *terrain.projected) {
+              target = **terrain.projected;
               success = true;
-            } else {
-              success = packet_adapters::PrepareP2168TerrainEgress(
-                  static_cast<std::uint32_t>(id), nativeBody(), target);
-              if (success && broadcastBlockBody) broadcastBlockBody->emplace(target);
+              break;
             }
+            constexpr auto protocol = native::TerrainProjectionTarget::P2168;
+            const auto convert = [&](std::string_view body) {
+              return packet_adapters::PrepareP2168TerrainEgress(
+                  static_cast<std::uint32_t>(id), body, target);
+            };
+            if (auto shared = terrain.source ? terrain.source->Take(protocol) : std::nullopt) {
+              success = convert(*shared);
+            } else {
+              auto& body = nativeBody();
+              success = convert(body);
+              if (success && terrain.source) terrain.source->Remember(protocol, std::move(body));
+            }
+            if (success && terrain.projected) terrain.projected->emplace(target);
             break;
+          }
           case MinecraftPacketIds::DimensionDataPacket:
             success = packet_adapters::PrepareP2168TerrainEgress(
                 static_cast<std::uint32_t>(id), nativeBody(), target);
@@ -1298,7 +1310,7 @@ void DispatchLatestSend(
     SubClientId recipientSubId,
     LatestConnectionSelection const& captured,
     NativeSend&& origin,
-    std::optional<std::string>* broadcastBlockBody = nullptr
+    native::BroadcastTerrainReuse terrain = {}
 ) {
     LatestConnectionSelection selected;
     try {
@@ -1316,7 +1328,7 @@ void DispatchLatestSend(
         return;
     }
     if (selected.protocol == 2193) {
-        SendP2193Packet(plugin, source, packet, recipientSubId, selected, id, origin, broadcastBlockBody);
+        SendP2193Packet(plugin, source, packet, recipientSubId, selected, id, origin, terrain);
         return;
     }
     if (plugin.isStopping()) return;
@@ -1358,7 +1370,7 @@ void DispatchLatestSend(
     }
     plugin.observeLatestJoinSend(source, selected, id);
     if (selected.protocol == 2168) {
-        SendP2168Packet(plugin, source, packet, recipientSubId, selected, id, origin, broadcastBlockBody);
+        SendP2168Packet(plugin, source, packet, recipientSubId, selected, id, origin, terrain);
         return;
     }
     if (selected.protocol == 1001) {
@@ -1383,9 +1395,12 @@ public:
         if (auto* target = FindCandidate(selection)) ++target->candidate_count;
     }
 
-    std::optional<std::string>* ReuseSlot(const LatestConnectionSelection& selection) {
+    native::BroadcastTerrainReuse Reuse(const LatestConnectionSelection& selection) {
         auto* target = FindCandidate(selection);
-        return target && target->candidate_count > 1 ? &target->body : nullptr;
+        if (!target) return {};
+        const bool mixed = p2168_.candidate_count != 0 && p2193_.candidate_count != 0;
+        return {target->candidate_count > 1 ? &target->body : nullptr,
+                mixed ? &source_ : nullptr};
     }
 
 private:
@@ -1406,6 +1421,7 @@ private:
     const bool enabled_;
     Projection p2168_;
     Projection p2193_;
+    native::BroadcastTerrainSource source_;
 };
 
 } // namespace
@@ -1531,7 +1547,7 @@ void native::sendBroadcast(
     for (auto const& target : targets) {
         if (split) {
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                send, terrainBodies.ReuseSlot(target.selection));
+                send, terrainBodies.Reuse(target.selection));
         } else if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
             send(*target.id, packet, target.subId);
         }
