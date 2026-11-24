@@ -214,10 +214,10 @@ convertP2225InventoryContentToP1001(std::string_view body,
         detail::WriteP1001InventoryItem(item, writer);
         return Status::Converted;
       },
-      [&](std::uint8_t container, std::string_view bytes) {
-        if (container > 70) return Status::Malformed;
-        if (container > 66) writer.unsupported();
-        writer.append(bytes);
+      [&](const P2225FullContainerNameView& container) {
+        if (container.name > 70) return Status::Malformed;
+        if (container.name > 66) writer.unsupported();
+        writer.append(container.raw_bytes);
         return Status::Converted;
       });
   if (status != Status::Converted) {
@@ -236,7 +236,7 @@ convertP2225InventorySlotToP1001(std::string_view body, std::string& output) {
   if (!ReadP2225InventorySlot(body, slot)) {
     return Status::Malformed;
   }
-  const auto container = slot.container_id.value_or(0);
+  const auto container = slot.container ? slot.container->name : 0;
   if (container > 70) {
     return Status::Malformed;
   }
@@ -285,9 +285,9 @@ convertP2225ItemStackResponseToP1001(std::string_view body,
         writer.unsupported();
       }
     }
-    void Container(std::string_view container_bytes,
+    void Container(const P2225FullContainerNameView& container,
                    std::uint32_t slot_count) const {
-      writer.append(container_bytes);
+      writer.append(container.raw_bytes);
       writer.var32(slot_count);
     }
     void Slot(const detail::P2225StackResponseSlotView& slot) const {
