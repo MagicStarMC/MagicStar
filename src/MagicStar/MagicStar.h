@@ -443,7 +443,7 @@ private:
     // The caller holds mIngressMutex while selecting or checking the snapshot.
     std::optional<P2193InventoryIngressSelection> SelectP2193InventoryIngress(
         LatestConnectionSelection const&, IngressRecord const&);
-    bool IsP2193InventoryInputCurrentLocked(P2193InventoryIngressSelection const&);
+    IngressRecord* FindCurrentP2193InventoryInputLocked(P2193InventoryIngressSelection const&);
     P2193PreparedInventoryIngress PrepareP2193InventoryIngress(
         P2193InventoryIngressSelection const&, MinecraftPacketIds,
         std::string const& frame, std::size_t body_offset,

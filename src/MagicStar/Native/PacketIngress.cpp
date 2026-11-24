@@ -228,15 +228,17 @@ std::optional<P2193InventoryIngressSelection> MagicStar::SelectP2193InventoryIng
   return P2193InventoryIngressSelection{captured, binding, *player, mLatestLevelThread};
 }
 
-bool MagicStar::IsP2193InventoryInputCurrentLocked(P2193InventoryIngressSelection const& snapshot) {
+MagicStar::IngressRecord* MagicStar::FindCurrentP2193InventoryInputLocked(
+    P2193InventoryIngressSelection const& snapshot) {
   const auto& selected = snapshot.connection;
-  const auto* current = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+  auto* current = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
   if (!current || !current->spawnForwarded || current->authenticated_player != snapshot.player ||
       current->p2193_world.itemBinding() != snapshot.item_binding ||
-      current->startGameRuntimeId != snapshot.player.runtime_id) return false;
+      current->startGameRuntimeId != snapshot.player.runtime_id) return nullptr;
   const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
-  return session && session->protocol == 2193 && session->state == SessionState::Authenticated &&
-         session->connectionToken == selected.connection_identity.connectionToken;
+  if (!session || session->protocol != 2193 || session->state != SessionState::Authenticated ||
+      session->connectionToken != selected.connection_identity.connectionToken) return nullptr;
+  return current;
 }
 
 P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
@@ -252,7 +254,7 @@ P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
     if (std::this_thread::get_id() != snapshot.simulation_thread) return std::nullopt;
     {
       std::scoped_lock check(mIngressMutex);
-      if (mLatestLevelThread != snapshot.simulation_thread || !IsP2193InventoryInputCurrentLocked(snapshot))
+      if (mLatestLevelThread != snapshot.simulation_thread || !FindCurrentP2193InventoryInputLocked(snapshot))
         return std::nullopt;
     }
     return native::ReadLoadedPlayerBlockNetworkId(runtime, coordinates);
@@ -291,17 +293,23 @@ NetworkPeer::DataStatus MagicStar::CommitP2193InventoryIngress(
   using DataStatus = NetworkPeer::DataStatus;
   using Status = packet_adapters::P2193InventoryStatus;
   std::unique_lock lock(mIngressMutex);
-  if (!IsP2193InventoryInputCurrentLocked(snapshot) || prepared.status == Status::Unsupported)
-    return DataStatus::NoData;
+  auto* current = FindCurrentP2193InventoryInputLocked(snapshot);
+  if (!current || prepared.status == Status::Unsupported) return DataStatus::NoData;
   if (prepared.status == Status::Converted) {
     if (prepared.assembly_error) std::rethrow_exception(prepared.assembly_error);
     frame.swap(prepared.frame);
     return DataStatus::HasData;
   }
+  // Use the same unique generation that authorized this commit.
+  try {
+    MarkLatestClosing(*current, snapshot.connection);
+  } catch (...) {}
   lock.unlock();
-  RejectLatestIngressSelection(snapshot.connection);
-  getSelf().getLogger().info("MagicStar p2193_join stage=ingress_rejected sequence={} packet_id={}",
-                             snapshot.connection.sequence, static_cast<std::uint32_t>(id));
+  // A diagnostic failure must not send the completed decision through the generic close path.
+  try {
+    getSelf().getLogger().info("MagicStar p2193_join stage=ingress_rejected sequence={} packet_id={}",
+                               snapshot.connection.sequence, static_cast<std::uint32_t>(id));
+  } catch (...) {}
   return DataStatus::BrokenData;
 }
 
