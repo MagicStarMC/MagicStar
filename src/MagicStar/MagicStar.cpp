@@ -833,10 +833,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
 }
 
 bool MagicStar::IsLatestConnectionCurrent(NetworkIdentifier const& source, LatestConnectionSelection const& expected) {
-    auto current = SelectLatestConnection(source);
-    return current.disposition == expected.disposition && current.protocol == expected.protocol
-        && current.sequence == expected.sequence && current.connection_identity == expected.connection_identity
-        && SameIngressPeer(current.peer, expected.peer);
+    return SelectLatestConnection(source).matchesRoute(expected);
 }
 
 MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(

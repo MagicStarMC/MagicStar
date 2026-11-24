@@ -1315,12 +1315,16 @@ void DispatchLatestSend(
     NetworkIdentifier const& source,
     Packet const& packet,
     SubClientId recipientSubId,
-    LatestConnectionSelection const& selected,
+    LatestConnectionSelection const& captured,
     NativeSend&& origin,
     std::optional<std::string>* broadcastBlockBody = nullptr
 ) {
+    LatestConnectionSelection selected;
     try {
-        if (!plugin.IsLatestConnectionCurrent(source, selected)) { return; }
+        // Earlier native sends can publish this recipient's item binding
+        // without changing the route collected for the broadcast.
+        selected = plugin.SelectLatestConnection(source);
+        if (!selected.matchesRoute(captured)) return;
     } catch (...) { return; }
     auto id = packet.getId();
     auto disposition = selected.disposition;
@@ -1584,11 +1588,10 @@ void native::sendBroadcast(
     );
     const PacketSend send{network, sendOriginal};
     for (auto const& target : targets) {
-        if (!plugin.IsLatestConnectionCurrent(*target.id, target.selection)) continue;
         if (split) {
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
                 send, terrainBodies.ReuseSlot(target.selection));
-        } else {
+        } else if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
             send(*target.id, packet, target.subId);
         }
     }

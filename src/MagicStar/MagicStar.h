@@ -156,6 +156,12 @@ using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
+
+    [[nodiscard]] bool matchesRoute(LatestConnectionSelection const& captured) const {
+        return disposition == captured.disposition && protocol == captured.protocol &&
+               sequence == captured.sequence && connection_identity == captured.connection_identity &&
+               SameIngressPeer(peer, captured.peer);
+    }
 };
 
 struct AuthenticatedPlayerIdentity {
