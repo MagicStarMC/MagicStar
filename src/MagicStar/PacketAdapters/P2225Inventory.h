@@ -2,6 +2,7 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P2225_INVENTORY_H_
 
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
+#include "MagicStar/PacketAdapters/p2225_inventory_content_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_slot_reader.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
 #include "MagicStar/PacketAdapters/p2225_item.h"
@@ -217,23 +218,27 @@ convertP2225InventoryContentToP1001(std::string_view body,
   }
   detail::P2225InventoryCursor cursor(body);
   detail::P2225InventoryWriter writer;
-  (void)cursor.var32();
-  auto count = cursor.var32();
-  if (!cursor.countFits(count, 8)) {
-    return Status::Malformed;
+  const auto status = detail::VisitP2225InventoryContent(
+      cursor,
+      [&](std::uint32_t, std::uint32_t) {
+        // 1001 preserves the full source window VarInt.
+        writer.append(cursor.since(0));
+        return Status::Converted;
+      },
+      [&](const P2225ItemInstanceNewView& item) {
+        detail::WriteP1001InventoryItem(item, writer);
+        return Status::Converted;
+      },
+      [&](std::uint8_t container, std::string_view bytes) {
+        if (container > 70) return Status::Malformed;
+        if (container > 66) writer.unsupported();
+        writer.append(bytes);
+        return Status::Converted;
+      });
+  if (status != Status::Converted) {
+    return status;
   }
-  writer.append(cursor.since(0));
-  for (std::uint32_t index = 0; index < count; ++index) {
-    if (!detail::copyP2225InventoryItem(cursor, writer)) {
-      return Status::Malformed;
-    }
-  }
-  bool unsupported = false;
-  if (!detail::copyP2225FullContainerName(cursor, writer, unsupported) ||
-      !detail::copyP2225InventoryItem(cursor, writer)) {
-    return Status::Malformed;
-  }
-  return writer.finish(cursor, unsupported, output);
+  return writer.finish(cursor, false, output);
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus
