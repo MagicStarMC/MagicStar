@@ -961,10 +961,6 @@ void SendP2168Packet(
           }
           case MinecraftPacketIds::FullChunkData:
           case MinecraftPacketIds::SubChunkPacket:
-          case MinecraftPacketIds::DimensionDataPacket:
-            success = packet_adapters::PrepareP2168TerrainEgress(
-                static_cast<std::uint32_t>(id), nativeBody(), target);
-            break;
           case MinecraftPacketIds::UpdateBlock:
           case MinecraftPacketIds::UpdateBlockSynced:
           case MinecraftPacketIds::UpdateSubChunkBlocks:
@@ -976,6 +972,10 @@ void SendP2168Packet(
                   static_cast<std::uint32_t>(id), nativeBody(), target);
               if (success && broadcastBlockBody) broadcastBlockBody->emplace(target);
             }
+            break;
+          case MinecraftPacketIds::DimensionDataPacket:
+            success = packet_adapters::PrepareP2168TerrainEgress(
+                static_cast<std::uint32_t>(id), nativeBody(), target);
             break;
           case MinecraftPacketIds::MovePlayer:
             success =
@@ -1385,12 +1385,14 @@ void DispatchLatestSend(
 
 // These projections depend only on this broadcast's body and a fixed target
 // block table. Packet headers and admission remain per recipient.
-class BroadcastBlockBodies {
+class BroadcastTerrainBodies {
 public:
-    explicit BroadcastBlockBodies(MinecraftPacketIds id)
+    explicit BroadcastTerrainBodies(MinecraftPacketIds id)
         : enabled_(id == MinecraftPacketIds::UpdateBlock ||
                    id == MinecraftPacketIds::UpdateBlockSynced ||
-                   id == MinecraftPacketIds::UpdateSubChunkBlocks) {}
+                   id == MinecraftPacketIds::UpdateSubChunkBlocks ||
+                   id == MinecraftPacketIds::FullChunkData ||
+                   id == MinecraftPacketIds::SubChunkPacket) {}
 
     void Observe(const LatestConnectionSelection& selection) {
         if (auto* target = FindCandidate(selection)) ++target->candidate_count;
@@ -1479,7 +1481,11 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     runtimeId = record->startGameRuntimeId;
   }
 
-  if (route.payload != packet_adapters::P2193WorldPayload::BlockUpdate) broadcastBlockBody = nullptr;
+  using Payload = packet_adapters::P2193WorldPayload;
+  if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
+      route.payload != Payload::SubChunk) {
+    broadcastBlockBody = nullptr;
+  }
   packet_adapters::P2193PreparedWorldPayload projected;
   if (broadcastBlockBody && *broadcastBlockBody) {
     projected = {Disposition::Forward, **broadcastBlockBody};
@@ -1547,13 +1553,14 @@ void native::sendBroadcast(
         LatestConnectionSelection selection;
     };
     std::vector<Target> targets;
-    BroadcastBlockBodies blockBodies(id);
+    BroadcastTerrainBodies terrainBodies(id);
     // A recipient can bind a 2193 route while a mixed broadcast is collected.
     // Use the captured generation at the final native send in this mode.
     bool split = plugin.IsLatestLoginProtocolReady(2193);
     // Readiness can be revoked during collection, after a recipient changed
     // generation. Keep the original-send checks for this whole broadcast.
-    const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168);
+    const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168) ||
+                                    plugin.IsLatestLoginProtocolReady(1001);
     try {
         targets.reserve(recipients.size());
         for (auto const& recipient : recipients) {
@@ -1563,7 +1570,7 @@ void native::sendBroadcast(
             if (selection.disposition != LatestStartGameDisposition::PassOriginal
                 && (selection.protocol != 1001 || legacyCovered
                     || selection.disposition != LatestStartGameDisposition::Convert)) { split = true; }
-            blockBodies.Observe(selection);
+            terrainBodies.Observe(selection);
             targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
@@ -1580,7 +1587,7 @@ void native::sendBroadcast(
         if (!plugin.IsLatestConnectionCurrent(*target.id, target.selection)) continue;
         if (split) {
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                send, blockBodies.ReuseSlot(target.selection));
+                send, terrainBodies.ReuseSlot(target.selection));
         } else {
             send(*target.id, packet, target.subId);
         }
