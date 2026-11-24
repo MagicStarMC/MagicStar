@@ -1363,6 +1363,44 @@ void DispatchLatestSend(
     plugin.rejectLatestStartGame(source, recipientSubId, selected);
 }
 
+// These projections depend only on this broadcast's body and a fixed target
+// block table. Packet headers and admission remain per recipient.
+class BroadcastBlockBodies {
+public:
+    explicit BroadcastBlockBodies(MinecraftPacketIds id)
+        : enabled_(id == MinecraftPacketIds::UpdateBlock ||
+                   id == MinecraftPacketIds::UpdateBlockSynced ||
+                   id == MinecraftPacketIds::UpdateSubChunkBlocks) {}
+
+    void Observe(const LatestConnectionSelection& selection) {
+        if (auto* target = FindCandidate(selection)) ++target->candidate_count;
+    }
+
+    std::optional<std::string>* ReuseSlot(const LatestConnectionSelection& selection) {
+        auto* target = FindCandidate(selection);
+        return target && target->candidate_count > 1 ? &target->body : nullptr;
+    }
+
+private:
+    struct Projection {
+        std::size_t candidate_count = 0;
+        std::optional<std::string> body;
+    };
+
+    Projection* FindCandidate(const LatestConnectionSelection& selection) {
+        if (!enabled_) return nullptr;
+        if (selection.protocol == 2168 && selection.disposition == LatestStartGameDisposition::Convert)
+            return &p2168_;
+        if (selection.protocol == 2193 && selection.disposition == LatestStartGameDisposition::Joining)
+            return &p2193_;
+        return nullptr;
+    }
+
+    const bool enabled_;
+    Projection p2168_;
+    Projection p2193_;
+};
+
 } // namespace
 
 bool MagicStar::PublishP2168ActorIdentity(LatestConnectionSelection const& expected,
@@ -1489,11 +1527,7 @@ void native::sendBroadcast(
         LatestConnectionSelection selection;
     };
     std::vector<Target> targets;
-    const bool reuseBlockBody = id == MinecraftPacketIds::UpdateBlock ||
-                                id == MinecraftPacketIds::UpdateBlockSynced ||
-                                id == MinecraftPacketIds::UpdateSubChunkBlocks;
-    std::size_t blockTargets2168 = 0;
-    std::size_t blockTargets2193 = 0;
+    BroadcastBlockBodies blockBodies(id);
     // A recipient can bind a 2193 route while a mixed broadcast is collected.
     // Use the captured generation at the final native send in this mode.
     bool split = plugin.IsLatestLoginProtocolReady(2193);
@@ -1506,12 +1540,7 @@ void native::sendBroadcast(
             if (selection.disposition != LatestStartGameDisposition::PassOriginal
                 && (selection.protocol != 1001 || legacyCovered
                     || selection.disposition != LatestStartGameDisposition::Convert)) { split = true; }
-            if (reuseBlockBody) {
-                blockTargets2168 += selection.protocol == 2168 &&
-                    selection.disposition == LatestStartGameDisposition::Convert;
-                blockTargets2193 += selection.protocol == 2193 &&
-                    selection.disposition == LatestStartGameDisposition::Joining;
-            }
+            blockBodies.Observe(selection);
             targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
@@ -1520,17 +1549,10 @@ void native::sendBroadcast(
         [](auto const& reference) -> NetworkSystem& { return reference.get(); },
         static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
     );
-    // These projections depend only on this broadcast's body and a fixed
-    // target block table. The packet header and admission remain per recipient.
-    std::optional<std::string> blockBody2168;
-    std::optional<std::string> blockBody2193;
     for (auto const& target : targets) {
         if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
-            std::optional<std::string>* blockBody = nullptr;
-            if (target.selection.protocol == 2168 && blockTargets2168 > 1) blockBody = &blockBody2168;
-            if (target.selection.protocol == 2193 && blockTargets2193 > 1) blockBody = &blockBody2193;
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                PacketSend{network, sendOriginal}, blockBody);
+                PacketSend{network, sendOriginal}, blockBodies.ReuseSlot(target.selection));
         }
     }
 }
