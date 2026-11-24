@@ -17,6 +17,8 @@ struct P2225OrdinaryPlayerAuthInputLayout {
     std::array<bool, 66> flags{};
     std::uint32_t flagsCount = 0;
     std::uint32_t interactionModel = 0;
+    std::uint32_t inputMode = 0;
+    std::uint32_t playMode = 0;
 };
 
 namespace detail {
@@ -51,7 +53,7 @@ private:
     std::size_t mOffset = 0;
 };
 [[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
-readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
+readPlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     P2225OrdinaryPlayerAuthInputLayout layout;
     if (!cursor.floats(8)) { return std::nullopt; }
     auto count = cursor.var32();
@@ -66,12 +68,21 @@ readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
     auto interactionModel = cursor.var32();
-    if (!inputMode || *inputMode > 4 || !playMode || *playMode > 8
+    if (!inputMode || !playMode || *playMode > 8
         || !interactionModel || (*interactionModel & 1U) != 0 || *interactionModel > 6
         || !cursor.floats(2) || !cursor.var64() || !cursor.floats(3)) { return std::nullopt; }
     // The native factory emits Count(3). Retain that sentinel for its guard;
     // actual legacy clients are restricted to models 0..2 by the converter.
     layout.interactionModel = *interactionModel / 2;
+    layout.inputMode = *inputMode;
+    layout.playMode = *playMode;
+    return layout;
+}
+
+[[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
+readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
+    auto layout = readPlayerAuthInputPrefix(cursor);
+    if (layout && layout->inputMode > 4) return std::nullopt;
     return layout;
 }
 
@@ -106,6 +117,22 @@ readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     }
     return supported ? Status::Valid : Status::Unsupported;
 }
+
+[[nodiscard]] inline PlayerMovementInputStatus inspectPlayerMovementInputFields(
+    PlayerAuthInputCursor& cursor, const P2225OrdinaryPlayerAuthInputLayout& layout
+) {
+    using Status = PlayerMovementInputStatus;
+    // Item interaction and item stack requests need the connection's item binding.
+    for (unsigned inventory_field = 0; inventory_field < 2; ++inventory_field) {
+        auto present = cursor.presence();
+        if (!present) { return Status::Malformed; }
+        if (*present) { return Status::Unsupported; }
+    }
+    const auto actions = readP2225PlayerBlockActions(cursor, layout);
+    if (actions == Status::Malformed) return actions;
+    if (!readP2225PlayerAuthInputTail(cursor)) { return Status::Malformed; }
+    return actions;
+}
 } // namespace detail
 
 [[nodiscard]] inline std::optional<P2225OrdinaryPlayerAuthInputLayout>
@@ -130,16 +157,7 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     detail::PlayerAuthInputCursor cursor(body);
     auto layout = detail::readP2225PlayerAuthInputPrefix(cursor);
     if (!layout) { return Status::Malformed; }
-    // Item interaction and item stack requests need the connection's item binding.
-    for (unsigned inventory_field = 0; inventory_field < 2; ++inventory_field) {
-        auto present = cursor.presence();
-        if (!present) { return Status::Malformed; }
-        if (*present) { return Status::Unsupported; }
-    }
-    const auto actions = detail::readP2225PlayerBlockActions(cursor, *layout);
-    if (actions == Status::Malformed) return actions;
-    if (!detail::readP2225PlayerAuthInputTail(cursor)) { return Status::Malformed; }
-    return actions;
+    return detail::inspectPlayerMovementInputFields(cursor, *layout);
 }
 
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
