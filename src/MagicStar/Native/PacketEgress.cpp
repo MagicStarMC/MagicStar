@@ -134,6 +134,20 @@ bool IsP2193TerminalControl(Packet const& packet) {
 }
 
 template <typename NativeSend>
+void SendP2193Control(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
+    SubClientId recipientSubId, LatestConnectionSelection const& selected,
+    NativeSend& origin
+) {
+    try {
+        if (plugin.IsLatestConnectionCurrent(source, selected))
+            origin(source, packet, recipientSubId);
+    } catch (...) {
+        plugin.RejectLatestIngressSelection(selected);
+    }
+}
+
+template <typename NativeSend>
 void SendP2193Packet(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
@@ -146,12 +160,7 @@ void SendP2193Packet(
       return;
     }
     auto sendControl = [&] {
-      try {
-        if (plugin.IsLatestConnectionCurrent(source, selected))
-          origin(source, packet, recipientSubId);
-      } catch (...) {
-        plugin.RejectLatestIngressSelection(selected);
-      }
+      SendP2193Control(plugin, source, packet, recipientSubId, selected, origin);
     };
     if (plugin.isStopping()) {
       if (IsP2193TerminalControl(packet)) sendControl();
@@ -300,9 +309,6 @@ void SendP2193Packet(
     using Send = packet_adapters::P2193ServerSend;
     Send send;
     switch (id) {
-      case MinecraftPacketIds::NetworkSettings:
-        if (disposition == LatestStartGameDisposition::Negotiating) sendControl();
-        return;
       case MinecraftPacketIds::Ping:
       case MinecraftPacketIds::SendPartyDestinationCookie:
         if (disposition == LatestStartGameDisposition::Joining) sendControl();
@@ -1285,6 +1291,25 @@ void SendP1001Packet(
 }
 
 template <typename NativeSend>
+void SendLegacyNetworkSettings(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
+    SubClientId recipientSubId, LatestConnectionSelection const& selected,
+    NativeSend& origin
+) {
+    if (selected.disposition != LatestStartGameDisposition::Negotiating ||
+        recipientSubId != SubClientId::PrimaryClient ||
+        packet.mSenderSubId != SubClientId::PrimaryClient || plugin.isStopping()) {
+        return;
+    }
+    if (selected.protocol == 2193) {
+        SendP2193Control(plugin, source, packet, recipientSubId, selected, origin);
+        return;
+    }
+    if (plugin.IsLatestConnectionCurrent(source, selected))
+        origin(source, packet, recipientSubId);
+}
+
+template <typename NativeSend>
 void DispatchLatestSend(
     MagicStar& plugin,
     NetworkIdentifier const& source,
@@ -1301,6 +1326,10 @@ void DispatchLatestSend(
     auto disposition = selected.disposition;
     if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
     if (!selected.peer) { return; }
+    if (id == MinecraftPacketIds::NetworkSettings) {
+        SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
+        return;
+    }
     if (selected.protocol == 2193) {
         SendP2193Packet(plugin, source, packet, recipientSubId, selected, id, origin, broadcastBlockBody);
         return;
@@ -1332,15 +1361,6 @@ void DispatchLatestSend(
           }
         }
         return;
-    }
-    if (id == MinecraftPacketIds::NetworkSettings) {
-      if (disposition == LatestStartGameDisposition::Negotiating &&
-          static_cast<unsigned>(recipientSubId) == 0 &&
-          static_cast<unsigned>(packet.mSenderSubId) == 0 &&
-          plugin.IsLatestConnectionCurrent(source, selected)) {
-        origin(source, packet, recipientSubId);
-      }
-      return;
     }
     if (disposition == LatestStartGameDisposition::Negotiating) {
       return;
