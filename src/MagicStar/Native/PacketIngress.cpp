@@ -313,9 +313,23 @@ NetworkPeer::DataStatus MagicStar::CommitP2193InventoryIngress(
   return DataStatus::BrokenData;
 }
 
+bool MagicStar::IsCurrentP2168InventoryInputLocked(
+    P2168IngressSelection const& snapshot, IngressRecord const& record) {
+  const auto& binding = snapshot.connection.item_binding;
+  if (!snapshot.player_runtime_id || !snapshot.authenticated_player ||
+      !record.startGameForwarded || record.startGameRuntimeId != *snapshot.player_runtime_id ||
+      record.authenticated_player != snapshot.authenticated_player ||
+      !binding || !record.p2168_inventory.ready() || record.p2168_inventory.binding() != binding)
+    return false;
+  const auto session = mSessions.lookup(record.identity.ownerKey);
+  return session && session->state == SessionState::Authenticated &&
+         session->protocol == 2168 && session->connectionToken == record.identity.connectionToken;
+}
+
 NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     P2168IngressSelection const& snapshot, std::string& frame) noexcept {
   const auto& selected = snapshot.connection;
+  bool staleInventoryInteraction = false;
   try {
     std::size_t offset = 0;
     const auto header =
@@ -328,36 +342,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     packet_adapters::P2168ItemAccess access{
         selected.item_binding.get(), native::ResolveNumericItem,
         native::ResolveNamedItem};
-    packet_adapters::P2168TransactionResolvers transaction;
-    transaction.item = access;
-    transaction.block = [&](const std::array<std::int32_t, 3>& coordinates)
-        -> std::optional<std::uint32_t> {
-      // The snapshot retains no map references. World access stays on the
-      // observed simulation thread and never loads a chunk for a client claim.
-      if (std::this_thread::get_id() != snapshot.simulation_thread ||
-          (*header >> 10) != 0 || !snapshot.player_runtime_id) {
-        return std::nullopt;
-      }
-      {
-        std::scoped_lock lock(mIngressMutex);
-        auto* record = FindP2168RegistrySendRecord(
-            selected.connection_identity, selected);
-        if (!record || !record->startGameForwarded ||
-            record->startGameRuntimeId != *snapshot.player_runtime_id ||
-            mLatestLevelThread != snapshot.simulation_thread) {
-          return std::nullopt;
-        }
-      }
-      const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
-      if (!session || session->protocol != 2168 ||
-          session->state != SessionState::Authenticated ||
-          session->connectionToken != selected.connection_identity.connectionToken) {
-        return std::nullopt;
-      }
-      return native::ReadLoadedPlayerBlockNetworkId(
-          *snapshot.player_runtime_id, coordinates);
-    };
-
     const auto& authenticatedPlayer = snapshot.authenticated_player;
     const auto boundUuid =
         authenticatedPlayer && snapshot.player_runtime_id == authenticatedPlayer->runtime_id
@@ -365,10 +349,39 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
             : std::nullopt;
     const packet_adapters::P2168IngressPlayerView player{
         snapshot.player_runtime_id, snapshot.player_unique_id, boundUuid};
+    packet_adapters::P2168TransactionResolvers transaction;
+    transaction.item = access;
+    transaction.block = [&](const std::array<std::int32_t, 3>& coordinates)
+        -> std::optional<std::uint32_t> {
+      // The snapshot retains no map references. World access stays on the
+      // observed simulation thread and never loads a chunk for a client claim.
+      if (std::this_thread::get_id() != snapshot.simulation_thread || (*header >> 10) != 0)
+        return std::nullopt;
+      if (player.runtimeId.value_or(0) == 0 || !boundUuid || boundUuid->empty()) {
+        staleInventoryInteraction = true;
+        return std::nullopt;
+      }
+      {
+        std::scoped_lock lock(mIngressMutex);
+        const auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected);
+        if (mLatestLevelThread != snapshot.simulation_thread) return std::nullopt;
+        if (!record || !IsCurrentP2168InventoryInputLocked(snapshot, *record)) {
+          staleInventoryInteraction = true;
+          return std::nullopt;
+        }
+      }
+      return native::ReadLoadedPlayerBlockNetworkId(
+          *snapshot.player_runtime_id, coordinates);
+    };
+
     auto prepared = packet_adapters::PrepareP2168IngressPayload(
         frame, *header, offset, player, transaction);
+    // Exact projection can succeed without a loaded block. An invalidated
+    // inventory snapshot still cannot submit either projection.
+    if (staleInventoryInteraction) return NetworkPeer::DataStatus::NoData;
     return CommitP2168IngressFrame(snapshot, packet_id, prepared, frame);
   } catch (...) {
+    if (staleInventoryInteraction) return NetworkPeer::DataStatus::NoData;
     RejectLatestIngressSelection(selected);
     return NetworkPeer::DataStatus::BrokenData;
   }
@@ -415,14 +428,15 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
 
     const bool inventory = prepared.commit == Commit::BoundPlayerAndItemBinding;
     const bool animation = prepared.commit == Commit::SpawnedPlayer;
-    const bool same_binding = record && selected.item_binding &&
-        record->p2168_inventory.ready() && record->p2168_inventory.binding() == selected.item_binding;
     bool forward = false;
     if (prepared.commit == Commit::CurrentBinding) {
-      forward = record && (!selected.item_binding || same_binding);
+      forward = record && (!selected.item_binding ||
+          (record->p2168_inventory.ready() && record->p2168_inventory.binding() == selected.item_binding));
+    } else if (inventory) {
+      forward = record && (packet_id != 74 || record->startGamePlayerUniqueId == snapshot.player_unique_id) &&
+                IsCurrentP2168InventoryInputLocked(snapshot, *record);
     } else if (record && snapshot.player_runtime_id && record->startGameForwarded &&
                record->startGameRuntimeId == *snapshot.player_runtime_id &&
-               (!inventory || (authenticatedPlayer && same_binding)) &&
                (!animation || (authenticatedPlayer && record->spawnForwarded)) &&
                (prepared.commit == Commit::CurrentPlayer ||
                 (record->authenticated_player == authenticatedPlayer &&

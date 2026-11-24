@@ -451,6 +451,7 @@ private:
     NetworkPeer::DataStatus CommitP2193InventoryIngress(
         P2193InventoryIngressSelection const&, MinecraftPacketIds,
         P2193PreparedInventoryIngress&, std::string& frame);
+    bool IsCurrentP2168InventoryInputLocked(P2168IngressSelection const&, IngressRecord const&);
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
