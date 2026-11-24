@@ -16,14 +16,8 @@
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "MagicStar/PacketAdapters/login_frame.h"
 #    include "MagicStar/PacketAdapters/p2168_ingress.h"
-#    include "MagicStar/PacketAdapters/p2193_camera.h"
-#    include "MagicStar/PacketAdapters/p2193_chat_commands.h"
-#    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
 #    include "MagicStar/PacketAdapters/p2193_gameplay.h"
-#    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
-#    include "MagicStar/PacketAdapters/p2193_player_controls.h"
-#    include "MagicStar/PacketAdapters/p2193_shared_play.h"
-#    include "MagicStar/PacketAdapters/p2193_world_content.h"
+#    include "MagicStar/PacketAdapters/p2193_ingress.h"
 #    include "MagicStar/PacketAdapters/p2225_movement_requests.h"
 #    include "ll/api/mod/NativeMod.h"
 #    include "ll/api/service/Bedrock.h"
@@ -630,36 +624,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
   }
 }
 
-namespace {
-bool DiscardP2193ForwardedRequest(std::uint32_t id) {
-  switch (id) {
-    case 18:  // MoveActorAbsolute, superseded by authenticated input
-    case 19:  // MovePlayer
-    case 32:  // MobArmorEquipment, server state
-    case 39:  // SetActorData
-    case 40:  // SetActorMotion
-    case 41:  // SetActorLink
-    case 326: // PlayerLocation
-    case 37:  // Deprecated ActorFall
-    case 53:  // Deprecated CraftingEvent
-    case 55:  // Deprecated AdventureSettings
-    case 173: // Deprecated PhotoInfoRequest
-    case 94:  // Split-screen uses a separate connection identity.
-    case 135: // The adapted route negotiates no blob cache.
-    case 156: // PacketViolationWarning, no dedicated server handler
-    case 305: // RefreshEntitlements
-    case 354: // Source-only stonecutter selection
-    case 356: // Source-only matchmaking cancellation
-    case 357: // Block passenger state is server-originating.
-    case 358: // Source-only cursor drag
-    case 360: // Source-only signed audio registration
-      return true;
-    default:
-      return false;
-  }
-}
-} // namespace
-
 NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     BatchedNetworkPeer const* peer, std::string& frame,
     LatestConnectionSelection const& captured) noexcept {
@@ -727,16 +691,15 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             return DataStatus::HasData;
           }
           const auto wire_id = *header & 0x3ffU;
-          if (DiscardP2193ForwardedRequest(wire_id)) return DataStatus::NoData;
-          const bool camera_request = packet_adapters::IsP2193CameraRequest(wire_id);
-          const bool connection_control = wire_id == 5 || wire_id == 115;
-          if (connection_control || wire_id == 92 || wire_id == 155 || wire_id == 342 ||
-              wire_id == 350 || camera_request) {
-            if (*header != wire_id) return DataStatus::NoData;
+          using Gate = packet_adapters::P2193IngressGate;
+          const auto request = packet_adapters::ClassifyP2193IngressRequest(*header);
+          if (request.gate == Gate::Discard) return DataStatus::NoData;
+          if (request.gate == Gate::ConnectionControl ||
+              request.gate == Gate::PlayerService || request.gate == Gate::Camera) {
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            if (connection_control) {
+            if (request.gate == Gate::ConnectionControl) {
               if (session->state != SessionState::LoginForwarded &&
                   session->state != SessionState::Authenticated) return DataStatus::NoData;
               if (wire_id == 5)
@@ -748,7 +711,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                   ? DataStatus::HasData : DataStatus::NoData;
             }
             if (session->state != SessionState::Authenticated) return DataStatus::NoData;
-            if (camera_request) {
+            if (request.gate == Gate::Camera) {
               return record.spawnForwarded && record.startGameForwarded &&
                              record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
                              packet_adapters::ValidateP2193CameraRequest(frame)
@@ -758,12 +721,8 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                            packet_adapters::ValidateP2168PlayerServiceRequest(wire_id, body)
                        ? DataStatus::HasData : DataStatus::NoData;
           }
-          const bool world_edit = packet_adapters::IsP2193WorldEditRequest(wire_id);
-          const bool education = packet_adapters::IsP2193EducationRequest(wire_id);
-          const bool permission_request = wire_id == 184 || wire_id == 185;
-          if (wire_id == 74 || wire_id == 93 || wire_id == 138 || wire_id == 152 || wire_id == 154 ||
-              wire_id == 315 || wire_id == 351 || world_edit || education || permission_request) {
-            if (*header != wire_id || !record.p2193_resources.stackConfirmed() ||
+          if (request.gate == Gate::Policy || request.gate == Gate::SpawnedPolicy) {
+            if (!record.p2193_resources.stackConfirmed() ||
                 !record.startGameForwarded || !record.authenticated_player ||
                 record.authenticated_player->runtime_id != record.startGameRuntimeId) return DataStatus::NoData;
             const auto authenticated = [&](const IngressRecord& candidate) {
@@ -772,8 +731,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                      session->connectionToken == candidate.identity.connectionToken;
             };
             if (!authenticated(record)) return DataStatus::NoData;
-            if (!record.spawnForwarded &&
-                (world_edit || permission_request || wire_id == 93 || wire_id == 138 || wire_id == 351))
+            if (!record.spawnForwarded && request.gate == Gate::SpawnedPolicy)
               return DataStatus::NoData;
             if (wire_id == 74) {
               return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
@@ -782,7 +740,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             if (wire_id == 351) {
               return packet_adapters::ValidateP2193FurnaceOptions(body) ? DataStatus::HasData : DataStatus::NoData;
             }
-            if (education) {
+            if (packet_adapters::IsP2193EducationRequest(wire_id)) {
               return packet_adapters::ValidateP2193EducationRequest(wire_id, body)
                   ? DataStatus::HasData : DataStatus::NoData;
             }
@@ -810,36 +768,23 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
             frame.swap(converted);
             return DataStatus::HasData;
           }
-          if (packet_adapters::IsP2193EarlyPackControlRequest(*header) &&
+          if (request.gate == Gate::EarlyPack &&
               (record.p2193_resources.resourcesOpen() || record.p2193_resources.stackConfirmed())) {
             return packet_adapters::ValidateP2193PackControlRequest(*header, body)
                 ? DataStatus::HasData : DataStatus::NoData;
           }
-          const bool pack_setting = packet_adapters::IsP2193PlayPackControlRequest(*header);
-          const bool block_actor_data = *header == 56;
-          const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiRequest(*header);
-          const bool chat_or_command = packet_adapters::IsP2193ChatCommandRequest(*header);
-          const bool player_control = packet_adapters::IsP2193PlayerControlRequest(*header);
-          if (*header <= 0x3ffU && record.startGameForwarded &&
-              record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
-              (chat_or_command || player_control || pack_setting || block_actor_data ||
-               data_driven_ui || packet_adapters::IsP2193SharedPlayRequest(*header))) {
+          if ((request.gate == Gate::Play || request.gate == Gate::SpawnedPlay) &&
+              record.startGameForwarded && record.startGameRuntimeId != 0 &&
+              record.p2193_resources.stackConfirmed()) {
             const auto session = mSessions.lookup(record.identity.ownerKey);
             if (!session || session->protocol != 2193 ||
                 session->state != SessionState::Authenticated ||
                 session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-            if ((chat_or_command || player_control || pack_setting || block_actor_data || data_driven_ui ||
-                 *header == 47 || *header == 123 || *header == 307) &&
-                !record.spawnForwarded) return DataStatus::NoData;
-            bool valid;
-            if (chat_or_command) valid = packet_adapters::ValidateP2193ChatCommandRequest(*header, body);
-            else if (player_control) valid = packet_adapters::ValidateP2193PlayerControlRequest(
-                *header, body, record.startGameRuntimeId);
-            else if (pack_setting) valid = packet_adapters::ValidateP2193PackControlRequest(*header, body);
-            else if (block_actor_data) valid = packet_adapters::ValidateP2193BlockActorData(body);
-            else if (data_driven_ui) valid = packet_adapters::ValidateP2193DataDrivenUiRequest(*header, body);
-            else valid = packet_adapters::ValidateP2193SharedPlayRequest(*header, body);
-            return valid ? DataStatus::HasData : DataStatus::NoData;
+            if (request.gate == Gate::SpawnedPlay && !record.spawnForwarded)
+              return DataStatus::NoData;
+            return packet_adapters::ValidateP2193PlayRequest(
+                       request.play, wire_id, body, record.startGameRuntimeId)
+                       ? DataStatus::HasData : DataStatus::NoData;
           }
           if (record.p2193_world.biomesForwarded() && *header <= 0x3ffU) {
             const auto id = static_cast<MinecraftPacketIds>(*header);
