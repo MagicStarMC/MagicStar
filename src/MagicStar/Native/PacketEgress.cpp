@@ -1531,6 +1531,9 @@ void native::sendBroadcast(
     // A recipient can bind a 2193 route while a mixed broadcast is collected.
     // Use the captured generation at the final native send in this mode.
     bool split = plugin.IsLatestLoginProtocolReady(2193);
+    // Readiness can be revoked during collection, after a recipient changed
+    // generation. Keep the original-send checks for this whole broadcast.
+    const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168);
     try {
         targets.reserve(recipients.size());
         for (auto const& recipient : recipients) {
@@ -1544,15 +1547,22 @@ void native::sendBroadcast(
             targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
-    if (!split) { (sender.*origin)(recipients, packet); return; }
+    if (!split && (!revalidateOriginal || targets.empty())) {
+        (sender.*origin)(recipients, packet);
+        return;
+    }
     auto& network = std::visit(
         [](auto const& reference) -> NetworkSystem& { return reference.get(); },
         static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
     );
+    const PacketSend send{network, sendOriginal};
     for (auto const& target : targets) {
-        if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
+        if (!plugin.IsLatestConnectionCurrent(*target.id, target.selection)) continue;
+        if (split) {
             DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
-                PacketSend{network, sendOriginal}, blockBodies.ReuseSlot(target.selection));
+                send, blockBodies.ReuseSlot(target.selection));
+        } else {
+            send(*target.id, packet, target.subId);
         }
     }
 }
