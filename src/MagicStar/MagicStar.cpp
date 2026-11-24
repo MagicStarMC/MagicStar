@@ -28,6 +28,7 @@
 #    include "MagicStar/Native/PacketBodyDigest.h"
 #    include "MagicStar/NativeBlockRegistrySnapshot.h"
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
+#    include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 #    include "MagicStar/PacketAdapters/login_frame.h"
 #    include "MagicStar/PacketAdapters/p2168_ingress.h"
 #    include "MagicStar/PacketAdapters/p2168_player_requests.h"
@@ -3320,18 +3321,45 @@ bool MagicStar::validateLatestPlayerListAbi() {
     } catch (...) { return rejected(); }
 }
 
+namespace {
+[[nodiscard]] bool verifyP2225BlockRegistryProjection(
+    NativeBlockRegistrySnapshot const& snapshot, NativeBlockRegistryFailure& failure
+) {
+    if (snapshot.blockTypes != 1480) {
+        failure.phase = "projection_type_count";
+        return false;
+    }
+    if (snapshot.states.size() != packet_adapters::detail::kP2225BlockProjectionRows.size()) {
+        failure.phase = "projection_state_count";
+        return false;
+    }
+    for (std::size_t index = 0; index < snapshot.states.size(); ++index) {
+        const auto& state = snapshot.states[index];
+        if (packet_adapters::matchesP2225BlockProjectionSource(state.networkId, state.rawHash)) continue;
+        failure.phase = "projection_source";
+        failure.states = static_cast<std::uint32_t>(index);
+        failure.blockType.clear();
+        failure.networkId = state.networkId;
+        failure.canonicalHash = failure.computedHash = failure.cachedHash = state.rawHash;
+        return false;
+    }
+    return true;
+}
+} // namespace
+
 bool MagicStar::validateLatestBlockRegistryAbi() {
     NativeBlockRegistryFailure failure;
     try {
         auto level = ll::service::getLevel();
         if (level) {
-            auto snapshot = captureNativeBlockRegistry(*level, getSelf().getDataDir() / "latest-block-registry.bin", failure);
-            if (snapshot) {
+            auto snapshot = collectNativeBlockRegistry(*level, failure);
+            if (snapshot && verifyP2225BlockRegistryProjection(*snapshot, failure)
+                && publishNativeBlockRegistry(*snapshot, getSelf().getDataDir() / "latest-block-registry.bin", failure)) {
                 getSelf().getLogger().info(
                     "MagicStar latest_block_registry stage=native_registry_verified types={} states={} palette={} bytes={}",
-                    snapshot->blockTypes, snapshot->states, snapshot->paletteType, snapshot->bytes);
+                    snapshot->blockTypes, snapshot->states.size(), snapshot->paletteType, snapshot->bytes.size());
                 getSelf().getLogger().info(
-                    "MagicStar latest_block_projection stage=native_source_verified states={}", snapshot->states);
+                    "MagicStar latest_block_projection stage=native_source_verified states={}", snapshot->states.size());
                 return true;
             }
         }
