@@ -283,8 +283,6 @@ public:
     bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
     bool IsP2168BootstrapAnnouncementCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&);
-    void PublishLatestPlayerConnect(
-        LatestConnectionSelection const&, std::optional<AuthenticatedPlayerIdentity>);
     P2168StartGameSend ReserveP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         P2168StartGameIdentity);
@@ -332,10 +330,10 @@ public:
 
     [[nodiscard]] IngressSelection<BatchedNetworkPeer> BeginNativeClose(
         NetworkIdentifier const&, CallbackGate::Lease const&) noexcept;
-    void onPlayerConnect(ll::event::PlayerConnectEvent& event);
     void onServerTick(ll::event::ServerLevelTickEvent& event);
 
 private:
+    void onPlayerConnect(ll::event::PlayerConnectEvent& event);
     bool installHooks();
     bool removeRuntimeListeners();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -419,6 +417,8 @@ private:
     IngressLedger mIngressConnections;
     std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    void PublishLatestPlayerConnect(
+        LatestConnectionSelection const&, std::optional<AuthenticatedPlayerIdentity>);
     bool armLatestLogin(SessionIdentity const& identity,
                         std::shared_ptr<BatchedNetworkPeer> const& peer,
                         int expected_protocol, std::uint64_t admission,

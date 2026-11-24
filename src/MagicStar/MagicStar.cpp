@@ -445,31 +445,6 @@ bool MagicStar::load() {
     return true;
 }
 
-void MagicStar::onPlayerConnect(ll::event::PlayerConnectEvent& event) {
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-    recordStageDiagnostic(StageDiagnosticStage::PlayerConnectEventUncorrelated);
-    recordStage("player_connect_event", event.networkIdentifier());
-#endif
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    const auto selected = SelectLatestConnection(event.networkIdentifier());
-    std::optional<AuthenticatedPlayerIdentity> authenticatedPlayer;
-    if ((selected.protocol == 2168 &&
-         selected.disposition == LatestStartGameDisposition::Convert) ||
-        (selected.protocol == 2193 &&
-         selected.disposition == LatestStartGameDisposition::Joining)) {
-      const auto& player = event.self();
-      if (player.getClientSubId() == SubClientId::PrimaryClient) {
-        authenticatedPlayer = AuthenticatedPlayerIdentity{
-            player.getUuid().asString(), player.getRuntimeID().rawID};
-      }
-    }
-    PublishLatestPlayerConnect(selected, std::move(authenticatedPlayer));
-#else
-    auto identity = sessionIdentity(event.networkIdentifier());
-    (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
-#endif
-}
-
 void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     (void)mSessions.purgeExpired();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
