@@ -275,9 +275,10 @@ public:
         LatestConnectionSelection const&, native::PacketSend const&);
     enum class P2193CommandCatalog { Pending, Published };
     bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
-    P2193PreparedWorldPacket PrepareP2193WorldPacket(
-        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
-        std::optional<std::string>* broadcastBlockBody);
+    void SendP2193WorldPacket(
+        NetworkIdentifier const&, Packet const&, SubClientId, LatestConnectionSelection const&,
+        packet_adapters::P2193WorldRoute, std::optional<std::string>* broadcastBlockBody,
+        native::PacketSend const&);
     void FinishNativeClose(IngressSelection<BatchedNetworkPeer> const&) noexcept;
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
     bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
@@ -384,6 +385,7 @@ private:
         packet_adapters::P2193ResourceExchange p2193_resources;
         P2193WorldPublication p2193_world;
         P2193RecipeState p2193_recipes;
+        bool p2193_spawn_send_in_flight = false;
         bool spawnForwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
@@ -462,9 +464,14 @@ private:
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
         packet_adapters::P2168PreparedIngress&, std::string&);
+    P2193PreparedWorldPacket PrepareP2193WorldPacket(
+        LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
+        std::optional<std::string>* broadcastBlockBody);
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
+    packet_adapters::P2193WorldSendDisposition ReserveP2193SpawnSend(LatestConnectionSelection const&);
+    void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
     bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
