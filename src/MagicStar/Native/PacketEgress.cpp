@@ -107,7 +107,6 @@
 namespace magicstar {
 namespace {
 
-using packet_adapters::P2193WorldSendDisposition;
 using native::Sha256Lowercase;
 
 bool ValidateLegacyLocatorBar(const LocatorBarPacket& packet) {
@@ -286,26 +285,6 @@ void SendP2193Packet(
       }
       return;
     }
-    auto sendWorld = [&](packet_adapters::P2193WorldRoute route) {
-      if (disposition == LatestStartGameDisposition::Reject) return;
-      try {
-        auto prepared = plugin.PrepareP2193WorldPacket(selected, packet, route, broadcastBlockBody);
-        if (prepared.disposition == P2193WorldSendDisposition::Skip) return;
-        if (prepared.packet && plugin.IsLatestConnectionCurrent(source, selected)) {
-          origin(source, *prepared.packet, recipientSubId);
-          if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
-              id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
-              id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
-            plugin.getSelf().getLogger().info("MagicStar p2193_join stage=sent sequence={} packet_id={}",
-                                              selected.sequence, static_cast<int>(id));
-          }
-          return;
-        }
-        plugin.getSelf().getLogger().info("MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
-                                          selected.sequence, static_cast<int>(id));
-      } catch (...) {}
-      plugin.rejectLatestStartGame(source, recipientSubId, selected);
-    };
     using Send = packet_adapters::P2193ServerSend;
     Send send;
     switch (id) {
@@ -328,7 +307,8 @@ void SendP2193Packet(
       case MinecraftPacketIds::PlayStatus: {
         auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
         if (status == PlayStatus::PlayerSpawn) {
-          sendWorld(packet_adapters::DescribeP2193WorldPacket(wire_id));
+          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected,
+              packet_adapters::DescribeP2193WorldPacket(wire_id), broadcastBlockBody, origin);
           return;
         }
         if (status != PlayStatus::LoginSuccess) {
@@ -357,7 +337,8 @@ void SendP2193Packet(
         return;
       default: {
         const auto route = packet_adapters::DescribeP2193WorldPacket(wire_id);
-        if (route.payload != packet_adapters::P2193WorldPayload::Unrouted) sendWorld(route);
+        if (route.payload != packet_adapters::P2193WorldPayload::Unrouted)
+          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected, route, broadcastBlockBody, origin);
         return;
       }
     }
@@ -1466,46 +1447,6 @@ void MagicStar::ClearP2168ChestMinecarts(LatestConnectionSelection const& expect
   if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
     record->p2168_chest_minecarts.clear();
   }
-}
-
-P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
-    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
-    std::optional<std::string>* broadcastBlockBody) {
-  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
-  using Disposition = P2193WorldSendDisposition;
-  std::uint64_t runtimeId = 0;
-  P2193WorldPublication::Selection selected;
-  {
-    std::scoped_lock lock(mIngressMutex);
-    const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-    if (!record) return {};
-    selected = record->p2193_world.select(
-        route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
-    if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
-    runtimeId = record->startGameRuntimeId;
-  }
-
-  using Payload = packet_adapters::P2193WorldPayload;
-  if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
-      route.payload != Payload::SubChunk) {
-    broadcastBlockBody = nullptr;
-  }
-  packet_adapters::P2193PreparedWorldPayload projected;
-  if (broadcastBlockBody && *broadcastBlockBody) {
-    projected = {Disposition::Forward, **broadcastBlockBody};
-  } else {
-    BinaryStream native;
-    packet.write(native);
-    projected = packet_adapters::PrepareP2193WorldPayload(
-        route, std::move(native.mBuffer),
-        {runtimeId, selected.itemBinding.get(), nullptr, Sha256Lowercase});
-    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
-    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
-  }
-  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
-  const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
-  if (publication != Disposition::Forward) return {publication, {}};
-  return {Disposition::Forward, std::move(outgoing)};
 }
 
 void native::sendSingle(

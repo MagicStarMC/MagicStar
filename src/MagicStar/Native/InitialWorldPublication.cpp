@@ -8,6 +8,7 @@
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
 #include "MagicStar/PacketAdapters/p2168_item_registry.h"
+#include "MagicStar/PacketAdapters/p2193_world_egress.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -200,6 +201,46 @@ bool MagicStar::CommitP2168ItemRegistrySend(
   return record && record->p2168_inventory.releaseBatchOrPublish(binding, pending);
 }
 
+P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
+    LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
+    std::optional<std::string>* broadcastBlockBody) {
+  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
+  using Disposition = packet_adapters::P2193WorldSendDisposition;
+  std::uint64_t runtimeId = 0;
+  P2193WorldPublication::Selection selected;
+  {
+    std::scoped_lock lock(mIngressMutex);
+    const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+    if (!record) return {};
+    selected = record->p2193_world.select(
+        route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
+    if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
+    runtimeId = record->startGameRuntimeId;
+  }
+
+  using Payload = packet_adapters::P2193WorldPayload;
+  if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
+      route.payload != Payload::SubChunk) {
+    broadcastBlockBody = nullptr;
+  }
+  packet_adapters::P2193PreparedWorldPayload projected;
+  if (broadcastBlockBody && *broadcastBlockBody) {
+    projected = {Disposition::Forward, **broadcastBlockBody};
+  } else {
+    BinaryStream native;
+    packet.write(native);
+    projected = packet_adapters::PrepareP2193WorldPayload(
+        route, std::move(native.mBuffer),
+        {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
+    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+    if (broadcastBlockBody) broadcastBlockBody->emplace(projected.bytes);
+  }
+  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
+  const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
+  if (publication != Disposition::Forward) return {publication, {}};
+  return {Disposition::Forward, std::move(outgoing)};
+}
+
 packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
     LatestConnectionSelection const& expected, packet_adapters::P2193WorldRoute route,
     P2193WorldPublication::Selection const& selected,
@@ -223,6 +264,72 @@ packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
     record->spawnForwarded = true;
   }
   return Disposition::Forward;
+}
+
+packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
+    LatestConnectionSelection const& expected) {
+  using Disposition = packet_adapters::P2193WorldSendDisposition;
+  if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining)
+    return Disposition::Reject;
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record) return Disposition::Reject;
+  if (record->p2193_spawn_send_in_flight) return Disposition::Skip;
+  record->p2193_spawn_send_in_flight = true;
+  return Disposition::Forward;
+}
+
+void MagicStar::ReleaseP2193SpawnSend(LatestConnectionSelection const& expected) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    // A colliding connection may make the original record non-unique.
+    if (auto* record = mIngressConnections.findExact(expected))
+      record->p2193_spawn_send_in_flight = false;
+  } catch (...) {}
+}
+
+void MagicStar::SendP2193WorldPacket(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId,
+    LatestConnectionSelection const& selected, packet_adapters::P2193WorldRoute route,
+    std::optional<std::string>* broadcastBlockBody, native::PacketSend const& origin) {
+  using Disposition = packet_adapters::P2193WorldSendDisposition;
+  if (selected.disposition == LatestStartGameDisposition::Reject) return;
+  struct SpawnSendScope {
+    MagicStar& plugin;
+    LatestConnectionSelection const& selection;
+    bool reserved = false;
+    ~SpawnSendScope() {
+      if (reserved) plugin.ReleaseP2193SpawnSend(selection);
+    }
+  };
+  try {
+    SpawnSendScope spawn{*this, selected};
+    auto reservation = Disposition::Forward;
+    if (route.payload == packet_adapters::P2193WorldPayload::Spawn) {
+      reservation = ReserveP2193SpawnSend(selected);
+      if (reservation == Disposition::Skip) return;
+      spawn.reserved = reservation == Disposition::Forward;
+    }
+
+    if (reservation == Disposition::Forward) {
+      auto prepared = PrepareP2193WorldPacket(selected, packet, route, broadcastBlockBody);
+      if (prepared.disposition == Disposition::Skip) return;
+      if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
+        origin(source, *prepared.packet, recipientSubId);
+        const auto id = static_cast<MinecraftPacketIds>(route.wireId);
+        if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
+            id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
+            id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
+          getSelf().getLogger().info("MagicStar p2193_join stage=sent sequence={} packet_id={}",
+                                    selected.sequence, static_cast<int>(id));
+        }
+        return;
+      }
+    }
+    getSelf().getLogger().info("MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
+                              selected.sequence, static_cast<int>(route.wireId));
+  } catch (...) {}
+  rejectLatestStartGame(source, recipientSubId, selected);
 }
 
 } // namespace magicstar
