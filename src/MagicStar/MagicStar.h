@@ -464,6 +464,14 @@ private:
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
         packet_adapters::P2168PreparedIngress&, std::string&);
+    struct P1001InputSnapshot {
+        std::uint64_t announced_runtime_id;
+        std::thread::id simulation_thread;
+        bool world_ready;
+    };
+    NetworkPeer::DataStatus PrepareP1001InputFrame(
+        LatestConnectionSelection const&, P1001InputSnapshot const&, std::uint32_t header,
+        std::string&) noexcept;
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
         std::optional<std::string>* broadcastBlockBody);
