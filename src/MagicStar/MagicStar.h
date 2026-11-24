@@ -272,8 +272,7 @@ public:
     P2193PreparedWorldPacket PrepareP2193WorldPacket(
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193WorldRoute,
         std::optional<std::string>* broadcastBlockBody);
-    void BeginNativeClose(LatestConnectionSelection const&) noexcept;
-    void FinishNativeClose(LatestConnectionSelection const&) noexcept;
+    void FinishNativeClose(IngressSelection<BatchedNetworkPeer> const&) noexcept;
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
     bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
@@ -331,7 +330,8 @@ public:
     void recordStageDiagnostic(StageDiagnosticStage stage);
 #endif
 
-    void onConnectionClosed(NetworkIdentifier const& source);
+    [[nodiscard]] IngressSelection<BatchedNetworkPeer> BeginNativeClose(
+        NetworkIdentifier const&, CallbackGate::Lease const&) noexcept;
     void onPlayerConnect(ll::event::PlayerConnectEvent& event);
     void onServerTick(ll::event::ServerLevelTickEvent& event);
 
@@ -341,7 +341,6 @@ private:
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     bool uninstallHistoricalHooks();
 #endif
-    void eraseIngress(SessionIdentity const& identity) noexcept;
     void stopRuntimeAdmission(CallbackGate::Generation) noexcept;
     void revokeAdmissionsLocked() noexcept;
     void clearRuntimeState();
