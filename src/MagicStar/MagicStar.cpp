@@ -947,6 +947,11 @@ bool MagicStar::InventoryObservationEnabled() const noexcept {
   return enabled;
 }
 
+bool MagicStar::InventoryRequestBodyObservationEnabled() const noexcept {
+  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_REQUEST_BODIES");
+  return enabled;
+}
+
 void MagicStar::ObserveInventoryRequests(
     LatestConnectionSelection const& selected,
     packet_adapters::InventoryRequestObservation const& observed) noexcept {

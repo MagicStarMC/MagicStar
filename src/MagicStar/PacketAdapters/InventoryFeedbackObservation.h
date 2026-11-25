@@ -13,6 +13,16 @@
 namespace magicstar::packet_adapters {
 
 inline constexpr std::size_t kInventoryObservationEntryLimit = 16;
+inline constexpr std::size_t kInventoryRequestBodyObservationLimit = 1024;
+
+// Packet 147 with both subclient IDs zero is sufficient for the isolated
+// workstation comparison. Never collect prefixes of larger requests.
+[[nodiscard]] inline std::string_view InspectInventoryRequestBody(std::string_view frame) {
+    std::size_t offset = 0;
+    const auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
+    if (header != 147 || frame.size() - offset > kInventoryRequestBodyObservationLimit) return {};
+    return frame.substr(offset);
+}
 
 // A fresh instance belongs to one prepare/commit attempt. The receive path
 // publishes it only when that entire frame is handed to BDS.
