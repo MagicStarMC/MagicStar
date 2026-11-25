@@ -1,0 +1,292 @@
+#include "MagicStar/MagicStar.h"
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/LegacyLocatorBar.h"
+#include "MagicStar/Native/PacketEgress.h"
+#include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/p2168_optional_bootstrap.h"
+#include "MagicStar/PacketAdapters/p2193_camera.h"
+#include "MagicStar/PacketAdapters/p2193_chat_commands.h"
+#include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
+#include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
+#include "MagicStar/PacketAdapters/p2193_pack_controls.h"
+#include "MagicStar/PacketAdapters/p2193_player_controls.h"
+#include "MagicStar/PacketAdapters/p2193_shared_play.h"
+#include "MagicStar/PacketAdapters/p2193_world_content.h"
+#include "MagicStar/PacketAdapters/p2193_world_egress.h"
+#include "MagicStar/PacketAdapters/p2225_movement_requests.h"
+#include "ll/api/mod/NativeMod.h"
+#include "mc/deps/core/utility/BinaryStream.h"
+#include "mc/network/MinecraftPacketIds.h"
+#include "mc/network/packet/ClientboundDataDrivenUIShowScreenPacket.h"
+#include "mc/network/packet/ClientboundDataStorePacket.h"
+#include "mc/network/packet/ClientboundTextureShiftPacket.h"
+#include "mc/network/packet/DisconnectPacket.h"
+#include "mc/network/packet/NpcDialoguePacket.h"
+#include "mc/network/packet/PlayStatusPacket.h"
+#include "mc/network/packet/PlayerActionPacket.h"
+#include "mc/network/packet/SetLastHurtByPacket.h"
+#include "mc/network/packet/ShowStoreOfferPacket.h"
+#include "mc/network/packet/StructureTemplateDataResponsePacket.h"
+
+#include <cstdint>
+#include <string>
+#include <utility>
+
+namespace magicstar {
+namespace {
+
+bool IsP2193TerminalControl(Packet const& packet) {
+    if (packet.getId() == MinecraftPacketIds::Disconnect) {
+        auto reason = static_cast<DisconnectPacket const&>(packet).mReason;
+        return reason >= Connection::DisconnectFailReason::Unknown &&
+               reason <= Connection::DisconnectFailReason::UnsupportedTransport;
+    }
+    if (packet.getId() == MinecraftPacketIds::PlayStatus) {
+        auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
+        return status >= PlayStatus::LoginFailedClientOld &&
+               status <= PlayStatus::LoginFailedEditorMismatchVanillaToEditor &&
+               status != PlayStatus::PlayerSpawn;
+    }
+    return false;
+}
+
+} // namespace
+
+void native::SendP2193Control(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
+    SubClientId recipientSubId, LatestConnectionSelection const& selected,
+    PacketSend const& origin
+) {
+    try {
+        if (plugin.IsLatestConnectionCurrent(source, selected))
+            origin(source, packet, recipientSubId);
+    } catch (...) {
+        plugin.RejectLatestIngressSelection(selected);
+    }
+}
+
+void native::SendP2193Packet(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
+    SubClientId recipientSubId, LatestConnectionSelection const& selected,
+    MinecraftPacketIds id, PacketSend const& origin,
+    native::BroadcastTerrainReuse terrain
+) {
+    const auto disposition = selected.disposition;
+    if (recipientSubId != SubClientId::PrimaryClient ||
+        packet.mSenderSubId != SubClientId::PrimaryClient) {
+      return;
+    }
+    auto sendControl = [&] {
+      SendP2193Control(plugin, source, packet, recipientSubId, selected, origin);
+    };
+    if (plugin.isStopping()) {
+      if (IsP2193TerminalControl(packet)) sendControl();
+      return;
+    }
+    const auto wire_id = static_cast<std::uint32_t>(id);
+    if (id == MinecraftPacketIds::PlaySound || id == MinecraftPacketIds::StopSound ||
+        id == MinecraftPacketIds::ClientboundUpdateSoundData || id == MinecraftPacketIds::RecordStarted) {
+      try {
+        if (!plugin.P2193PlayNotificationRuntime(selected, id)) return;
+        BinaryStream stream;
+        packet.write(stream);
+        auto sound = packet_adapters::PrepareP2193SoundPacket(wire_id, std::move(stream.mBuffer));
+        if (!sound || !plugin.IsLatestConnectionCurrent(source, selected)) return;
+        using Decision = P2193SoundDelivery::Decision;
+        const auto decision = plugin.QueueP2193Sound(selected, packet, std::move(*sound));
+        if (decision == Decision::QueueFull) {
+          plugin.rejectLatestStartGame(source, recipientSubId, selected);
+          return;
+        }
+        if (decision != Decision::Drain) return;
+        while (auto outgoing = plugin.NextP2193Sound(selected)) {
+          if (!plugin.IsLatestConnectionCurrent(source, selected)) return;
+          origin(source, *outgoing, recipientSubId);
+        }
+      } catch (...) {
+        plugin.RejectLatestIngressSelection(selected);
+      }
+      return;
+    }
+    const auto notification = packet_adapters::P2193SharedPlayNotificationBody(wire_id);
+    using BodyPolicy = packet_adapters::P2193NotificationBody;
+    const bool chat_or_command = packet_adapters::IsP2193ChatCommandNotification(wire_id);
+    const bool player_control = packet_adapters::IsP2193PlayerControlNotification(wire_id);
+    const bool inventory_feedback = packet_adapters::IsP2193InventoryFeedbackPacket(wire_id);
+    const bool pack_control = packet_adapters::IsP2193PackControlNotification(wire_id);
+    const bool world_content = packet_adapters::IsP2193WorldContentNotification(wire_id);
+    const bool dimension_transition = id == MinecraftPacketIds::ChangeDimension || id == MinecraftPacketIds::PlayerAction;
+    const bool data_driven_ui = packet_adapters::IsP2193DataDrivenUiNotification(wire_id);
+    const bool camera = packet_adapters::IsP2193CameraNotification(wire_id);
+    if (notification != BodyPolicy::Unrouted || chat_or_command || player_control ||
+        inventory_feedback || dimension_transition || pack_control || world_content || data_driven_ui || camera) {
+      try {
+        const auto runtime = plugin.P2193PlayNotificationRuntime(selected, id);
+        if (!runtime) return;
+        if (notification == BodyPolicy::Preserve || data_driven_ui) {
+          if (id == MinecraftPacketIds::ShowStoreOffer &&
+              static_cast<const ShowStoreOfferPacket&>(packet).mRedirectType >= ShowStoreOfferRedirectType::Count)
+            return;
+          if (id == MinecraftPacketIds::ClientboundDataStore &&
+              static_cast<const ClientboundDataStorePacket&>(packet).mUpdates->size() >
+                  packet_adapters::kP2193MaxDataStoreUpdates) return;
+          if (id == MinecraftPacketIds::ClientboundDataDrivenUIShowScreen &&
+              static_cast<const ClientboundDataDrivenUIShowScreenPacket&>(packet).mScreenId->size() >
+                  packet_adapters::kP2193MaxDataDrivenScreenIdBytes) return;
+          if (id == MinecraftPacketIds::ClientboundTextureShiftPacket &&
+              static_cast<const ClientboundTextureShiftPacket&>(packet).mAction >
+                  ClientboundTextureShiftPacketPayload::Action::Sync) return;
+          if (id == MinecraftPacketIds::SetLastHurtBy) {
+            const ActorType attacker = static_cast<const SetLastHurtByPacket&>(packet).mLastHurtBy;
+            if (attacker == ActorType::Frostbite || attacker == ActorType::IceBall) return;
+          }
+          if (id == MinecraftPacketIds::LocatorBarPacket &&
+              !ValidateLegacyLocatorBar(static_cast<const LocatorBarPacket&>(packet))) return;
+          if (id == MinecraftPacketIds::StructureTemplateDataExportResponse &&
+              static_cast<const StructureTemplateDataResponsePacket&>(packet).mResponseType >
+                  StructureTemplateResponseType::Query) return;
+          if (id == MinecraftPacketIds::NpcDialoguePacket) {
+            using Action = NpcDialoguePacketPayload::NpcDialogueActionType;
+            const Action action = static_cast<const NpcDialoguePacket&>(packet).mNpcDialogueActionType;
+            if (action != Action::Open && action != Action::Close) return;
+          }
+          sendControl();
+          return;
+        }
+        BinaryStream body;
+        packet.write(body);
+        if (chat_or_command) {
+          std::string target;
+          const auto valid = packet_adapters::ConvertP2225ChatCommandNotificationToP2193(
+              wire_id, body.mBuffer, target);
+          if (id == MinecraftPacketIds::AvailableCommands) {
+            using Catalog = MagicStar::P2193CommandCatalog;
+            if (!plugin.SetP2193CommandCatalog(selected, valid ? Catalog::Published : Catalog::Pending))
+              return;
+          }
+          if (!valid) return;
+          body.mBuffer.swap(target);
+        } else if (player_control) {
+          if (!packet_adapters::ValidateP2193PlayerControlNotification(wire_id, body.mBuffer, *runtime)) return;
+        } else if (inventory_feedback) {
+          std::string target;
+          if (packet_adapters::ConvertP2225InventoryFeedbackToP2193(wire_id, body.mBuffer, target) !=
+              packet_adapters::P2193InventoryStatus::Converted) return;
+          body.mBuffer.swap(target);
+        } else if (pack_control) {
+          if (!packet_adapters::ValidateP2193PackControlNotification(wire_id, body.mBuffer)) return;
+        } else if (camera) {
+          if (!packet_adapters::ValidateP2193CameraNotification(wire_id, body.mBuffer)) return;
+        } else if (world_content) {
+          if (!packet_adapters::PrepareP2193WorldContentNotification(wire_id, body.mBuffer)) return;
+        } else if (id == MinecraftPacketIds::ChangeDimension) {
+          const auto change = ReadP2193DimensionChange(body.mBuffer);
+          if (!change) {
+            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            return;
+          }
+          if (!plugin.PublishP2193DimensionChange(selected, *change)) return;
+        } else if (id == MinecraftPacketIds::PlayerAction) {
+          const auto action = packet_adapters::ReadP2225PlayerActionBody(body.mBuffer);
+          if (!action || action->runtime_id != *runtime ||
+              action->action != static_cast<std::int32_t>(PlayerActionType::ChangeDimensionAck)) return;
+        } else if (!packet_adapters::ValidateP2193SharedPlayNotification(wire_id, body.mBuffer)) {
+          return;
+        }
+        if (plugin.P2193PlayNotificationRuntime(selected, id) == runtime &&
+            plugin.IsLatestConnectionCurrent(source, selected)) {
+          packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
+          origin(source, validated, recipientSubId);
+        }
+      } catch (...) {
+        plugin.RejectLatestIngressSelection(selected);
+      }
+      return;
+    }
+    using Send = packet_adapters::P2193ServerSend;
+    Send send;
+    switch (id) {
+      case MinecraftPacketIds::Ping:
+      case MinecraftPacketIds::SendPartyDestinationCookie:
+        if (disposition == LatestStartGameDisposition::Joining) sendControl();
+        return;
+      case MinecraftPacketIds::ClientCacheMissResponsePacket:
+        return; // The current route delivers only uncached chunks.
+      case MinecraftPacketIds::PlayerVideoCapturePacket:
+        return; // The pinned retail runtimes omit development capture.
+      case MinecraftPacketIds::CraftingData:
+      case MinecraftPacketIds::UnlockedRecipes:
+        if (disposition != LatestStartGameDisposition::Reject)
+          plugin.SendP2193Recipes(source, packet, recipientSubId, selected, origin);
+        return;
+      case MinecraftPacketIds::Disconnect:
+        if (IsP2193TerminalControl(packet)) sendControl();
+        return;
+      case MinecraftPacketIds::PlayStatus: {
+        auto status = static_cast<PlayStatusPacket const&>(packet).mStatus;
+        if (status == PlayStatus::PlayerSpawn) {
+          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected,
+              packet_adapters::DescribeP2193WorldPacket(wire_id), terrain, origin);
+          return;
+        }
+        if (status != PlayStatus::LoginSuccess) {
+          if (IsP2193TerminalControl(packet)) sendControl();
+          return;
+        }
+        send = Send::LoginSuccess;
+        break;
+      }
+      case MinecraftPacketIds::ServerToClientHandshake: send = Send::Challenge; break;
+      case MinecraftPacketIds::ResourcePacksInfo: send = Send::Info; break;
+      case MinecraftPacketIds::ResourcePackStack: send = Send::Stack; break;
+      case MinecraftPacketIds::ResourcePackDataInfo: send = Send::DataInfo; break;
+      case MinecraftPacketIds::ResourcePackChunkData: send = Send::Chunk; break;
+      case MinecraftPacketIds::LeviLaminaRuntimePacket:
+        try {
+          if (plugin.CanOmitP2193Registration(selected)) {
+            BinaryStream body;
+            packet.write(body);
+            if (packet_adapters::InspectP2168RuntimeRegistration(body.mBuffer) ==
+                    packet_adapters::P2168OptionalBootstrapStatus::kOmitted &&
+                plugin.CanOmitP2193Registration(selected)) return;
+          }
+        } catch (...) {}
+        plugin.rejectLatestStartGame(source, recipientSubId, selected);
+        return;
+      default: {
+        const auto route = packet_adapters::DescribeP2193WorldPacket(wire_id);
+        if (route.payload != packet_adapters::P2193WorldPayload::Unrouted)
+          plugin.SendP2193WorldPacket(source, packet, recipientSubId, selected, route, terrain, origin);
+        return;
+      }
+    }
+    try {
+      BinaryStream body;
+      const bool resource = send != Send::Challenge && send != Send::LoginSuccess;
+      if (resource) packet.write(body);
+      if (disposition == LatestStartGameDisposition::Joining &&
+          plugin.AcceptP2193ServerSend(selected, send, body.mBuffer) &&
+          plugin.IsLatestConnectionCurrent(source, selected)) {
+        if (resource) {
+          packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
+          origin(source, validated, recipientSubId);
+        } else {
+          origin(source, packet, recipientSubId);
+        }
+        if ((send == Send::LoginSuccess || send == Send::Info || send == Send::Stack) &&
+            plugin.IsLatestConnectionCurrent(source, selected))
+          plugin.getSelf().getLogger().info("MagicStar p2193_resource stage=sent sequence={} packet_id={}",
+                                           selected.sequence, static_cast<int>(id));
+        return;
+      }
+    } catch (...) {
+    }
+    plugin.rejectLatestStartGame(source, recipientSubId, selected);
+    return;
+}
+
+} // namespace magicstar
+#endif
