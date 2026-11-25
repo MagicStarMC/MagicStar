@@ -372,32 +372,32 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     terrain = {};
   }
   packet_adapters::P2193PreparedWorldPayload projected;
-  if (terrain.projected && *terrain.projected) {
+  auto sharedProjection = terrain.CachedProjection();
+  if (sharedProjection) {
     projected.disposition = Disposition::Forward;
   } else {
-    constexpr auto target = native::TerrainProjectionTarget::P2193;
-    if (auto shared = terrain.source ? terrain.source->Take(target) : std::nullopt) {
-      projected = packet_adapters::PrepareP2193TerrainPayload(route, *shared);
+    if (terrain.HasSharedSource()) {
+      std::optional<BinaryStream> stream;
+      terrain.ProjectSource([&]() -> std::string& {
+        stream.emplace();
+        packet.write(*stream);
+        return stream->mBuffer;
+      }, [&](std::string_view body) {
+        projected = packet_adapters::PrepareP2193TerrainPayload(route, body);
+        return projected.disposition == Disposition::Forward;
+      });
     } else {
       BinaryStream stream;
       packet.write(stream);
-      if (terrain.source) {
-        projected = packet_adapters::PrepareP2193TerrainPayload(route, stream.mBuffer);
-        if (projected.disposition == Disposition::Forward)
-          terrain.source->Remember(target, std::move(stream.mBuffer));
-      } else {
-        projected = packet_adapters::PrepareP2193WorldPayload(
-            route, std::move(stream.mBuffer),
-            {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
-      }
+      projected = packet_adapters::PrepareP2193WorldPayload(
+          route, std::move(stream.mBuffer),
+          {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
     }
     if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
-    if (terrain.projected) {
-      *terrain.projected = std::make_shared<const std::string>(std::move(projected.bytes));
-    }
+    sharedProjection = terrain.ShareProjection(projected.bytes);
   }
-  auto outgoing = terrain.projected
-      ? std::make_unique<packet_adapters::P1001BodyPacket>(*terrain.projected, packet)
+  auto outgoing = sharedProjection
+      ? std::make_unique<packet_adapters::P1001BodyPacket>(std::move(sharedProjection), packet)
       : std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
   const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
   if (publication != Disposition::Forward) return {publication, {}};
