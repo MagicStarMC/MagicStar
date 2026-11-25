@@ -9,17 +9,12 @@
 #include "mc/network/IPacketHandlerDispatcher.h"
 #include "mc/network/MinecraftPackets.h"
 #include "mc/network/NetworkIdentifier.h"
-#include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
 
 #include <cstddef>
 
 namespace magicstar::native {
 namespace {
 
-static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
-              "MagicStar requires the native RequestNetworkSettings payload layout");
-static_assert(offsetof(RequestNetworkSettingsPacketPayload, mClientNetworkVersion) == 0,
-              "MagicStar requires the protocol field at payload offset zero");
 static_assert(sizeof(NetworkIdentifier) == 176,
               "MagicStar requires the native NetworkIdentifier layout");
 static_assert(sizeof(IPacketHandlerDispatcher) == sizeof(void*),

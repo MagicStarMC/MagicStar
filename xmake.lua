@@ -69,6 +69,7 @@ target("MagicStar")
         "src/MagicStar/MemoryOperators.cpp",
         "src/MagicStar/Native/BackendAbiValidator.cpp",
         "src/MagicStar/Native/BdsImageVerifier.cpp",
+        "src/MagicStar/Native/ConnectionBootstrap.cpp",
         "src/MagicStar/Native/ConnectionClose.cpp",
         "src/MagicStar/Native/HookManager.cpp",
         "src/MagicStar/Native/InitialWorldPublication.cpp",

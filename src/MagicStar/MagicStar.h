@@ -12,6 +12,7 @@
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/CallbackGate.h"
 #include "MagicStar/Runtime/IngressConnections.h"
+#include "mc/common/SubClientId.h"
 #include "mc/network/NetworkIdentifier.h"
 
 #include <atomic>
@@ -26,7 +27,6 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD || MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/MovementPositionProbe.h"
-#    include "mc/common/SubClientId.h"
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -54,7 +54,6 @@ class BatchedNetworkPeer;
 class Level;
 class LoginPacket;
 class Packet;
-class RequestNetworkSettingsPacket;
 class StartGamePacket;
 enum class MinecraftPacketIds : int;
 
@@ -83,6 +82,11 @@ namespace packet_adapters {
 struct InventoryRequestObservation;
 struct InventoryResponseObservation;
 }
+
+struct NativeBootstrapHeader {
+    int clientNetworkVersion;
+    SubClientId senderSubId;
+};
 
 enum class RequestDisposition {
     PassOriginal,
@@ -242,7 +246,7 @@ public:
     // Called by the RequestNetworkSettings hook. Rejection is delegated to the
     // native version-mismatch path because disconnectClient is unsafe this early.
     RequestDisposition processRequest(NetworkIdentifier const& source,
-                                      RequestNetworkSettingsPacket const& packet
+                                      NativeBootstrapHeader header
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
                                       ,
                                       LatestConnectionSelection& captured
@@ -263,7 +267,7 @@ public:
         LatestConnectionSelection const& captured,
         packet_adapters::InventoryRequestObservation*) noexcept;
     bool processLatestLogin(NetworkIdentifier const& source,
-                            std::shared_ptr<LoginPacket> const& packet,
+                            std::optional<NativeBootstrapHeader> header,
                             LatestConnectionSelection& captured) noexcept;
     bool IsLatestLoginProtocolReady(int protocol) const;
     bool IsLatestWorldProtocolReady(int protocol) const;
