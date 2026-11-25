@@ -77,6 +77,7 @@ target("MagicStar")
         "src/MagicStar/Native/LoginAdmission.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",
         "src/MagicStar/Native/P2168InventoryPublication.cpp",
+        "src/MagicStar/Native/P2193PacketIngress.cpp",
         "src/MagicStar/Native/PacketBroadcast.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
         "src/MagicStar/Native/PacketIngress.cpp",
