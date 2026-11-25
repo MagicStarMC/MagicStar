@@ -93,6 +93,27 @@ void runTerrainChunkDeliveryTests() {
   expected.pop_back();
   require(aliased == expected, "2193 should use its own mapping for inline terrain");
 
+  const auto checkLengthWidth = [&](std::uint32_t from, std::uint32_t to,
+                                    std::size_t payloadSize) {
+    const auto sourceStorage = uniformSubChunk(from);
+    auto widthTail = tail;
+    widthTail.resize(payloadSize - sourceStorage.size(), '\x7e');
+    const auto frame = levelChunk(1, sourceStorage + widthTail);
+    auto expectedFrame = levelChunk(1, uniformSubChunk(to) + widthTail);
+    expectedFrame.pop_back();
+    for (const auto convert : {ConvertP2225LevelChunkToP2168, ConvertP2225LevelChunkToP2193}) {
+      auto output = frame;
+      require(convert(output, output) == Status::Converted && output == expectedFrame,
+              "inline terrain should rewrite the length across a VarUInt boundary and preserve the tail");
+    }
+  };
+  constexpr std::uint32_t shrinkingSource = 0xa1c6a004U;
+  constexpr std::uint32_t shrinkingTarget = 0x07bf7ea2U;
+  for (std::size_t boundary : {128U, 16384U}) {
+    checkLengthWidth(source, target, boundary - 1);
+    checkLengthWidth(shrinkingSource, shrinkingTarget, boundary);
+  }
+
   const auto source_subchunk = subChunk(uniformSubChunk(source) + tail);
   const auto target_subchunk = subChunk(uniformSubChunk(target) + tail);
   require(PrepareP2168TerrainEgress(174, source_subchunk, converted) &&
@@ -158,6 +179,11 @@ void runTerrainChunkDeliveryTests() {
               ConvertP2225LevelChunkToP2168(output_over_budget, converted) == Status::TooLarge &&
               converted == "original",
           "inline palette growth must obey the aggregate output budget");
+  growing_payload.pop_back();
+  auto output_at_budget = levelChunk(2, growing_payload);
+  require(ConvertP2225LevelChunkToP2193(output_at_budget, output_at_budget) == Status::Converted &&
+              output_at_budget.size() == kP2225ChunkBodyBudget,
+          "inline terrain should accept the exact framed budget");
 }
 
 }  // namespace magicstar::tests
