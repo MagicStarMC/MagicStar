@@ -56,8 +56,8 @@ P2193PreparedItemRegistry makeFixtureRegistry() {
 
 void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry) {
   using Disposition = P2193WorldSendDisposition;
-  constexpr P2193WorldPrerequisites enteringWorld{true, false};
-  constexpr P2193WorldPrerequisites started{true, true};
+  constexpr bool packsConfirmed = true;
+  constexpr auto start = DescribeP2193WorldPacket(11);
   constexpr auto response = DescribeP2193WorldPacket(148);
   constexpr auto items = DescribeP2193WorldPacket(162);
 
@@ -77,10 +77,15 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
           "retain the full batch count while bounding the observed entries");
 
   P2193WorldPublication world;
-  const auto responseSend = world.select(response, started);
+  require(world.select(response, packsConfirmed).disposition == Disposition::Skip,
+          "omit decisions before StartGame");
+  P2193PreparedWorldPayload startGame{.announcedRuntimeId = 42};
+  require(world.commit(start, packsConfirmed, world.select(start, packsConfirmed), startGame) ==
+              Disposition::Forward,
+          "publish StartGame before inventory feedback");
+  const auto responseSend = world.select(response, packsConfirmed);
   const auto decision = PrepareP2193WorldPayload(response, std::string(decisions), {});
-  require(world.select(response, enteringWorld).disposition == Disposition::Skip &&
-              responseSend.disposition == Disposition::Forward && !responseSend.itemBinding &&
+  require(responseSend.disposition == Disposition::Forward && !responseSend.itemBinding &&
               decision.disposition == Disposition::Forward && decision.bytes == decisions,
           "after StartGame the native stack decisions reach 2193 before any item registry");
   require(PrepareP2193WorldPayload(response, std::string(decisions.substr(0, 7)), {}).disposition ==
@@ -91,9 +96,10 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
 
   constexpr auto content = DescribeP2193WorldPacket(49);
   constexpr auto slot = DescribeP2193WorldPacket(50);
-  require(world.select(content, started).disposition == Disposition::Skip &&
-              world.select(slot, started).disposition == Disposition::Skip &&
-              world.commit(items, started, world.select(items, started), registry.binding) ==
+  P2193PreparedWorldPayload itemRegistry{.itemRegistry = registry.binding};
+  require(world.select(content, packsConfirmed).disposition == Disposition::Skip &&
+              world.select(slot, packsConfirmed).disposition == Disposition::Skip &&
+              world.commit(items, packsConfirmed, world.select(items, packsConfirmed), itemRegistry) ==
                   Disposition::Forward,
           "server inventory snapshots require the current published item registry");
   const auto emptyContent = std::string("\7\1", 2) + std::string(18, '\0');
@@ -104,7 +110,7 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
               slotFields && slotFields->window == 7 && slotFields->slot_or_count == 4,
           "observe windows and slot indices without retaining item contents");
   for (const auto& [route, body] : {std::pair{content, emptyContent}, std::pair{slot, clearedSlot}}) {
-    const auto selected = world.select(route, started);
+    const auto selected = world.select(route, packsConfirmed);
     const auto projected = PrepareP2193WorldPayload(route, body, {.itemBinding = selected.itemBinding.get()});
     require(selected.disposition == Disposition::Forward && selected.itemBinding == registry.binding &&
                 projected.disposition == Disposition::Forward && projected.bytes == body,
@@ -146,9 +152,8 @@ void checkRequestObservation(const P2193ItemBinding& binding) {
 
 void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
   using Disposition = P2193WorldSendDisposition;
-  constexpr P2193WorldPrerequisites packsPending{false, false};
-  constexpr P2193WorldPrerequisites enteringWorld{true, false};
-  constexpr P2193WorldPrerequisites started{true, true};
+  constexpr bool packsPending = false;
+  constexpr bool packsConfirmed = true;
   constexpr auto start = DescribeP2193WorldPacket(11);
   constexpr auto items = DescribeP2193WorldPacket(162);
   constexpr auto biomes = DescribeP2193WorldPacket(122);
@@ -158,45 +163,70 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
   constexpr auto unlocks = DescribeP2193WorldPacket(199);
 
   P2193WorldPublication world;
+  const auto startSend = world.select(start, packsConfirmed);
   require(world.select(start, packsPending).disposition == Disposition::Reject &&
-              world.select(start, enteringWorld).disposition == Disposition::Forward &&
-              world.select(items, enteringWorld).disposition == Disposition::Reject,
-          "pack stack confirmation gates StartGame and the registry follows it");
-  const auto early = world.select(transaction, started);
-  require(early.disposition == Disposition::Forward && !early.itemBinding &&
-              world.select(transaction, enteringWorld).disposition == Disposition::Skip,
+              startSend.disposition == Disposition::Forward &&
+              world.select(items, packsConfirmed).disposition == Disposition::Reject &&
+              world.select(transaction, packsConfirmed).disposition == Disposition::Skip &&
+              world.select(recipes, packsConfirmed).disposition == Disposition::Skip,
+          "pack stack confirmation gates StartGame and inventory traffic follows it");
+  P2193PreparedWorldPayload unchanged;
+  P2193PreparedWorldPayload zeroRuntime{.announcedRuntimeId = 0};
+  P2193PreparedWorldPayload startGame{.announcedRuntimeId = 42};
+  require(world.commit(start, packsConfirmed, startSend, unchanged) == Disposition::Reject &&
+              world.commit(start, packsConfirmed, startSend, zeroRuntime) == Disposition::Reject &&
+              !world.startGameForwarded() &&
+              world.commit(start, packsConfirmed, startSend, startGame) == Disposition::Forward &&
+              world.startGameForwarded() && world.startGameRuntimeId() == 42,
+          "commit the announced runtime ID before releasing dependent packets");
+  startGame.announcedRuntimeId = 43;
+  require(world.commit(start, packsConfirmed, startSend, startGame) == Disposition::Reject &&
+              world.startGameRuntimeId() == 42,
+          "an already-prepared StartGame cannot replace the published identity");
+
+  const auto early = world.select(transaction, packsConfirmed);
+  require(early.disposition == Disposition::Forward && !early.itemBinding,
           "valid empty transactions may precede the published item registry");
-  require(world.select(recipes, started).disposition == Disposition::Skip &&
-              world.select(unlocks, started).disposition == Disposition::Skip &&
-              world.select(biomes, started).disposition == Disposition::Reject,
+  require(world.select(recipes, packsConfirmed).disposition == Disposition::Skip &&
+              world.select(unlocks, packsConfirmed).disposition == Disposition::Skip &&
+              world.select(biomes, packsConfirmed).disposition == Disposition::Reject,
           "bind-dependent packets and biomes require the item registry");
-  const auto registrySend = world.select(items, started);
-  require(world.commit(items, started, registrySend, {}) == Disposition::Reject &&
-              world.commit(items, started, registrySend, registry.binding) == Disposition::Forward &&
+  const auto registrySend = world.select(items, packsConfirmed);
+  P2193PreparedWorldPayload itemRegistry{.itemRegistry = registry.binding};
+  require(world.commit(items, packsConfirmed, registrySend, unchanged) == Disposition::Reject &&
+              world.commit(items, packsConfirmed, registrySend, itemRegistry) == Disposition::Forward &&
               world.itemBinding() == registry.binding,
           "pre-send registry publication requires a prepared binding");
-  require(world.select(items, started).disposition == Disposition::Reject &&
-              world.select(start, started).disposition == Disposition::Reject &&
-              world.commit(transaction, started, early, {}) == Disposition::Skip,
+  require(world.select(items, packsConfirmed).disposition == Disposition::Reject &&
+              world.select(start, packsConfirmed).disposition == Disposition::Reject &&
+              world.commit(transaction, packsConfirmed, early, unchanged) == Disposition::Skip,
           "duplicates and the unbound in-flight transaction cannot replace current state");
-  require(world.select(recipes, enteringWorld).disposition == Disposition::Skip &&
-              world.select(unlocks, packsPending).disposition == Disposition::Skip &&
-              world.select(recipes, started).itemBinding == registry.binding &&
-              world.select(unlocks, started).itemBinding == registry.binding,
+  require(world.select(unlocks, packsPending).disposition == Disposition::Skip &&
+              world.select(recipes, packsConfirmed).itemBinding == registry.binding &&
+              world.select(unlocks, packsConfirmed).itemBinding == registry.binding,
           "recipe traffic needs pack, StartGame and item binding state before either biome or spawn");
-  require(world.select(spawn, started).disposition == Disposition::Reject &&
-              world.commit(biomes, started, world.select(biomes, started), {}) == Disposition::Forward &&
-              world.biomesForwarded() &&
-              world.select(spawn, started).disposition == Disposition::Forward,
+  require(world.select(spawn, packsConfirmed).disposition == Disposition::Reject &&
+              world.commit(biomes, packsConfirmed, world.select(biomes, packsConfirmed), unchanged) ==
+                  Disposition::Forward &&
+              world.biomesForwarded() && !world.spawnForwarded(),
           "spawn is available once the biome catalogue is published");
-  require(PrepareP2193WorldPayload(spawn, std::string("\0\0\0\x03", 4), {}).disposition ==
-              Disposition::Forward &&
-              PrepareP2193WorldPayload(spawn, "wrong body", {}).disposition == Disposition::Reject,
-          "the world spawn lane only accepts the spawn status");
+  auto spawnPayload = PrepareP2193WorldPayload(spawn, std::string("\0\0\0\x03", 4), {});
+  const auto spawnSend = world.select(spawn, packsConfirmed);
+  require(spawnPayload.disposition == Disposition::Forward &&
+              PrepareP2193WorldPayload(spawn, "wrong body", {}).disposition == Disposition::Reject &&
+              world.reserveSpawnSend() == Disposition::Forward &&
+              world.reserveSpawnSend() == Disposition::Skip && !world.spawnForwarded() &&
+              world.commit(spawn, packsConfirmed, spawnSend, spawnPayload) == Disposition::Forward &&
+              world.spawnForwarded(),
+          "coalesce overlapping Spawn sends and publish only after successful preparation");
+  world.releaseSpawnSend();
+  require(world.reserveSpawnSend() == Disposition::Forward, "allow a later independent Spawn send");
+  world.releaseSpawnSend();
 
   const P2193WorldPublication replacement;
-  require(!replacement.itemBinding() && !replacement.biomesForwarded() &&
-              replacement.select(recipes, started).disposition == Disposition::Skip,
+  require(!replacement.startGameForwarded() && replacement.startGameRuntimeId() == 0 &&
+              !replacement.itemBinding() && !replacement.biomesForwarded() && !replacement.spawnForwarded() &&
+              replacement.select(recipes, packsConfirmed).disposition == Disposition::Skip,
           "a replacement connection starts with its own world publication");
 }
 

@@ -78,9 +78,12 @@ void MagicStar::PublishLatestPlayerConnect(
       (session->state != SessionState::LoginForwarded &&
        session->state != SessionState::Authenticated)) return;
 
+  const auto announcedRuntimeId = selected.protocol == 2193
+      ? record->p2193_world.startGameRuntimeId()
+      : (record->startGameForwarded ? record->startGameRuntimeId : 0);
   const auto& reserved = record->pending_start_game;
   if (!player || player->runtime_id == 0 ||
-      (record->startGameForwarded && record->startGameRuntimeId != player->runtime_id) ||
+      (announcedRuntimeId != 0 && announcedRuntimeId != player->runtime_id) ||
       (record->authenticated_player && record->authenticated_player != player) ||
       (reserved && (reserved->cancelled || reserved->player.runtime_id != player->runtime_id))) {
     // This event already owns a BDS player, even if publication fails.

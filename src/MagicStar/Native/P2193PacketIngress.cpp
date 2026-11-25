@@ -21,7 +21,7 @@ std::optional<P2193InventoryIngressSelection> MagicStar::SelectP2193InventoryIng
     LatestConnectionSelection const& captured, IngressRecord const& record) {
   const auto binding = record.p2193_world.itemBinding();
   const auto& player = record.authenticated_player;
-  if (!binding || !player || player->runtime_id != record.startGameRuntimeId) return std::nullopt;
+  if (!binding || !player || player->runtime_id != record.p2193_world.startGameRuntimeId()) return std::nullopt;
   const auto& identity = captured.connection_identity;
   if (!mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, 2193)) return std::nullopt;
   return P2193InventoryIngressSelection{captured, binding, *player, mLatestLevelThread};
@@ -31,9 +31,9 @@ MagicStar::IngressRecord* MagicStar::FindCurrentP2193InventoryInputLocked(
     P2193InventoryIngressSelection const& snapshot) {
   const auto& selected = snapshot.connection;
   auto* current = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
-  if (!current || !current->spawnForwarded || current->authenticated_player != snapshot.player ||
+  if (!current || !current->p2193_world.spawnForwarded() || current->authenticated_player != snapshot.player ||
       current->p2193_world.itemBinding() != snapshot.item_binding ||
-      current->startGameRuntimeId != snapshot.player.runtime_id) return nullptr;
+      current->p2193_world.startGameRuntimeId() != snapshot.player.runtime_id) return nullptr;
   const auto& identity = selected.connection_identity;
   if (!mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, 2193)) return nullptr;
   return current;
@@ -151,8 +151,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
       }
       if (session->state != SessionState::Authenticated) return DataStatus::NoData;
       if (request.gate == Gate::Camera) {
-        return record.spawnForwarded && record.startGameForwarded &&
-                       record.startGameRuntimeId != 0 && record.p2193_resources.stackConfirmed() &&
+        return record.p2193_world.spawnForwarded() && record.p2193_world.startGameForwarded() && record.p2193_resources.stackConfirmed() &&
                        packet_adapters::ValidateP2193CameraRequest(frame)
                    ? DataStatus::HasData : DataStatus::NoData;
       }
@@ -162,15 +161,15 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
     }
     if (request.gate == Gate::Policy || request.gate == Gate::SpawnedPolicy) {
       if (!record.p2193_resources.stackConfirmed() ||
-          !record.startGameForwarded || !record.authenticated_player ||
-          record.authenticated_player->runtime_id != record.startGameRuntimeId) return DataStatus::NoData;
+          !record.p2193_world.startGameForwarded() || !record.authenticated_player ||
+          record.authenticated_player->runtime_id != record.p2193_world.startGameRuntimeId()) return DataStatus::NoData;
       const auto authenticated = [&](const IngressRecord& candidate) {
         const auto session = mSessions.lookup(candidate.identity.ownerKey);
         return session && session->protocol == 2193 && session->state == SessionState::Authenticated &&
                session->connectionToken == candidate.identity.connectionToken;
       };
       if (!authenticated(record)) return DataStatus::NoData;
-      if (!record.spawnForwarded && request.gate == Gate::SpawnedPolicy)
+      if (!record.p2193_world.spawnForwarded() && request.gate == Gate::SpawnedPolicy)
         return DataStatus::NoData;
       if (wire_id == 74) {
         return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
@@ -184,7 +183,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
             ? DataStatus::HasData : DataStatus::NoData;
       }
       if (wire_id != 93 && wire_id != 315) {
-        return packet_adapters::ValidateP2168PlayerRequest(wire_id, body, record.startGameRuntimeId)
+        return packet_adapters::ValidateP2168PlayerRequest(wire_id, body, record.p2193_world.startGameRuntimeId())
             ? DataStatus::HasData : DataStatus::NoData;
       }
       const auto player = *record.authenticated_player;
@@ -213,16 +212,16 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           ? DataStatus::HasData : DataStatus::NoData;
     }
     if ((request.gate == Gate::Play || request.gate == Gate::SpawnedPlay) &&
-        record.startGameForwarded && record.startGameRuntimeId != 0 &&
+        record.p2193_world.startGameForwarded() &&
         record.p2193_resources.stackConfirmed()) {
       const auto session = mSessions.lookup(record.identity.ownerKey);
       if (!session || session->protocol != 2193 ||
           session->state != SessionState::Authenticated ||
           session->connectionToken != record.identity.connectionToken) return DataStatus::NoData;
-      if (request.gate == Gate::SpawnedPlay && !record.spawnForwarded)
+      if (request.gate == Gate::SpawnedPlay && !record.p2193_world.spawnForwarded())
         return DataStatus::NoData;
       return packet_adapters::ValidateP2193PlayRequest(
-                 request.play, wire_id, body, record.startGameRuntimeId)
+                 request.play, wire_id, body, record.p2193_world.startGameRuntimeId())
                  ? DataStatus::HasData : DataStatus::NoData;
     }
     if (record.p2193_world.biomesForwarded() && *header <= 0x3ffU) {
@@ -234,11 +233,11 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
         case MinecraftPacketIds::Respawn: {
           const auto respawn = packet_adapters::ReadBootstrapRespawn(body);
           if (respawn && respawn->state == 2 &&
-              respawn->player_runtime_id == record.startGameRuntimeId) return DataStatus::HasData;
+              respawn->player_runtime_id == record.p2193_world.startGameRuntimeId()) return DataStatus::HasData;
           break;
         }
         case MinecraftPacketIds::PlayerAuthInputPacket: {
-          if (!record.spawnForwarded) break;
+          if (!record.p2193_world.spawnForwarded()) break;
           using Status = packet_adapters::PlayerMovementInputStatus;
           const auto movement = packet_adapters::inspectP2225PlayerMovementInputBody(body);
           if (movement == Status::Valid) return DataStatus::HasData;
@@ -248,7 +247,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
         case MinecraftPacketIds::InventoryTransaction:
         case MinecraftPacketIds::ItemStackRequest:
         case MinecraftPacketIds::PlayerEquipment: {
-          if (!record.spawnForwarded) break;
+          if (!record.p2193_world.spawnForwarded()) break;
           const auto snapshot = SelectP2193InventoryIngress(captured, record);
           if (!snapshot) return DataStatus::NoData;
           lock.unlock();
@@ -258,26 +257,26 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           return CommitP2193InventoryIngress(*snapshot, id, prepared, frame);
         }
         case MinecraftPacketIds::PlayerAction: {
-          if (!record.spawnForwarded) break;
+          if (!record.p2193_world.spawnForwarded()) break;
           const auto action = packet_adapters::ReadP2225PlayerActionBody(body);
           if (!action) break;
-          if (action->runtime_id != record.startGameRuntimeId || !action->clientAction())
+          if (action->runtime_id != record.p2193_world.startGameRuntimeId() || !action->clientAction())
             return DataStatus::NoData;
           return DataStatus::HasData;
         }
         case MinecraftPacketIds::ClientMovementPredictionSyncPacket:
-          if (record.spawnForwarded &&
+          if (record.p2193_world.spawnForwarded() &&
               packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
             return DataStatus::HasData;
           break;
         case MinecraftPacketIds::Animate: {
-          if (!record.spawnForwarded) break;
+          if (!record.p2193_world.spawnForwarded()) break;
           std::string converted;
           if (packet_adapters::ConvertP2168AnimateFrameToP2225(frame, converted) !=
               packet_adapters::AnimateConversionStatus::Converted) break;
           std::size_t runtime_offset = 1;
           const auto runtime = packet_adapters::wire::readVarUInt<std::uint64_t>(body, runtime_offset);
-          if (runtime != record.startGameRuntimeId) return DataStatus::NoData;
+          if (runtime != record.p2193_world.startGameRuntimeId()) return DataStatus::NoData;
           frame.swap(converted);
           return DataStatus::HasData;
         }
@@ -289,10 +288,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           if (packet_adapters::InspectBootstrapControlFrame(frame, control) !=
               packet_adapters::BootstrapControlStatus::kValidated) break;
           if (id == MinecraftPacketIds::RequestChunkRadius) return DataStatus::HasData;
-          if (id == MinecraftPacketIds::Interact && record.spawnForwarded)
+          if (id == MinecraftPacketIds::Interact && record.p2193_world.spawnForwarded())
             return DataStatus::HasData;
-          if (id == MinecraftPacketIds::SetLocalPlayerAsInit && record.spawnForwarded &&
-              control.player_runtime_id == record.startGameRuntimeId) return DataStatus::HasData;
+          if (id == MinecraftPacketIds::SetLocalPlayerAsInit && record.p2193_world.spawnForwarded() &&
+              control.player_runtime_id == record.p2193_world.startGameRuntimeId()) return DataStatus::HasData;
           if (id == MinecraftPacketIds::ServerboundLoadingScreenPacket &&
               control.loading_screen_type.value_or(0) > 0) {
             return record.p2193_dimension_transition.acceptLoadingScreen(
@@ -309,7 +308,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
         case MinecraftPacketIds::RequestNetworkSettings:
           break;
         default: {
-          if (!record.spawnForwarded) break;
+          if (!record.p2193_world.spawnForwarded()) break;
           const auto session = mSessions.lookup(record.identity.ownerKey);
           if (session && session->state == SessionState::Authenticated &&
               session->protocol == 2193 && session->connectionToken == record.identity.connectionToken) {
