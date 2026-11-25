@@ -641,6 +641,7 @@ void SendP2168Packet(
           return stream->mBuffer;
         };
         std::string target;
+        std::shared_ptr<const std::string> sharedTerrainBody;
         bool success = false;
         switch (id) {
           case MinecraftPacketIds::PrimitiveShapesPacket:
@@ -947,7 +948,7 @@ void SendP2168Packet(
           case MinecraftPacketIds::UpdateBlockSynced:
           case MinecraftPacketIds::UpdateSubChunkBlocks: {
             if (terrain.projected && *terrain.projected) {
-              target = **terrain.projected;
+              sharedTerrainBody = *terrain.projected;
               success = true;
               break;
             }
@@ -963,7 +964,10 @@ void SendP2168Packet(
               success = convert(body);
               if (success && terrain.source) terrain.source->Remember(protocol, std::move(body));
             }
-            if (success && terrain.projected) terrain.projected->emplace(target);
+            if (success && terrain.projected) {
+              sharedTerrainBody = std::make_shared<const std::string>(std::move(target));
+              *terrain.projected = sharedTerrainBody;
+            }
             break;
           }
           case MinecraftPacketIds::DimensionDataPacket:
@@ -1001,7 +1005,8 @@ void SendP2168Packet(
           return;
         }
         if (success) {
-          converted.emplace(packet, std::move(target));
+          if (sharedTerrainBody) converted.emplace(std::move(sharedTerrainBody), packet);
+          else converted.emplace(packet, std::move(target));
         }
       }
       if (converted && !plugin.IsLatestConnectionCurrent(source, selected)) {
@@ -1406,7 +1411,7 @@ public:
 private:
     struct Projection {
         std::size_t candidate_count = 0;
-        std::optional<std::string> body;
+        std::shared_ptr<const std::string> body;
     };
 
     Projection* FindCandidate(const LatestConnectionSelection& selection) {

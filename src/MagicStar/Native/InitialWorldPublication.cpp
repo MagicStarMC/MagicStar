@@ -226,7 +226,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   }
   packet_adapters::P2193PreparedWorldPayload projected;
   if (terrain.projected && *terrain.projected) {
-    projected = {Disposition::Forward, **terrain.projected};
+    projected.disposition = Disposition::Forward;
   } else {
     constexpr auto target = native::TerrainProjectionTarget::P2193;
     if (auto shared = terrain.source ? terrain.source->Take(target) : std::nullopt) {
@@ -245,9 +245,13 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       }
     }
     if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
-    if (terrain.projected) terrain.projected->emplace(projected.bytes);
+    if (terrain.projected) {
+      *terrain.projected = std::make_shared<const std::string>(std::move(projected.bytes));
+    }
   }
-  auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
+  auto outgoing = terrain.projected
+      ? std::make_unique<packet_adapters::P1001BodyPacket>(*terrain.projected, packet)
+      : std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
   const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
   if (publication != Disposition::Forward) return {publication, {}};
   return {Disposition::Forward, std::move(outgoing)};
