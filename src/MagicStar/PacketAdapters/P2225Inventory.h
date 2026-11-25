@@ -248,10 +248,9 @@ convertP2225InventorySlotToP1001(std::string_view body, std::string& output) {
   // The legacy packet expects an unsigned varint for the same value.
   writer.var32(slot.window_id);
   writer.append(slot.header_bytes.substr(1));
-  if (slot.storage_item) {
-    detail::WriteP1001InventoryItem(*slot.storage_item, writer);
+  for (const auto& item : slot.items()) {
+    detail::WriteP1001InventoryItem(item, writer);
   }
-  detail::WriteP1001InventoryItem(slot.item, writer);
   return writer.finish(output);
 }
 
