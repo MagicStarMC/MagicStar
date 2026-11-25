@@ -1147,29 +1147,6 @@ void MagicStar::rejectLatestStartGame(
     } catch (...) {}
 }
 
-void MagicStar::markLatestStartGameForwarded(
-    NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    std::uint64_t runtimeId, SubClientId recipientSubId) noexcept {
-  if (!expected.peer || runtimeId == 0 ||
-      recipientSubId != SubClientId::PrimaryClient) {
-    return;
-  }
-  try {
-    auto identity = sessionIdentity(source);
-    std::scoped_lock lock(mIngressMutex);
-    auto* bound = mIngressConnections.findExact(expected);
-    if (!bound || bound->loginState != LatestLoginState::Forwarded || bound->identity != identity ||
-        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
-        !IsLatestWorldProtocolReady(bound->protocol)) return;
-    auto& record = *bound;
-    record.startGameForwarded = true;
-    if (record.startGameRuntimeId == 0) {
-      record.startGameRuntimeId = runtimeId;
-    }
-  } catch (...) {
-  }
-}
-
 void MagicStar::noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept {
     if (!mLatestMovementProbeEnabled.load(std::memory_order_acquire)) { return; }
     try {

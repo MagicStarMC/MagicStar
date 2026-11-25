@@ -7,19 +7,164 @@
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
+#include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
 #include "MagicStar/PacketAdapters/p2168_item_registry.h"
+#include "MagicStar/PacketAdapters/p2168_start_game.h"
 #include "MagicStar/PacketAdapters/p2193_world_egress.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
+#include "mc/network/packet/StartGamePacket.h"
+#include "mc/world/level/block/definition/ServerBlockProperty.h"
 
 #include <memory>
+#include <optional>
 #include <string>
-
+#include <string_view>
 #include <utility>
 
 namespace magicstar {
+namespace {
+
+std::optional<std::uint64_t> ReadMatchingStartGameRuntime(
+    std::string_view body, std::uint64_t nativeRuntimeId) {
+  std::size_t offset = 0;
+  const auto entityId = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
+  const auto runtimeId = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
+  if (!entityId || !runtimeId || *runtimeId != nativeRuntimeId) return std::nullopt;
+  return runtimeId;
+}
+
+std::optional<P2168StartGameIdentity> PrepareP2168StartGame(
+    StartGamePacket const& packet, std::string& target) {
+  BinaryStream stream;
+  packet.write(stream);
+  packet_adapters::P2225StartGameSourceMetadata metadata;
+  const auto status = packet_adapters::ConvertP2225StartGameToP2168Vanilla(
+      stream.mBuffer, target, metadata, native::Sha256Lowercase);
+  // The converted registry fields can differ from the native packet's fields.
+  if (status != packet_adapters::StartGameConversionStatus::Converted ||
+      metadata.checksum != static_cast<std::uint64_t>(packet.mServerBlockTypeRegistryChecksum) ||
+      metadata.block_properties != packet.mBlockProperties.get().size() ||
+      metadata.hashes != static_cast<bool>(packet.mBlockNetworkIdsAreHashes) ||
+      metadata.client_generation != static_cast<bool>(packet.mServerEnabledClientSideGeneration)) {
+    return std::nullopt;
+  }
+  const auto runtimeId = ReadMatchingStartGameRuntime(target, packet.mRuntimeId.get().rawID);
+  if (!runtimeId) return std::nullopt;
+  return P2168StartGameIdentity{*runtimeId, packet.mEntityId.get().rawID};
+}
+
+} // namespace
+
+void MagicStar::SendP2168StartGame(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId,
+    LatestConnectionSelection const& selected, native::PacketSend const& origin) {
+  if (recipientSubId != SubClientId::PrimaryClient ||
+      packet.mSenderSubId != SubClientId::PrimaryClient) return;
+
+  try {
+    if (selected.disposition == LatestStartGameDisposition::Convert) {
+      std::string target;
+      const auto player = PrepareP2168StartGame(static_cast<StartGamePacket const&>(packet), target);
+      if (player) {
+        const packet_adapters::P1001BodyPacket converted(packet, std::move(target));
+        if (IsLatestConnectionCurrent(source, selected)) {
+          switch (ReserveP2168StartGame(source, selected, *player)) {
+            case P2168StartGameSend::Reserved:
+              origin(source, converted, recipientSubId);
+              CompleteP2168StartGame(source, selected, *player);
+              break;
+            case P2168StartGameSend::Rejected:
+              rejectLatestStartGame(source, recipientSubId, selected);
+              break;
+            case P2168StartGameSend::Coalesced:
+              break;
+          }
+          return;
+        }
+      }
+    }
+    getSelf().getLogger().warn(
+        "MagicStar p2168_join stage=outbound_rejected sequence={} packet_id={}",
+        selected.sequence, static_cast<int>(MinecraftPacketIds::StartGame));
+  } catch (...) {
+  }
+  rejectLatestStartGame(source, recipientSubId, selected);
+}
+
+void MagicStar::SendP1001StartGame(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId recipientSubId,
+    LatestConnectionSelection const& selected, native::PacketSend const& origin) {
+  using Status = packet_adapters::StartGameConversionStatus;
+  std::optional<packet_adapters::P1001BodyPacket> converted;
+  std::uint64_t forwardedRuntimeId = 0;
+  try {
+    if (selected.disposition == LatestStartGameDisposition::Convert) {
+      BinaryStream stream;
+      packet.write(stream);
+      std::string target;
+      packet_adapters::P2225StartGameRegistryFields registry;
+      auto status = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target, registry);
+      if (status == Status::Converted) {
+        const auto& startGame = static_cast<StartGamePacket const&>(packet);
+        if (registry.checksum == static_cast<std::uint64_t>(startGame.mServerBlockTypeRegistryChecksum) &&
+            registry.blockProperties == startGame.mBlockProperties.get().size() &&
+            registry.hashes == static_cast<bool>(startGame.mBlockNetworkIdsAreHashes)) {
+          forwardedRuntimeId = ReadMatchingStartGameRuntime(target, startGame.mRuntimeId.get().rawID).value_or(0);
+          observeLatestBlockDefinitions(source, selected, startGame);
+          getSelf().getLogger().info(
+              "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
+              registry.checksum, registry.blockProperties, registry.hashes);
+          converted.emplace(packet, std::move(target));
+        } else {
+          status = Status::InvalidCanonicalBody;
+        }
+      }
+      if (status != Status::Converted) {
+        getSelf().getLogger().warn(
+            "MagicStar latest_start_game stage=conversion_rejected packet_id={} status={} bytes={}",
+            static_cast<int>(MinecraftPacketIds::StartGame), static_cast<int>(status), stream.mBuffer.size());
+      }
+    }
+    if (converted && !IsLatestConnectionCurrent(source, selected)) converted.reset();
+  } catch (...) {
+    converted.reset();
+  }
+  if (!converted) {
+    rejectLatestStartGame(source, recipientSubId, selected);
+    return;
+  }
+  origin(source, *converted, recipientSubId);
+  markLatestStartGameForwarded(source, selected, forwardedRuntimeId, recipientSubId);
+  getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}",
+                            static_cast<int>(MinecraftPacketIds::StartGame));
+}
+
+void MagicStar::markLatestStartGameForwarded(
+    NetworkIdentifier const& source, LatestConnectionSelection const& expected,
+    std::uint64_t runtimeId, SubClientId recipientSubId) noexcept {
+  if (!expected.peer || runtimeId == 0 ||
+      recipientSubId != SubClientId::PrimaryClient) {
+    return;
+  }
+  try {
+    auto identity = native::sessionIdentity(source);
+    std::scoped_lock lock(mIngressMutex);
+    auto* bound = mIngressConnections.findExact(expected);
+    if (!bound || bound->loginState != LatestLoginState::Forwarded || bound->identity != identity ||
+        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
+        !IsLatestWorldProtocolReady(bound->protocol)) return;
+    auto& record = *bound;
+    record.startGameForwarded = true;
+    if (record.startGameRuntimeId == 0) {
+      record.startGameRuntimeId = runtimeId;
+    }
+  } catch (...) {
+  }
+}
 
 P2168StartGameSend MagicStar::ReserveP2168StartGame(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,

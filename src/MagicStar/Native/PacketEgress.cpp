@@ -4,7 +4,6 @@
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
-#include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
@@ -17,14 +16,11 @@
 #include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P2225CraftingData.h"
 #include "MagicStar/PacketAdapters/P2225CreativeContent.h"
-#include "MagicStar/PacketAdapters/P2225InitialWorldToP2168.h"
 #include "MagicStar/PacketAdapters/P2225Inventory.h"
 #include "MagicStar/PacketAdapters/P2225PlayerList.h"
 #include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
 #include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P2225Sound.h"
-#include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
-#include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/p2168_actor.h"
 #include "MagicStar/PacketAdapters/p2168_attribute_layer.h"
 #include "MagicStar/PacketAdapters/p2168_available_commands.h"
@@ -44,7 +40,6 @@
 #include "MagicStar/PacketAdapters/p2168_primitive_shapes.h"
 #include "MagicStar/PacketAdapters/p2168_resource_packs.h"
 #include "MagicStar/PacketAdapters/p2168_sound.h"
-#include "MagicStar/PacketAdapters/p2168_start_game.h"
 #include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
 #include "MagicStar/PacketAdapters/p2168_update_equip.h"
 #include "MagicStar/PacketAdapters/p2168_update_trade.h"
@@ -88,11 +83,9 @@
 #include "mc/network/packet/SetDefaultGameTypePacket.h"
 #include "mc/network/packet/SetLastHurtByPacket.h"
 #include "mc/network/packet/ShowStoreOfferPacket.h"
-#include "mc/network/packet/StartGamePacket.h"
 #include "mc/network/packet/StructureTemplateDataResponsePacket.h"
 #include "mc/network/packet/SubChunkPacket.h"
 #include "mc/world/actor/DataItem.h"
-#include "mc/world/level/block/definition/ServerBlockProperty.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -107,8 +100,6 @@
 
 namespace magicstar {
 namespace {
-
-using native::Sha256Lowercase;
 
 bool ValidateLegacyLocatorBar(const LocatorBarPacket& packet) {
     constexpr std::size_t kMaxWaypoints = 40000;
@@ -378,8 +369,6 @@ void SendP2168Packet(
     const auto disposition = selected.disposition;
     std::optional<packet_adapters::P1001BodyPacket> converted;
     bool omitted = false;
-    std::uint64_t forwardedRuntimeId = 0;
-    std::optional<std::int64_t> forwardedUniqueId;
     std::optional<std::uint64_t> chestMinecartUpdate;
     const bool primary = recipientSubId == SubClientId::PrimaryClient &&
                          packet.mSenderSubId == SubClientId::PrimaryClient;
@@ -409,9 +398,10 @@ void SendP2168Packet(
       // Actor spawns already omit the block seat for 2168.
       return;
     }
-    if (id == MinecraftPacketIds::StartGame &&
-        (recipientSubId != SubClientId::PrimaryClient ||
-         packet.mSenderSubId != SubClientId::PrimaryClient)) return;
+    if (id == MinecraftPacketIds::StartGame) {
+      plugin.SendP2168StartGame(source, packet, recipientSubId, selected, origin);
+      return;
+    }
     try {
       if (id == MinecraftPacketIds::ContainerOpen ||
           id == MinecraftPacketIds::ContainerClose) {
@@ -903,45 +893,6 @@ void SendP2168Packet(
                     nativeBody(), target) ==
                 packet_adapters::P2225ActorDataConversionStatus::Converted;
             break;
-          case MinecraftPacketIds::StartGame: {
-            packet_adapters::P2225StartGameSourceMetadata metadata;
-            success = packet_adapters::ConvertP2225StartGameToP2168Vanilla(
-                          nativeBody(), target, metadata, Sha256Lowercase) ==
-                      packet_adapters::StartGameConversionStatus::Converted;
-            if (success) {
-              auto const& native =
-                  static_cast<StartGamePacket const&>(packet);
-              // Compare the parsed source fields with the actual native
-              // packet, never the rewritten checksum.
-              success =
-                  metadata.checksum ==
-                      static_cast<std::uint64_t>(
-                          native.mServerBlockTypeRegistryChecksum) &&
-                  metadata.block_properties ==
-                      native.mBlockProperties.get().size() &&
-                  metadata.hashes ==
-                      static_cast<bool>(native.mBlockNetworkIdsAreHashes) &&
-                  metadata.client_generation ==
-                      static_cast<bool>(
-                          native.mServerEnabledClientSideGeneration);
-              if (success) {
-                std::size_t offset = 0;
-                auto entityId =
-                    packet_adapters::wire::readVarUInt<std::uint64_t>(target,
-                                                                      offset);
-                auto runtime =
-                    packet_adapters::wire::readVarUInt<std::uint64_t>(target,
-                                                                      offset);
-                success = entityId && runtime &&
-                          *runtime == native.mRuntimeId.get().rawID;
-                if (success) {
-                  forwardedRuntimeId = *runtime;
-                  forwardedUniqueId = native.mEntityId.get().rawID;
-                }
-              }
-            }
-            break;
-          }
           case MinecraftPacketIds::FullChunkData:
           case MinecraftPacketIds::SubChunkPacket:
           case MinecraftPacketIds::UpdateBlock:
@@ -1018,25 +969,6 @@ void SendP2168Packet(
         plugin.rejectLatestStartGame(source, recipientSubId, selected);
         return;
       }
-      if (id == MinecraftPacketIds::StartGame) {
-        if (!forwardedUniqueId) {
-          plugin.rejectLatestStartGame(source, recipientSubId, selected);
-          return;
-        }
-        const P2168StartGameIdentity player{forwardedRuntimeId, *forwardedUniqueId};
-        switch (plugin.ReserveP2168StartGame(source, selected, player)) {
-          case P2168StartGameSend::Reserved:
-            origin(source, *converted, recipientSubId);
-            plugin.CompleteP2168StartGame(source, selected, player);
-            break;
-          case P2168StartGameSend::Rejected:
-            plugin.rejectLatestStartGame(source, recipientSubId, selected);
-            break;
-          case P2168StartGameSend::Coalesced:
-            break;
-        }
-        return;
-      }
       if (id == MinecraftPacketIds::AddActor && primary) {
         const auto& spawn = static_cast<const AddActorPacket&>(packet);
         if (!plugin.PublishP2168ActorIdentity(selected, spawn.mEntityId.get().rawID,
@@ -1060,7 +992,11 @@ void SendP1001Packet(
     MinecraftPacketIds id, NativeSend& origin
 ) {
     const auto disposition = selected.disposition;
-    if (id != MinecraftPacketIds::StartGame && id != MinecraftPacketIds::ResourcePacksInfo
+    if (id == MinecraftPacketIds::StartGame) {
+        plugin.SendP1001StartGame(source, packet, recipientSubId, selected, origin);
+        return;
+    }
+    if (id != MinecraftPacketIds::ResourcePacksInfo
         && id != MinecraftPacketIds::ResourcePackStack && id != MinecraftPacketIds::FullChunkData
         && id != MinecraftPacketIds::SubChunkPacket && id != MinecraftPacketIds::ClientCacheMissResponsePacket
         && id != MinecraftPacketIds::InventoryContent && id != MinecraftPacketIds::InventorySlot
@@ -1081,7 +1017,6 @@ void SendP1001Packet(
     }
     std::optional<packet_adapters::P1001BodyPacket> converted;
     bool omitted = false;
-    std::uint64_t forwardedRuntimeId = 0;
     if (id == MinecraftPacketIds::PlayerList) {
         std::vector<packet_adapters::P1001BodyPacket> groups;
         bool prepared = false;
@@ -1126,32 +1061,7 @@ void SendP1001Packet(
             std::string target;
             bool success = false;
             int status = 0;
-            if (id == MinecraftPacketIds::StartGame) {
-                packet_adapters::P2225StartGameRegistryFields registry;
-                auto conversion = packet_adapters::convertP2225StartGameToP1001(stream.mBuffer, target, registry);
-                status = static_cast<int>(conversion);
-                success = conversion == packet_adapters::StartGameConversionStatus::Converted;
-                if (success) {
-                    auto const& native = static_cast<StartGamePacket const&>(packet);
-                    success = registry.checksum == static_cast<std::uint64_t>(native.mServerBlockTypeRegistryChecksum)
-                        && registry.blockProperties == native.mBlockProperties.get().size()
-                        && registry.hashes == static_cast<bool>(native.mBlockNetworkIdsAreHashes);
-                    if (success) {
-                        std::size_t runtimeOffset = 0;
-                        auto entityId = packet_adapters::wire::readVarUInt<std::uint64_t>(target, runtimeOffset);
-                        auto runtime = packet_adapters::wire::readVarUInt<std::uint64_t>(target, runtimeOffset);
-                        if (entityId && runtime && *runtime == native.mRuntimeId.get().rawID) {
-                            forwardedRuntimeId = *runtime;
-                        }
-                    }
-                    if (success) {
-                        plugin.observeLatestBlockDefinitions(source, selected, native);
-                        plugin.getSelf().getLogger().info(
-                            "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
-                            registry.checksum, registry.blockProperties, registry.hashes);
-                    } else { status = static_cast<int>(packet_adapters::StartGameConversionStatus::InvalidCanonicalBody); }
-                }
-            } else if (id == MinecraftPacketIds::UpdateBlock || id == MinecraftPacketIds::UpdateBlockSynced
+            if (id == MinecraftPacketIds::UpdateBlock || id == MinecraftPacketIds::UpdateBlockSynced
                        || id == MinecraftPacketIds::UpdateSubChunkBlocks) {
                 auto conversion = packet_adapters::convertP2225BlockUpdateToP1001(
                     static_cast<std::uint32_t>(id), stream.mBuffer, target);
@@ -1279,11 +1189,7 @@ void SendP1001Packet(
     if (omitted) { return; }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
     origin(source, *converted, recipientSubId);
-    if (id == MinecraftPacketIds::StartGame) {
-        plugin.markLatestStartGameForwarded(source, selected, forwardedRuntimeId, recipientSubId);
-    }
-    if (id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::ResourcePacksInfo
-        || id == MinecraftPacketIds::ResourcePackStack) {
+    if (id == MinecraftPacketIds::ResourcePacksInfo || id == MinecraftPacketIds::ResourcePackStack) {
         plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
     }
 }
