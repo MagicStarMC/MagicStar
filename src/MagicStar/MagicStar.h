@@ -485,12 +485,19 @@ private:
     NetworkPeer::DataStatus CommitP2193InventoryIngress(
         P2193InventoryIngressSelection const&, MinecraftPacketIds,
         P2193PreparedInventoryIngress&, std::string& frame);
+    NetworkPeer::DataStatus PrepareP2168Ingress(
+        IngressRecord&, LatestConnectionSelection const&, std::shared_ptr<BatchedNetworkPeer>,
+        std::string&, std::unique_lock<std::mutex>, packet_adapters::InventoryRequestObservation*) noexcept;
     bool IsCurrentP2168InventoryInputLocked(P2168IngressSelection const&, IngressRecord const&);
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&,
                                                     packet_adapters::InventoryRequestObservation*) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
         packet_adapters::P2168PreparedIngress&, std::string&);
+    NetworkPeer::DataStatus PrepareP1001Ingress(
+        IngressRecord&, LatestConnectionSelection const&, const std::shared_ptr<BatchedNetworkPeer>&,
+        std::string&, std::optional<std::uint32_t> header, std::size_t bodyOffset,
+        std::unique_lock<std::mutex>);
     struct P1001InputSnapshot {
         std::uint64_t announced_runtime_id;
         std::thread::id simulation_thread;
