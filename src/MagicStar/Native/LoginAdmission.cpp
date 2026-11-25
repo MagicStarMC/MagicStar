@@ -7,11 +7,6 @@
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
-#include "mc/network/packet/RequestNetworkSettingsPacket.h"
-
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "mc/network/packet/LoginPacket.h"
-#endif
 
 #include <utility>
 
@@ -36,7 +31,7 @@ std::optional<SessionInsertResult> MagicStar::BeginRequestSession(
 }
 
 RequestDisposition MagicStar::processRequest(
-    NetworkIdentifier const& source, RequestNetworkSettingsPacket const& packet
+    NetworkIdentifier const& source, NativeBootstrapHeader header
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     ,
     LatestConnectionSelection& captured
@@ -52,7 +47,7 @@ RequestDisposition MagicStar::processRequest(
     return mRequestAdmissionEpoch;
   }();
   if (!admission) return RequestDisposition::PassOriginal;
-  int protocol = packet.mClientNetworkVersion;
+  const int protocol = header.clientNetworkVersion;
   auto& logger = getSelf().getLogger();
   if (source.mType == NetworkIdentifier::Type::Invalid ||
       (source.mType == NetworkIdentifier::Type::NetherNet &&
@@ -92,7 +87,7 @@ RequestDisposition MagicStar::processRequest(
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   if (IsLatestLoginProtocolReady(protocol)) {
-    if (protocol == 2193 && packet.mSenderSubId != SubClientId::PrimaryClient) {
+    if (protocol == 2193 && header.senderSubId != SubClientId::PrimaryClient) {
       return RequestDisposition::NativeVersionReject;
     }
     try {
@@ -218,7 +213,7 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
 }
 
 bool MagicStar::processLatestLogin(
-    NetworkIdentifier const& source, std::shared_ptr<LoginPacket> const& packet,
+    NetworkIdentifier const& source, std::optional<NativeBootstrapHeader> header,
     LatestConnectionSelection& captured) noexcept {
   captured = {};
   try {
@@ -255,9 +250,9 @@ bool MagicStar::processLatestLogin(
           record->loginState == LatestLoginState::Prepared &&
           mHookLifecycle.load(std::memory_order_acquire) ==
               NativeHookLifecycle::Active &&
-          IsLatestLoginProtocolReady(captured.protocol) && packet &&
-          (captured.protocol != 2193 || packet->mSenderSubId == SubClientId::PrimaryClient) &&
-          packet->mClientNetworkVersion == ProtocolRegistry::kCanonicalProtocol &&
+          IsLatestLoginProtocolReady(captured.protocol) && header &&
+          (captured.protocol != 2193 || header->senderSubId == SubClientId::PrimaryClient) &&
+          header->clientNetworkVersion == ProtocolRegistry::kCanonicalProtocol &&
           mSessions.markLoginForwarded(
               identity.ownerKey, identity.connectionToken, captured.protocol)) {
         record->loginState = LatestLoginState::Forwarded;

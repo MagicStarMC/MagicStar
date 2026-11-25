@@ -9,11 +9,6 @@
 #include <type_traits>
 #include <utility>
 
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "mc/network/packet/LoginPacketPayload.h"
-#    include <cstddef>
-#endif
-
 namespace magicstar::native {
 
 static std::uintptr_t requestDispatcherTarget = 0;
@@ -64,9 +59,6 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-static_assert(sizeof(LoginPacketPayload) == 16);
-static_assert(offsetof(LoginPacketPayload, mClientNetworkVersion) == 0);
-
 struct LatestStartGameSendHook : public NetworkSystem {
 private:
     using NativeSend = decltype(&NetworkSystem::send);
