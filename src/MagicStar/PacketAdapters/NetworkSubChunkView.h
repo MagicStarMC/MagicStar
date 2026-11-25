@@ -66,7 +66,8 @@ public:
                 if (!wire::readVarUInt<std::uint32_t>(payload, offset)) { return std::nullopt; }
             }
             layer.palette = payload.substr(paletteStart, offset - paletteStart);
-            if (bits != 0) {
+            // Every masked index fits when the palette fills the bit width.
+            if (bits != 0 && layer.paletteSize < (1U << bits)) {
                 std::size_t position = 0;
                 auto mask = (1U << bits) - 1U;
                 for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {
@@ -125,7 +126,7 @@ public:
                 if (!targets[entry]) { ++details.failedSlots; }
             }
             std::optional<std::uint32_t> replacement;
-            // readPrefix already checked every voxel index. Only missing mappings
+            // readPrefix guarantees every voxel index fits. Only missing mappings
             // need reference counts to tell unused slots from live terrain.
             if (details.failedSlots != failuresBeforeLayer) {
                 const auto references = CountLayerReferences(layer);
