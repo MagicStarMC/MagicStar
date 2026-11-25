@@ -17,6 +17,12 @@ namespace native {
 struct BroadcastTerrainReuse;
 struct PacketSend;
 
+void SendP1001Packet(
+    MagicStar&, NetworkIdentifier const&, Packet const&, SubClientId,
+    LatestConnectionSelection const&, MinecraftPacketIds, PacketSend const&);
+void SendP2168Packet(
+    MagicStar&, NetworkIdentifier const&, Packet const&, SubClientId,
+    LatestConnectionSelection const&, MinecraftPacketIds, PacketSend const&, BroadcastTerrainReuse);
 void SendP2193Control(
     MagicStar&, NetworkIdentifier const&, Packet const&, SubClientId,
     LatestConnectionSelection const&, PacketSend const&);
