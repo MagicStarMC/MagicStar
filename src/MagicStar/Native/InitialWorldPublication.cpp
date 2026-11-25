@@ -231,10 +231,9 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     std::scoped_lock lock(mIngressMutex);
     const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record) return {};
-    selected = record->p2193_world.select(
-        route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
+    selected = record->p2193_world.select(route, record->p2193_resources.stackConfirmed());
     if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
-    runtimeId = record->startGameRuntimeId;
+    runtimeId = record->p2193_world.startGameRuntimeId();
   }
 
   using Payload = packet_adapters::P2193WorldPayload;
@@ -286,18 +285,7 @@ packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
   if (projected.announcedRuntimeId && record->authenticated_player &&
       record->authenticated_player->runtime_id != *projected.announcedRuntimeId) return Disposition::Reject;
 
-  const auto publication = record->p2193_world.commit(
-      route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded},
-      selected, std::move(projected.itemRegistry));
-  if (publication != Disposition::Forward) return publication;
-  // Native send may immediately reenter for the next packet on this generation.
-  if (projected.announcedRuntimeId) {
-    record->startGameRuntimeId = *projected.announcedRuntimeId;
-    record->startGameForwarded = true;
-  } else if (route.payload == packet_adapters::P2193WorldPayload::Spawn) {
-    record->spawnForwarded = true;
-  }
-  return Disposition::Forward;
+  return record->p2193_world.commit(route, record->p2193_resources.stackConfirmed(), selected, projected);
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
@@ -308,9 +296,7 @@ packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record) return Disposition::Reject;
-  if (record->p2193_spawn_send_in_flight) return Disposition::Skip;
-  record->p2193_spawn_send_in_flight = true;
-  return Disposition::Forward;
+  return record->p2193_world.reserveSpawnSend();
 }
 
 void MagicStar::ReleaseP2193SpawnSend(LatestConnectionSelection const& expected) noexcept {
@@ -318,7 +304,7 @@ void MagicStar::ReleaseP2193SpawnSend(LatestConnectionSelection const& expected)
     std::scoped_lock lock(mIngressMutex);
     // A colliding connection may make the original record non-unique.
     if (auto* record = mIngressConnections.findExact(expected))
-      record->p2193_spawn_send_in_flight = false;
+      record->p2193_world.releaseSpawnSend();
   } catch (...) {}
 }
 

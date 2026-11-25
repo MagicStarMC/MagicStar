@@ -120,8 +120,7 @@ P2193WorldPublication::Selection MagicStar::SelectP2193RecipeSend(
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record) return {};
-  return record->p2193_world.select(
-      route, {record->p2193_resources.stackConfirmed(), record->startGameForwarded});
+  return record->p2193_world.select(route, record->p2193_resources.stackConfirmed());
 }
 
 RecipeRoute MagicStar::RouteP2193RecipeSend(

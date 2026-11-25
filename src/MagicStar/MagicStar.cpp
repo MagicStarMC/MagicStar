@@ -693,14 +693,14 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record || record->protocol != 2193 || !record->p2193_resources.stackConfirmed() ||
-      (!record->startGameForwarded &&
+      (!record->p2193_world.startGameForwarded() &&
        !packet_adapters::IsP2193PackControlNotification(static_cast<std::uint32_t>(packet_id)))) {
     return std::nullopt;
   }
   if (packet_adapters::IsP2193DataDrivenUiNotification(static_cast<std::uint32_t>(packet_id)) ||
       packet_id == MinecraftPacketIds::StructureTemplateDataExportResponse ||
       packet_id == MinecraftPacketIds::NpcDialoguePacket) {
-    if (!record->spawnForwarded) return std::nullopt;
+    if (!record->p2193_world.spawnForwarded()) return std::nullopt;
     const auto session = mSessions.lookup(record->identity.ownerKey);
     if (!session || session->state != SessionState::Authenticated || session->protocol != 2193 ||
         session->connectionToken != record->identity.connectionToken) return std::nullopt;
@@ -709,11 +709,11 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
     case MinecraftPacketIds::ContainerOpen:
     case MinecraftPacketIds::ContainerClose:
     case MinecraftPacketIds::ContainerSetData:
-      if (!record->spawnForwarded || !record->p2193_world.itemBinding()) return std::nullopt;
+      if (!record->p2193_world.spawnForwarded() || !record->p2193_world.itemBinding()) return std::nullopt;
       break;
     case MinecraftPacketIds::ChangeDimension:
     case MinecraftPacketIds::PlayerAction:
-      if (!record->spawnForwarded) return std::nullopt;
+      if (!record->p2193_world.spawnForwarded()) return std::nullopt;
       break;
     case MinecraftPacketIds::UpdateSoftEnum:
       if (record->p2193_command_catalog != P2193CommandCatalog::Published) return std::nullopt;
@@ -721,7 +721,7 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
     default:
       break;
   }
-  return record->startGameRuntimeId;
+  return record->p2193_world.startGameRuntimeId();
 }
 
 P2193SoundDelivery::Decision MagicStar::QueueP2193Sound(
@@ -729,7 +729,7 @@ P2193SoundDelivery::Decision MagicStar::QueueP2193Sound(
   auto outgoing = std::make_unique<packet_adapters::P1001BodyPacket>(original, std::move(sound.body));
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
+  if (!record || record->protocol != 2193 || !record->p2193_world.startGameForwarded() ||
       !record->p2193_resources.stackConfirmed()) return P2193SoundDelivery::Decision::Omit;
   if (!record->p2193_sound_outbox) record->p2193_sound_outbox.emplace();
   return record->p2193_sound_outbox->enqueue(std::move(sound), std::move(outgoing));
@@ -746,7 +746,7 @@ bool MagicStar::PublishP2193DimensionChange(
     LatestConnectionSelection const& expected, const P2193DimensionChange& change) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->spawnForwarded) return false;
+  if (!record || record->protocol != 2193 || !record->p2193_world.spawnForwarded()) return false;
   record->p2193_dimension_transition.publish(change);
   return true;
 }
@@ -755,7 +755,7 @@ bool MagicStar::SetP2193CommandCatalog(
     LatestConnectionSelection const& expected, P2193CommandCatalog publication) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->startGameForwarded ||
+  if (!record || record->protocol != 2193 || !record->p2193_world.startGameForwarded() ||
       !record->p2193_resources.stackConfirmed()) return false;
   // The send callback can reenter with dependent enum updates.
   record->p2193_command_catalog = publication;

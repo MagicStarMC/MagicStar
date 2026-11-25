@@ -405,7 +405,6 @@ private:
         packet_adapters::P2193ResourceExchange p2193_resources;
         P2193WorldPublication p2193_world;
         P2193RecipeState p2193_recipes;
-        bool p2193_spawn_send_in_flight = false;
         bool spawnForwarded = false;
         P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
         P2193DimensionTransition p2193_dimension_transition;
