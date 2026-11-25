@@ -216,9 +216,8 @@ std::optional<P2193InventoryIngressSelection> MagicStar::SelectP2193InventoryIng
   const auto binding = record.p2193_world.itemBinding();
   const auto& player = record.authenticated_player;
   if (!binding || !player || player->runtime_id != record.startGameRuntimeId) return std::nullopt;
-  const auto session = mSessions.lookup(captured.connection_identity.ownerKey);
-  if (!session || session->protocol != 2193 || session->state != SessionState::Authenticated ||
-      session->connectionToken != captured.connection_identity.connectionToken) return std::nullopt;
+  const auto& identity = captured.connection_identity;
+  if (!mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, 2193)) return std::nullopt;
   return P2193InventoryIngressSelection{captured, binding, *player, mLatestLevelThread};
 }
 
@@ -229,9 +228,8 @@ MagicStar::IngressRecord* MagicStar::FindCurrentP2193InventoryInputLocked(
   if (!current || !current->spawnForwarded || current->authenticated_player != snapshot.player ||
       current->p2193_world.itemBinding() != snapshot.item_binding ||
       current->startGameRuntimeId != snapshot.player.runtime_id) return nullptr;
-  const auto session = mSessions.lookup(selected.connection_identity.ownerKey);
-  if (!session || session->protocol != 2193 || session->state != SessionState::Authenticated ||
-      session->connectionToken != selected.connection_identity.connectionToken) return nullptr;
+  const auto& identity = selected.connection_identity;
+  if (!mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, 2193)) return nullptr;
   return current;
 }
 
@@ -315,9 +313,7 @@ bool MagicStar::IsCurrentP2168InventoryInputLocked(
       record.authenticated_player != snapshot.authenticated_player ||
       !binding || !record.p2168_inventory.ready() || record.p2168_inventory.binding() != binding)
     return false;
-  const auto session = mSessions.lookup(record.identity.ownerKey);
-  return session && session->state == SessionState::Authenticated &&
-         session->protocol == 2168 && session->connectionToken == record.identity.connectionToken;
+  return mSessions.isAuthenticated(record.identity.ownerKey, record.identity.connectionToken, 2168);
 }
 
 NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
@@ -436,10 +432,7 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
                 (record->authenticated_player == authenticatedPlayer &&
                  (packet_id != 74 ||
                   record->startGamePlayerUniqueId == snapshot.player_unique_id)))) {
-      const auto session = mSessions.lookup(record->identity.ownerKey);
-      forward = session && session->state == SessionState::Authenticated &&
-                session->protocol == 2168 &&
-                session->connectionToken == record->identity.connectionToken;
+      forward = mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken, 2168);
     }
     if (forward) {
       if (prepared.replacement) frame.swap(*prepared.replacement);
@@ -497,9 +490,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
       return record;
     };
     const auto authenticatedLocked = [&](IngressRecord const& record) {
-      const auto session = mSessions.lookup(record.identity.ownerKey);
-      return session && session->protocol == 1001 && session->state == SessionState::Authenticated &&
-             session->connectionToken == record.identity.connectionToken;
+      return mSessions.isAuthenticated(record.identity.ownerKey, record.identity.connectionToken, 1001);
     };
 
     bool staleWorldSelection = false;
