@@ -291,11 +291,12 @@ public:
     bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
     bool IsP2168BootstrapAnnouncementCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&);
-    P2168StartGameSend ReserveP2168StartGame(
-        NetworkIdentifier const&, LatestConnectionSelection const&,
-        P2168StartGameIdentity);
-    void CompleteP2168StartGame(
-        NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
+    void SendP2168StartGame(
+        NetworkIdentifier const&, Packet const&, SubClientId,
+        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP1001StartGame(
+        NetworkIdentifier const&, Packet const&, SubClientId,
+        LatestConnectionSelection const&, native::PacketSend const&);
     void SendP2168ItemRegistry(
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
@@ -316,12 +317,7 @@ public:
     void RemoveP2168ChestMinecart(LatestConnectionSelection const&, std::int64_t unique_id);
     void ClearP2168ChestMinecarts(LatestConnectionSelection const&);
     bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
-    void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
-    void markLatestStartGameForwarded(
-        NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-        std::uint64_t runtimeId, SubClientId recipientSubId
-    ) noexcept;
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -481,6 +477,16 @@ private:
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
     packet_adapters::P2193WorldSendDisposition ReserveP2193SpawnSend(LatestConnectionSelection const&);
     void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
+    P2168StartGameSend ReserveP2168StartGame(
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        P2168StartGameIdentity);
+    void CompleteP2168StartGame(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
+    void markLatestStartGameForwarded(
+        NetworkIdentifier const& source, LatestConnectionSelection const& expected,
+        std::uint64_t runtimeId, SubClientId recipientSubId
+    ) noexcept;
+    void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
