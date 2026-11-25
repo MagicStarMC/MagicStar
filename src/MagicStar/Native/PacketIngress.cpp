@@ -32,6 +32,62 @@
 
 namespace magicstar {
 
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+namespace {
+
+std::string InventoryBodyHex(std::string_view body) {
+  constexpr std::string_view digits = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(body.size() * 2);
+  for (const unsigned char byte : body) {
+    hex.push_back(digits[byte >> 4]);
+    hex.push_back(digits[byte & 15]);
+  }
+  return hex;
+}
+
+} // namespace
+
+IngressSelection<BatchedNetworkPeer> MagicStar::CaptureNativeInventoryObservation(
+    BatchedNetworkPeer const* peer) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    const auto* record = mIngressConnections.findPeer(peer);
+    if (!record || record->protocol != ProtocolRegistry::kCanonicalProtocol ||
+        !mSessions.isAuthenticated(record->identity.ownerKey,
+                                   record->identity.connectionToken, record->protocol)) return {};
+    auto retained = IngressLedger::retain(peer, *record);
+    if (!retained) return {};
+    return {record->protocol, record->sequence, std::move(retained), record->identity};
+  } catch (...) {
+    return {};
+  }
+}
+
+void MagicStar::ObserveInventoryRequestBodies(IngressSelection<BatchedNetworkPeer> const& selected,
+                                             std::string_view sourceBody, std::string_view nativeFrame) noexcept {
+  try {
+    const auto nativeBody = packet_adapters::InspectInventoryRequestBody(nativeFrame);
+    if (nativeBody.empty()) return;
+    {
+      std::scoped_lock lock(mIngressMutex);
+      const auto& identity = selected.connection_identity;
+      if (!mIngressConnections.findUnique(selected) ||
+          !mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol)) return;
+    }
+    static std::atomic<unsigned> bodies{0};
+    constexpr unsigned limit = 32;
+    if (bodies.load(std::memory_order_relaxed) >= limit ||
+        bodies.fetch_add(1, std::memory_order_relaxed) >= limit) return;
+    getSelf().getLogger().info(
+        "MagicStar inventory_observation stage=request_body protocol={} sequence={} packet_id=147 "
+        "source_body_hex={} native_body_hex={}",
+        selected.protocol, selected.sequence,
+        sourceBody.empty() ? "-" : InventoryBodyHex(sourceBody), InventoryBodyHex(nativeBody));
+  } catch (...) {}
+}
+#endif
+
 NetworkPeer::DataStatus native::receiveIngress(
     BatchedNetworkPeer& peer,
     std::string& outData,
@@ -52,8 +108,11 @@ NetworkPeer::DataStatus native::receiveIngress(
   }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   auto captured = plugin.CaptureLatestIngressSelection(&peer);
-  const bool observeInventory = (captured.protocol == 2168 || captured.protocol == 2193) &&
-                                plugin.InventoryObservationEnabled();
+  const bool legacyInventory = captured.protocol == 2168 || captured.protocol == 2193;
+  const bool observeInventory = legacyInventory && plugin.InventoryObservationEnabled();
+  const bool observeBodies = plugin.InventoryRequestBodyObservationEnabled();
+  const auto nativeInventory = observeBodies && !captured.peer
+      ? plugin.CaptureNativeInventoryObservation(&peer) : IngressSelection<BatchedNetworkPeer>{};
   using Status = NetworkPeer::DataStatus;
   // A rejected frame has already been consumed by the native peer. Keep
   // reading its batch without starving other peers on a long run of drops.
@@ -76,9 +135,17 @@ NetworkPeer::DataStatus native::receiveIngress(
     plugin.observeIngress(&peer, outData, captured);
     std::optional<packet_adapters::InventoryRequestObservation> inventory;
     if (observeInventory) inventory.emplace();
+    std::string sourceBody;
+    if (observeBodies && legacyInventory) {
+      try {
+        sourceBody.assign(packet_adapters::InspectInventoryRequestBody(outData));
+      } catch (...) {}
+    }
     status = plugin.prepareLatestIngressFrame(&peer, outData, captured, inventory ? &*inventory : nullptr);
     if (status == Status::HasData) {
       if (inventory && inventory->total) plugin.ObserveInventoryRequests(captured, *inventory);
+      if (!sourceBody.empty()) plugin.ObserveInventoryRequestBodies(captured, sourceBody, outData);
+      if (nativeInventory.peer) plugin.ObserveInventoryRequestBodies(nativeInventory, {}, outData);
       return status;
     }
     outData.clear();

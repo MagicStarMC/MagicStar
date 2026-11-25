@@ -317,6 +317,11 @@ public:
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
+    [[nodiscard]] bool InventoryRequestBodyObservationEnabled() const noexcept;
+    [[nodiscard]] IngressSelection<BatchedNetworkPeer> CaptureNativeInventoryObservation(
+        BatchedNetworkPeer const*) noexcept;
+    void ObserveInventoryRequestBodies(IngressSelection<BatchedNetworkPeer> const&,
+                                       std::string_view sourceBody, std::string_view nativeFrame) noexcept;
     void ObserveInventoryRequests(LatestConnectionSelection const&,
                                   packet_adapters::InventoryRequestObservation const&) noexcept;
     void ObserveInventoryResponses(LatestConnectionSelection const&,
