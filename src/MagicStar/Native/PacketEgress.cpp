@@ -902,27 +902,16 @@ void SendP2168Packet(
           case MinecraftPacketIds::UpdateBlock:
           case MinecraftPacketIds::UpdateBlockSynced:
           case MinecraftPacketIds::UpdateSubChunkBlocks: {
-            if (terrain.projected && *terrain.projected) {
-              sharedTerrainBody = *terrain.projected;
+            sharedTerrainBody = terrain.CachedProjection();
+            if (sharedTerrainBody) {
               success = true;
               break;
             }
-            constexpr auto protocol = native::TerrainProjectionTarget::P2168;
-            const auto convert = [&](std::string_view body) {
+            success = terrain.ProjectSource(nativeBody, [&](std::string_view body) {
               return packet_adapters::PrepareP2168TerrainEgress(
                   static_cast<std::uint32_t>(id), body, target);
-            };
-            if (auto shared = terrain.source ? terrain.source->Take(protocol) : std::nullopt) {
-              success = convert(*shared);
-            } else {
-              auto& body = nativeBody();
-              success = convert(body);
-              if (success && terrain.source) terrain.source->Remember(protocol, std::move(body));
-            }
-            if (success && terrain.projected) {
-              sharedTerrainBody = std::make_shared<const std::string>(std::move(target));
-              *terrain.projected = sharedTerrainBody;
-            }
+            });
+            if (success) sharedTerrainBody = terrain.ShareProjection(target);
             break;
           }
           case MinecraftPacketIds::DimensionDataPacket:
@@ -1316,14 +1305,15 @@ public:
         auto* target = FindCandidate(selection);
         if (!target) return {};
         const bool mixed = p2168_.candidate_count != 0 && p2193_.candidate_count != 0;
-        return {target->candidate_count > 1 ? &target->body : nullptr,
+        return {target->protocol, target->candidate_count > 1 ? &target->body : nullptr,
                 mixed ? &source_ : nullptr};
     }
 
 private:
     struct Projection {
+        native::TerrainProjectionTarget protocol;
         std::size_t candidate_count = 0;
-        std::shared_ptr<const std::string> body;
+        std::shared_ptr<const std::string> body{};
     };
 
     Projection* FindCandidate(const LatestConnectionSelection& selection) {
@@ -1336,8 +1326,8 @@ private:
     }
 
     const bool enabled_;
-    Projection p2168_;
-    Projection p2193_;
+    Projection p2168_{native::TerrainProjectionTarget::P2168};
+    Projection p2193_{native::TerrainProjectionTarget::P2193};
     native::BroadcastTerrainSource source_;
 };
 
