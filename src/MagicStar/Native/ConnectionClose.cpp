@@ -10,6 +10,24 @@
 
 namespace magicstar {
 
+void MagicStar::RetireIngressIdentityLocked(SessionIdentity const& identity) {
+#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
+    (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
+    mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+    eraseRespawnBinding(identity);
+#endif
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    mLatestMovementProbe.erase(identity.ownerKey, identity.connectionToken);
+#endif
+    (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+}
+
+void MagicStar::PurgeExpiredIngressLocked() {
+    mIngressConnections.purgeExpired([this](SessionIdentity const& identity) {
+        RetireIngressIdentityLocked(identity);
+    });
+}
+
 void native::closeConnection(
     NetworkSystem& network,
     NetworkIdentifier const& source,
@@ -57,38 +75,31 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
         {
             std::scoped_lock lock(mIngressMutex);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-            if (isStopping()) mIngressConnections.purgeExpired();
+            if (isStopping()) PurgeExpiredIngressLocked();
             const auto found = mIngressConnections.findIdentity(identity);
             if (found.status == IngressIdentityStatus::Collision) return closing;
             auto* record = found.record;
             if (record && (record->protocol == 1001 ||
                            OwnsLatestIngress(record->protocol, record->loginState))) {
-                auto peer = IngressLedger::retain(found.address, *record);
-                if (!peer) return closing;
-                closing = {record->protocol, record->sequence, std::move(peer), std::move(identity)};
+                if (auto peer = IngressLedger::retain(found.address, *record)) {
+                    closing = {record->protocol, record->sequence, std::move(peer), std::move(identity)};
 
-                // Native teardown may emit its last controls before it returns.
-                record->loginState = LatestLoginState::Closing;
-                record->p2168_recipes.close();
-                record->p2193_recipes.close();
-                (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
-                return closing;
+                    // Native teardown may emit its last controls before it returns.
+                    record->loginState = LatestLoginState::Closing;
+                    record->p2168_recipes.close();
+                    record->p2193_recipes.close();
+                    (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
+                    return closing;
+                }
             }
             if (!callback) return closing;
 #endif
 
-            // Admission shares this lock. A replacement can register after
-            // all metadata for the passive connection has been retired.
+            // Admission shares this lock. Retire the identity before sweeping
+            // other peers or allowing a replacement to register.
+            RetireIngressIdentityLocked(identity);
             removed = mIngressConnections.eraseIdentity(identity);
-#if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
-            (void)mProtocolRoutes.erase(identity.ownerKey, identity.connectionToken);
-            mMovementProbe.erase(identity.ownerKey, identity.connectionToken);
-            eraseRespawnBinding(identity);
-#endif
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-            mLatestMovementProbe.erase(identity.ownerKey, identity.connectionToken);
-#endif
-            (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
+            PurgeExpiredIngressLocked();
         }
         for (std::size_t index = 0; index < removed.count; ++index) {
             getSelf().getLogger().info("MagicStar ingress status=close sequence={}", removed.values[index]);
@@ -106,11 +117,8 @@ void MagicStar::FinishNativeClose(IngressSelection<BatchedNetworkPeer> const& ex
     {
       std::scoped_lock lock(mIngressMutex);
       removed = mIngressConnections.eraseExact(expected);
-      if (removed == IngressGenerationRemoval::LastIdentityBinding) {
-        auto const& identity = expected.connection_identity;
-        mLatestMovementProbe.erase(identity.ownerKey, identity.connectionToken);
-        (void)mSessions.erase(identity.ownerKey, identity.connectionToken);
-      }
+      if (removed == IngressGenerationRemoval::LastIdentityBinding)
+        RetireIngressIdentityLocked(expected.connection_identity);
     }
     if (removed != IngressGenerationRemoval::Unmatched)
       getSelf().getLogger().info("MagicStar ingress status=close sequence={}", expected.sequence);

@@ -57,7 +57,6 @@ public:
 
     [[nodiscard]] std::optional<std::uint64_t> bind(const std::shared_ptr<Peer>& peer, Record record) {
         if (!peer) return std::nullopt;
-        purgeExpired();
         if (mByPeer.size() >= Capacity || mByPeer.contains(peer.get())) return std::nullopt;
         record.peer = peer;
         record.sequence = ++mLastSequence;
@@ -123,10 +122,18 @@ public:
         return true;
     }
 
-    void purgeExpired() {
+    // Retire external metadata under the same lock before the final binding
+    // disappears. A surviving binding still witnesses this identity.
+    template<class RetireIdentity>
+    void purgeExpired(RetireIdentity&& retireIdentity) {
         for (auto it = mByPeer.begin(); it != mByPeer.end();) {
-            if (retain(it->first, it->second)) ++it;
-            else it = remove(it);
+            if (retain(it->first, it->second)) {
+                ++it;
+                continue;
+            }
+            auto const& identity = it->second.identity;
+            if (mByIdentity.count(identity) == 1) retireIdentity(identity);
+            it = remove(it);
         }
     }
 
@@ -139,7 +146,6 @@ public:
             index = mByIdentity.erase(index);
             mByPeer.erase(record);
         }
-        purgeExpired();
         return removed;
     }
 
@@ -167,7 +173,6 @@ public:
     }
 
     [[nodiscard]] std::size_t closeForShutdown() {
-        purgeExpired();
         // Native and passive bindings also witness ambiguous identities.
         // Keep them until the host closes their connections.
         for (auto& [peer, record] : mByPeer) {

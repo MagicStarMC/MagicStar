@@ -510,6 +510,7 @@ void MagicStar::bindIngress(
         {
             std::scoped_lock lock(mIngressMutex);
             if (!peer || !IsRequestAdmissionCurrentLocked(admission)) return;
+            PurgeExpiredIngressLocked();
             IngressRecord record{{}, std::move(identity), 0, source.mType, protocol};
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             record.disconnect_source = std::move(disconnect_source);
@@ -550,7 +551,7 @@ void MagicStar::observeIngress(BatchedNetworkPeer const* peer,
           NativeHookLifecycle::Active) {
         return;
       }
-      mIngressConnections.purgeExpired();
+      PurgeExpiredIngressLocked();
       auto* record = mIngressConnections.findPeer(peer);
       if (!record) return;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -600,6 +601,7 @@ void MagicStar::stopRuntimeAdmission(CallbackGate::Generation registration) noex
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             mP2168Disconnects.clear();
             // Native teardown may send terminal controls until its peer closes.
+            PurgeExpiredIngressLocked();
             count = mIngressConnections.closeForShutdown();
 #else
             count = mIngressConnections.clear();
@@ -805,7 +807,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   selected.connection_identity = sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   const bool stopping = isStopping();
-  if (stopping) mIngressConnections.purgeExpired();
+  if (stopping) PurgeExpiredIngressLocked();
   const auto found = mIngressConnections.findIdentity(selected.connection_identity);
   // Ambiguity includes native peers, even before protocol filtering.
   if (found.status == IngressIdentityStatus::Collision) {
@@ -6249,7 +6251,7 @@ bool MagicStar::disable() {
         // loader calls disable. The stop generation has already sealed work.
         if (isStopping()) return true;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        mIngressConnections.purgeExpired();
+        PurgeExpiredIngressLocked();
         latestConnectionsActive = mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
             mIngressConnections.hasLoginOwners();
 #endif
