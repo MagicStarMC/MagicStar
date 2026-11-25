@@ -70,6 +70,41 @@ void runSessionMapTests() {
     require(current.has_value() && current->connectionToken == "new",
             "reused identity lost the new connection token");
 
+    Map inventorySessions;
+    constexpr auto owner = 10;
+    for (const auto protocol : {2168, 2193, 1001}) {
+        require(inventorySessions.begin(owner, protocol, "departing", t0) == SessionInsertResult::Inserted,
+                "departing inventory session not inserted");
+        require(!inventorySessions.isAuthenticated(owner, "departing", protocol, t0),
+                "pending session appeared authenticated");
+        require(inventorySessions.markLoginForwarded(owner, "departing", protocol, t0),
+                "departing inventory login not forwarded");
+        require(!inventorySessions.isAuthenticated(owner, "departing", protocol, t0),
+                "forwarded login appeared authenticated");
+        require(inventorySessions.markAuthenticated(owner, "departing", t0),
+                "departing inventory session not authenticated");
+        require(inventorySessions.isAuthenticated(owner, "departing", protocol, t0),
+                "current authenticated session not recognized");
+        require(inventorySessions.markClosing(owner, "departing", t0),
+                "departing inventory session not closed");
+        require(!inventorySessions.isAuthenticated(owner, "departing", protocol, t0),
+                "closing session appeared authenticated");
+        require(inventorySessions.erase(owner, "departing"), "departing inventory session not erased");
+        require(inventorySessions.begin(owner, protocol, "replacement", t0) == SessionInsertResult::Inserted,
+                "replacement inventory session not inserted");
+        require(inventorySessions.markAuthenticated(owner, "replacement", t0),
+                "replacement inventory session not authenticated");
+        require(!inventorySessions.isAuthenticated(owner, "departing", protocol, t0),
+                "old token matched the authenticated replacement");
+        require(!inventorySessions.isAuthenticated(owner, "replacement", 2225, t0),
+                "wrong protocol matched the authenticated replacement");
+        require(!inventorySessions.isAuthenticated(owner + 1, "replacement", protocol, t0),
+                "wrong owner matched the authenticated replacement");
+        require(inventorySessions.isAuthenticated(owner, "replacement", protocol, t0),
+                "the authenticated replacement was not recognized");
+        require(inventorySessions.erase(owner, "replacement"), "replacement inventory session not erased");
+    }
+
     Map forwarded(1, std::chrono::seconds{10});
     require(forwarded.begin(20, 1001, "forwarded", t0) == SessionInsertResult::Inserted,
             "forwarded session not inserted");

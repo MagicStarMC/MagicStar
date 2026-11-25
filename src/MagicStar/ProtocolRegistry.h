@@ -173,6 +173,19 @@ public:
         return it->second;
     }
 
+    [[nodiscard]] bool isAuthenticated(
+        Key const& key,
+        Token const& connectionToken,
+        int expectedProtocol,
+        TimePoint now = Clock::now()
+    ) {
+        std::scoped_lock lock(mMutex);
+        purgeExpiredLocked(now);
+        const auto it = mSessions.find(key);
+        return it != mSessions.end() && it->second.state == SessionState::Authenticated
+            && it->second.protocol == expectedProtocol && it->second.connectionToken == connectionToken;
+    }
+
     [[nodiscard]] bool contains(Key const& key, TimePoint now = Clock::now()) {
         return lookup(key, now).has_value();
     }
