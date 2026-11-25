@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace magicstar::tests {
 namespace {
@@ -33,12 +34,12 @@ void require(bool condition, char const* message) {
 void testImmediateAndInvalidRoutes() {
     Bootstrap bootstrap;
     Bootstrap::BindingPtr binding;
-    Bootstrap::Batch batch;
     auto published = std::make_shared<const MockItemBinding>();
     auto competing = std::make_shared<const MockItemBinding>();
 
     require(!bootstrap.ready() && !bootstrap.binding(), "fresh bootstrap exposed a binding");
-    require(!bootstrap.releaseBatchOrPublish(published, batch), "registry published before its send began");
+    require(std::holds_alternative<Bootstrap::Rejected>(bootstrap.advanceRegistrySend(published)),
+            "registry published before its send began");
 
     std::unique_ptr<MockPacket> missing;
     require(bootstrap.route(Status::Converted, missing, binding) == Delivery::kRejected,
@@ -56,11 +57,13 @@ void testImmediateAndInvalidRoutes() {
 
     require(bootstrap.beginRegistrySend(), "registry send did not begin");
     require(!bootstrap.beginRegistrySend(), "sending registry accepted a repeated begin");
-    require(!bootstrap.releaseBatchOrPublish({}, batch) && !bootstrap.ready(), "null registry binding published");
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.empty()
+    require(std::holds_alternative<Bootstrap::Rejected>(bootstrap.advanceRegistrySend({})) && !bootstrap.ready(),
+            "null registry binding published");
+    require(std::holds_alternative<Bootstrap::Published>(bootstrap.advanceRegistrySend(published))
                 && bootstrap.ready() && bootstrap.binding() == published,
             "empty queue did not publish the exact registry binding");
-    require(!bootstrap.beginRegistrySend() && !bootstrap.releaseBatchOrPublish(competing, batch)
+    require(!bootstrap.beginRegistrySend()
+                && std::holds_alternative<Bootstrap::Rejected>(bootstrap.advanceRegistrySend(competing))
                 && bootstrap.binding() == published,
             "sent registry accepted a replacement send or binding");
 
@@ -86,23 +89,24 @@ void testReentrantDrainOrder() {
             "bootstrap conversion overtook a deferred packet");
     require(bootstrap.beginRegistrySend(), "registry send with queued packets did not begin");
 
-    Bootstrap::Batch batch;
-    require(!bootstrap.releaseBatchOrPublish({}, batch) && batch.empty(), "null binding released a queued batch");
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 2
-                && batch[0]->body().empty() && batch[1]->body() == "following" && !bootstrap.binding(),
-            "first batch lost ownership, order or the publication barrier");
-    require(!bootstrap.releaseBatchOrPublish(published, batch) && !bootstrap.ready(),
-            "registry published with a batch still in the caller's output");
+    require(std::holds_alternative<Bootstrap::Rejected>(bootstrap.advanceRegistrySend({})),
+            "null binding released a queued batch");
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 2 && batch[0]->body().empty() && batch[1]->body() == "following"
+                    && !bootstrap.ready() && !bootstrap.binding(),
+                "first batch lost ownership, order or the publication barrier");
 
-    auto reentrant = std::make_unique<MockPacket>("reentrant");
-    require(bootstrap.route(Status::Converted, reentrant, binding) == Delivery::kDeferred && !reentrant && !binding,
-            "reentrant conversion overtook an in-flight batch");
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 1
-                && batch[0]->body() == "reentrant" && !bootstrap.ready() && !bootstrap.binding(),
-            "reentrant batch did not keep publication pending");
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.empty()
+        auto reentrant = std::make_unique<MockPacket>("reentrant");
+        require(bootstrap.route(Status::Converted, reentrant, binding) == Delivery::kDeferred && !reentrant && !binding,
+                "reentrant conversion overtook an in-flight batch");
+    }
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 1 && batch[0]->body() == "reentrant" && !bootstrap.ready() && !bootstrap.binding(),
+                "reentrant batch did not keep publication pending");
+    }
+    require(std::holds_alternative<Bootstrap::Published>(bootstrap.advanceRegistrySend(published))
                 && bootstrap.ready() && bootstrap.binding() == published,
             "registry binding stayed hidden after all batches drained");
 }
@@ -118,23 +122,23 @@ void testPacketBudgetAcrossBatches() {
                 "packet budget rejected a packet within its cap");
     }
 
-    Bootstrap::Batch batch;
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 511,
-            "packet budget first batch was incomplete");
-    auto last = std::make_unique<MockPacket>();
     auto overflow = std::make_unique<MockPacket>();
-    require(bootstrap.route(Status::Unsupported, last, binding) == Delivery::kDeferred && !last,
-            "packet budget rejected its 512th packet");
-    require(bootstrap.route(Status::Unsupported, overflow, binding) == Delivery::kRejected && overflow,
-            "packet budget admitted a 513th packet while draining");
-
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 1,
-            "packet budget second batch was incomplete");
-    require(bootstrap.route(Status::Unsupported, overflow, binding) == Delivery::kRejected && overflow,
-            "packet budget reset between batches");
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.empty() && bootstrap.ready(),
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 511, "packet budget first batch was incomplete");
+        auto last = std::make_unique<MockPacket>();
+        require(bootstrap.route(Status::Unsupported, last, binding) == Delivery::kDeferred && !last,
+                "packet budget rejected its 512th packet");
+        require(bootstrap.route(Status::Unsupported, overflow, binding) == Delivery::kRejected && overflow,
+                "packet budget admitted a 513th packet while draining");
+    }
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 1, "packet budget second batch was incomplete");
+        require(bootstrap.route(Status::Unsupported, overflow, binding) == Delivery::kRejected && overflow,
+                "packet budget reset between batches");
+    }
+    require(std::holds_alternative<Bootstrap::Published>(bootstrap.advanceRegistrySend(published)) && bootstrap.ready(),
             "packet budget prevented publication after the final drain");
     require(bootstrap.route(Status::Unsupported, overflow, binding) == Delivery::kImmediate && binding == published,
             "packet budget restricted normal routing after publication");
@@ -156,23 +160,24 @@ void testBodyBudgetAcrossBatches() {
             "byte budget rejected a body within its cap");
     require(bootstrap.beginRegistrySend(), "byte budget registry send did not begin");
 
-    Bootstrap::Batch batch;
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 1 && batch[0]->body().size() == budget - 1,
-            "byte budget first batch lost its body");
-    auto last = std::make_unique<MockPacket>("b");
     auto overflow = std::make_unique<MockPacket>("c");
-    require(bootstrap.route(Status::Converted, last, binding) == Delivery::kDeferred && !last,
-            "byte budget rejected a body that fit exactly");
-    require(bootstrap.route(Status::Converted, overflow, binding) == Delivery::kRejected && overflow,
-            "byte budget ignored an in-flight body's bytes");
-
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.size() == 1 && batch[0]->body() == "b",
-            "byte budget second batch lost its body");
-    require(bootstrap.route(Status::Converted, overflow, binding) == Delivery::kRejected && overflow,
-            "byte budget reset between batches");
-    batch.clear();
-    require(bootstrap.releaseBatchOrPublish(published, batch) && batch.empty() && bootstrap.ready(),
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 1 && batch[0]->body().size() == budget - 1,
+                "byte budget first batch lost its body");
+        auto last = std::make_unique<MockPacket>("b");
+        require(bootstrap.route(Status::Converted, last, binding) == Delivery::kDeferred && !last,
+                "byte budget rejected a body that fit exactly");
+        require(bootstrap.route(Status::Converted, overflow, binding) == Delivery::kRejected && overflow,
+                "byte budget ignored an in-flight body's bytes");
+    }
+    {
+        const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(published));
+        require(batch.size() == 1 && batch[0]->body() == "b", "byte budget second batch lost its body");
+        require(bootstrap.route(Status::Converted, overflow, binding) == Delivery::kRejected && overflow,
+                "byte budget reset between batches");
+    }
+    require(std::holds_alternative<Bootstrap::Published>(bootstrap.advanceRegistrySend(published)) && bootstrap.ready(),
             "byte budget prevented publication after the final drain");
 }
 

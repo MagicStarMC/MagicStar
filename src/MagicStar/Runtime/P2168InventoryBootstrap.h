@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <memory>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace magicstar {
@@ -17,6 +18,9 @@ class P2168InventoryBootstrap {
 public:
     using BindingPtr = std::shared_ptr<const Binding>;
     using Batch = std::vector<std::unique_ptr<Packet>>;
+    struct Rejected {};
+    struct Published {};
+    using RegistrySendStep = std::variant<Rejected, Published, Batch>;
 
     [[nodiscard]] bool beginRegistrySend() {
         if (mPhase != RegistryPhase::kPending || mBinding) {
@@ -56,20 +60,19 @@ public:
         return Delivery::kDeferred;
     }
 
-    // The sender drains each released batch before calling again with an empty batch.
-    [[nodiscard]] bool releaseBatchOrPublish(BindingPtr const& binding, Batch& pending) {
-        if (!binding || mPhase != RegistryPhase::kSending || mBinding || !pending.empty()) {
-            return false;
+    // The sole sender completes each batch before advancing again.
+    [[nodiscard]] RegistrySendStep advanceRegistrySend(BindingPtr const& binding) {
+        if (!binding || mPhase != RegistryPhase::kSending || mBinding) {
+            return Rejected{};
         }
         if (!mPendingInventory.empty()) {
-            pending.swap(mPendingInventory);
-            return true;
+            return std::exchange(mPendingInventory, Batch{});
         }
         mPendingPacketCount = 0;
         mPendingBodyBytes = 0;
         mBinding = binding;
         mPhase = RegistryPhase::kSent;
-        return true;
+        return Published{};
     }
 
     [[nodiscard]] bool ready() const noexcept { return mPhase == RegistryPhase::kSent; }
