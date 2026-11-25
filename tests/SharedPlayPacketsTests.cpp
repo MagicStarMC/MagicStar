@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace magicstar::tests {
 namespace {
@@ -114,12 +115,13 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
     const P2168IngressPlayerView player{12, 34, std::string_view{"verified-player"}};
     const auto prepare = [](std::uint32_t header, std::string_view body,
                             const P2168IngressPlayerView& sender,
-                            const P2168TransactionResolvers& resolvers = {}) {
+                            const P2168TransactionResolvers& resolvers = {},
+                            InventoryRequestObservation* observation = nullptr) {
         std::string frame;
         wire::appendVarUInt32(frame, header);
         const auto headerSize = frame.size();
         frame.append(body);
-        return PrepareP2168IngressPayload(frame, header, headerSize, sender, resolvers);
+        return PrepareP2168IngressPayload(frame, header, headerSize, sender, resolvers, observation);
     };
     const auto handshake = prepare(4, {}, {});
     require(handshake.commit == Commit::CurrentBinding && !handshake.replacement,
@@ -226,7 +228,7 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
                 prepare(31, "\x8c", equipmentPlayer, equipmentResolvers).commit == Commit::Unaccepted,
             "equipment requires a complete canonical runtime identity");
 
-    const auto singleRequest = std::string("\x02\0\0\0\0\0\0", 7);
+    const auto singleRequest = std::string("\x21\0\0\0\0\0\0", 7);
     const auto stackRequests = '\x01' + singleRequest;
     const auto transaction = std::string_view("\0\0\x01\0\x01\0", 6);
     const auto checkInventory = [&](std::uint32_t id, std::string_view body) {
@@ -244,12 +246,22 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
     const std::string motion(3 + 2 * 4 + 1 + 3 * 4, '\0');
     const std::string suffix(7 * 4, '\0');
     const auto plainMovement = prefix + '\0' + motion + std::string(5, '\0') + suffix;
-    const auto movement = prepare(144, plainMovement, {}, equipmentResolvers);
-    require(movement.commit == Commit::CurrentBinding && movement.replacement,
+    InventoryRequestObservation movementObservation;
+    const auto movement = prepare(144, plainMovement, {}, equipmentResolvers, &movementObservation);
+    require(movement.commit == Commit::CurrentBinding && movement.replacement &&
+                movementObservation.captured().empty(),
             "plain movement retains the existing route and conversion");
     const auto nestedRequest = prefix + '\0' + motion + std::string("\0\x01\x01", 3) +
         singleRequest + std::string(3, '\0') + suffix;
     checkInventory(144, nestedRequest);
+    for (const auto& [id, body] : {std::pair{144U, nestedRequest}, std::pair{147U, stackRequests}}) {
+        InventoryRequestObservation observation;
+        const auto prepared = prepare(id, body, player, equipmentResolvers, &observation);
+        require(prepared.commit == Commit::BoundPlayerAndItemBinding &&
+                    prepared.replacement == prepare(id, body, player, equipmentResolvers).replacement &&
+                    observation.total == 1 && observation.captured().front() == -17,
+                "observe the signed stack request id through either 2168 ingress lane");
+    }
     for (const auto flag : {'\x44', '\x48'}) {
         const auto itemFlag = prefix + '\x01' + '\x01' + flag + motion + std::string(5, '\0') + suffix;
         checkInventory(144, itemFlag);

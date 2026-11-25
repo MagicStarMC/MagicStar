@@ -80,6 +80,7 @@ struct PacketSend;
 }
 
 namespace packet_adapters {
+struct InventoryRequestObservation;
 struct InventoryResponseObservation;
 }
 
@@ -259,7 +260,8 @@ public:
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     NetworkPeer::DataStatus prepareLatestIngressFrame(
         BatchedNetworkPeer const* peer, std::string& frame,
-        LatestConnectionSelection const& captured) noexcept;
+        LatestConnectionSelection const& captured,
+        packet_adapters::InventoryRequestObservation*) noexcept;
     bool processLatestLogin(NetworkIdentifier const& source,
                             std::shared_ptr<LoginPacket> const& packet,
                             LatestConnectionSelection& captured) noexcept;
@@ -312,6 +314,8 @@ public:
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
+    void ObserveInventoryRequests(LatestConnectionSelection const&,
+                                  packet_adapters::InventoryRequestObservation const&) noexcept;
     void ObserveInventoryResponses(LatestConnectionSelection const&,
                                    packet_adapters::InventoryResponseObservation const&) noexcept;
     void ObserveInventoryUpdate(LatestConnectionSelection const&, MinecraftPacketIds,
@@ -461,12 +465,14 @@ private:
     P2193PreparedInventoryIngress PrepareP2193InventoryIngress(
         P2193InventoryIngressSelection const&, MinecraftPacketIds,
         std::string const& frame, std::size_t body_offset,
-        packet_adapters::P2193NumericItemResolver, packet_adapters::P2168NamedItemResolver);
+        packet_adapters::P2193NumericItemResolver, packet_adapters::P2168NamedItemResolver,
+        packet_adapters::InventoryRequestObservation*);
     NetworkPeer::DataStatus CommitP2193InventoryIngress(
         P2193InventoryIngressSelection const&, MinecraftPacketIds,
         P2193PreparedInventoryIngress&, std::string& frame);
     bool IsCurrentP2168InventoryInputLocked(P2168IngressSelection const&, IngressRecord const&);
-    NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&) noexcept;
+    NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&,
+                                                    packet_adapters::InventoryRequestObservation*) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
         P2168IngressSelection const&, std::uint32_t packet_id,
         packet_adapters::P2168PreparedIngress&, std::string&);
