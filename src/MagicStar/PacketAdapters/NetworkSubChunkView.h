@@ -115,46 +115,43 @@ public:
             details.layerIndex = index;
             details.paletteSize = layer.paletteSize;
             details.bitsPerBlock = layer.bits;
-            std::vector<std::uint32_t> references(layer.paletteSize, 0);
-            if (layer.bits == 0) {
-                references[0] = 4096;
-            } else {
-                auto perWord = 32U / layer.bits;
-                auto mask = (1U << layer.bits) - 1U;
-                std::size_t position = 0;
-                for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {
-                    auto word = wire::little32(layer.words.substr(wordOffset, 4));
-                    for (unsigned slot = 0; slot < perWord && position < 4096; ++slot, ++position) {
-                        ++references[(word >> (slot * layer.bits)) & mask];
-                    }
-                }
-            }
             std::vector<std::optional<std::uint32_t>> targets(layer.paletteSize);
-            std::optional<std::uint32_t> replacement;
-            bool referencedFailure = false;
+            const auto failuresBeforeLayer = details.failedSlots;
             std::size_t offset = 0;
             for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {
                 auto encoded = *wire::readVarUInt<std::uint32_t>(layer.palette, offset);
                 auto source = (encoded >> 1) ^ (0U - (encoded & 1U));
                 targets[entry] = mapping(source);
-                if (targets[entry]) {
-                    if (references[entry] != 0 && !replacement) { replacement = targets[entry]; }
-                } else {
-                    ++details.failedSlots;
-                    if (references[entry] != 0) {
+                if (!targets[entry]) { ++details.failedSlots; }
+            }
+            std::optional<std::uint32_t> replacement;
+            // readPrefix already checked every voxel index. Only missing mappings
+            // need reference counts to tell unused slots from live terrain.
+            if (details.failedSlots != failuresBeforeLayer) {
+                const auto references = CountLayerReferences(layer);
+                std::optional<std::uint32_t> firstReferencedFailure;
+                for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {
+                    if (references[entry] == 0) { continue; }
+                    if (targets[entry]) {
+                        if (!replacement) { replacement = targets[entry]; }
+                    } else {
                         ++details.referencedFailedSlots;
-                        if (!referencedFailure) {
-                            details.paletteIndex = entry;
-                            details.sourceId = source;
-                            details.referencedVoxelCount = references[entry];
-                            referencedFailure = true;
-                        }
+                        if (!firstReferencedFailure) { firstReferencedFailure = entry; }
                     }
                 }
-            }
-            // Only unreachable slots may borrow a target; every voxel keeps its mapped block.
-            if (referencedFailure) {
-                return finish(NetworkSubChunkRewriteFailure::MappingUnavailable, converted.size());
+                if (firstReferencedFailure) {
+                    // Only unreachable slots may borrow a target.
+                    const auto entry = *firstReferencedFailure;
+                    std::size_t sourceOffset = 0;
+                    std::uint32_t encoded = 0;
+                    for (std::uint32_t slot = 0; slot <= entry; ++slot) {
+                        encoded = *wire::readVarUInt<std::uint32_t>(layer.palette, sourceOffset);
+                    }
+                    details.paletteIndex = entry;
+                    details.sourceId = (encoded >> 1) ^ (0U - (encoded & 1U));
+                    details.referencedVoxelCount = references[entry];
+                    return finish(NetworkSubChunkRewriteFailure::MappingUnavailable, converted.size());
+                }
             }
             auto start = static_cast<std::size_t>(layer.palette.data() - mPayload.data());
             if (!append(mPayload.substr(copied, start - copied))) {
@@ -215,6 +212,22 @@ private:
         std::string_view words;
         std::string_view palette;
     };
+
+    [[nodiscard]] static std::vector<std::uint32_t> CountLayerReferences(const Layer& layer) {
+        if (layer.bits == 0) { return {4096}; }
+        std::vector<std::uint32_t> references(layer.paletteSize, 0);
+        const auto perWord = 32U / layer.bits;
+        const auto mask = (1U << layer.bits) - 1U;
+        std::size_t position = 0;
+        for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {
+            const auto word = wire::little32(layer.words.substr(wordOffset, 4));
+            for (unsigned slot = 0; slot < perWord && position < 4096; ++slot, ++position) {
+                ++references[(word >> (slot * layer.bits)) & mask];
+            }
+        }
+        return references;
+    }
+
     std::array<Layer, 2> mLayers{};
     std::string_view mPayload;
     std::size_t mLayerCount = 0;
