@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace magicstar::tests {
 namespace {
@@ -49,6 +50,46 @@ P2193PreparedItemRegistry makeFixtureRegistry() {
               registry.binding && registry.binding->ToTargetItemId(883) == 882,
           "prepare a binding with the 2193 item map");
   return registry;
+}
+
+void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry) {
+  using Disposition = P2193WorldSendDisposition;
+  constexpr P2193WorldPrerequisites enteringWorld{true, false};
+  constexpr P2193WorldPrerequisites started{true, true};
+  constexpr auto response = DescribeP2193WorldPacket(148);
+  constexpr auto items = DescribeP2193WorldPacket(162);
+
+  // A rejected request -7 followed by successful request -8 with no slot changes.
+  constexpr auto decisions = "\2\1\15\0\0\17\1\0"sv;
+  P2193WorldPublication world;
+  const auto responseSend = world.select(response, started);
+  const auto decision = PrepareP2193WorldPayload(response, std::string(decisions), {});
+  require(world.select(response, enteringWorld).disposition == Disposition::Skip &&
+              responseSend.disposition == Disposition::Forward && !responseSend.itemBinding &&
+              decision.disposition == Disposition::Forward && decision.bytes == decisions,
+          "after StartGame the native stack decisions reach 2193 before any item registry");
+  require(PrepareP2193WorldPayload(response, std::string(decisions.substr(0, 7)), {}).disposition ==
+              Disposition::Reject &&
+              PrepareP2193WorldPayload(response, std::string("\1\104\15\0", 4), {}).disposition ==
+              Disposition::Skip,
+          "truncated and unsupported stack decisions cannot become a client update");
+
+  constexpr auto content = DescribeP2193WorldPacket(49);
+  constexpr auto slot = DescribeP2193WorldPacket(50);
+  require(world.select(content, started).disposition == Disposition::Skip &&
+              world.select(slot, started).disposition == Disposition::Skip &&
+              world.commit(items, started, world.select(items, started), registry.binding) ==
+                  Disposition::Forward,
+          "server inventory snapshots require the current published item registry");
+  const auto emptyContent = std::string("\7\1", 2) + std::string(18, '\0');
+  const auto clearedSlot = std::string("\7\4", 2) + std::string(10, '\0');
+  for (const auto& [route, body] : {std::pair{content, emptyContent}, std::pair{slot, clearedSlot}}) {
+    const auto selected = world.select(route, started);
+    const auto projected = PrepareP2193WorldPayload(route, body, {.itemBinding = selected.itemBinding.get()});
+    require(selected.disposition == Disposition::Forward && selected.itemBinding == registry.binding &&
+                projected.disposition == Disposition::Forward && projected.bytes == body,
+            "project an authoritative empty inventory item through the current binding");
+  }
 }
 
 void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
@@ -119,6 +160,7 @@ void runP2193InventoryFeedbackTests() {
                                 "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"sv;
   const auto registry = makeFixtureRegistry();
   checkWorldPublication(registry);
+  checkInventoryDecisionProjection(registry);
   const auto& binding = *registry.binding;
   const auto convert = [&](std::string_view body, std::string& output) {
     return ConvertP2225InventoryTransactionToP2193(body, output, binding);

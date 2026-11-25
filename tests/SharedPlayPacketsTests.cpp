@@ -90,6 +90,22 @@ void checkP2168InventoryEgress(const packet_adapters::P2168ItemBinding& binding)
     require(ConvertP2168BoundInventory(49, emptyInventory, body, binding) == Status::Converted &&
                 body == emptyInventory,
             "inventory content requires a binding before projection");
+
+    // The server's error for request -7 and success for -8 carry no item changes.
+    constexpr std::string_view decisions("\2\1\15\0\0\17\1\0", 8);
+    constexpr std::string_view expected("\2\1\15\1\0\0\17\1\1\0", 10);
+    require(P2225ItemStackResponseToP2168(decisions, body) == Status::Converted && body == expected,
+            "preserve the stack status and request ID when adding 2168 optional markers");
+    require(P2225ItemStackResponseToP2168(decisions.substr(0, 7), body) == Status::Malformed &&
+                P2225ItemStackResponseToP2168(std::string_view("\1\104\15\0", 4), body) == Status::Unsupported &&
+                body == expected,
+            "invalid stack decisions must leave the output unchanged");
+
+    const auto emptyContent = std::string("\7\1", 2) + std::string(18, '\0');
+    const auto clearedSlot = std::string("\7\4", 2) + std::string(10, '\0');
+    require(ConvertP2168BoundInventory(49, emptyContent, body, binding) == Status::Converted && body == emptyContent &&
+                ConvertP2168BoundInventory(50, clearedSlot, body, binding) == Status::Converted && body == clearedSlot,
+            "keep the server inventory window and slot on subsequent item updates");
 }
 
 void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& binding) {
