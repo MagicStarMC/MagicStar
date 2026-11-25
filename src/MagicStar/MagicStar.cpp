@@ -1,4 +1,8 @@
 #include "MagicStar/MagicStar.h"
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
+#endif
 #include "MagicStar/Native/BackendAbiValidator.h"
 #include "MagicStar/Native/HookControlOperation.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
@@ -319,6 +323,14 @@ bool IsolatedLatestLoginRequested(char const* variable) {
     return false;
 #    endif
 }
+bool TakeInventoryObservationBudget(ll::mod::NativeMod& mod) {
+    static std::atomic<std::uint64_t> batches{0};
+    constexpr std::uint64_t limit = 512;
+    const auto batch = batches.fetch_add(1, std::memory_order_relaxed);
+    if (batch == limit) mod.getLogger().info("MagicStar inventory_observation stage=budget_exhausted");
+    return batch < limit;
+}
+
 bool latestStartGameEnvironmentEnabled() {
 #    if defined(_WIN32)
     std::array<char, 9> value{};
@@ -927,6 +939,44 @@ void MagicStar::RejectLatestIngressSelection(
   } catch (...) {}
 }
 
+
+bool MagicStar::InventoryObservationEnabled() const noexcept {
+  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_OBSERVATION");
+  return enabled;
+}
+
+void MagicStar::ObserveInventoryResponses(
+    LatestConnectionSelection const& selected,
+    packet_adapters::InventoryResponseObservation const& observed) noexcept {
+  try {
+    if (observed.captured == 0 || !TakeInventoryObservationBudget(getSelf())) return;
+    auto& logger = getSelf().getLogger();
+    for (std::uint32_t index = 0; index < observed.captured; ++index) {
+      const auto& [request_id, status] = observed.entries[index];
+      logger.info("MagicStar inventory_observation stage=response_submitted protocol={} sequence={} "
+                  "request_id={} status={} index={} count={}",
+                  selected.protocol, selected.sequence, request_id, static_cast<unsigned>(status), index, observed.total);
+    }
+    if (observed.captured != observed.total)
+      logger.info("MagicStar inventory_observation stage=response_truncated protocol={} sequence={} count={}",
+                  selected.protocol, selected.sequence, observed.total);
+  } catch (...) {}
+}
+
+void MagicStar::ObserveInventoryUpdate(
+    LatestConnectionSelection const& selected, MinecraftPacketIds id, std::string_view body) noexcept {
+  const auto packet_id = static_cast<std::uint32_t>(id);
+  if ((id != MinecraftPacketIds::InventoryContent && id != MinecraftPacketIds::InventorySlot) ||
+      !InventoryObservationEnabled()) return;
+  try {
+    const auto update = packet_adapters::ReadSentInventoryUpdateObservation(packet_id, body);
+    if (!update || !TakeInventoryObservationBudget(getSelf())) return;
+    getSelf().getLogger().info(
+        "MagicStar inventory_observation stage=update_submitted protocol={} sequence={} packet_id={} "
+        "window={} slot_or_count={}",
+        selected.protocol, selected.sequence, packet_id, update->window, update->slot_or_count);
+  } catch (...) {}
+}
 
 void MagicStar::ObserveP2168Telemetry(LatestConnectionSelection const& selected,
                                       packet_adapters::P2168TelemetryStatus status) noexcept {

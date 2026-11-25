@@ -79,6 +79,10 @@ struct BroadcastTerrainReuse;
 struct PacketSend;
 }
 
+namespace packet_adapters {
+struct InventoryResponseObservation;
+}
+
 enum class RequestDisposition {
     PassOriginal,
     NativeVersionReject,
@@ -307,6 +311,11 @@ public:
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
+    [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
+    void ObserveInventoryResponses(LatestConnectionSelection const&,
+                                   packet_adapters::InventoryResponseObservation const&) noexcept;
+    void ObserveInventoryUpdate(LatestConnectionSelection const&, MinecraftPacketIds,
+                                std::string_view) noexcept;
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
         LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;

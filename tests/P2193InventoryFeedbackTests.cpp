@@ -1,3 +1,4 @@
+#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
@@ -61,6 +62,19 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
 
   // A rejected request -7 followed by successful request -8 with no slot changes.
   constexpr auto decisions = "\2\1\15\0\0\17\1\0"sv;
+  const auto observation = ReadInventoryResponseObservation(decisions);
+  require(observation && observation->total == 2 && observation->captured == 2 &&
+              observation->entries[0].request_id == -7 && observation->entries[0].status == 1 &&
+              observation->entries[1].request_id == -8 && observation->entries[1].status == 0,
+          "observe the signed BDS request IDs and exact statuses");
+  require(!ReadInventoryResponseObservation(decisions.substr(0, decisions.size() - 1)),
+          "an incomplete native batch cannot produce a partial observation");
+  std::string largeBatch(1, '\21');
+  for (unsigned index = 0; index < 17; ++index) largeBatch.append("\1\15\0"sv);
+  const auto limited = ReadInventoryResponseObservation(largeBatch);
+  require(limited && limited->total == 17 && limited->captured == 16,
+          "retain the full batch count while bounding the observed entries");
+
   P2193WorldPublication world;
   const auto responseSend = world.select(response, started);
   const auto decision = PrepareP2193WorldPayload(response, std::string(decisions), {});
@@ -83,6 +97,11 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
           "server inventory snapshots require the current published item registry");
   const auto emptyContent = std::string("\7\1", 2) + std::string(18, '\0');
   const auto clearedSlot = std::string("\7\4", 2) + std::string(10, '\0');
+  const auto contentFields = ReadSentInventoryUpdateObservation(content.wireId, emptyContent);
+  const auto slotFields = ReadSentInventoryUpdateObservation(slot.wireId, clearedSlot);
+  require(contentFields && contentFields->window == 7 && contentFields->slot_or_count == 1 &&
+              slotFields && slotFields->window == 7 && slotFields->slot_or_count == 4,
+          "observe windows and slot indices without retaining item contents");
   for (const auto& [route, body] : {std::pair{content, emptyContent}, std::pair{slot, clearedSlot}}) {
     const auto selected = world.select(route, started);
     const auto projected = PrepareP2193WorldPayload(route, body, {.itemBinding = selected.itemBinding.get()});

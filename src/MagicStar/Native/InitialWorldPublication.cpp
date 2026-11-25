@@ -6,6 +6,7 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
@@ -292,6 +293,7 @@ void MagicStar::SendP2168ItemRegistry(
           }
           packet_adapters::P1001BodyPacket projected(*saved, std::move(target));
           origin(source, projected, recipientSubId);
+          ObserveInventoryUpdate(selected, saved->getId(), projected.body());
           ++flushed;
         }
       }
@@ -478,6 +480,11 @@ void MagicStar::SendP2193WorldPacket(
       if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
         origin(source, *prepared.packet, recipientSubId);
         const auto id = static_cast<MinecraftPacketIds>(route.wireId);
+        if (id == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
+          if (const auto responses = packet_adapters::ReadInventoryResponseObservation(prepared.packet->body()))
+            ObserveInventoryResponses(selected, *responses);
+        }
+        ObserveInventoryUpdate(selected, id, prepared.packet->body());
         if (id == MinecraftPacketIds::JigsawStructureDataPacket || id == MinecraftPacketIds::VoxelShapesPacket ||
             id == MinecraftPacketIds::StartGame || id == MinecraftPacketIds::BiomeDefinitionList ||
             id == MinecraftPacketIds::AvailableActorIDList || id == MinecraftPacketIds::PlayStatus) {
