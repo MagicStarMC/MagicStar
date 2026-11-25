@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,7 +30,7 @@ private:
 };
 
 struct BroadcastTerrainReuse {
-    std::optional<std::string>* projected = nullptr;
+    std::shared_ptr<const std::string>* projected = nullptr;
     BroadcastTerrainSource* source = nullptr;
 };
 
