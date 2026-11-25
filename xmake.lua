@@ -75,6 +75,7 @@ target("MagicStar")
         "src/MagicStar/Native/ItemRegistryAccess.cpp",
         "src/MagicStar/Native/LoginAdmission.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",
+        "src/MagicStar/Native/PacketBroadcast.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
         "src/MagicStar/Native/PacketIngress.cpp",
         "src/MagicStar/Native/PlayerSession.cpp",
