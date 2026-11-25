@@ -5,6 +5,7 @@
 
 class NetworkIdentifier;
 class Packet;
+enum class MinecraftPacketIds : int;
 
 namespace magicstar {
 
@@ -15,6 +16,13 @@ namespace native {
 
 struct BroadcastTerrainReuse;
 struct PacketSend;
+
+void SendP2193Control(
+    MagicStar&, NetworkIdentifier const&, Packet const&, SubClientId,
+    LatestConnectionSelection const&, PacketSend const&);
+void SendP2193Packet(
+    MagicStar&, NetworkIdentifier const&, Packet const&, SubClientId,
+    LatestConnectionSelection const&, MinecraftPacketIds, PacketSend const&, BroadcastTerrainReuse);
 
 void DispatchLatestSend(
     MagicStar& plugin,

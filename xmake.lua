@@ -80,6 +80,7 @@ target("MagicStar")
         "src/MagicStar/Native/P1001PacketIngress.cpp",
         "src/MagicStar/Native/P2168InventoryPublication.cpp",
         "src/MagicStar/Native/P2168PacketIngress.cpp",
+        "src/MagicStar/Native/P2193PacketEgress.cpp",
         "src/MagicStar/Native/P2193PacketIngress.cpp",
         "src/MagicStar/Native/PacketBroadcast.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
