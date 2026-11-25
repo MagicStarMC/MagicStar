@@ -468,6 +468,11 @@ private:
     bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
     bool validateLatestBlockRegistryAbi();
+    // The protocol route takes ownership of the lock for the captured record.
+    NetworkPeer::DataStatus PrepareP2193Ingress(
+        IngressRecord&, LatestConnectionSelection const&, std::string&,
+        std::optional<std::uint32_t> header, std::size_t bodyOffset,
+        std::unique_lock<std::mutex>, packet_adapters::InventoryRequestObservation*);
     // The caller holds mIngressMutex while selecting or checking the snapshot.
     std::optional<P2193InventoryIngressSelection> SelectP2193InventoryIngress(
         LatestConnectionSelection const&, IngressRecord const&);
