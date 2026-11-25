@@ -158,7 +158,6 @@ enum class LatestStartGameDisposition {
 
 using P2168InventoryState =
     P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
-using P2168InventoryBatch = P2168InventoryState::Batch;
 using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
 using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
@@ -510,9 +509,8 @@ private:
     P2168InventoryDelivery RouteP2168EarlyInventory(
         NetworkIdentifier const&, LatestConnectionSelection const&, packet_adapters::P2168InventoryStatus,
         std::unique_ptr<packet_adapters::P1001BodyPacket>&, std::shared_ptr<const packet_adapters::P2168ItemBinding>&);
-    bool CommitP2168ItemRegistrySend(
-        NetworkIdentifier const&, LatestConnectionSelection const&,
-        std::shared_ptr<const packet_adapters::P2168ItemBinding> const& binding, P2168InventoryBatch&);
+    P2168InventoryState::RegistrySendStep AdvanceP2168ItemRegistrySend(
+        NetworkIdentifier const&, LatestConnectionSelection const&, P2168InventoryState::BindingPtr const&);
     RecipeRoute RouteP2168RecipeSend(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         RecipeTraffic, P2168RecipeState::PendingPacket&, P2168RecipeState::Catalog&);
