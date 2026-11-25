@@ -945,6 +945,27 @@ bool MagicStar::InventoryObservationEnabled() const noexcept {
   return enabled;
 }
 
+void MagicStar::ObserveInventoryRequests(
+    LatestConnectionSelection const& selected,
+    packet_adapters::InventoryRequestObservation const& observed) noexcept {
+  try {
+    static std::atomic<std::uint64_t> batches{0};
+    constexpr std::uint64_t limit = 512;
+    const auto batch = batches.fetch_add(1, std::memory_order_relaxed);
+    auto& logger = getSelf().getLogger();
+    if (batch == limit) logger.info("MagicStar inventory_observation stage=request_budget_exhausted");
+    if (batch >= limit) return;
+    const auto ids = observed.captured();
+    for (std::size_t index = 0; index < ids.size(); ++index)
+      logger.info("MagicStar inventory_observation stage=request_forwarded protocol={} sequence={} packet_id={} "
+                  "request_id={} index={} count={}", selected.protocol, selected.sequence,
+                  observed.packet_id, ids[index], index, observed.total);
+    if (ids.size() != observed.total)
+      logger.info("MagicStar inventory_observation stage=request_truncated protocol={} sequence={} packet_id={} count={}",
+                  selected.protocol, selected.sequence, observed.packet_id, observed.total);
+  } catch (...) {}
+}
+
 void MagicStar::ObserveInventoryResponses(
     LatestConnectionSelection const& selected,
     packet_adapters::InventoryResponseObservation const& observed) noexcept {

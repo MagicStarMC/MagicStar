@@ -8,6 +8,7 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
+#    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/P1001AnvilDamage.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #    include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
@@ -56,6 +57,8 @@ NetworkPeer::DataStatus native::receiveIngress(
   }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   auto captured = plugin.CaptureLatestIngressSelection(&peer);
+  const bool observeInventory = (captured.protocol == 2168 || captured.protocol == 2193) &&
+                                plugin.InventoryObservationEnabled();
   using Status = NetworkPeer::DataStatus;
   // A rejected frame has already been consumed by the native peer. Keep
   // reading its batch without starving other peers on a long run of drops.
@@ -76,8 +79,13 @@ NetworkPeer::DataStatus native::receiveIngress(
       return status;
     }
     plugin.observeIngress(&peer, outData, captured);
-    status = plugin.prepareLatestIngressFrame(&peer, outData, captured);
-    if (status == Status::HasData) return status;
+    std::optional<packet_adapters::InventoryRequestObservation> inventory;
+    if (observeInventory) inventory.emplace();
+    status = plugin.prepareLatestIngressFrame(&peer, outData, captured, inventory ? &*inventory : nullptr);
+    if (status == Status::HasData) {
+      if (inventory && inventory->total) plugin.ObserveInventoryRequests(captured, *inventory);
+      return status;
+    }
     outData.clear();
     if (status == Status::BrokenData) return status;
     if (!plugin.IsLatestLoginCurrent(captured, LatestLoginState::Forwarded)) break;
@@ -236,7 +244,8 @@ MagicStar::IngressRecord* MagicStar::FindCurrentP2193InventoryInputLocked(
 P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
     P2193InventoryIngressSelection const& snapshot, MinecraftPacketIds id,
     std::string const& frame, std::size_t body_offset,
-    packet_adapters::P2193NumericItemResolver resolve_item, packet_adapters::P2168NamedItemResolver resolve_name) {
+    packet_adapters::P2193NumericItemResolver resolve_item, packet_adapters::P2168NamedItemResolver resolve_name,
+    packet_adapters::InventoryRequestObservation* observation) {
   const auto runtime = snapshot.player.runtime_id;
   const auto& binding = snapshot.item_binding;
   const auto blockAtPlayer = [&](const std::array<std::int32_t, 3>& coordinates)
@@ -258,12 +267,12 @@ P2193PreparedInventoryIngress MagicStar::PrepareP2193InventoryIngress(
   if (id == MinecraftPacketIds::PlayerEquipment) {
     status = packet_adapters::ConvertP2193EquipmentBodyToP2225(body, converted, runtime, *binding, resolve_item);
   } else if (id == MinecraftPacketIds::ItemStackRequest) {
-    status = packet_adapters::ConvertP2193StackRequestToP2225(body, converted, *binding, resolve_name);
+    status = packet_adapters::ConvertP2193StackRequestToP2225(body, converted, *binding, resolve_name, observation);
   } else {
     const packet_adapters::P2193InteractionAccess access{*binding, resolve_item, blockAtPlayer, resolve_name};
     status = id == MinecraftPacketIds::InventoryTransaction
         ? packet_adapters::ConvertP2193TransactionToP2225(body, converted, access)
-        : packet_adapters::ConvertP2193GameplayInputToP2225(body, converted, access);
+        : packet_adapters::ConvertP2193GameplayInputToP2225(body, converted, access, observation);
   }
   P2193PreparedInventoryIngress prepared{status, {}, {}};
   if (status == Status::Converted) {
@@ -317,7 +326,8 @@ bool MagicStar::IsCurrentP2168InventoryInputLocked(
 }
 
 NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
-    P2168IngressSelection const& snapshot, std::string& frame) noexcept {
+    P2168IngressSelection const& snapshot, std::string& frame,
+    packet_adapters::InventoryRequestObservation* observation) noexcept {
   const auto& selected = snapshot.connection;
   bool staleInventoryInteraction = false;
   try {
@@ -365,7 +375,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP2168IngressFrame(
     };
 
     auto prepared = packet_adapters::PrepareP2168IngressPayload(
-        frame, *header, offset, player, transaction);
+        frame, *header, offset, player, transaction, observation);
     // Exact projection can succeed without a loaded block. An invalidated
     // inventory snapshot still cannot submit either projection.
     if (staleInventoryInteraction) return NetworkPeer::DataStatus::NoData;
@@ -617,7 +627,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
 
 NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     BatchedNetworkPeer const* peer, std::string& frame,
-    LatestConnectionSelection const& captured) noexcept {
+    LatestConnectionSelection const& captured,
+    packet_adapters::InventoryRequestObservation* observation) noexcept {
   using DataStatus = NetworkPeer::DataStatus;
   try {
     std::uint64_t sequence = 0;
@@ -647,6 +658,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       std::size_t offset = 0;
       auto header =
           packet_adapters::wire::readVarUInt<std::uint32_t>(frame, offset);
+      if (observation && header) observation->packet_id = *header & 0x3ffU;
       if (record.loginState == LatestLoginState::AwaitingLogin) {
         if (mHookLifecycle.load(std::memory_order_acquire) ==
                 NativeHookLifecycle::Active &&
@@ -806,7 +818,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 lock.unlock();
                 auto prepared = PrepareP2193InventoryIngress(
                     *snapshot, id, frame, offset,
-                    native::ResolveNumericItem, native::ResolveNamedItem);
+                    native::ResolveNumericItem, native::ResolveNamedItem, observation);
                 return CommitP2193InventoryIngress(*snapshot, id, prepared, frame);
               }
               case MinecraftPacketIds::PlayerAction: {
@@ -902,7 +914,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           selected.authenticated_player = record.authenticated_player;
           selected.simulation_thread = mLatestLevelThread;
           lock.unlock();
-          return PrepareP2168IngressFrame(selected, frame);
+          return PrepareP2168IngressFrame(selected, frame, observation);
         } catch (...) {
           // Capture failures still own the map lock; no record reference
           // survives the transition to unlocked conversion.

@@ -2,12 +2,34 @@
 
 #include "MagicStar/PacketAdapters/p2225_stack_response_reader.h"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace magicstar::packet_adapters {
+
+inline constexpr std::size_t kInventoryObservationEntryLimit = 16;
+
+// A fresh instance belongs to one prepare/commit attempt. The receive path
+// publishes it only when that entire frame is handed to BDS.
+struct InventoryRequestObservation {
+    std::array<std::int32_t, kInventoryObservationEntryLimit> request_ids{};
+    std::uint32_t total = 0;
+    std::uint32_t packet_id = 0;
+
+    void Record(std::int32_t requestId) noexcept {
+        if (total < request_ids.size()) request_ids[total] = requestId;
+        ++total;
+    }
+
+    [[nodiscard]] std::span<const std::int32_t> captured() const noexcept {
+        return std::span{request_ids}.first(std::min<std::size_t>(total, request_ids.size()));
+    }
+};
 
 struct InventoryResponseObservation {
     struct Entry {
@@ -15,7 +37,7 @@ struct InventoryResponseObservation {
         std::uint8_t status;
     };
 
-    std::array<Entry, 16> entries{};
+    std::array<Entry, kInventoryObservationEntryLimit> entries{};
     std::uint32_t captured = 0;
     std::uint32_t total = 0;
 };

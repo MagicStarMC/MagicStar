@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/p2193_gameplay.h"
 #include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
@@ -111,6 +112,38 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
   }
 }
 
+void checkRequestObservation(const P2193ItemBinding& binding) {
+  constexpr auto request = "\x21\0\0\0\0\0\0"sv;
+  const auto decisions = std::string(1, '\1') + std::string(request);
+  InventoryRequestObservation standalone;
+  std::string output;
+  require(ConvertP2193StackRequestToP2225(decisions, output, binding, nullptr, &standalone) == Status::Converted &&
+              output == decisions && standalone.total == 1 && standalone.captured().front() == -17,
+          "preserve 2193 standalone request bytes and observe the signed ID");
+
+  const auto prefix = std::string(8 * 4, '\0') + std::string("\1\x48", 2) + std::string(24, '\0');
+  const auto input = prefix + std::string("\0\1", 2) + std::string(request) + std::string(31, '\0');
+  const P2193InteractionAccess access{binding, {}, {}};
+  InventoryRequestObservation embedded;
+  require(ConvertP2193GameplayInputToP2225(input, output, access, &embedded) == Status::Converted &&
+              output == input && embedded.total == 1 && embedded.captured().front() == -17,
+          "observe an embedded request without changing the 2193 movement frame");
+
+  std::string larger(1, '\21');
+  for (unsigned index = 0; index < 16; ++index) larger.append(request);
+  larger.append("\4\0\0\0\0\0\0"sv);
+  InventoryRequestObservation bounded;
+  require(ConvertP2193StackRequestToP2225(larger, output, binding, nullptr, &bounded) == Status::Converted &&
+              output == larger && bounded.total == 17 && bounded.captured().size() == 16 &&
+              bounded.captured().back() == -17,
+          "observe repeated IDs in order, preserving bytes and continuing after the diagnostic cap");
+  InventoryRequestObservation incomplete;
+  require(ConvertP2193StackRequestToP2225(std::string_view(larger).substr(0, larger.size() - 1), output,
+                                        binding, nullptr, &incomplete) == Status::Malformed &&
+              output == larger,
+          "the observation must preserve failure and output atomicity");
+}
+
 void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
   using Disposition = P2193WorldSendDisposition;
   constexpr P2193WorldPrerequisites packsPending{false, false};
@@ -181,6 +214,7 @@ void runP2193InventoryFeedbackTests() {
   checkWorldPublication(registry);
   checkInventoryDecisionProjection(registry);
   const auto& binding = *registry.binding;
+  checkRequestObservation(binding);
   const auto convert = [&](std::string_view body, std::string& output) {
     return ConvertP2225InventoryTransactionToP2193(body, output, binding);
   };
