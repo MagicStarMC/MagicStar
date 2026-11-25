@@ -5,6 +5,7 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #include "MagicStar/PacketAdapters/P2225ActorData.h"
@@ -621,6 +622,7 @@ void SendP2168Packet(
       return;
     }
     try {
+      std::optional<packet_adapters::InventoryResponseObservation> inventoryResponses;
       if (disposition == LatestStartGameDisposition::Convert) {
         std::optional<BinaryStream> stream;
         const auto nativeBody = [&]() -> std::string& {
@@ -839,6 +841,8 @@ void SendP2168Packet(
                       packet_adapters::P2225ItemStackResponseToP2168(
                           nativeBody(), target) ==
                           packet_adapters::P2168InventoryStatus::Converted;
+            if (success && plugin.InventoryObservationEnabled())
+              inventoryResponses = packet_adapters::ReadInventoryResponseObservation(nativeBody());
             break;
           case MinecraftPacketIds::CreativeContent:
             success = selected.item_binding &&
@@ -976,6 +980,8 @@ void SendP2168Packet(
       }
       if (chestMinecartUpdate && !plugin.IsP2168ChestMinecart(selected, *chestMinecartUpdate)) return;
       origin(source, *converted, recipientSubId);
+      if (inventoryResponses) plugin.ObserveInventoryResponses(selected, *inventoryResponses);
+      plugin.ObserveInventoryUpdate(selected, id, converted->body());
       if (id == MinecraftPacketIds::LegacyTelemetryEvent) {
         plugin.ObserveP2168Telemetry(selected, packet_adapters::P2168TelemetryStatus::Converted);
       }
