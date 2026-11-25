@@ -366,6 +366,8 @@ private:
     [[nodiscard]] bool IsRequestAdmissionCurrentLocked(std::uint64_t admission) const;
     [[nodiscard]] std::optional<SessionInsertResult> BeginRequestSession(
         const SessionIdentity& identity, int protocol, std::uint64_t admission);
+    void PurgeExpiredIngressLocked();
+    void RetireIngressIdentityLocked(SessionIdentity const& identity);
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     template <typename NativeHook>

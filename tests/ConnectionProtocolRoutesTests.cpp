@@ -1,4 +1,5 @@
 #include "MagicStar/ConnectionProtocolRoutes.h"
+#include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 
 #include <memory>
@@ -63,7 +64,9 @@ void checkIngressOwnership() {
     collision.reset();
     require(connections.findIdentity(owner).status == Identity::Collision,
             "an expired collision remains visible until the designated purge");
-    connections.purgeExpired();
+    connections.purgeExpired([](SessionIdentity const&) {
+        require(false, "an expired collision cannot retire a live identity");
+    });
     const FixtureConnections::Selection terminal{2193, *rebinding, alias, owner};
     require(connections.findUnique(terminal), "purge must remove weak-expired reverse entries");
 
@@ -102,6 +105,9 @@ void checkIngressCapacity() {
     auto spare = std::make_shared<FixturePeer>();
     require(!connections.bind(spare, {{}, owner, 0, 2225}), "reject a live record above the limit");
     live.back().reset();
+    connections.purgeExpired([](SessionIdentity const&) {
+        require(false, "an expired slot cannot retire a multiply bound identity");
+    });
     require(connections.bind(spare, {{}, owner, 0, 2225}) == FixtureConnections::Capacity + 1,
             "reclaim an expired slot and keep the sequence monotonic");
     const auto erased = connections.eraseIdentity(owner);
@@ -110,11 +116,52 @@ void checkIngressCapacity() {
             "identity removal drains all indexed records without leaving orphans");
 }
 
+void checkExpiredIngressRetirement() {
+    const SessionIdentity oldIdentity{"player", "previous"};
+    const SessionIdentity newIdentity{oldIdentity.ownerKey, "replacement"};
+    FixtureConnections connections;
+    SessionMap<std::string> sessions;
+    std::vector<SessionIdentity> retired;
+    const auto sweep = [&] {
+        connections.purgeExpired([&](SessionIdentity const& identity) {
+            retired.push_back(identity);
+            require(sessions.erase(identity.ownerKey, identity.connectionToken),
+                    "the last binding must retire its authenticated session");
+        });
+    };
+    auto peer = std::make_shared<FixturePeer>();
+    auto witness = std::make_shared<FixturePeer>();
+    const auto first = connections.bind(peer, {{}, oldIdentity, 0, 2168, LatestLoginState::Forwarded});
+    require(first && connections.bind(witness, {{}, oldIdentity, 0, 2225}),
+            "fixture needs an owned peer and a passive collision witness");
+    require(sessions.begin(oldIdentity.ownerKey, 2168, oldIdentity.connectionToken) == SessionInsertResult::Inserted &&
+                sessions.markAuthenticated(oldIdentity.ownerKey, oldIdentity.connectionToken),
+            "fixture must have an authenticated session");
+    peer.reset();
+    sweep();
+    require(retired.empty() && sessions.contains(oldIdentity.ownerKey) && connections.findPeer(witness.get()),
+            "the live witness keeps the session after the first expiry");
+    witness.reset();
+    sweep();
+    sweep();
+    require(retired == std::vector{oldIdentity} && !sessions.contains(oldIdentity.ownerKey) &&
+                connections.findIdentity(oldIdentity).status == IngressIdentityStatus::Missing,
+            "expiry must retire the old identity exactly once");
+    auto replacement = std::make_shared<FixturePeer>();
+    const auto next = connections.bind(replacement, {{}, newIdentity, 0, 2193, LatestLoginState::Forwarded});
+    require(next && *next > *first &&
+                sessions.begin(newIdentity.ownerKey, 2193, newIdentity.connectionToken) == SessionInsertResult::Inserted &&
+                sessions.markAuthenticated(newIdentity.ownerKey, newIdentity.connectionToken) &&
+                !sessions.erase(oldIdentity.ownerKey, oldIdentity.connectionToken),
+            "a fresh version and token must admit the owner and reject stale cleanup");
+}
+
 } // namespace
 
 void runConnectionProtocolRoutesTests() {
     checkIngressOwnership();
     checkIngressCapacity();
+    checkExpiredIngressRetirement();
     using Insert = ProtocolRouteInsertResult;
     using State  = ProtocolRouteState;
 

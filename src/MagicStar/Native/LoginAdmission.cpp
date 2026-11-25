@@ -27,6 +27,7 @@ std::optional<SessionInsertResult> MagicStar::BeginRequestSession(
     const SessionIdentity& identity, int protocol, std::uint64_t admission) {
     std::scoped_lock lock(mIngressMutex);
     if (!IsRequestAdmissionCurrentLocked(admission)) return std::nullopt;
+    PurgeExpiredIngressLocked();
     return mSessions.begin(identity.ownerKey, protocol, identity.connectionToken);
 }
 
@@ -184,7 +185,7 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
   captured = {};
   std::scoped_lock lock(mIngressMutex);
   if (!peer || !IsRequestAdmissionCurrentLocked(admission)) return false;
-  mIngressConnections.purgeExpired();
+  PurgeExpiredIngressLocked();
   auto* bound = mIngressConnections.findPeer(peer.get());
   if (!bound || !SameIngressPeer(IngressLedger::retain(peer.get(), *bound), peer) ||
       bound->identity != identity || bound->protocol != expected_protocol) return false;
