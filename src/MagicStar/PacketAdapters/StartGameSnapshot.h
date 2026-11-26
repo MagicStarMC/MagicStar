@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "MagicStar/Common/VarUInt.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
 
 namespace magicstar::packet_adapters::detail {
@@ -160,13 +161,7 @@ public:
   void boolean(bool value) { byte(static_cast<std::uint8_t>(value)); }
 
   void varUInt32(std::uint32_t value) { wire::appendVarUInt32(bytes, value); }
-  void varUInt64(std::uint64_t value) {
-    while (value >= 0x80U) {
-      byte(static_cast<std::uint8_t>(value & 0x7fU) | 0x80U);
-      value >>= 7;
-    }
-    byte(static_cast<std::uint8_t>(value));
-  }
+  void varUInt64(std::uint64_t value) { binary::appendVarUInt(bytes, value); }
 
   void varSigned32(std::int32_t value) { varUInt32(zigzag(value)); }
   void varSigned64(std::int64_t value) { varUInt64(zigzag(value)); }
