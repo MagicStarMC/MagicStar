@@ -380,7 +380,7 @@ void runSharedPlayPacketsTests() {
     std::string oversized_event(1024U * 1024U + 1, '\0');
     require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kUnsupported,
             "unknown event IDs have no inspection budget");
-    oversized_event.replace(0, 5, 5, '\x80');
+    oversized_event.replace(0, 4, "\x92\x99\x81\0", 4);
     require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kMalformed,
             "a malformed event ID takes precedence over body size");
     oversized_event.replace(0, 3, "\xd4\x1f\0", 3);
