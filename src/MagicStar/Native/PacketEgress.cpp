@@ -5,12 +5,14 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/p2168_native_bootstrap.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/packet/PlayStatusPacket.h"
 
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,6 +41,26 @@ void SendLegacyNetworkSettings(
 
 } // namespace
 
+bool MagicStar::IsNativeInventoryObservationCurrent(LatestConnectionSelection const& selected) noexcept {
+    if (ProtocolRegistry::kCanonicalProtocol != 2225 || selected.protocol != ProtocolRegistry::kCanonicalProtocol ||
+        selected.disposition != LatestStartGameDisposition::PassOriginal || selected.sequence == 0) {
+        return false;
+    }
+    try {
+        std::scoped_lock lock(mIngressMutex);
+        if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return false;
+
+        // A canonical passthrough snapshot carries a generation without pinning its peer.
+        const auto& identity = selected.connection_identity;
+        const auto current = mIngressConnections.findIdentity(identity);
+        return current.record && current.record->sequence == selected.sequence &&
+               current.record->protocol == selected.protocol && IngressLedger::retain(current.address, *current.record) &&
+               mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol);
+    } catch (...) {
+        return false;
+    }
+}
+
 void native::DispatchLatestSend(
     MagicStar& plugin,
     NetworkIdentifier const& source,
@@ -57,7 +79,25 @@ void native::DispatchLatestSend(
     } catch (...) { return; }
     auto id = packet.getId();
     auto disposition = selected.disposition;
-    if (disposition == LatestStartGameDisposition::PassOriginal) { origin(source, packet, recipientSubId); return; }
+    if (disposition == LatestStartGameDisposition::PassOriginal) {
+        const bool observe = id == MinecraftPacketIds::ItemStackResponse &&
+                             recipientSubId == SubClientId::PrimaryClient &&
+                             packet.mSenderSubId == SubClientId::PrimaryClient &&
+                             plugin.InventoryObservationEnabled() &&
+                             plugin.IsNativeInventoryObservationCurrent(selected);
+        origin(source, packet, recipientSubId);
+        if (observe && plugin.IsNativeInventoryObservationCurrent(selected)) {
+            try {
+                BinaryStream stream;
+                packet.write(stream);
+                const auto responses = packet_adapters::ReadInventoryResponseObservation(stream.mBuffer);
+                if (responses && plugin.IsNativeInventoryObservationCurrent(selected)) {
+                    plugin.ObserveInventoryResponses(selected, *responses);
+                }
+            } catch (...) {} // Observation must not affect the original send.
+        }
+        return;
+    }
     if (!selected.peer) { return; }
     if (id == MinecraftPacketIds::NetworkSettings) {
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);

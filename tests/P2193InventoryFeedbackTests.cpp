@@ -76,6 +76,16 @@ void checkInventoryDecisionProjection(const P2193PreparedItemRegistry& registry)
   require(limited && limited->total == 17 && limited->captured == 16,
           "retain the full batch count while bounding the observed entries");
 
+  constexpr auto native_container = "\1\0\15\1\1\106\0\0"sv;
+  const auto native_observation = ReadInventoryResponseObservation(native_container);
+  require(native_observation && native_observation->captured == 1 &&
+              native_observation->entries[0].request_id == -7 && native_observation->entries[0].status == 0 &&
+              !ReadInventoryResponseObservation("\1\0\15\1\1\107\0\0"sv) &&
+              !ReadInventoryResponseObservation(native_container.substr(0, native_container.size() - 1)),
+          "observe native-only containers while rejecting invalid or incomplete fixed responses");
+  require(PrepareP2193WorldPayload(response, std::string(native_container), {}).disposition == Disposition::Skip,
+          "passive response observation preserves legacy container projection limits");
+
   P2193WorldPublication world;
   require(world.select(response, packsConfirmed).disposition == Disposition::Skip,
           "omit decisions before StartGame");

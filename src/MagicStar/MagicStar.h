@@ -319,6 +319,7 @@ public:
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
+    [[nodiscard]] bool IsNativeInventoryObservationCurrent(LatestConnectionSelection const&) noexcept;
     [[nodiscard]] bool InventoryRequestBodyObservationEnabled() const noexcept;
     [[nodiscard]] IngressSelection<BatchedNetworkPeer> CaptureNativeInventoryObservation(
         BatchedNetworkPeer const*) noexcept;
