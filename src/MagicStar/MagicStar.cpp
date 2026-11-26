@@ -29,7 +29,6 @@
 #    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "MagicStar/Native/PacketBodyDigest.h"
-#    include "MagicStar/NativeBlockRegistrySnapshot.h"
 #    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 #    include "MagicStar/PacketAdapters/login_frame.h"
@@ -1346,7 +1345,7 @@ bool MagicStar::ValidateP2168BootstrapAbi() {
     return false;
   };
   try {
-    if (!validateLatestBlockRegistryAbi()) return rejected();
+    if (!validateP2225BlockRegistryAbi()) return rejected();
     auto level = ll::service::getLevel();
     if (!level) return rejected();
     const auto directory = getSelf().getDataDir() / "p2168-bootstrap-abi";
@@ -2529,56 +2528,6 @@ bool MagicStar::validateLatestPlayerListAbi() {
     } catch (...) { return rejected(); }
 }
 
-namespace {
-[[nodiscard]] bool verifyP2225BlockRegistryProjection(
-    NativeBlockRegistrySnapshot const& snapshot, NativeBlockRegistryFailure& failure
-) {
-    if (snapshot.blockTypes != 1480) {
-        failure.phase = "projection_type_count";
-        return false;
-    }
-    if (snapshot.states.size() != packet_adapters::detail::kP2225BlockProjectionRows.size()) {
-        failure.phase = "projection_state_count";
-        return false;
-    }
-    for (std::size_t index = 0; index < snapshot.states.size(); ++index) {
-        const auto& state = snapshot.states[index];
-        if (packet_adapters::matchesP2225BlockProjectionSource(state.networkId, state.rawHash)) continue;
-        failure.phase = "projection_source";
-        failure.states = static_cast<std::uint32_t>(index);
-        failure.blockType.clear();
-        failure.networkId = state.networkId;
-        failure.canonicalHash = failure.computedHash = failure.cachedHash = state.rawHash;
-        return false;
-    }
-    return true;
-}
-} // namespace
-
-bool MagicStar::validateLatestBlockRegistryAbi() {
-    NativeBlockRegistryFailure failure;
-    try {
-        auto level = ll::service::getLevel();
-        if (level) {
-            auto snapshot = collectNativeBlockRegistry(*level, failure);
-            if (snapshot && verifyP2225BlockRegistryProjection(*snapshot, failure)
-                && publishNativeBlockRegistry(*snapshot, getSelf().getDataDir() / "latest-block-registry.bin", failure)) {
-                getSelf().getLogger().info(
-                    "MagicStar latest_block_registry stage=native_registry_verified types={} states={} palette={} bytes={}",
-                    snapshot->blockTypes, snapshot->states.size(), snapshot->paletteType, snapshot->bytes.size());
-                getSelf().getLogger().info(
-                    "MagicStar latest_block_projection stage=native_source_verified states={}", snapshot->states.size());
-                return true;
-            }
-        }
-    } catch (...) {}
-    getSelf().getLogger().warn(
-        "MagicStar latest_block_registry stage=native_registry_rejected phase={} states={} block_type={} network_id={} canonical_hash={} computed_hash={} cached_hash={}",
-        failure.phase, failure.states, failure.blockType, failure.networkId,
-        failure.canonicalHash, failure.computedHash, failure.cachedHash);
-    return false;
-}
-
 bool MagicStar::validateP2168StartGameAbi() {
     using Status = packet_adapters::StartGameConversionStatus;
     using namespace std::string_view_literals;
@@ -3045,7 +2994,7 @@ bool MagicStar::validateP2168InitialWorldAbi() {
 bool MagicStar::validateLatestStartGameAbi() {
     if (!validateLatestResourcePacksAbi() || !validateLatestPlayerAuthInputAbi() || !validateLatestChunkAbi()
         || !validateLatestInventoryAbi() || !validateLatestPlayerMovementAbi() || !validateLatestPlayerListAbi()
-        || !validateLatestInventoryTransactionAbi() || !validateLatestBlockRegistryAbi()) { return false; }
+        || !validateLatestInventoryTransactionAbi() || !validateP2225BlockRegistryAbi()) { return false; }
     try {
         // Latest ingress forwards LoadingScreenEnd unchanged; verify the native codec.
         for (auto body : {std::string_view("\x04\x00", 2),

@@ -468,7 +468,7 @@ private:
     bool validateLatestInventoryAbi();
     bool validateLatestInventoryTransactionAbi();
     bool validateLatestPlayerListAbi();
-    bool validateLatestBlockRegistryAbi();
+    bool validateP2225BlockRegistryAbi();
     // The protocol route takes ownership of the lock for the captured record.
     NetworkPeer::DataStatus PrepareP2193Ingress(
         IngressRecord&, LatestConnectionSelection const&, std::string&,
