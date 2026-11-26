@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 
+#include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
@@ -9,7 +10,6 @@
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
-#include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/p2168_start_game.h"
 #include "MagicStar/PacketAdapters/p2193_world_egress.h"
 #include "ll/api/mod/NativeMod.h"
@@ -27,13 +27,12 @@
 namespace magicstar {
 namespace {
 
-std::optional<std::uint64_t> ReadMatchingStartGameRuntime(
-    std::string_view body, std::uint64_t nativeRuntimeId) {
-  std::size_t offset = 0;
-  const auto entityId = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
-  const auto runtimeId = packet_adapters::wire::readVarUInt<std::uint64_t>(body, offset);
-  if (!entityId || !runtimeId || *runtimeId != nativeRuntimeId) return std::nullopt;
-  return runtimeId;
+bool MatchesStartGameIdentity(std::string_view body, StartGamePacket const& packet) {
+  packet_adapters::detail::StartGameCursor cursor(body);
+  const auto uniqueId = cursor.signed64();
+  const auto runtimeId = cursor.var64();
+  return cursor.valid() && uniqueId == packet.mEntityId.get().rawID &&
+      runtimeId == packet.mRuntimeId.get().rawID;
 }
 
 std::optional<P2168StartGameIdentity> PrepareP2168StartGame(
@@ -48,12 +47,11 @@ std::optional<P2168StartGameIdentity> PrepareP2168StartGame(
       metadata.checksum != static_cast<std::uint64_t>(packet.mServerBlockTypeRegistryChecksum) ||
       metadata.block_properties != packet.mBlockProperties.get().size() ||
       metadata.hashes != static_cast<bool>(packet.mBlockNetworkIdsAreHashes) ||
-      metadata.client_generation != static_cast<bool>(packet.mServerEnabledClientSideGeneration)) {
+      metadata.client_generation != static_cast<bool>(packet.mServerEnabledClientSideGeneration) ||
+      !MatchesStartGameIdentity(target, packet)) {
     return std::nullopt;
   }
-  const auto runtimeId = ReadMatchingStartGameRuntime(target, packet.mRuntimeId.get().rawID);
-  if (!runtimeId) return std::nullopt;
-  return P2168StartGameIdentity{*runtimeId, packet.mEntityId.get().rawID};
+  return P2168StartGameIdentity{packet.mRuntimeId.get().rawID, packet.mEntityId.get().rawID};
 }
 
 } // namespace
@@ -111,8 +109,9 @@ void MagicStar::SendP1001StartGame(
         const auto& startGame = static_cast<StartGamePacket const&>(packet);
         if (registry.checksum == static_cast<std::uint64_t>(startGame.mServerBlockTypeRegistryChecksum) &&
             registry.blockProperties == startGame.mBlockProperties.get().size() &&
-            registry.hashes == static_cast<bool>(startGame.mBlockNetworkIdsAreHashes)) {
-          forwardedRuntimeId = ReadMatchingStartGameRuntime(target, startGame.mRuntimeId.get().rawID).value_or(0);
+            registry.hashes == static_cast<bool>(startGame.mBlockNetworkIdsAreHashes) &&
+            MatchesStartGameIdentity(target, startGame)) {
+          forwardedRuntimeId = startGame.mRuntimeId.get().rawID;
           observeLatestBlockDefinitions(source, selected, startGame);
           getSelf().getLogger().info(
               "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
@@ -264,6 +263,8 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
           {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
     }
     if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+    if (route.payload == Payload::StartGame &&
+        !MatchesStartGameIdentity(projected.bytes, static_cast<StartGamePacket const&>(packet))) return {};
     sharedProjection = terrain.ShareProjection(projected.bytes);
   }
   auto outgoing = sharedProjection
