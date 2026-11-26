@@ -44,7 +44,10 @@ namespace magicstar::packet_adapters {
     std::string_view body) {
   // Playback and handle identity already travel in PlaySound; this notification
   // is new.
-  return detail::ReadP2225RecordStarted(body);
+  using Status = SoundConversionStatus;
+  std::uint64_t handle;
+  const auto status = detail::ReadP2225RecordStarted(body, handle);
+  return status == Status::Converted ? Status::Omitted : status;
 }
 
 }  // namespace magicstar::packet_adapters
