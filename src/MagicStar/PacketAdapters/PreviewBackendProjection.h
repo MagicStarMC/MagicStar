@@ -28,6 +28,8 @@ struct PacketProjection {
     }
 };
 
+[[nodiscard]] PacketRoute ClassifyPacket(AdapterKey const& key) noexcept;
+
 // An archive-level body result carries no native transport or admission authority.
 // On successful projection, output owns the target bytes and may alias the input.
 [[nodiscard]] PacketProjection ProjectPacket(
