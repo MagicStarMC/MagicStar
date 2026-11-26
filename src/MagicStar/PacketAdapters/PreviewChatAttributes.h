@@ -2,7 +2,7 @@
 
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
 #include "MagicStar/PacketAdapters/available_commands_reader.h"
-#include "MagicStar/PacketAdapters/p2168_attribute_layer.h"
+#include "MagicStar/PacketAdapters/p2225_attribute_layer_reader.h"
 #include "MagicStar/PacketAdapters/p2225_text_reader.h"
 
 #include <cstddef>
@@ -27,6 +27,21 @@ namespace implementation {
 
 inline constexpr BodyCheck kInputLimit{
     BodyDisposition::CapacityExceeded, "Text or attribute layer body exceeds the replay budget"};
+
+struct StringOperandCounter {
+    void beginPacket(std::string_view) const {}
+    void beginAttributes(std::string_view, std::string_view) const {}
+    void endAttributes() const {}
+
+    bool visitAttribute(const detail::EnvironmentAttributeView& attribute) {
+        // The validated operand starts with its canonical type varint.
+        if (attribute.from.front() == '\3') ++count;
+        if (!attribute.to.empty() && attribute.to.front() == '\3') ++count;
+        return true;
+    }
+
+    std::size_t count = 0;
+};
 
 } // namespace implementation
 
@@ -64,50 +79,27 @@ inline constexpr BodyCheck kInputLimit{
 
 [[nodiscard]] inline BodyCheck InspectAttributeLayer(
     std::string_view body, WireModel source, AttributeLayerSummary& summary) {
-    using namespace detail;
-    if (body.size() > kAttributeLayerBodyBudget) return implementation::kInputLimit;
+    using Error = detail::AttributeLayerReadError;
     const auto layout = source == WireModel::P2225
-        ? AttributeOperandLayout::Fixed2225 : AttributeOperandLayout::PreviewWithString;
-    P2225InventoryCursor cursor(body);
-    const auto kind = cursor.var32();
-    if (!cursor.valid() || kind > 3) return {BodyDisposition::InvalidBody, "invalid attribute layer kind"};
-
-    std::size_t stringOperands = 0;
-    const auto collect = [&](const EnvironmentAttributeView& attribute) {
-        // A validated operand starts with its canonical type varint.
-        if (attribute.from.front() == '\3') ++stringOperands;
-        if (!attribute.to.empty() && attribute.to.front() == '\3') ++stringOperands;
-        return true;
-    };
-    if (kind == 0) {
-        const auto count = cursor.var32();
-        if (count > kAttributeLayerCountLimit || !cursor.countFits(count, 13))
-            return {BodyDisposition::InvalidBody, "invalid attribute layer count"};
-        for (std::uint32_t index = 0; index < count; ++index) {
-            if (!ReadAttributeName(cursor)) return {BodyDisposition::InvalidBody, "invalid attribute layer name"};
-            cursor.var32();  // Dimension.
-            if (!ReadAttributeLayerSettings(cursor) || !ReadEnvironmentAttributes(cursor, layout, collect))
-                return {BodyDisposition::InvalidBody, "invalid attribute layer contents"};
-        }
-    } else {
-        if (!ReadAttributeName(cursor)) return {BodyDisposition::InvalidBody, "invalid attribute layer name"};
-        cursor.var32();  // Dimension.
-        if (kind == 1 && !ReadAttributeLayerSettings(cursor))
-            return {BodyDisposition::InvalidBody, "invalid attribute layer settings"};
-        if (kind == 2 && !ReadEnvironmentAttributes(cursor, layout, collect))
-            return {BodyDisposition::InvalidBody, "invalid environment attributes"};
-        if (kind == 3) {
-            const auto count = cursor.var32();
-            if (count > kAttributeCountLimit || !cursor.countFits(count, 1))
-                return {BodyDisposition::InvalidBody, "invalid removed attribute count"};
-            for (std::uint32_t index = 0; index < count; ++index) {
-                if (!ReadAttributeName(cursor)) return {BodyDisposition::InvalidBody, "invalid removed attribute name"};
-            }
-        }
+        ? detail::AttributeOperandLayout::Fixed2225 : detail::AttributeOperandLayout::PreviewWithString;
+    implementation::StringOperandCounter operands;
+    const auto layer = detail::ReadAttributeLayer(body, layout, operands);
+    switch (layer.error) {
+    case Error::None:
+        summary = {layer.kind, operands.count};
+        return {};
+    case Error::CapacityExceeded: return implementation::kInputLimit;
+    case Error::InvalidKind: return {BodyDisposition::InvalidBody, "invalid attribute layer kind"};
+    case Error::InvalidLayerCount: return {BodyDisposition::InvalidBody, "invalid attribute layer count"};
+    case Error::InvalidLayerName: return {BodyDisposition::InvalidBody, "invalid attribute layer name"};
+    case Error::InvalidLayerContents: return {BodyDisposition::InvalidBody, "invalid attribute layer contents"};
+    case Error::InvalidSettings: return {BodyDisposition::InvalidBody, "invalid attribute layer settings"};
+    case Error::InvalidAttributes: return {BodyDisposition::InvalidBody, "invalid environment attributes"};
+    case Error::InvalidRemovalCount: return {BodyDisposition::InvalidBody, "invalid removed attribute count"};
+    case Error::InvalidRemovalName: return {BodyDisposition::InvalidBody, "invalid removed attribute name"};
+    case Error::InvalidBodyEnd: return {BodyDisposition::InvalidBody, "invalid attribute layer body end"};
     }
-    if (!cursor.finished()) return {BodyDisposition::InvalidBody, "invalid attribute layer body end"};
-    summary = {kind, stringOperands};
-    return {};
+    return {BodyDisposition::InvalidBody, "invalid attribute layer body end"};
 }
 
 [[nodiscard]] inline BodyCheck ProjectAttributeLayer(
