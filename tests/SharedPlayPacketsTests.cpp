@@ -4,6 +4,7 @@
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #include "MagicStar/PacketAdapters/p2193_world_content.h"
 #include "MagicStar/PacketAdapters/p2168_map.h"
+#include "MagicStar/PacketAdapters/p2225_legacy_level_event.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -367,6 +368,30 @@ void runSharedPlayPacketsTests() {
     require(!ValidateP2193BlockActorData(unknown), "native block NBT rejects tag 12");
     const auto long_list = std::string(3, '\0') + std::string("\x0a\0\x09\0\x0c\0\0", 7);
     require(!ValidateP2193BlockActorData(long_list), "native block NBT also rejects empty tag-12 lists");
+
+    constexpr char sleeping[] = "\x92\x99\x01\x03\x0b" "ableToSleep" "\x02\x03\x14"
+                                "overworldPlayerCount" "\x02\x03\x13" "sleepingPlayerCount" "\x02\0";
+    const std::string_view sleeping_body(sleeping, sizeof(sleeping) - 1);
+    std::string notification(sleeping_body);
+    require(PrepareP2193WorldContentNotification(124, notification) && notification == sleeping_body,
+            "a validated SleepingPlayers event keeps the native bare NBT body");
+
+    using EventStatus = LegacyLevelEventStatus;
+    std::string oversized_event(1024U * 1024U + 1, '\0');
+    require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kUnsupported,
+            "unknown event IDs have no inspection budget");
+    oversized_event.replace(0, 5, 5, '\x80');
+    require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kMalformed,
+            "a malformed event ID takes precedence over body size");
+    oversized_event.replace(0, 3, "\xd4\x1f\0", 3);
+    require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kTooLarge,
+            "BlockExplosion uses the full body size for its own budget");
+    oversized_event.resize(1025);
+    require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kMalformed,
+            "BlockExplosion checks the bare NBT end below its own budget");
+    oversized_event.replace(0, 3, sleeping, 3);
+    require(InspectP2225LegacyLevelEventGeneric(oversized_event) == EventStatus::kTooLarge,
+            "SleepingPlayers uses its smaller budget including the event ID");
 
     auto map = std::string(8, '\0') + std::string("\x01\x01\x02\0\0\0\0\0", 8)
              + std::string("\x01\x01\x1d", 3) + std::string(13, '\0');

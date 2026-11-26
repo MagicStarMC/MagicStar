@@ -139,7 +139,7 @@ struct RespawnBindingSample {
 namespace packet_adapters {
 class P2168RecipeCatalog;
 struct P2168PreparedIngress;
-enum class P2168LevelEventStatus;
+enum class LegacyLevelEventStatus;
 enum class P2168TelemetryStatus;
 enum class P2193InventoryStatus;
 }
@@ -333,7 +333,7 @@ public:
                                 std::string_view) noexcept;
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
-        LatestConnectionSelection const&, packet_adapters::P2168LevelEventStatus, std::string_view) noexcept;
+        LatestConnectionSelection const&, packet_adapters::LegacyLevelEventStatus, std::string_view) noexcept;
     void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
     bool PublishP2168ActorIdentity(LatestConnectionSelection const&, std::int64_t unique_id,
                                   std::uint64_t runtime_id, std::string_view actor_type);
