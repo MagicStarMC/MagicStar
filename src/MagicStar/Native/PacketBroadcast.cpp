@@ -8,6 +8,7 @@
 #include "mc/network/ClientNetworkSystem.h"
 #include "mc/network/LoopbackPacketSender.h"
 #include "mc/network/MinecraftPacketIds.h"
+#include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkIdentifierWithSubId.h"
 #include "mc/network/Packet.h"
 #include "mc/network/ServerNetworkSystem.h"
@@ -15,7 +16,6 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -94,7 +94,7 @@ void native::sendBroadcast(
                          id == MinecraftPacketIds::RecordStarted ||
                          id == MinecraftPacketIds::NetworkSettings;
     struct Target {
-        std::unique_ptr<NetworkIdentifier> id;
+        NetworkIdentifier id;
         SubClientId subId;
         LatestConnectionSelection selection;
     };
@@ -110,14 +110,14 @@ void native::sendBroadcast(
     try {
         targets.reserve(recipients.size());
         for (auto const& recipient : recipients) {
-            auto snapshot = native::snapshotOutboundIdentifier(recipient.id);
-            if (!snapshot) { return; }
-            auto selection = plugin.SelectLatestConnection(*snapshot);
+            auto& target = targets.emplace_back(recipient.id, recipient.subClientId, LatestConnectionSelection{});
+            if (!native::matchesOutboundIdentifierSnapshot(recipient.id, target.id)) return;
+            target.selection = plugin.SelectLatestConnection(target.id);
+            auto const& selection = target.selection;
             if (selection.disposition != LatestStartGameDisposition::PassOriginal
                 && (selection.protocol != 1001 || legacyCovered
                     || selection.disposition != LatestStartGameDisposition::Convert)) { split = true; }
             terrainBodies.Observe(selection);
-            targets.push_back({std::move(snapshot), recipient.subClientId, std::move(selection)});
         }
     } catch (...) { return; }
     if (!split && (!revalidateOriginal || targets.empty())) {
@@ -131,10 +131,10 @@ void native::sendBroadcast(
     const PacketSend send{network, sendOriginal};
     for (auto const& target : targets) {
         if (split) {
-            DispatchLatestSend(plugin, *target.id, packet, target.subId, target.selection,
+            DispatchLatestSend(plugin, target.id, packet, target.subId, target.selection,
                 send, terrainBodies.Reuse(target.selection));
-        } else if (plugin.IsLatestConnectionCurrent(*target.id, target.selection)) {
-            send(*target.id, packet, target.subId);
+        } else if (plugin.IsLatestConnectionCurrent(target.id, target.selection)) {
+            send(target.id, packet, target.subId);
         }
     }
 }

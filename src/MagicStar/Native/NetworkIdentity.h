@@ -14,6 +14,8 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source);
 
 #if (defined(MAGICSTAR_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_P1001_LOGIN_CANARY_BUILD) \
     || (defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD)
+[[nodiscard]] bool matchesOutboundIdentifierSnapshot(
+    NetworkIdentifier const& original, NetworkIdentifier const& snapshot);
 std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier const& original);
 #endif
 
