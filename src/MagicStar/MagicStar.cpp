@@ -810,11 +810,19 @@ void MagicStar::ObserveInventoryUpdate(
       !InventoryObservationEnabled()) return;
   try {
     const auto update = packet_adapters::ReadSentInventoryUpdateObservation(packet_id, body);
-    if (!update || !TakeInventoryObservationBudget(getSelf())) return;
+    if (update) ObserveInventoryUpdate(selected, id, *update);
+  } catch (...) {}
+}
+
+void MagicStar::ObserveInventoryUpdate(
+    LatestConnectionSelection const& selected, MinecraftPacketIds id,
+    packet_adapters::InventoryUpdateObservation const& update) noexcept {
+  try {
+    if (!TakeInventoryObservationBudget(getSelf())) return;
     getSelf().getLogger().info(
         "MagicStar inventory_observation stage=update_submitted protocol={} sequence={} packet_id={} "
         "window={} slot_or_count={}",
-        selected.protocol, selected.sequence, packet_id, update->window, update->slot_or_count);
+        selected.protocol, selected.sequence, static_cast<std::uint32_t>(id), update.window, update.slot_or_count);
   } catch (...) {}
 }
 

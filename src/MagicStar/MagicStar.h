@@ -82,6 +82,7 @@ struct PacketSend;
 namespace packet_adapters {
 struct InventoryRequestObservation;
 struct InventoryResponseObservation;
+struct InventoryUpdateObservation;
 }
 
 struct NativeBootstrapHeader {
@@ -320,7 +321,7 @@ public:
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
-    [[nodiscard]] std::optional<LatestConnectionSelection> CaptureNativeInventoryResponse(
+    [[nodiscard]] std::optional<LatestConnectionSelection> CaptureNativeInventoryFeedback(
         NetworkSystem&, NetworkIdentifier const&) noexcept;
     [[nodiscard]] bool IsNativeInventoryObservationCurrent(LatestConnectionSelection const&) noexcept;
     [[nodiscard]] bool InventoryRequestBodyObservationEnabled() const noexcept;
@@ -334,6 +335,8 @@ public:
                                    packet_adapters::InventoryResponseObservation const&) noexcept;
     void ObserveInventoryUpdate(LatestConnectionSelection const&, MinecraftPacketIds,
                                 std::string_view) noexcept;
+    void ObserveInventoryUpdate(LatestConnectionSelection const&, MinecraftPacketIds,
+                                packet_adapters::InventoryUpdateObservation const&) noexcept;
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
         LatestConnectionSelection const&, packet_adapters::LegacyLevelEventStatus, std::string_view) noexcept;
