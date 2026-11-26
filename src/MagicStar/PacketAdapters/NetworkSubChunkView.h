@@ -4,6 +4,7 @@
 
 #include <array>
 #include <bit>
+#include <span>
 #include <vector>
 
 namespace magicstar::packet_adapters {
@@ -110,13 +111,24 @@ public:
             converted.append(bytes);
             return true;
         };
+        using TargetId = std::optional<std::uint32_t>;
+        // Most archived terrain layers fit a four-bit palette. Larger
+        // layers release their allocation before the next layer is mapped.
+        std::array<TargetId, 16> localTargets;
         std::size_t copied = 0;
         for (std::size_t index = 0; index < mLayerCount; ++index) {
             auto const& layer = mLayers[index];
             details.layerIndex = index;
             details.paletteSize = layer.paletteSize;
             details.bitsPerBlock = layer.bits;
-            std::vector<std::optional<std::uint32_t>> targets(layer.paletteSize);
+            std::vector<TargetId> largeTargets;
+            std::span<TargetId> targets;
+            if (layer.paletteSize <= localTargets.size()) {
+                targets = {localTargets.data(), layer.paletteSize};
+            } else {
+                largeTargets.resize(layer.paletteSize);
+                targets = largeTargets;
+            }
             const auto failuresBeforeLayer = details.failedSlots;
             std::size_t offset = 0;
             for (std::uint32_t entry = 0; entry < layer.paletteSize; ++entry) {

@@ -1,9 +1,12 @@
 #include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
 #include "MagicStar/PacketAdapters/p2225_block_updates.h"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace magicstar::tests {
 namespace {
@@ -66,9 +69,62 @@ std::string blockUpdate(std::uint32_t packet, std::uint32_t block) {
   return bytes;
 }
 
+void checkPaletteTargetScratch() {
+  constexpr unsigned bits = 5;
+  constexpr unsigned per_word = 32 / bits;
+  constexpr unsigned word_bytes = ((4096 + per_word - 1) / per_word) * 4;
+  const auto subchunkFor = [](unsigned firstCount, unsigned secondCount, std::uint32_t targetOffset) {
+    auto body = "\x09\x02\0"s;
+    const auto appendLayer = [&](unsigned count, std::uint32_t firstId) {
+      body.push_back('\x0b');
+      body.append(word_bytes, '\0');
+      wire::appendVarUInt32(body, count << 1);
+      for (std::uint32_t index = 0; index < count; ++index)
+        appendPaletteId(body, firstId + index + targetOffset);
+    };
+    appendLayer(firstCount, 40);
+    appendLayer(secondCount, 200);
+    body += "\x01\x02\0"s;
+    return body;
+  };
+  for (const auto [first, second] : {std::pair{16U, 17U}, {17U, 16U}, {31U, 17U}, {17U, 31U}}) {
+    auto output = subchunkFor(first, second, 0);
+    const auto view = NetworkSubChunkView::readPrefix(output);
+    require(view.has_value(), "parse the paired palette fixture");
+    std::vector<std::uint32_t> visited;
+    const auto map = [&](std::uint32_t id) -> std::optional<std::uint32_t> {
+      visited.push_back(id);
+      return id + 25;
+    };
+    require(view->rewritePalettes(map, output) && output == subchunkFor(first, second, 25),
+            "preserve each layer and the native tail across local and larger palette storage");
+    require(visited.size() == first + second, "map each palette entry once");
+    for (std::uint32_t index = 0; index < visited.size(); ++index) {
+      require(visited[index] == (index < first ? 40 + index : 200 + index - first),
+              "preserve mapping order across layers and storage sizes");
+    }
+  }
+
+  const auto original = subchunkFor(17, 16, 0);
+  auto output = original;
+  const auto view = NetworkSubChunkView::readPrefix(output);
+  require(view.has_value(), "parse the aliased failure fixture");
+  NetworkSubChunkRewriteDiagnostics diagnostics;
+  const auto miss = [](std::uint32_t id) -> std::optional<std::uint32_t> {
+    if (id == 200) return std::nullopt;
+    return id + 25;
+  };
+  require(!view->rewritePalettes(miss, output, &diagnostics) && output == original &&
+              diagnostics.failure == NetworkSubChunkRewriteFailure::MappingUnavailable &&
+              diagnostics.layerIndex == 1 && diagnostics.paletteIndex == 0 && diagnostics.sourceId == 200 &&
+              diagnostics.referencedVoxelCount == 4096,
+          "local palette storage cannot hide a missing mapping in the second layer");
+}
+
 }  // namespace
 
 void runTerrainChunkDeliveryTests() {
+  checkPaletteTargetScratch();
   constexpr std::uint32_t source = 0x0012287bU;
   constexpr std::uint32_t other_source = 0x00b73913U;
   constexpr std::uint32_t target = 0xe31b2e5cU;
