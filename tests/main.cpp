@@ -15,6 +15,7 @@ void runReferenceBootstrapCodecTests();
 void runReferencePacketFramingTests();
 void runProtocolPrimitivesTests();
 void runStartGameCodecTests();
+void runPreviewStartupTests();
 void runTerrainChunkDeliveryTests();
 void runSharedPlayPacketsTests();
 void runChatCommands2193Tests();
@@ -52,6 +53,7 @@ int main() {
 #if !defined(MAGICSTAR_RUNTIME_TESTS_ONLY)
         magicstar::tests::runProtocolPrimitivesTests();
         magicstar::tests::runStartGameCodecTests();
+        magicstar::tests::runPreviewStartupTests();
         magicstar::tests::runTerrainChunkDeliveryTests();
         magicstar::tests::runSharedPlayPacketsTests();
         magicstar::tests::runChatCommands2193Tests();

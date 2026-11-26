@@ -1,3 +1,4 @@
+#include "MagicStar/PacketAdapters/PreviewStartup.h"
 #include "MagicStar/PacketAdapters/p2168_start_game.h"
 #include "MagicStar/PacketAdapters/p2193_initial_world.h"
 
@@ -129,6 +130,53 @@ void runStartGameCodecTests() {
   require(ConvertP2225StartGameToP2193(no_rich, output) == Status::Converted &&
               output == fixture.before_migration + after_migration + '\0' + fixture.ids,
           "p2193 lost a presence payload with no rich ID");
+
+  {
+    using namespace preview_startup;
+    const auto join_end = source.size() - fixture.ids.size();
+    const auto expected_preview = source.substr(0, join_end) + '\0' + fixture.ids;
+    std::string projected = "prefix" + source + "suffix";
+    require(ProjectStartGame(std::string_view(projected).substr(6, source.size()),
+                             WireModel::P2225, WireModel::P2259, projected) ==
+                ProjectionStatus::Converted && projected == expected_preview,
+            "only add the absent Managed Chat marker before the original telemetry");
+    StartGameJoinLayout layout;
+    require(InspectStartGame(projected, WireModel::P2259, layout) == StartGameReadStatus::Read &&
+                layout.has_join && !layout.managed_chat && layout.common_end == join_end &&
+                layout.telemetry_offset == join_end + 1 &&
+                ProjectStartGame(projected, WireModel::P2259, WireModel::P2225, projected) ==
+                    ProjectionStatus::Converted && projected == source,
+            "the preview reader must consume the added marker and restore the unmodified source");
+    const auto explicit_disabled = source.substr(0, join_end) + "\x01\x00"s + fixture.ids;
+    require(ProjectStartGame(explicit_disabled, WireModel::P2259, WireModel::P2225, projected) ==
+                ProjectionStatus::Converted && projected == source,
+            "a present but disabled Managed Chat field has the same 2225 projection");
+    const auto enabled = source.substr(0, join_end) + "\x01\x01"s + fixture.ids;
+    require(ProjectStartGame(enabled, WireModel::P2259, WireModel::P2225, projected) ==
+                ProjectionStatus::CannotRepresent && projected == source,
+            "enabled Managed Chat cannot be silently removed");
+    require(ProjectStartGame(expected_preview + '\0', WireModel::P2259, WireModel::P2225, projected) ==
+                ProjectionStatus::InvalidBody && projected == source,
+            "invalid preview telemetry must preserve the output");
+    const auto no_join = fixture.before_migration + '\0' + fixture.before_checksum + "12345678" +
+                         fixture.after_checksum + '\0' + fixture.ids;
+    require(ProjectStartGame(no_join, WireModel::P2225, WireModel::P2259, projected) ==
+                ProjectionStatus::Converted && projected == no_join &&
+                ProjectStartGame(projected, WireModel::P2259, WireModel::P2225, projected) ==
+                    ProjectionStatus::Converted && projected == no_join,
+            "StartGame without outer JoinInformation must remain byte-identical");
+
+    const auto owner_length = static_cast<std::uint32_t>(kStartGameBodyBudget - join_end - 7);
+    auto filled = source.substr(0, join_end);
+    filled.append(3, '\0');
+    wire::appendVarUInt32(filled, owner_length);
+    filled.append(owner_length, 'a');
+    require(filled.size() == kStartGameBodyBudget &&
+                InspectStartGame(filled, WireModel::P2225, layout) == StartGameReadStatus::Read &&
+                ProjectStartGame(filled, WireModel::P2225, WireModel::P2259, projected) ==
+                    ProjectionStatus::CapacityExceeded && projected == no_join,
+            "adding the marker must respect the output budget even for a valid input");
+  }
 
   for (std::size_t size = 0; size < source.size(); ++size) {
     output = "kept";
