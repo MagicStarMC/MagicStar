@@ -58,6 +58,10 @@ ReadInventoryResponseObservation(std::string_view native) {
     struct Visitor : detail::P2225StackResponseValidation {
         InventoryResponseObservation& observed;
 
+        static P2225StackResponseRead CheckContainer(std::uint8_t container) {
+            // Observation reads the fixed backend's names, including native-only containers.
+            return container <= 70 ? P2225StackResponseRead::Valid : P2225StackResponseRead::Unsupported;
+        }
         void BeginBatch(std::uint32_t count) const { observed.total = count; }
         void Response(std::string_view status_and_request_id, std::optional<std::uint32_t>) const {
             if (observed.captured == observed.entries.size()) return;
