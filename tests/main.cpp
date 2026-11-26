@@ -21,6 +21,7 @@ void runPreviewInventoryPublicationTests();
 void runPreviewWorldControlsTests();
 void runPreviewCommandAudioTests();
 void runPreviewPresentationStateTests();
+void runPreviewBackendProjectionTests();
 void runTerrainChunkDeliveryTests();
 void runSharedPlayPacketsTests();
 void runChatCommands2193Tests();
@@ -64,6 +65,7 @@ int main() {
         magicstar::tests::runPreviewWorldControlsTests();
         magicstar::tests::runPreviewCommandAudioTests();
         magicstar::tests::runPreviewPresentationStateTests();
+        magicstar::tests::runPreviewBackendProjectionTests();
         magicstar::tests::runTerrainChunkDeliveryTests();
         magicstar::tests::runSharedPlayPacketsTests();
         magicstar::tests::runChatCommands2193Tests();
