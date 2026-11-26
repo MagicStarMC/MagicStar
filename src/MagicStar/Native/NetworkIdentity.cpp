@@ -26,6 +26,15 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
 
 #if (defined(MAGICSTAR_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_P1001_LOGIN_CANARY_BUILD) \
     || (defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD)
+bool matchesOutboundIdentifierSnapshot(
+    NetworkIdentifier const& original, NetworkIdentifier const& snapshot) {
+    if (!snapshot.equalsTypeData(original) || snapshot.getIPAndPort() != original.getIPAndPort())
+        return false;
+    const auto originalIdentity = sessionIdentity(original);
+    const auto snapshotIdentity = sessionIdentity(snapshot);
+    return originalIdentity == snapshotIdentity;
+}
+
 std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier const& original) {
     std::unique_ptr<NetworkIdentifier> snapshot;
 #if defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -47,15 +56,7 @@ std::unique_ptr<NetworkIdentifier> snapshotOutboundIdentifier(NetworkIdentifier 
     default: break;
     }
 #endif
-    if (!snapshot || !snapshot->equalsTypeData(original) || snapshot->getIPAndPort() != original.getIPAndPort()) {
-        return nullptr;
-    }
-    auto originalIdentity = sessionIdentity(original);
-    auto snapshotIdentity = sessionIdentity(*snapshot);
-    if (snapshotIdentity.ownerKey != originalIdentity.ownerKey
-        || snapshotIdentity.connectionToken != originalIdentity.connectionToken) {
-        return nullptr;
-    }
+    if (!snapshot || !matchesOutboundIdentifierSnapshot(original, *snapshot)) return nullptr;
     return snapshot;
 }
 #endif
