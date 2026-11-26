@@ -26,7 +26,7 @@ struct PacketPolicy {
     std::optional<PacketDirection> direction;
 };
 
-[[nodiscard]] PacketPolicy SelectPacket(PacketId packet, WireModel source) {
+[[nodiscard]] PacketPolicy SelectPacket(PacketId packet, WireModel source) noexcept {
     using Route = PacketRoute;
     const auto previewOnly = source == WireModel::P2259 ? Route::SourceOnlyPacket : Route::TargetOnlyPacket;
     switch (packet) {
@@ -221,26 +221,33 @@ struct PacketPolicy {
 
 } // namespace
 
-PacketProjection ProjectPacket(AdapterKey const& key, std::string_view sourceBody, std::string& output) {
+PacketRoute ClassifyPacket(AdapterKey const& key) noexcept {
     constexpr auto fixed = static_cast<ProtocolId>(WireModel::P2225);
     constexpr auto preview = static_cast<ProtocolId>(WireModel::P2259);
     if (key.protocols != ProtocolPair{fixed, preview} && key.protocols != ProtocolPair{preview, fixed})
-        return {PacketRoute::UnsupportedProtocolPair, std::nullopt};
+        return PacketRoute::UnsupportedProtocolPair;
     if (!AdapterRegistry::isValidDirection(key.direction))
-        return {PacketRoute::UnsupportedDirection, std::nullopt};
+        return PacketRoute::UnsupportedDirection;
 
     const auto source = static_cast<WireModel>(key.protocols.source);
-    const auto target = static_cast<WireModel>(key.protocols.target);
     const auto policy = SelectPacket(key.sourcePacketId, source);
     if (policy.direction && key.direction != *policy.direction)
-        return {PacketRoute::UnsupportedDirection, std::nullopt};
-    if (policy.route == PacketRoute::NativeNegotiation) {
-        return {policy.route, CheckNativeNegotiation(key.sourcePacketId, sourceBody, source)};
+        return PacketRoute::UnsupportedDirection;
+    return policy.route;
+}
+
+PacketProjection ProjectPacket(AdapterKey const& key, std::string_view sourceBody, std::string& output) {
+    const auto route = ClassifyPacket(key);
+    if (route == PacketRoute::NativeNegotiation) {
+        const auto source = static_cast<WireModel>(key.protocols.source);
+        return {route, CheckNativeNegotiation(key.sourcePacketId, sourceBody, source)};
     }
-    if (policy.route == PacketRoute::ModeledBody) {
-        return {policy.route, ProjectSharedBody(key.sourcePacketId, sourceBody, source, target, output)};
+    if (route == PacketRoute::ModeledBody) {
+        const auto source = static_cast<WireModel>(key.protocols.source);
+        const auto target = static_cast<WireModel>(key.protocols.target);
+        return {route, ProjectSharedBody(key.sourcePacketId, sourceBody, source, target, output)};
     }
-    return {policy.route, std::nullopt};
+    return {route, std::nullopt};
 }
 
 } // namespace magicstar::packet_adapters::preview_backend
