@@ -25,6 +25,7 @@ local protocol_sources = {
     path.join(suites, "StartGameCodecTests.cpp"),
     path.join(suites, "PreviewStartupTests.cpp"),
     path.join(suites, "PreviewIngressTests.cpp"),
+    path.join(suites, "PreviewInventoryPublicationTests.cpp"),
     path.join(suites, "TerrainChunkDeliveryTests.cpp"),
     path.join(suites, "SharedPlayPacketsTests.cpp"),
     path.join(suites, "ChatCommands2193Tests.cpp"),
