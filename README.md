@@ -1,45 +1,47 @@
 # MagicStar Protocol Plugin
 
 MagicStar 是面向 LeviLamina / Bedrock Dedicated Server 的多版本协议插件，当前正在开发。
-当前构建目标已迁移到官方稳定版 **LeviLamina 26.60.6 / BDS 1.26.60.6 / protocol 2225**，
-安装目录为 `mods/MagicStar/`。仅允许精确匹配的原生协议，旧客户端适配正在迁移。
+Windows x64 构建配置固定使用 **LeviLamina 26.60.9、运行时数据 26.60.6-server.17、BDS 1.26.60.6 和原生协议 2225**。
+安装目录为 `mods/MagicStar/`。下表中的实机基线对应各自记录的构建。
 
-| 客户端协议 | 当前最新后端状态 |
+| 客户端协议 | 当前状态与既有实机基线 |
 | --- | --- |
-| 2225 / 1.26.60 | 原生路径。Windows 26.65 已通过 NetherNet 在线认证、出生、箱子取物、退出与重连。 |
-| 2193 / 1.26.50 | 默认关闭。Windows 1.26.50.4 已在隔离服通过原生认证、出生、渲染首轮地形并正常退出。[26.50 适配记录](docs/p2193-compatibility.md) |
-| 2168 / 1.26.40 | 未启用，等待迁移 |
-| 1001 / 1.26.30 | 默认关闭。Windows 1.26.30.5 已在当前隔离包通过原生认证、出生、首轮地形、箱子取物、退出与重连。 |
+| 2225 / 1.26.60 | 默认启用，走 BDS 原生路径。Windows 26.65 在 ARCH115 记录的构建上通过 NetherNet 在线认证、出生、箱子取物、退出与重连。 |
+| 2193 / 1.26.50 | 默认关闭，提供隔离路径。Windows 1.26.50.4 的原生认证、出生、渲染首轮地形和退出见 [26.50 适配记录](docs/p2193-compatibility.md)。 |
+| 2168 / 1.26.40 | 默认关闭，提供隔离路径。Windows 1.26.40.5 的原生认证、出生和玩法基线见 [26.40 包覆盖记录](docs/p2168-packet-coverage.md)。 |
+| 1001 / 1.26.30 | 默认关闭，提供隔离路径。Windows 1.26.30.5 在 ARCH117 记录的隔离包上通过原生认证、出生、首轮地形、箱子取物、退出与重连。 |
 | 975 / 1.26.20、944 / 1.26.10 | 未启用，等待迁移与回归 |
 | 766 / 1.21.50 | 研究队列 |
 
-## 最新后端与验证范围
+## 当前后端与验证范围
 
-插件使用最新版 SDK 的原生包工厂获取请求分发入口，按连接记录 `RequestNetworkSettings` 的
-协议号，并保留 BDS 原生认证和版本拒绝逻辑。运行时核对 LL 目标协议、公开布局及精确 BDS
-镜像 SHA-256；不匹配时停用扩展。连接关闭和停服会清理记录。
+插件使用固定 SDK 的原生包工厂获取请求分发入口，按连接记录 `RequestNetworkSettings` 的协议号，
+并保留 BDS 原生认证和版本拒绝逻辑。运行时核对 LeviLamina 版本、目标协议和精确 BDS
+镜像 SHA-256，校验失败时停用扩展。连接关闭和停服会清理记录。
 
-BDS 1.26.60.6 默认使用 **NetherNet**。默认传输下，插件加载、镜像校验、两个 hook 安装及
-正常停服已实测。另在独占实例显式设置 `transport=raknet` 后，2225 返回网络设置，
-2224/2226 和旧协议返回版本不匹配，全部没有发送 Login。
-但该 BDS 启动时明确提示正式玩家连接只支持 NetherNet；RakNet 登录前响应不能证明玩家可进服。
-Windows 26.65 实测在 RakNet 下返回 `InitialConnection-149`。在原 EXE 上启用
-`transport=nethernet` 后，`GET /v1/join` 返回协议 2225，官方客户端确认服务器身份后通过两次原生登录与出生。客户端重连后保留首次取物，
-并从同一箱子取出剩余物品。原生移动与旧客户端的 NetherNet 兼容仍待单独实测。
-[Mojang 开服指南](https://help.minecraft.net/hc/en-us/articles/49914677714957)
+ARCH161 的 .9/.17 迁移候选已在原隔离服 EXE 上启动并正常停服，验证了配置和运行时数据恢复以及测试端口释放。
+该轮没有客户端连接，候选的单客户端认证、出生和重连仍待验收。
+
+BDS 1.26.60.6 默认使用 **NetherNet**。此前显式配置 `transport=raknet` 的隔离探针收到 2225
+的网络设置响应，并收到 2224、2226 和旧协议的版本拒绝。探针止于 Login 之前。ARCH115 中 Windows 26.65
+尝试通过 RakNet 连接时返回 `InitialConnection-149`，随后在原 EXE 的 NetherNet 配置下完成上表的实机验证。
+原生移动与旧客户端的 NetherNet 兼容仍需单独验收。 [系统架构](docs/architecture.md) · [Mojang 开服指南](https://help.minecraft.net/hc/en-us/articles/49914677714957)
 
 ## 构建
 
-安装最新官方 xmake 包配方后执行 `xmake f -c -y --tests=n --p1001_login_canary=n`、
-`xmake build MagicStar` 和 `xmake package MagicStar`。默认版和隔离版共用同一份后端配置，
+使用提供 LeviLamina 26.60.9 的官方 xmake 包配方构建 Windows x64 Release。请从 ASCII 路径下的源码目录执行，
+构建输出也放在 ASCII 路径。ARCH161 已验证此布局。含中文的对象文件路径曾导致预链接工具报编码错误。
+
+默认版可执行 `xmake f -c -y -p windows -a x64 -m release --tests=n --p1001_login_canary=n --latest_p1001_login_canary=n`，
+再执行 `xmake build MagicStar` 和 `xmake package MagicStar`。默认版和隔离版共用同一份后端配置，
 其中分别记录 LeviLamina 依赖、BDS 安装包、官方镜像版本和 SHA-256、运行时数据、游戏版本标签及原生协议。
 [当前后端配置](config/backend-profile.lua)
 
 更新后端配置后运行 `xmake sync-backend-profile`，生成 C++ 常量并同步 `tooth.json` 的 Windows 服务端依赖。
 配置时会检查这两个文件与后端配置的一致性。服务端启动时复核实际 LeviLamina 版本、原生协议和官方 BDS 镜像摘要。
 
-`p1001_login_canary=y` 在当前最新 SDK 下会明确拒绝配置。以下实验说明属于旧 p975 后端的
-历史实现。当前后端的 1001 隔离路径使用 `latest_p1001_login_canary`，实机覆盖范围见上表。
+`p1001_login_canary=y` 在当前固定 SDK 下会明确拒绝配置。以下实验说明属于旧 p975 后端的
+历史实现。当前后端的 1001 隔离路径使用 `latest_p1001_login_canary`，既有实机基线见上表。
 
 ## 历史 p975 后端的 p1001 实验转换
 
