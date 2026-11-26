@@ -6,6 +6,14 @@
 #include "ll/api/mod/NativeMod.h"
 #include "mc/network/connection/DisconnectFailReason.h"
 
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "ll/api/service/Bedrock.h"
+#    include "mc/network/NetworkConnection.h"
+#    include "mc/network/NetworkSystem.h"
+#    include "mc/network/RemoteConnector.h"
+#    include "mc/network/ServerNetworkHandler.h"
+#endif
+
 #include <utility>
 
 namespace magicstar {
@@ -111,6 +119,109 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+void MagicStar::MarkLatestClosing(IngressRecord& record,
+                                  LatestConnectionSelection const& selected,
+                                  std::optional<P2168DisconnectRoute> p2168Route) {
+  if (record.loginState == LatestLoginState::Closing) return;
+  // Disconnect scheduling can allocate. Invalidate an in-flight publication
+  // before that step, keeping its slot occupied until the caller unwinds.
+  if (record.pending_start_game) record.pending_start_game->cancelled = true;
+  // Before admission, RequestNetworkSettings still owns the native version
+  // rejection. Only schedule a disconnect once MagicStar has taken the route.
+  if (record.protocol == 2168 && record.loginState != LatestLoginState::None) {
+    if (!p2168Route) {
+      const auto session = mSessions.lookup(record.identity.ownerKey);
+      p2168Route = session && session->protocol == 2168 &&
+                           session->connectionToken == record.identity.connectionToken &&
+                           session->state == SessionState::Authenticated
+                       ? P2168DisconnectRoute::Player : P2168DisconnectRoute::Transport;
+    }
+    mP2168Disconnects.push_back({selected.peer, selected.sequence, selected.connection_identity,
+                                 record.disconnect_source, *p2168Route});
+  }
+  record.loginState = LatestLoginState::Closing;
+  record.pending_start_game.reset();
+  record.p2168_recipes.close();
+  record.p2193_recipes.close();
+  (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
+}
+
+IngressIdentityStatus MagicStar::CheckP2168DisconnectLocked(
+    IngressSelection<BatchedNetworkPeer> const& expected) {
+    if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active)
+        return IngressIdentityStatus::Missing;
+    const auto* record = mIngressConnections.findExact(expected);
+    if (!record || record->loginState != LatestLoginState::Closing)
+        return IngressIdentityStatus::Missing;
+    return mIngressConnections.findIdentity(expected.connection_identity).status;
+}
+
+void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
+    // Hold the native peer only for this attempt. A pending close must let
+    // native teardown release the old generation while identity is ambiguous.
+    if (!request.source) return;
+    auto peer = request.peer.lock();
+    if (!peer) return;
+    IngressSelection<BatchedNetworkPeer> expected{
+        2168, request.sequence, std::move(peer), std::move(request.identity)};
+
+    const auto check = [&] {
+        std::scoped_lock lock(mIngressMutex);
+        return CheckP2168DisconnectLocked(expected);
+    };
+    const auto needsRetry = [&] {
+        if (const auto status = check(); status != IngressIdentityStatus::Unique)
+            return status == IngressIdentityStatus::Collision;
+        if (native::sessionIdentity(*request.source) != expected.connection_identity) return false;
+        auto network = ll::service::getNetworkSystem();
+        if (!network) return true;
+
+        bool matchesNativePeer = false;
+        {
+            std::scoped_lock lock(*network->mConnectionsMutex);
+            if (auto connection = network->getConnectionFromId(*request.source)) {
+                matchesNativePeer = SameIngressPeer(connection->mBatchedPeer.lock(), expected.peer);
+            }
+        }
+        if (const auto status = check(); status != IngressIdentityStatus::Unique)
+            return status == IngressIdentityStatus::Collision;
+        if (!matchesNativePeer) return false;
+
+        if (request.route == P2168DisconnectRoute::Player) {
+            if (auto handler = ll::service::getServerNetworkHandler()) {
+                handler->disconnectClient(*request.source, SubClientId::PrimaryClient,
+                                          Connection::DisconnectFailReason::BadPacket);
+                return false;
+            }
+        }
+        if (const auto& connector = network->mRemoteConnector) {
+            connector->closeNetworkConnection(*request.source);
+            return false;
+        }
+        return true;
+    };
+
+    try {
+        if (!needsRetry()) return;
+    } catch (...) {}
+    try {
+        std::scoped_lock lock(mIngressMutex);
+        if (CheckP2168DisconnectLocked(expected) == IngressIdentityStatus::Missing) return;
+        request.identity = std::move(expected.connection_identity);
+        mP2168Disconnects.push_back(std::move(request));
+    } catch (...) {}
+}
+
+void MagicStar::RejectLatestIngressSelection(
+    LatestConnectionSelection const& expected) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    if (auto* record = mIngressConnections.findExact(expected)) {
+      MarkLatestClosing(*record, expected);
+    }
+  } catch (...) {}
+}
+
 void MagicStar::FinishNativeClose(IngressSelection<BatchedNetworkPeer> const& expected) noexcept {
   try {
     IngressGenerationRemoval removed;
