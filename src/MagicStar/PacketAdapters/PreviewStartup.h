@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/Common/PacketCursor.h"
+#include "MagicStar/PacketAdapters/PreviewWireModel.h"
 #include "MagicStar/PacketAdapters/p2225_start_game_reader.h"
 #include "MagicStar/PacketAdapters/resource_pack_reader.h"
 
@@ -12,7 +13,7 @@
 
 namespace magicstar::packet_adapters::preview_startup {
 
-enum class WireModel : std::uint32_t { P2225 = 2225, P2259 = 2259 };
+using preview_wire::WireModel;
 enum class ProjectionStatus { Converted, InvalidBody, CannotRepresent, CapacityExceeded };
 
 [[nodiscard]] inline bool ValidateRequestNetworkSettings(std::string_view body, WireModel model) {
