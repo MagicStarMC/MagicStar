@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
+#include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #include "MagicStar/PacketAdapters/p2225_block_updates.h"
 
 #include <optional>
@@ -203,11 +204,35 @@ void runTerrainChunkDeliveryTests() {
   require(PrepareP2168TerrainEgress(180, dimensions, converted) &&
               converted == target_dimensions,
           "2168 dimension data should preserve the projected height interval");
+  auto aliased_dimensions = dimensions;
+  require(convertP2225DimensionDataToP2168(aliased_dimensions, aliased_dimensions) ==
+              DimensionData2168Status::Converted && aliased_dimensions == target_dimensions,
+          "2168 dimension projection should support aliased output");
+
+  auto many_dimensions = "\x81\x02"s;
+  auto many_target_dimensions = many_dimensions;
+  for (unsigned index = 0; index < 257; ++index) {
+    many_dimensions.append(dimensions, 1, std::string::npos);
+    many_target_dimensions.append(dimensions, 1, dimensions.size() - 3);
+  }
+  require(convertP2225DimensionDataToP2168(many_dimensions, converted) ==
+              DimensionData2168Status::Malformed && converted == target_dimensions &&
+              ConvertP2225DimensionDataToP2193(many_dimensions, many_dimensions) ==
+                  P2193DimensionDataStatus::Converted && many_dimensions == many_target_dimensions,
+          "2168 caps dimension definitions at 256 and 2193 preserves the larger list");
+
   dimensions.back() = '\x01';
   require(!PrepareP2168TerrainEgress(180, dimensions, converted) &&
               !PrepareP2168TerrainEgress(136, request_mode, converted) &&
               converted == target_dimensions,
           "unsupported dimension settings and unrouted cache bodies should retain the output");
+  auto malformed_dimensions = dimensions + '\0';
+  const auto malformed_dimensions_input = malformed_dimensions;
+  require(convertP2225DimensionDataToP2168(malformed_dimensions, malformed_dimensions) ==
+              DimensionData2168Status::Malformed &&
+              ConvertP2225DimensionDataToP2193(malformed_dimensions, malformed_dimensions) ==
+                  P2193DimensionDataStatus::Malformed && malformed_dimensions == malformed_dimensions_input,
+          "a malformed dimension tail takes precedence over unsupported clouds and leaves aliased output intact");
 
   const auto truncated_storage = levelChunk(2, uniformSubChunk(source) + "\x09\x01"s);
   const auto missing_tail = levelChunk(1, uniformSubChunk(source));
