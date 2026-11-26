@@ -12,6 +12,8 @@
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkSystem.h"
+#include "mc/network/packet/InventoryContentPacket.h"
+#include "mc/network/packet/InventorySlotPacket.h"
 #include "mc/network/packet/PlayStatusPacket.h"
 
 #include <mutex>
@@ -21,6 +23,25 @@
 
 namespace magicstar {
 namespace {
+
+std::optional<packet_adapters::InventoryUpdateObservation> ReadNativeInventoryUpdate(
+    MinecraftPacketIds id, Packet const& packet
+) noexcept {
+    if (id == MinecraftPacketIds::InventorySlot) {
+        const auto& slot = static_cast<const InventorySlotPacket&>(packet);
+        return packet_adapters::InventoryUpdateObservation{
+            static_cast<std::uint8_t>(slot.mInventoryId), slot.mSlot};
+    }
+    if (id == MinecraftPacketIds::InventoryContent) {
+        const auto& content = static_cast<const InventoryContentPacket&>(packet);
+        const auto count = content.mSlots.get().size();
+        if (std::in_range<std::uint32_t>(count)) {
+            return packet_adapters::InventoryUpdateObservation{
+                static_cast<std::uint8_t>(content.mInventoryId), static_cast<std::uint32_t>(count)};
+        }
+    }
+    return {};
+}
 
 template <typename NativeSend>
 void SendLegacyNetworkSettings(
@@ -43,7 +64,7 @@ void SendLegacyNetworkSettings(
 
 } // namespace
 
-std::optional<LatestConnectionSelection> MagicStar::CaptureNativeInventoryResponse(
+std::optional<LatestConnectionSelection> MagicStar::CaptureNativeInventoryFeedback(
     NetworkSystem& network, NetworkIdentifier const& source
 ) noexcept {
     if (ProtocolRegistry::kCanonicalProtocol != 2225) return {};
@@ -111,20 +132,27 @@ void native::DispatchLatestSend(
     auto disposition = selected.disposition;
     if (disposition == LatestStartGameDisposition::PassOriginal) {
         std::optional<LatestConnectionSelection> observation;
-        if (id == MinecraftPacketIds::ItemStackResponse && recipientSubId == SubClientId::PrimaryClient &&
+        std::optional<packet_adapters::InventoryUpdateObservation> update;
+        const bool isUpdate = id == MinecraftPacketIds::InventoryContent || id == MinecraftPacketIds::InventorySlot;
+        if ((isUpdate || id == MinecraftPacketIds::ItemStackResponse) && recipientSubId == SubClientId::PrimaryClient &&
             packet.mSenderSubId == SubClientId::PrimaryClient && plugin.InventoryObservationEnabled()) {
-            observation = plugin.CaptureNativeInventoryResponse(origin.network, source);
+            observation = plugin.CaptureNativeInventoryFeedback(origin.network, source);
+            if (observation && isUpdate) update = ReadNativeInventoryUpdate(id, packet);
         }
         origin(source, packet, recipientSubId);
         if (observation && plugin.IsNativeInventoryObservationCurrent(*observation)) {
-            try {
-                BinaryStream stream;
-                packet.write(stream);
-                const auto responses = packet_adapters::ReadInventoryResponseObservation(stream.mBuffer);
-                if (responses && plugin.IsNativeInventoryObservationCurrent(*observation)) {
-                    plugin.ObserveInventoryResponses(*observation, *responses);
-                }
-            } catch (...) {} // Observation must not affect the original send.
+            if (update) {
+                plugin.ObserveInventoryUpdate(*observation, id, *update);
+            } else if (id == MinecraftPacketIds::ItemStackResponse) {
+                try {
+                    BinaryStream stream;
+                    packet.write(stream);
+                    const auto responses = packet_adapters::ReadInventoryResponseObservation(stream.mBuffer);
+                    if (responses && plugin.IsNativeInventoryObservationCurrent(*observation)) {
+                        plugin.ObserveInventoryResponses(*observation, *responses);
+                    }
+                } catch (...) {} // Observation must not affect the original send.
+            }
         }
         return;
     }
