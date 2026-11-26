@@ -1,0 +1,17 @@
+#pragma once
+
+namespace ll::mod {
+class NativeMod;
+}
+
+namespace magicstar::native {
+
+[[nodiscard]] bool validateP2225ToP1001Startup(ll::mod::NativeMod&);
+[[nodiscard]] bool validateP2225ToP2168Bootstrap(ll::mod::NativeMod&);
+
+bool probeP2225ToP2168StartGame(ll::mod::NativeMod&);
+bool probeP2225ToP2168InitialWorld(ll::mod::NativeMod&);
+
+[[nodiscard]] bool validateP2225BlockRegistry(ll::mod::NativeMod&);
+
+} // namespace magicstar::native

@@ -458,18 +458,6 @@ private:
     void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     std::atomic_bool mP2193LoginReady{false};
-    bool validateLatestStartGameAbi();
-    bool validateP2168StartGameAbi();
-    bool validateP2168InitialWorldAbi();
-    bool ValidateP2168BootstrapAbi();
-    bool validateLatestResourcePacksAbi();
-    bool validateLatestPlayerAuthInputAbi();
-    bool validateLatestPlayerMovementAbi();
-    bool validateLatestChunkAbi();
-    bool validateLatestInventoryAbi();
-    bool validateLatestInventoryTransactionAbi();
-    bool validateLatestPlayerListAbi();
-    bool validateP2225BlockRegistryAbi();
     // The protocol route takes ownership of the lock for the captured record.
     NetworkPeer::DataStatus PrepareP2193Ingress(
         IngressRecord&, LatestConnectionSelection const&, std::string&,
