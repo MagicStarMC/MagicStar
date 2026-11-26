@@ -70,7 +70,6 @@
 #    include "MagicStar/PacketAdapters/p2168_optional_bootstrap.h"
 #    include "MagicStar/PacketAdapters/p2168_level_event.h"
 #    include "MagicStar/PacketAdapters/p2168_legacy_telemetry.h"
-#    include "mc/network/RemoteConnector.h"
 #    include "MagicStar/PacketAdapters/p2168_position_tracking.h"
 #    include "MagicStar/PacketAdapters/p2168_actor.h"
 #    include "MagicStar/PacketAdapters/p2168_player_auth_input.h"
@@ -468,6 +467,8 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     {
         std::scoped_lock lock(mIngressMutex);
         mLatestLevelThread = std::this_thread::get_id();
+        // A retired peer can be the last witness keeping a deferred close ambiguous.
+        if (!mP2168Disconnects.empty()) PurgeExpiredIngressLocked();
         disconnects.swap(mP2168Disconnects);
     }
     for (auto& request : disconnects) DisconnectP2168Peer(std::move(request));
@@ -864,83 +865,6 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
   auto* record = mIngressConnections.findUnique(expected);
   return record && record->loginState == LatestLoginState::Forwarded ? record : nullptr;
 }
-
-void MagicStar::MarkLatestClosing(IngressRecord& record,
-                                  LatestConnectionSelection const& selected,
-                                  std::optional<P2168DisconnectRoute> p2168Route) {
-  if (record.loginState == LatestLoginState::Closing) return;
-  // Disconnect scheduling can allocate. Invalidate an in-flight publication
-  // before that step, keeping its slot occupied until the caller unwinds.
-  if (record.pending_start_game) record.pending_start_game->cancelled = true;
-  // Before admission, RequestNetworkSettings still owns the native version
-  // rejection. Only schedule a disconnect once MagicStar has taken the route.
-  if (record.protocol == 2168 && record.loginState != LatestLoginState::None) {
-    if (!p2168Route) {
-      const auto session = mSessions.lookup(record.identity.ownerKey);
-      p2168Route = session && session->protocol == 2168 &&
-                           session->connectionToken == record.identity.connectionToken &&
-                           session->state == SessionState::Authenticated
-                       ? P2168DisconnectRoute::Player : P2168DisconnectRoute::Transport;
-    }
-    mP2168Disconnects.push_back({selected, record.disconnect_source, *p2168Route});
-  }
-  record.loginState = LatestLoginState::Closing;
-  record.pending_start_game.reset();
-  record.p2168_recipes.close();
-  record.p2193_recipes.close();
-  (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
-}
-
-void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
-  // The level thread owns the native disconnect. A reconnect may have reused
-  // the endpoint since reception. Both the generation and native peer must match.
-  try {
-    if (isStopping()) return;
-    request.selection.disposition = LatestStartGameDisposition::Reject;
-    if (!request.source || !IsLatestConnectionCurrent(*request.source, request.selection)) return;
-    if (auto network = ll::service::getNetworkSystem()) {
-      {
-        std::scoped_lock lock(*network->mConnectionsMutex);
-        auto connection = network->getConnectionFromId(*request.source);
-        if (!connection) return;
-        const auto peer = connection->mBatchedPeer.lock();
-        const auto& expected = request.selection.peer;
-        if (!peer || !SameIngressPeer(peer, expected)) return;
-      }
-      if (!IsLatestConnectionCurrent(*request.source, request.selection)) return;
-      if (request.route == P2168DisconnectRoute::Player) {
-        if (auto handler = ll::service::getServerNetworkHandler()) {
-          handler->disconnectClient(*request.source, SubClientId::PrimaryClient,
-                                    Connection::DisconnectFailReason::BadPacket);
-          return;
-        }
-      }
-      if (const auto& connector = network->mRemoteConnector) {
-        connector->closeNetworkConnection(*request.source);
-        return;
-      }
-    }
-  } catch (...) {}
-  // A transient service failure must not strand an admitted peer in Closing.
-  try {
-    std::scoped_lock lock(mIngressMutex);
-    const auto* record = mIngressConnections.findExact(request.selection);
-    if (record && record->loginState == LatestLoginState::Closing) {
-      mP2168Disconnects.push_back(std::move(request));
-    }
-  } catch (...) {}
-}
-
-void MagicStar::RejectLatestIngressSelection(
-    LatestConnectionSelection const& expected) noexcept {
-  try {
-    std::scoped_lock lock(mIngressMutex);
-    if (auto* record = mIngressConnections.findExact(expected)) {
-      MarkLatestClosing(*record, expected);
-    }
-  } catch (...) {}
-}
-
 
 bool MagicStar::InventoryObservationEnabled() const noexcept {
   static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_OBSERVATION");

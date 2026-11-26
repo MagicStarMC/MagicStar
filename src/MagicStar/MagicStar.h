@@ -216,7 +216,9 @@ struct P2193PreparedInventoryIngress {
 enum class P2168DisconnectRoute { Transport, Player };
 
 struct P2168DisconnectRequest {
-    LatestConnectionSelection selection;
+    std::weak_ptr<BatchedNetworkPeer> peer;
+    std::uint64_t sequence;
+    SessionIdentity identity;
     std::shared_ptr<const NetworkIdentifier> source;
     P2168DisconnectRoute route;
 };
@@ -545,6 +547,7 @@ private:
         P2193RecipeState::PendingPacket&, P2193RecipeState::Catalog&);
     void MarkLatestClosing(IngressRecord&, LatestConnectionSelection const&,
                            std::optional<P2168DisconnectRoute> = std::nullopt);
+    IngressIdentityStatus CheckP2168DisconnectLocked(IngressSelection<BatchedNetworkPeer> const&);
     void DisconnectP2168Peer(P2168DisconnectRequest) noexcept;
     std::vector<P2168DisconnectRequest> mP2168Disconnects;
     // Caller holds mIngressMutex through the associated phase transition.
