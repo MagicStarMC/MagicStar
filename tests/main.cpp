@@ -18,6 +18,7 @@ void runStartGameCodecTests();
 void runPreviewStartupTests();
 void runPreviewIngressTests();
 void runPreviewInventoryPublicationTests();
+void runPreviewWorldControlsTests();
 void runTerrainChunkDeliveryTests();
 void runSharedPlayPacketsTests();
 void runChatCommands2193Tests();
@@ -58,6 +59,7 @@ int main() {
         magicstar::tests::runPreviewStartupTests();
         magicstar::tests::runPreviewIngressTests();
         magicstar::tests::runPreviewInventoryPublicationTests();
+        magicstar::tests::runPreviewWorldControlsTests();
         magicstar::tests::runTerrainChunkDeliveryTests();
         magicstar::tests::runSharedPlayPacketsTests();
         magicstar::tests::runChatCommands2193Tests();
