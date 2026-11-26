@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MagicStar/Common/VarUInt.h"
+
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -46,8 +48,8 @@ public:
         }
     }
 
-    std::uint32_t var32() { return static_cast<std::uint32_t>(unsignedVar(32)); }
-    std::uint64_t var64() { return unsignedVar(64); }
+    std::uint32_t var32() { return unsignedVar<std::uint32_t>(); }
+    std::uint64_t var64() { return unsignedVar<std::uint64_t>(); }
 
     std::int32_t signed32() {
         auto value = var32();
@@ -108,25 +110,12 @@ private:
         return value;
     }
 
-    std::uint64_t unsignedVar(unsigned bits) {
-        std::uint64_t value = 0;
-        for (unsigned shift = 0; shift < bits; shift += 7) {
-            auto next = byte();
-            auto payload = static_cast<std::uint64_t>(next & 0x7fU);
-            if (!mValid || (bits - shift < 7 && payload >= (std::uint64_t{1} << (bits - shift)))) {
-                mValid = false;
-                return 0;
-            }
-            value |= payload << shift;
-            if ((next & 0x80U) == 0) {
-                if (shift != 0 && payload == 0) {
-                    mValid = false;
-                }
-                return value;
-            }
-        }
-        mValid = false;
-        return 0;
+    template <typename UInt>
+    UInt unsignedVar() {
+        if (!mValid) return 0;
+        const auto decoded = binary::decodeVarUInt<UInt>(mBody, mOffset);
+        mValid = decoded.valid;
+        return decoded.value;
     }
 
     std::string_view mBody;

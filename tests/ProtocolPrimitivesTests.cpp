@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/StartGameSnapshot.h"
 #include "MagicStar/PacketAdapters/network_nbt_reader.h"
 #include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
 
@@ -21,13 +22,13 @@ void require(bool condition, char const* message) {
     }
 }
 
-void requireRejectedVar32(std::string_view bytes, std::size_t consumed) {
+void requireRejectedVar32(std::string_view bytes, std::size_t consumed, std::uint32_t cursorValue = 0) {
     std::size_t offset = 0;
     require(!readVarUInt<std::uint32_t>(bytes, offset) && offset == consumed,
             "wire VarUInt32 accepted malformed data or consumed the wrong span");
 
     StartGameCursor cursor(bytes);
-    (void)cursor.var32();
+    require(cursor.var32() == cursorValue, "invalid VarUInt32 changed the cursor value");
     require(!cursor.valid() && !cursor.finished() && cursor.offset() == consumed,
             "cursor VarUInt32 did not stop at the malformed byte");
     (void)cursor.byte();
@@ -60,7 +61,7 @@ void runProtocolPrimitivesTests() {
             "cursor VarUInt32 lost the full-width value or consumed the next field");
     require(varCursor.var32() == 127 && varCursor.finished(), "cursor did not finish at the end of a VarUInt32");
 
-    requireRejectedVar32(std::string_view("\x81\x00\x01", 3), 2); // Nonminimal 1
+    requireRejectedVar32(std::string_view("\x81\x00\x01", 3), 2, 1); // Nonminimal 1
     requireRejectedVar32(std::string_view("\x80\x80\x80\x80\x10\x01", 6), 5); // Width overflow
     requireRejectedVar32(std::string_view("\x80", 1), 1); // Truncated
     requireRejectedVar32(std::string_view("\x80\x80\x80\x80\x80\x01", 6), 5); // Unterminated at width limit
@@ -73,6 +74,19 @@ void runProtocolPrimitivesTests() {
     StartGameCursor var64Cursor(maxVar64);
     var64Cursor.var64();
     require(var64Cursor.finished(), "cursor rejected the full-width VarUInt64");
+
+    constexpr std::string_view redundantSigned64("\x81\x81\x00\x01", 4);
+    StartGameCursor signedCursor(redundantSigned64);
+    require(signedCursor.signed64() == -65 && !signedCursor.valid() && signedCursor.offset() == 3,
+            "nonminimal signed VarInt64 changed the cursor's accumulated value or consumed the next field");
+    require(signedCursor.var64() == 0 && signedCursor.offset() == 3,
+            "failed VarInt64 cursor consumed another field");
+
+    packet_adapters::detail::StartGameWriter writer;
+    writer.varUInt32(std::numeric_limits<std::uint32_t>::max());
+    writer.varUInt64(std::numeric_limits<std::uint64_t>::max());
+    require(writer.bytes == std::string(maxVar32.substr(0, 5)).append(maxVar64),
+            "StartGame writer changed a maximum-width VarUInt encoding");
 
     StartGameCursor stringCursor(std::string_view("\x02\x7f", 2));
     stringCursor.string();

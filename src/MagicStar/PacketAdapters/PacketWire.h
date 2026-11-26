@@ -1,38 +1,20 @@
 #pragma once
 
+#include "MagicStar/Common/VarUInt.h"
+
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <type_traits>
 
 namespace magicstar::packet_adapters::wire {
 
 template <typename UInt>
 [[nodiscard]] inline std::optional<UInt> readVarUInt(std::string_view bytes, std::size_t& offset) {
-    static_assert(std::is_unsigned_v<UInt> && (sizeof(UInt) == 4 || sizeof(UInt) == 8));
-    constexpr unsigned bits = std::numeric_limits<UInt>::digits;
-    UInt value = 0;
-    for (unsigned shift = 0; shift < bits; shift += 7) {
-        if (offset >= bytes.size()) {
-            return std::nullopt;
-        }
-        auto byte = static_cast<std::uint8_t>(bytes[offset++]);
-        auto payload = static_cast<UInt>(byte & 0x7fU);
-        if (bits - shift < 7 && payload >= (UInt{1} << (bits - shift))) {
-            return std::nullopt;
-        }
-        value |= payload << shift;
-        if ((byte & 0x80U) == 0) {
-            if (shift != 0 && payload == 0) {
-                return std::nullopt;
-            }
-            return value;
-        }
-    }
-    return std::nullopt;
+    const auto decoded = binary::decodeVarUInt<UInt>(bytes, offset);
+    if (!decoded.valid) return std::nullopt;
+    return decoded.value;
 }
 
 template <unsigned Bits>
@@ -68,11 +50,7 @@ template <unsigned Bits>
 }
 
 inline void appendVarUInt32(std::string& bytes, std::uint32_t value) {
-    while (value >= 0x80U) {
-        bytes.push_back(static_cast<char>((value & 0x7fU) | 0x80U));
-        value >>= 7;
-    }
-    bytes.push_back(static_cast<char>(value));
+    binary::appendVarUInt(bytes, value);
 }
 
 } // namespace magicstar::packet_adapters::wire
