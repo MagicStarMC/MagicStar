@@ -9,15 +9,9 @@
 
 namespace magicstar::packet_adapters::preview_ingress {
 
+using preview_wire::BodyCheck;
+using preview_wire::BodyDisposition;
 using preview_wire::WireModel;
-
-enum class BodyDisposition { Accepted, InvalidBody, CannotRepresent, CapacityExceeded };
-
-struct BodyCheck {
-    BodyDisposition disposition = BodyDisposition::Accepted;
-    const char* diagnostic = nullptr;
-    explicit operator bool() const { return disposition == BodyDisposition::Accepted; }
-};
 
 inline constexpr auto kChangedInputFlag = 65;
 

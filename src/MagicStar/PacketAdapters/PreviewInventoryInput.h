@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/PreviewInventoryModel.h"
 #include "MagicStar/PacketAdapters/PreviewPlayerMovement.h"
 #include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
 
@@ -19,10 +20,10 @@ namespace magicstar::packet_adapters::preview_ingress {
 // Keep the same per-request wire budget as legacy inventory ingress.
 inline constexpr std::size_t kStackRequestBodyBudget = 64 * 1024 - 3;
 inline constexpr std::size_t kTransactionBodyBudget = 64 * 1024;
-inline constexpr std::uint8_t kFirstChangedContainer = 67;
-inline constexpr std::uint8_t kVirtualContainer = 71;
+using preview_inventory::kFirstChangedContainer;
 inline constexpr std::uint8_t kChangedAction = 18;
-using ChangedContainers = std::array<bool, kVirtualContainer - kFirstChangedContainer + 1>;
+using ChangedContainers =
+    std::array<bool, preview_inventory::kLastPreviewContainer - kFirstChangedContainer + 1>;
 
 enum class StackRequestModel { Legacy2168And2193, P2225, P2259 };
 enum class InventoryPacket { Transaction, PlayerAuthInput, StackRequest };
@@ -108,9 +109,9 @@ inline StackRequestModel StackModel(WireModel source) {
 
 inline std::uint8_t LastContainer(StackRequestModel source) {
     switch (source) {
-    case StackRequestModel::Legacy2168And2193: return kFirstChangedContainer - 1;
-    case StackRequestModel::P2225: return kVirtualContainer - 1;
-    case StackRequestModel::P2259: return kVirtualContainer;
+    case StackRequestModel::Legacy2168And2193: return preview_inventory::kLastSharedContainer;
+    case StackRequestModel::P2225: return preview_inventory::LastSourceContainer(WireModel::P2225);
+    case StackRequestModel::P2259: return preview_inventory::LastSourceContainer(WireModel::P2259);
     }
     throw std::logic_error("unknown stack wire model");
 }
