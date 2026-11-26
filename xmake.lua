@@ -87,6 +87,7 @@ target("MagicStar")
         "src/MagicStar/Native/P2193PacketEgress.cpp",
         "src/MagicStar/Native/P2193PacketIngress.cpp",
         "src/MagicStar/Native/P2225BlockRegistryValidation.cpp",
+        "src/MagicStar/Native/P2225CompatibilityChecks.cpp",
         "src/MagicStar/Native/PacketBroadcast.cpp",
         "src/MagicStar/Native/PacketEgress.cpp",
         "src/MagicStar/Native/PacketIngress.cpp",
