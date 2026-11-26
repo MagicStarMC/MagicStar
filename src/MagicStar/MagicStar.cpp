@@ -26,11 +26,11 @@
 #include "mc/network/connection/DisconnectFailReason.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/Common/PacketCursor.h"
 #    include "MagicStar/Native/P2225CompatibilityChecks.h"
 #    include "MagicStar/Native/PacketBodyDigest.h"
 #    include "MagicStar/PacketAdapters/p2168_inventory.h"
 #    include "MagicStar/PacketAdapters/p2168_legacy_telemetry.h"
-#    include "MagicStar/PacketAdapters/p2168_level_event.h"
 #    include "MagicStar/PacketAdapters/p2168_position_tracking.h"
 #    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
 #    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
@@ -834,7 +834,7 @@ void MagicStar::ObserveP2168Telemetry(LatestConnectionSelection const& selected,
 }
 
 void MagicStar::ObserveP2168FilteredLevelEvent(
-    LatestConnectionSelection const& selected, packet_adapters::P2168LevelEventStatus status,
+    LatestConnectionSelection const& selected, packet_adapters::LegacyLevelEventStatus status,
     std::string_view body) noexcept {
   try {
     {

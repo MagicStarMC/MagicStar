@@ -405,7 +405,7 @@ void native::SendP2168Packet(
                 static_cast<unsigned>(packet.mSenderSubId) != 0) {
               break;
             }
-            using Status = packet_adapters::P2168LevelEventStatus;
+            using Status = packet_adapters::LegacyLevelEventStatus;
             const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(nativeBody(), target);
             success = event_status == Status::kValidated;
             // A valid presentation effect may have no verified 2168 mapping.
@@ -417,8 +417,8 @@ void native::SendP2168Packet(
           }
           case MinecraftPacketIds::LevelEventGeneric:
             if (recipientSubId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient) {
-              using Status = packet_adapters::P2168LevelEventStatus;
-              const auto status = packet_adapters::InspectP2168LevelEventGeneric(nativeBody());
+              using Status = packet_adapters::LegacyLevelEventStatus;
+              const auto status = packet_adapters::InspectP2225LegacyLevelEventGeneric(nativeBody());
               success = status == Status::kValidated;
               omitted = status == Status::kUnsupported;
               if (success) target = nativeBody();
