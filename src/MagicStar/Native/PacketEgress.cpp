@@ -10,6 +10,8 @@
 #include "MagicStar/PacketAdapters/p2168_native_bootstrap.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
+#include "mc/network/NetworkConnection.h"
+#include "mc/network/NetworkSystem.h"
 #include "mc/network/packet/PlayStatusPacket.h"
 
 #include <mutex>
@@ -41,20 +43,48 @@ void SendLegacyNetworkSettings(
 
 } // namespace
 
+std::optional<LatestConnectionSelection> MagicStar::CaptureNativeInventoryResponse(
+    NetworkSystem& network, NetworkIdentifier const& source
+) noexcept {
+    if (ProtocolRegistry::kCanonicalProtocol != 2225) return {};
+    try {
+        LatestConnectionSelection observation;
+        {
+            std::scoped_lock lock(*network.mConnectionsMutex);
+            if (const auto* connection = network.getConnectionFromId(source)) {
+                observation.peer = connection->mBatchedPeer.lock();
+            }
+        }
+        if (!observation.peer) return {};
+
+        // NetherNet send identifiers can carry a different endpoint token than the ingress binding.
+        std::scoped_lock lock(mIngressMutex);
+        if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return {};
+        const auto* record = mIngressConnections.findPeer(observation.peer.get());
+        if (!record || record->protocol != ProtocolRegistry::kCanonicalProtocol || record->sequence == 0) return {};
+        observation.protocol = record->protocol;
+        observation.sequence = record->sequence;
+        observation.connection_identity = record->identity;
+        if (mIngressConnections.findUnique(observation) != record ||
+            !mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken,
+                                       record->protocol)) return {};
+        return observation;
+    } catch (...) {
+        return {};
+    }
+}
+
 bool MagicStar::IsNativeInventoryObservationCurrent(LatestConnectionSelection const& selected) noexcept {
     if (ProtocolRegistry::kCanonicalProtocol != 2225 || selected.protocol != ProtocolRegistry::kCanonicalProtocol ||
-        selected.disposition != LatestStartGameDisposition::PassOriginal || selected.sequence == 0) {
+        selected.disposition != LatestStartGameDisposition::PassOriginal || selected.sequence == 0 || !selected.peer) {
         return false;
     }
     try {
         std::scoped_lock lock(mIngressMutex);
         if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return false;
 
-        // A canonical passthrough snapshot carries a generation without pinning its peer.
         const auto& identity = selected.connection_identity;
-        const auto current = mIngressConnections.findIdentity(identity);
-        return current.record && current.record->sequence == selected.sequence &&
-               current.record->protocol == selected.protocol && IngressLedger::retain(current.address, *current.record) &&
+        return mIngressConnections.findUnique(selected) &&
                mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol);
     } catch (...) {
         return false;
@@ -80,19 +110,19 @@ void native::DispatchLatestSend(
     auto id = packet.getId();
     auto disposition = selected.disposition;
     if (disposition == LatestStartGameDisposition::PassOriginal) {
-        const bool observe = id == MinecraftPacketIds::ItemStackResponse &&
-                             recipientSubId == SubClientId::PrimaryClient &&
-                             packet.mSenderSubId == SubClientId::PrimaryClient &&
-                             plugin.InventoryObservationEnabled() &&
-                             plugin.IsNativeInventoryObservationCurrent(selected);
+        std::optional<LatestConnectionSelection> observation;
+        if (id == MinecraftPacketIds::ItemStackResponse && recipientSubId == SubClientId::PrimaryClient &&
+            packet.mSenderSubId == SubClientId::PrimaryClient && plugin.InventoryObservationEnabled()) {
+            observation = plugin.CaptureNativeInventoryResponse(origin.network, source);
+        }
         origin(source, packet, recipientSubId);
-        if (observe && plugin.IsNativeInventoryObservationCurrent(selected)) {
+        if (observation && plugin.IsNativeInventoryObservationCurrent(*observation)) {
             try {
                 BinaryStream stream;
                 packet.write(stream);
                 const auto responses = packet_adapters::ReadInventoryResponseObservation(stream.mBuffer);
-                if (responses && plugin.IsNativeInventoryObservationCurrent(selected)) {
-                    plugin.ObserveInventoryResponses(selected, *responses);
+                if (responses && plugin.IsNativeInventoryObservationCurrent(*observation)) {
+                    plugin.ObserveInventoryResponses(*observation, *responses);
                 }
             } catch (...) {} // Observation must not affect the original send.
         }
