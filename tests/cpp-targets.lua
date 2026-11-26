@@ -29,6 +29,8 @@ local protocol_sources = {
     path.join(suites, "PreviewWorldControlsTests.cpp"),
     path.join(suites, "PreviewCommandAudioTests.cpp"),
     path.join(suites, "PreviewPresentationStateTests.cpp"),
+    path.join(suites, "PreviewBackendProjectionTests.cpp"),
+    path.join(src, "MagicStar/PacketAdapters/PreviewBackendProjection.cpp"),
     path.join(suites, "TerrainChunkDeliveryTests.cpp"),
     path.join(suites, "SharedPlayPacketsTests.cpp"),
     path.join(suites, "ChatCommands2193Tests.cpp"),
