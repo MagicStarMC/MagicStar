@@ -134,6 +134,14 @@ void runP2193TelemetryAttributesTests() {
   const auto legacyLayer = fromHex("00010d6d696e6563726166743a666f670000fdffffff0000603f010000");
   require(ConvertP2225AttributeLayerToP2193(layer, output) == Attribute::kConverted && output == legacyLayer,
           "each legacy layer receives its absent noise-name optional");
+  const auto layerFields = layer.substr(2, layer.size() - 3);
+  const auto legacyLayerFields = legacyLayer.substr(2, legacyLayer.size() - 3);
+  auto multipleLayers = fromHex("0002") + layerFields + '\1' + boolean + layerFields + '\1' + color;
+  const auto projectedLayers = fromHex("0002") + legacyLayerFields + '\1' + legacyBoolean +
+                               legacyLayerFields + '\0';
+  require(ConvertP2225AttributeLayerToP2193(multipleLayers, multipleLayers) ==
+              Attribute::kConvertedWithOmissions && multipleLayers == projectedLayers,
+          "each layer retains its own projected count and absent noise name with aliased output");
   for (const auto bytes : {"0000"sv, "010d6d696e6563726166743a666f6700fdffffff0000603f0100"sv,
                            "030d6d696e6563726166743a666f67000201610b636c6f75645f636f6c6f72"sv}) {
     auto shared = fromHex(bytes);

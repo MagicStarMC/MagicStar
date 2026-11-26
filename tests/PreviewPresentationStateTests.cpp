@@ -129,6 +129,13 @@ void checkTextAndAttributes() {
                                                     output, attributes).disposition ==
                     BodyDisposition::CannotRepresent && output == shared && attributes.string_operands == 1,
             "expose the preview operand while guarding the fixed model");
+    attributes = {3, 0};
+    const auto malformed = presentation::ProjectAttributeLayer(stringOperand + '\0', WireModel::P2259,
+                                                               WireModel::P2225, output, attributes);
+    require(malformed.disposition == BodyDisposition::InvalidBody && malformed.diagnostic &&
+                std::string_view(malformed.diagnostic) == "invalid attribute layer body end" &&
+                output == shared && attributes.kind == 3 && attributes.string_operands == 0,
+            "reject a trailing byte before projecting preview-only operands and preserve caller results");
 }
 
 } // namespace
