@@ -1,7 +1,13 @@
 #pragma once
 
+#include <bit>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
 #include "MagicStar/PacketAdapters/P2225ActorData.h"
-#include "MagicStar/PacketAdapters/P2225Inventory.h"
+#include "MagicStar/PacketAdapters/p2225_actor.h"
 
 namespace magicstar::packet_adapters {
 
@@ -12,14 +18,10 @@ namespace magicstar::packet_adapters {
     using Status = P2225ActorDataConversionStatus;
     if (body.size() > kP2225ActorDataBodyBudget) { return Status::TooLarge; }
     detail::StartGameCursor cursor(body);
-    cursor.var64();
-    cursor.var64();
-    if (!cursor.valid()) { return Status::Malformed; }
-    auto itemOffset = cursor.offset();
-    detail::P2225InventoryCursor itemCursor(body.substr(itemOffset));
-    P2225ItemInstanceNewView source;
-    if (!ReadP2225ItemInstanceNew(itemCursor, source)) { return Status::Malformed; }
-    auto itemBytes = itemCursor.offset();
+    detail::P2225ActorEnvelope view;
+    if (!detail::ReadP2225AddItemActorPrefix(body, cursor, view)) { return Status::Malformed; }
+    const auto metadataOffset = cursor.offset();
+    const auto& source = view.item;
     auto itemId = static_cast<std::int32_t>(source.item_id);
     auto extra = source.user_data;
     auto mapped = source.block_network_id == 0 ? std::optional<std::uint32_t>{0}
@@ -39,11 +41,6 @@ namespace magicstar::packet_adapters {
         wire::appendVarUInt32(item, static_cast<std::uint32_t>(extra.size()));
         item.append(extra);
     }
-    cursor.skip(itemBytes);
-    auto positionOffset = cursor.offset();
-    for (unsigned scalar = 0; scalar < 6; ++scalar) { cursor.finiteFloat(); }
-    auto metadataOffset = cursor.offset();
-    if (!cursor.valid()) { return Status::Malformed; }
     auto metadata = detail::projectP2225ActorMetadataToP1001(body, cursor);
     if (!metadata.complete) { return metadata.status; }
     auto fishingOffset = cursor.offset();
@@ -58,8 +55,8 @@ namespace magicstar::packet_adapters {
         converted.append(bytes);
         return true;
     };
-    if (!append(body.substr(0, itemOffset)) || !append(item)
-        || !append(body.substr(positionOffset, metadataOffset - positionOffset))
+    if (!append(body.substr(0, view.item_offset)) || !append(item)
+        || !append(body.substr(view.item_end, metadataOffset - view.item_end))
         || !append(metadata.bytes) || !append(body.substr(fishingOffset))) { return Status::TooLarge; }
     output.swap(converted);
     return Status::Converted;
