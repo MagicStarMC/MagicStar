@@ -1,4 +1,5 @@
 #include "fixtures/arch182_chest_minecart_add_actor.h"
+#include "fixtures/arch185_grindstone_request.h"
 #include "MagicStar/PacketAdapters/p2168_actor.h"
 #include "MagicStar/PacketAdapters/p2168_ingress.h"
 #include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
@@ -302,6 +303,23 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
     };
     checkInventory(30, transaction);
     checkInventory(147, stackRequests);
+
+    auto grindstoneResolvers = equipmentResolvers;
+    grindstoneResolvers.item.named =
+        [](std::string_view name, std::uint32_t metadata) -> std::optional<ItemIdentity> {
+            if (name != "minecraft:iron_pickaxe" || metadata != 0) return std::nullopt;
+            return ItemIdentity{std::string(name), 0};
+        };
+    InventoryRequestObservation grindstoneObservation;
+    const auto grindstone = prepare(
+        147, fixtures::kP2168GrindstoneRequestSource, player, grindstoneResolvers, &grindstoneObservation);
+    std::string expectedGrindstone("\x93\x01", 2);
+    expectedGrindstone.append(fixtures::kP2168GrindstoneRequestNative);
+    require(grindstone.commit == Commit::BoundPlayerAndItemBinding &&
+                grindstone.replacement == expectedGrindstone &&
+                grindstoneObservation.total == 1 && grindstoneObservation.captured().size() == 1 &&
+                grindstoneObservation.captured().front() == -7,
+            "the captured 2168 grindstone request reaches BDS byte-exactly with request ID -7");
 
     const std::string prefix(8 * 4, '\0');
     const std::string motion(3 + 2 * 4 + 1 + 3 * 4, '\0');
