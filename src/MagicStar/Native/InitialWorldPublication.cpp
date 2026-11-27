@@ -364,7 +364,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       projected = packet_adapters::PrepareP2193WorldPayload(
           route, std::move(stream.mBuffer),
           {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase,
-           selected.chestMinecart ? displayBlockActor : std::nullopt});
+           selected.minecart ? &selected.minecart->display : nullptr});
     }
     if (projected.disposition != Disposition::Forward) {
       if (projected.disposition == Disposition::Skip) rejected.stage = nullptr;
@@ -383,7 +383,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   if (publication == Disposition::Reject) return {publication, {}};
   rejected.stage = nullptr;
   if (publication != Disposition::Forward) return {publication, {}};
-  return {Disposition::Forward, std::move(outgoing), std::move(selected.chestMinecart)};
+  return {Disposition::Forward, std::move(outgoing), std::move(selected.minecart)};
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
@@ -402,20 +402,20 @@ packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
 
 bool MagicStar::CommitP2193ActorSend(
     LatestConnectionSelection const& expected, Packet const& packet, MinecraftPacketIds id,
-    P2193WorldPublication::ChestMinecartIdentity const& chestMinecart) {
+    MinecartIdentities::Identity const& minecart) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record) return false;
-  auto& world = record->p2193_world;
+  auto& minecarts = record->p2193_world.minecarts();
   if (id == MinecraftPacketIds::AddActor) {
     const auto& actor = static_cast<const AddActorPacket&>(packet);
     // A native send can reenter with SetActorData for the actor being announced.
-    world.publishActorIdentity(actor.mEntityId.get().rawID, actor.mRuntimeId.get().rawID, actor.mActorType.get());
+    minecarts.publish(actor.mEntityId.get().rawID, actor.mRuntimeId.get().rawID, actor.mActorType.get());
   } else if (id == MinecraftPacketIds::RemoveActor) {
     const auto& actor = static_cast<const RemoveActorPacket&>(packet);
-    world.removeActorIdentity(actor.mEntityId.get().rawID);
+    minecarts.remove(actor.mEntityId.get().rawID);
   }
-  return !chestMinecart || world.isChestMinecartCurrent(chestMinecart);
+  return !minecart || minecarts.contains(minecart);
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
@@ -470,8 +470,8 @@ void MagicStar::SendP2193WorldPacket(
       if (prepared.disposition == Disposition::Skip) return;
       if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
         const auto id = static_cast<MinecraftPacketIds>(route.wireId);
-        if ((id == MinecraftPacketIds::AddActor || id == MinecraftPacketIds::RemoveActor || prepared.chestMinecart) &&
-            !CommitP2193ActorSend(selected, packet, id, prepared.chestMinecart)) return;
+        if ((id == MinecraftPacketIds::AddActor || id == MinecraftPacketIds::RemoveActor || prepared.minecart) &&
+            !CommitP2193ActorSend(selected, packet, id, prepared.minecart)) return;
         origin(source, *prepared.packet, recipientSubId);
         if (id == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
           if (const auto responses = packet_adapters::ReadInventoryResponseObservation(prepared.packet->body()))

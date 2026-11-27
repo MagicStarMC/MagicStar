@@ -83,7 +83,7 @@ void native::SendP2168Packet(
     const auto disposition = selected.disposition;
     std::optional<packet_adapters::P1001BodyPacket> converted;
     bool omitted = false;
-    std::optional<std::uint64_t> chestMinecartUpdate;
+    MinecartIdentities::Identity minecartUpdate;
     const bool primary = recipientSubId == SubClientId::PrimaryClient &&
                          packet.mSenderSubId == SubClientId::PrimaryClient;
     const auto skipUnadapted = [&] {
@@ -281,9 +281,9 @@ void native::SendP2168Packet(
         }
         if (id == MinecraftPacketIds::RemoveActor) {
           const auto& removal = static_cast<const RemoveActorPacket&>(packet);
-          plugin.RemoveP2168ChestMinecart(selected, removal.mEntityId.get().rawID);
+          plugin.RemoveP2168Minecart(selected, removal.mEntityId.get().rawID);
         } else if (id == MinecraftPacketIds::ChangeDimension) {
-          plugin.ClearP2168ChestMinecarts(selected);
+          plugin.ClearP2168Minecarts(selected);
         }
         origin(source, packet, recipientSubId);
         return;
@@ -585,17 +585,15 @@ void native::SendP2168Packet(
                               Converted;
             break;
           case MinecraftPacketIds::SetActorData: {
-            const auto& body = nativeBody();
-            std::string_view actor_type;
             const auto& update = static_cast<const SetActorDataPacket&>(packet);
             if (primary && std::ranges::any_of(*update.mPackedItems, [](const auto& item) {
                   return item && item->getId() == static_cast<DataItem::ID>(ActorDataIDs::DisplayTileRuntimeId) &&
                          item->getType() == DataItemType::Int;
-                }) && plugin.IsP2168ChestMinecart(selected, update.mId.get().rawID)) {
-              actor_type = packet_adapters::kP2168ChestMinecartType;
-              chestMinecartUpdate = update.mId.get().rawID;
+                })) {
+              minecartUpdate = plugin.CaptureP2168Minecart(selected, update.mId.get().rawID);
             }
-            success = packet_adapters::ConvertP2225ActorDataToP2168(body, target, actor_type) ==
+            success = packet_adapters::ConvertP2225ActorDataToP2168(
+                          nativeBody(), target, minecartUpdate ? &minecartUpdate->display : nullptr) ==
                       packet_adapters::P2225ActorDataConversionStatus::Converted;
             break;
           }
@@ -680,7 +678,7 @@ void native::SendP2168Packet(
         if (!plugin.PublishP2168ActorIdentity(selected, spawn.mEntityId.get().rawID,
                                               spawn.mRuntimeId.get().rawID, spawn.mActorType.get())) return;
       }
-      if (chestMinecartUpdate && !plugin.IsP2168ChestMinecart(selected, *chestMinecartUpdate)) return;
+      if (minecartUpdate && !plugin.IsP2168MinecartCurrent(selected, minecartUpdate)) return;
       origin(source, *converted, recipientSubId);
       if (inventoryResponses) plugin.ObserveInventoryResponses(selected, *inventoryResponses);
       plugin.ObserveInventoryUpdate(selected, id, converted->body());
@@ -699,36 +697,36 @@ bool MagicStar::PublishP2168ActorIdentity(LatestConnectionSelection const& expec
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
   if (!record) return false;
-  auto& minecarts = record->p2168_chest_minecarts;
-  std::erase_if(minecarts, [&](const auto& actor) {
-    return actor.unique_id == unique_id || actor.runtime_id == runtime_id;
-  });
   // Native send can reenter with the first SetActorData for this actor.
-  if (actor_type == packet_adapters::kP2168ChestMinecartType) {
-    minecarts.push_back({unique_id, runtime_id});
-  }
+  record->p2168_minecarts.publish(unique_id, runtime_id, actor_type);
   return true;
 }
 
-bool MagicStar::IsP2168ChestMinecart(LatestConnectionSelection const& expected, std::uint64_t runtime_id) {
+MinecartIdentities::Identity MagicStar::CaptureP2168Minecart(
+    LatestConnectionSelection const& expected, std::uint64_t runtime_id) {
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
-  return record && std::ranges::any_of(record->p2168_chest_minecarts, [&](const auto& actor) {
-    return actor.runtime_id == runtime_id;
-  });
+  return record ? record->p2168_minecarts.find(runtime_id) : nullptr;
 }
 
-void MagicStar::RemoveP2168ChestMinecart(LatestConnectionSelection const& expected, std::int64_t unique_id) {
+bool MagicStar::IsP2168MinecartCurrent(
+    LatestConnectionSelection const& expected, MinecartIdentities::Identity const& minecart) {
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
+  return record && record->p2168_minecarts.contains(minecart);
+}
+
+void MagicStar::RemoveP2168Minecart(LatestConnectionSelection const& expected, std::int64_t unique_id) {
   std::scoped_lock lock(mIngressMutex);
   if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
-    std::erase_if(record->p2168_chest_minecarts, [&](const auto& actor) { return actor.unique_id == unique_id; });
+    record->p2168_minecarts.remove(unique_id);
   }
 }
 
-void MagicStar::ClearP2168ChestMinecarts(LatestConnectionSelection const& expected) {
+void MagicStar::ClearP2168Minecarts(LatestConnectionSelection const& expected) {
   std::scoped_lock lock(mIngressMutex);
   if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
-    record->p2168_chest_minecarts.clear();
+    record->p2168_minecarts.clear();
   }
 }
 
