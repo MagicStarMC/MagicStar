@@ -637,7 +637,7 @@ bool MagicStar::PublishP2193DimensionChange(
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record || record->protocol != 2193 || !record->p2193_world.spawnForwarded()) return false;
   record->p2193_dimension_transition.publish(change);
-  record->p2193_world.clearChestMinecarts();
+  record->p2193_world.minecarts().clear();
   return true;
 }
 

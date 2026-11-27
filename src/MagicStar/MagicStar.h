@@ -34,6 +34,7 @@
 #    include "MagicStar/PacketAdapters/p2168_item.h"
 #    include "MagicStar/PacketAdapters/p2193_item.h"
 #    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
+#    include "MagicStar/Runtime/MinecartIdentities.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
 #    include "MagicStar/Runtime/P2193SoundOutbox.h"
@@ -149,7 +150,7 @@ enum class P2193InventoryStatus;
 struct P2193PreparedWorldPacket {
   packet_adapters::P2193WorldSendDisposition disposition = packet_adapters::P2193WorldSendDisposition::Reject;
   std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
-  P2193WorldPublication::ChestMinecartIdentity chestMinecart{};
+  MinecartIdentities::Identity minecart{};
 };
 enum class LatestStartGameDisposition {
   PassOriginal,
@@ -344,9 +345,10 @@ public:
     void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
     bool PublishP2168ActorIdentity(LatestConnectionSelection const&, std::int64_t unique_id,
                                   std::uint64_t runtime_id, std::string_view actor_type);
-    bool IsP2168ChestMinecart(LatestConnectionSelection const&, std::uint64_t runtime_id);
-    void RemoveP2168ChestMinecart(LatestConnectionSelection const&, std::int64_t unique_id);
-    void ClearP2168ChestMinecarts(LatestConnectionSelection const&);
+    MinecartIdentities::Identity CaptureP2168Minecart(LatestConnectionSelection const&, std::uint64_t runtime_id);
+    bool IsP2168MinecartCurrent(LatestConnectionSelection const&, MinecartIdentities::Identity const&);
+    void RemoveP2168Minecart(LatestConnectionSelection const&, std::int64_t unique_id);
+    void ClearP2168Minecarts(LatestConnectionSelection const&);
     bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
 #endif
@@ -421,11 +423,7 @@ private:
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2168InventoryState p2168_inventory;
         P2168RecipeState p2168_recipes;
-        struct ChestMinecart {
-            std::int64_t unique_id;
-            std::uint64_t runtime_id;
-        };
-        std::vector<ChestMinecart> p2168_chest_minecarts;
+        MinecartIdentities p2168_minecarts;
         bool movementFrameObserved = false;
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
@@ -511,7 +509,7 @@ private:
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
     bool CommitP2193ActorSend(
         LatestConnectionSelection const&, Packet const&, MinecraftPacketIds,
-        P2193WorldPublication::ChestMinecartIdentity const&);
+        MinecartIdentities::Identity const&);
     packet_adapters::P2193WorldSendDisposition ReserveP2193SpawnSend(LatestConnectionSelection const&);
     void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
     P2168StartGameSend ReserveP2168StartGame(

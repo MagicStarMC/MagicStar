@@ -5,6 +5,8 @@
 
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace magicstar::tests {
@@ -158,11 +160,12 @@ void checkExpiredIngressRetirement() {
             "a fresh version and token must admit the owner and reject stale cleanup");
 }
 
-void checkP2193ChestMinecartIdentity() {
+void checkLegacyMinecartIdentity() {
     using namespace packet_adapters;
     using Disposition = P2193WorldSendDisposition;
     constexpr auto start = DescribeP2193WorldPacket(11);
     constexpr auto actorData = DescribeP2193WorldPacket(39);
+    constexpr std::string_view chest = "minecraft:chest_minecart";
     const SessionIdentity owner{"player", "first-token"};
     FixtureConnections connections;
     const auto peer = std::make_shared<FixturePeer>();
@@ -176,42 +179,50 @@ void checkP2193ChestMinecartIdentity() {
     require(world.commit(start, true, world.select(start, true), payload) == Disposition::Forward,
             "publish StartGame before actor data");
 
-    world.publishActorIdentity(7, 12, kP2193ChestMinecartType);
+    world.minecarts().publish(7, 12, chest);
     const auto first = world.select(actorData, true, 12);
-    require(first.chestMinecart && world.isChestMinecartCurrent(first.chestMinecart) &&
+    require(first.minecart && world.minecarts().contains(first.minecart) &&
                 world.commit(actorData, true, first, payload) == Disposition::Forward &&
-                !world.select(actorData, true, 99).chestMinecart,
+                !world.select(actorData, true, 99).minecart,
             "capture only the tracked minecart and commit its display block update");
-    world.removeActorIdentity(7);
-    require(!world.isChestMinecartCurrent(first.chestMinecart) &&
+    world.minecarts().remove(7);
+    require(!world.minecarts().contains(first.minecart) &&
                 world.commit(actorData, true, first, payload) == Disposition::Skip,
             "remove invalidates a pending update");
-    world.publishActorIdentity(7, 12, kP2193ChestMinecartType);
+    world.minecarts().publish(7, 12, chest);
     const auto readded = world.select(actorData, true, 12);
-    require(readded.chestMinecart && !world.isChestMinecartCurrent(first.chestMinecart),
+    require(readded.minecart && !world.minecarts().contains(first.minecart),
             "remove and re-add with the same IDs cannot restore the old identity");
 
-    world.publishActorIdentity(7, 13, kP2193ChestMinecartType);
+    world.minecarts().publish(7, 13, chest);
     const auto reassigned = world.select(actorData, true, 13);
-    require(reassigned.chestMinecart && !world.isChestMinecartCurrent(readded.chestMinecart) &&
-                !world.select(actorData, true, 12).chestMinecart,
+    require(reassigned.minecart && !world.minecarts().contains(readded.minecart) &&
+                !world.select(actorData, true, 12).minecart,
             "a reused unique ID invalidates its previous runtime");
-    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    world.minecarts().publish(8, 13, chest);
     const auto reusedRuntime = world.select(actorData, true, 13);
-    require(reusedRuntime.chestMinecart && !world.isChestMinecartCurrent(reassigned.chestMinecart),
+    require(reusedRuntime.minecart && !world.minecarts().contains(reassigned.minecart),
             "a reused runtime ID invalidates its previous unique ID");
-    world.publishActorIdentity(8, 13, "minecraft:horse");
-    require(!world.select(actorData, true, 13).chestMinecart &&
-                !world.isChestMinecartCurrent(reusedRuntime.chestMinecart),
+    std::string incomingType = "minecraft:hopper_minecart";
+    world.minecarts().publish(8, 13, incomingType);
+    const auto hopper = world.select(actorData, true, 13);
+    incomingType.front() = 'x';
+    require(hopper.minecart && hopper.minecart->display.actor_type == "minecraft:hopper_minecart" &&
+                hopper.minecart->display.runtime_id == 13 && reusedRuntime.minecart->display.actor_type == chest &&
+                world.commit(actorData, true, reusedRuntime, payload) == Disposition::Skip,
+            "equal wire IDs cannot restore the old type, and the published type survives its source buffer");
+    world.minecarts().publish(8, 13, "minecraft:horse");
+    require(!world.select(actorData, true, 13).minecart &&
+                world.commit(actorData, true, hopper, payload) == Disposition::Skip,
             "a validated non-minecart announcement clears a conflicting association");
 
-    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    world.minecarts().publish(8, 13, chest);
     const auto oldDimension = world.select(actorData, true, 13);
-    world.clearChestMinecarts();
-    require(!world.isChestMinecartCurrent(oldDimension.chestMinecart) &&
+    world.minecarts().clear();
+    require(!world.minecarts().contains(oldDimension.minecart) &&
                 world.commit(actorData, true, oldDimension, payload) == Disposition::Skip,
             "a dimension transition discards prior actor updates");
-    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    world.minecarts().publish(8, 13, chest);
     const auto oldConnection = world.select(actorData, true, 13);
     require(connections.eraseExact(expected) == IngressGenerationRemoval::LastIdentityBinding,
             "retire the original 2193 connection");
@@ -219,8 +230,8 @@ void checkP2193ChestMinecartIdentity() {
     require(next && !connections.findUnique(expected), "the old captured connection cannot be committed");
     auto* replacement = connections.findUnique({2193, *next, peer, owner});
     require(replacement != nullptr, "find the replacement generation");
-    replacement->p2193World.publishActorIdentity(8, 13, kP2193ChestMinecartType);
-    require(!replacement->p2193World.isChestMinecartCurrent(oldConnection.chestMinecart),
+    replacement->p2193World.minecarts().publish(8, 13, chest);
+    require(!replacement->p2193World.minecarts().contains(oldConnection.minecart),
             "even the same pair of actor IDs on the new connection cannot reuse the old snapshot");
 }
 
@@ -230,7 +241,7 @@ void runConnectionProtocolRoutesTests() {
     checkIngressOwnership();
     checkIngressCapacity();
     checkExpiredIngressRetirement();
-    checkP2193ChestMinecartIdentity();
+    checkLegacyMinecartIdentity();
     using Insert = ProtocolRouteInsertResult;
     using State  = ProtocolRouteState;
 
