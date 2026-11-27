@@ -1,8 +1,11 @@
+#include "fixtures/arch182_chest_minecart_add_actor.h"
+#include "MagicStar/PacketAdapters/p2168_actor.h"
 #include "MagicStar/PacketAdapters/p2168_ingress.h"
 #include "MagicStar/PacketAdapters/p2168_inventory_egress.h"
 #include "MagicStar/PacketAdapters/p2168_item_registry.h"
 #include "MagicStar/PacketAdapters/p2193_shared_play.h"
 #include "MagicStar/PacketAdapters/p2193_world_content.h"
+#include "MagicStar/PacketAdapters/p2193_world_egress.h"
 #include "MagicStar/PacketAdapters/p2168_map.h"
 #include "MagicStar/PacketAdapters/p2225_legacy_level_event.h"
 
@@ -19,6 +22,63 @@ namespace {
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void checkP2193ChestMinecartProjection() {
+    using namespace packet_adapters;
+    using Status = P2225ActorDataConversionStatus;
+    using Disposition = P2193WorldSendDisposition;
+    constexpr auto source = fixtures::kChestMinecartAddActor;
+    detail::P2225ActorEnvelope view;
+    require(detail::ReadP2225AddActor(source, view) == Status::Converted &&
+                view.actor_type == kP2193ChestMinecartType && !view.passenger_present && source.back() == '\0',
+            "The fixture describes a complete chest minecart with an empty passenger optional");
+
+    std::string p2168;
+    const auto p2193 = PrepareP2193WorldPayload(DescribeP2193WorldPacket(13), std::string(source), {});
+    require(ConvertP2225AddActorToP2168(source, p2168) == Status::Converted &&
+                p2193.disposition == Disposition::Forward && p2193.bytes == p2168 &&
+                p2193.bytes.size() == 433 && p2193.bytes == source.substr(0, 433),
+            "2193 must project the captured AddActor and strip only the empty passenger optional");
+
+    detail::StartGameCursor prefix(source);
+    (void)prefix.signed64();
+    const auto runtimeOffset = prefix.offset();
+    const auto runtime = prefix.var64();
+    std::string actorData(source.substr(runtimeOffset, prefix.offset() - runtimeOffset));
+    actorData.append(source.substr(view.metadata_offset, view.metadata_end - view.metadata_offset));
+    actorData.append(3, '\0'); // No actor properties and a zero tick.
+    const auto dataRoute = DescribeP2193WorldPacket(39);
+    const auto update = PrepareP2193WorldPayload(dataRoute, actorData, {.chestMinecartRuntimeId = runtime});
+    std::string output = "unchanged";
+    require(update.disposition == Disposition::Forward && update.bytes == actorData &&
+                ConvertP2225ActorDataToP2193(actorData, output) == Status::Unsupported &&
+                ConvertP2225ActorDataToP2193(actorData, output, runtime + 1) == Status::Unsupported &&
+                output == "unchanged",
+            "ActorData with a display block requires the matching published runtime and preserves failure output");
+
+    const auto typeLengthOffset = prefix.offset();
+    (void)prefix.var32();
+    std::string otherActor(source.substr(0, typeLengthOffset));
+    constexpr std::string_view horse = "minecraft:horse";
+    wire::appendVarUInt32(otherActor, static_cast<std::uint32_t>(horse.size()));
+    otherActor.append(horse);
+    otherActor.append(source.substr(prefix.offset() + view.actor_type.size()));
+    auto unknownActor = std::string(source);
+    unknownActor[prefix.offset()] = 'x';
+    const auto display = std::ranges::find_if(view.metadata, [](const auto& entry) {
+        return entry.key == 16 && entry.type == 2 && entry.integer != 0;
+    });
+    require(display != view.metadata.end() && !ProjectP2225BlockNetworkIdToP2193(0xffffffffU),
+            "the fixture contains a display value and the replacement block is outside the strict table");
+    auto unmapped = std::string(source);
+    unmapped.replace(display->value_offset, display->end - display->value_offset, 1, '\x01');
+    require(ConvertP2225AddActorToP2193(otherActor, output) == Status::Unsupported &&
+                ConvertP2225AddActorToP2193(unknownActor, output) == Status::Unsupported &&
+                ConvertP2225AddActorToP2193(unmapped, output) == Status::Unsupported &&
+                ConvertP2225AddActorToP2193(source.substr(0, 433), output) == Status::Malformed &&
+                output == "unchanged",
+            "other and unknown actor types, unmapped blocks and incomplete bodies stay closed");
 }
 
 std::optional<std::string> equipmentFixtureDigest(std::string_view nbt) {
@@ -285,6 +345,7 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
+    checkP2193ChestMinecartProjection();
     const auto registry = makeP2168EquipmentRegistry();
     checkP2168IngressPreparation(*registry.binding);
     checkP2168InventoryEgress(*registry.binding);
