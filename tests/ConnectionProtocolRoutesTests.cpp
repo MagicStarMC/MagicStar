@@ -1,6 +1,7 @@
 #include "MagicStar/ConnectionProtocolRoutes.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
+#include "MagicStar/Runtime/P2193WorldPublication.h"
 
 #include <memory>
 #include <stdexcept>
@@ -22,6 +23,7 @@ struct FixtureIngress {
     std::uint64_t sequence = 0;
     int protocol = 0;
     LatestLoginState loginState = LatestLoginState::None;
+    P2193WorldPublication p2193World{};
 };
 using FixtureConnections = IngressConnections<FixturePeer, FixtureIngress>;
 
@@ -156,12 +158,79 @@ void checkExpiredIngressRetirement() {
             "a fresh version and token must admit the owner and reject stale cleanup");
 }
 
+void checkP2193ChestMinecartIdentity() {
+    using namespace packet_adapters;
+    using Disposition = P2193WorldSendDisposition;
+    constexpr auto start = DescribeP2193WorldPacket(11);
+    constexpr auto actorData = DescribeP2193WorldPacket(39);
+    const SessionIdentity owner{"player", "first-token"};
+    FixtureConnections connections;
+    const auto peer = std::make_shared<FixturePeer>();
+    const auto sequence = connections.bind(peer, {{}, owner, 0, 2193, LatestLoginState::Forwarded});
+    require(sequence.has_value(), "bind a 2193 generation");
+    const FixtureConnections::Selection expected{2193, *sequence, peer, owner};
+    auto* record = connections.findUnique(expected);
+    require(record != nullptr, "the 2193 generation is current");
+    auto& world = record->p2193World;
+    P2193PreparedWorldPayload payload{.announcedRuntimeId = 42};
+    require(world.commit(start, true, world.select(start, true), payload) == Disposition::Forward,
+            "publish StartGame before actor data");
+
+    world.publishActorIdentity(7, 12, kP2193ChestMinecartType);
+    const auto first = world.select(actorData, true, 12);
+    require(first.chestMinecart && world.isChestMinecartCurrent(first.chestMinecart) &&
+                world.commit(actorData, true, first, payload) == Disposition::Forward &&
+                !world.select(actorData, true, 99).chestMinecart,
+            "capture only the tracked minecart and commit its display block update");
+    world.removeActorIdentity(7);
+    require(!world.isChestMinecartCurrent(first.chestMinecart) &&
+                world.commit(actorData, true, first, payload) == Disposition::Skip,
+            "remove invalidates a pending update");
+    world.publishActorIdentity(7, 12, kP2193ChestMinecartType);
+    const auto readded = world.select(actorData, true, 12);
+    require(readded.chestMinecart && !world.isChestMinecartCurrent(first.chestMinecart),
+            "remove and re-add with the same IDs cannot restore the old identity");
+
+    world.publishActorIdentity(7, 13, kP2193ChestMinecartType);
+    const auto reassigned = world.select(actorData, true, 13);
+    require(reassigned.chestMinecart && !world.isChestMinecartCurrent(readded.chestMinecart) &&
+                !world.select(actorData, true, 12).chestMinecart,
+            "a reused unique ID invalidates its previous runtime");
+    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    const auto reusedRuntime = world.select(actorData, true, 13);
+    require(reusedRuntime.chestMinecart && !world.isChestMinecartCurrent(reassigned.chestMinecart),
+            "a reused runtime ID invalidates its previous unique ID");
+    world.publishActorIdentity(8, 13, "minecraft:horse");
+    require(!world.select(actorData, true, 13).chestMinecart &&
+                !world.isChestMinecartCurrent(reusedRuntime.chestMinecart),
+            "a validated non-minecart announcement clears a conflicting association");
+
+    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    const auto oldDimension = world.select(actorData, true, 13);
+    world.clearChestMinecarts();
+    require(!world.isChestMinecartCurrent(oldDimension.chestMinecart) &&
+                world.commit(actorData, true, oldDimension, payload) == Disposition::Skip,
+            "a dimension transition discards prior actor updates");
+    world.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    const auto oldConnection = world.select(actorData, true, 13);
+    require(connections.eraseExact(expected) == IngressGenerationRemoval::LastIdentityBinding,
+            "retire the original 2193 connection");
+    const auto next = connections.bind(peer, {{}, owner, 0, 2193, LatestLoginState::Forwarded});
+    require(next && !connections.findUnique(expected), "the old captured connection cannot be committed");
+    auto* replacement = connections.findUnique({2193, *next, peer, owner});
+    require(replacement != nullptr, "find the replacement generation");
+    replacement->p2193World.publishActorIdentity(8, 13, kP2193ChestMinecartType);
+    require(!replacement->p2193World.isChestMinecartCurrent(oldConnection.chestMinecart),
+            "even the same pair of actor IDs on the new connection cannot reuse the old snapshot");
+}
+
 } // namespace
 
 void runConnectionProtocolRoutesTests() {
     checkIngressOwnership();
     checkIngressCapacity();
     checkExpiredIngressRetirement();
+    checkP2193ChestMinecartIdentity();
     using Insert = ProtocolRouteInsertResult;
     using State  = ProtocolRouteState;
 

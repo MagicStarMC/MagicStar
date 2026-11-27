@@ -15,7 +15,11 @@
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
+#include "mc/network/packet/AddActorPacket.h"
+#include "mc/network/packet/RemoveActorPacket.h"
+#include "mc/network/packet/SetActorDataPacket.h"
 #include "mc/network/packet/StartGamePacket.h"
+#include "mc/world/actor/DataItem2.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
 
 #if defined(_WIN32)
@@ -103,6 +107,16 @@ struct P2193AddActorRejection {
     } catch (...) {}
   }
 };
+
+std::optional<std::uint64_t> P2193DisplayBlockActor(SetActorDataPacket const& packet) {
+  for (const auto& item : *packet.mPackedItems) {
+    const auto* data = item.get();
+    if (!data || data->getId() != static_cast<DataItem::ID>(ActorDataIDs::DisplayTileRuntimeId)) continue;
+    const auto value = data->getData<int>();
+    if (value && *value != 0) return packet.mId.get().rawID;
+  }
+  return std::nullopt;
+}
 
 bool MatchesStartGameIdentity(std::string_view body, StartGamePacket const& packet) {
   packet_adapters::detail::StartGameCursor cursor(body);
@@ -303,6 +317,10 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       ShouldObserveP2193AddActorRejection(route) ? this : nullptr, expected.sequence};
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
   using Disposition = packet_adapters::P2193WorldSendDisposition;
+  using Payload = packet_adapters::P2193WorldPayload;
+  const auto displayBlockActor = route.payload == Payload::ActorData
+      ? P2193DisplayBlockActor(static_cast<const SetActorDataPacket&>(packet))
+      : std::nullopt;
   std::uint64_t runtimeId = 0;
   P2193WorldPublication::Selection selected;
   rejected.stage = "record";
@@ -311,7 +329,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record) return {};
     rejected.stage = "publication";
-    selected = record->p2193_world.select(route, record->p2193_resources.stackConfirmed());
+    selected = record->p2193_world.select(route, record->p2193_resources.stackConfirmed(), displayBlockActor);
     if (selected.disposition != Disposition::Forward) {
       if (selected.disposition == Disposition::Skip) rejected.stage = nullptr;
       return {selected.disposition, {}};
@@ -320,7 +338,6 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   }
 
   rejected.stage = "project";
-  using Payload = packet_adapters::P2193WorldPayload;
   if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
       route.payload != Payload::SubChunk) {
     terrain = {};
@@ -346,7 +363,8 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       rejected.capture(stream.mBuffer);
       projected = packet_adapters::PrepareP2193WorldPayload(
           route, std::move(stream.mBuffer),
-          {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
+          {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase,
+           selected.chestMinecart ? displayBlockActor : std::nullopt});
     }
     if (projected.disposition != Disposition::Forward) {
       if (projected.disposition == Disposition::Skip) rejected.stage = nullptr;
@@ -365,7 +383,7 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   if (publication == Disposition::Reject) return {publication, {}};
   rejected.stage = nullptr;
   if (publication != Disposition::Forward) return {publication, {}};
-  return {Disposition::Forward, std::move(outgoing)};
+  return {Disposition::Forward, std::move(outgoing), std::move(selected.chestMinecart)};
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
@@ -380,6 +398,24 @@ packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
       record->authenticated_player->runtime_id != *projected.announcedRuntimeId) return Disposition::Reject;
 
   return record->p2193_world.commit(route, record->p2193_resources.stackConfirmed(), selected, projected);
+}
+
+bool MagicStar::CommitP2193ActorSend(
+    LatestConnectionSelection const& expected, Packet const& packet, MinecraftPacketIds id,
+    P2193WorldPublication::ChestMinecartIdentity const& chestMinecart) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+  if (!record) return false;
+  auto& world = record->p2193_world;
+  if (id == MinecraftPacketIds::AddActor) {
+    const auto& actor = static_cast<const AddActorPacket&>(packet);
+    // A native send can reenter with SetActorData for the actor being announced.
+    world.publishActorIdentity(actor.mEntityId.get().rawID, actor.mRuntimeId.get().rawID, actor.mActorType.get());
+  } else if (id == MinecraftPacketIds::RemoveActor) {
+    const auto& actor = static_cast<const RemoveActorPacket&>(packet);
+    world.removeActorIdentity(actor.mEntityId.get().rawID);
+  }
+  return !chestMinecart || world.isChestMinecartCurrent(chestMinecart);
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
@@ -433,8 +469,10 @@ void MagicStar::SendP2193WorldPacket(
       auto prepared = PrepareP2193WorldPacket(selected, packet, route, terrain);
       if (prepared.disposition == Disposition::Skip) return;
       if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
-        origin(source, *prepared.packet, recipientSubId);
         const auto id = static_cast<MinecraftPacketIds>(route.wireId);
+        if ((id == MinecraftPacketIds::AddActor || id == MinecraftPacketIds::RemoveActor || prepared.chestMinecart) &&
+            !CommitP2193ActorSend(selected, packet, id, prepared.chestMinecart)) return;
+        origin(source, *prepared.packet, recipientSubId);
         if (id == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
           if (const auto responses = packet_adapters::ReadInventoryResponseObservation(prepared.packet->body()))
             ObserveInventoryResponses(selected, *responses);

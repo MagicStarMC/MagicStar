@@ -149,6 +149,7 @@ enum class P2193InventoryStatus;
 struct P2193PreparedWorldPacket {
   packet_adapters::P2193WorldSendDisposition disposition = packet_adapters::P2193WorldSendDisposition::Reject;
   std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
+  P2193WorldPublication::ChestMinecartIdentity chestMinecart{};
 };
 enum class LatestStartGameDisposition {
   PassOriginal,
@@ -508,6 +509,9 @@ private:
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
         P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
+    bool CommitP2193ActorSend(
+        LatestConnectionSelection const&, Packet const&, MinecraftPacketIds,
+        P2193WorldPublication::ChestMinecartIdentity const&);
     packet_adapters::P2193WorldSendDisposition ReserveP2193SpawnSend(LatestConnectionSelection const&);
     void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
     P2168StartGameSend ReserveP2168StartGame(
