@@ -18,6 +18,11 @@
 #include "mc/network/packet/StartGamePacket.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
 
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
+
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +31,78 @@
 
 namespace magicstar {
 namespace {
+
+bool ShouldObserveP2193AddActorRejection(packet_adapters::P2193WorldRoute route) noexcept {
+  if (route.wireId != static_cast<std::uint32_t>(MinecraftPacketIds::AddActor) ||
+      route.payload != packet_adapters::P2193WorldPayload::AddActor) return false;
+#if defined(_WIN32)
+  static const bool enabled = []() noexcept {
+    char value[9]{};
+    const auto length = GetEnvironmentVariableA(
+        "MAGICSTAR_P2193_ACTOR_REJECTION", value, static_cast<DWORD>(sizeof(value)));
+    if (length != 8 || std::string_view(value, length) != "isolated") return false;
+    constexpr std::wstring_view executable =
+        L"";
+    wchar_t path[executable.size() + 1]{};
+    const auto pathLength = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(executable.size() + 1));
+    return pathLength == executable.size() && std::wstring_view(path, pathLength) == executable;
+  }();
+  return enabled;
+#else
+  return false;
+#endif
+}
+
+struct P2193AddActorRejection {
+  static constexpr std::size_t kBodyLimit = 4096;
+  MagicStar* plugin;
+  std::uint64_t sequence;
+  const char* stage = "selection";
+  std::optional<std::size_t> sourceBytes = std::nullopt;
+  std::optional<std::string> body = std::nullopt;
+  bool projectionRejected = false;
+
+  void capture(std::string_view source) noexcept {
+    if (!plugin) return;
+    sourceBytes = source.size();
+    if (source.size() > kBodyLimit) return;
+    try {
+      body.emplace(source);
+    } catch (...) {}
+  }
+
+  ~P2193AddActorRejection() noexcept {
+    if (!plugin || !stage) return;
+    static std::atomic<unsigned> attempts{0};
+    constexpr unsigned kLimit = 4;
+    if (attempts.load(std::memory_order_relaxed) >= kLimit ||
+        attempts.fetch_add(1, std::memory_order_relaxed) >= kLimit) return;
+
+    int conversionStatus = -1;
+    if (projectionRejected && body) {
+      try {
+        std::string target;
+        conversionStatus = static_cast<int>(packet_adapters::ConvertP2225AddActorToP2193(*body, target));
+      } catch (...) {}
+    }
+    try {
+      std::string hex = sourceBytes && *sourceBytes > kBodyLimit ? "omitted_large" : "unavailable";
+      if (body) {
+        constexpr std::string_view digits = "0123456789abcdef";
+        hex.clear();
+        hex.reserve(body->size() * 2);
+        for (const unsigned char byte : *body) {
+          hex.push_back(digits[byte >> 4]);
+          hex.push_back(digits[byte & 15]);
+        }
+      }
+      plugin->getSelf().getLogger().info(
+          "MagicStar p2193_actor_rejection stage={} sequence={} packet_id=13 source_bytes={} "
+          "conversion_status={} body_hex={}",
+          stage, sequence, sourceBytes ? std::to_string(*sourceBytes) : "-", conversionStatus, hex);
+    } catch (...) {}
+  }
+};
 
 bool MatchesStartGameIdentity(std::string_view body, StartGamePacket const& packet) {
   packet_adapters::detail::StartGameCursor cursor(body);
@@ -222,19 +299,27 @@ bool MagicStar::IsP2168BootstrapAnnouncementCurrent(
 P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     LatestConnectionSelection const& expected, Packet const& packet, packet_adapters::P2193WorldRoute route,
     native::BroadcastTerrainReuse terrain) {
+  P2193AddActorRejection rejected{
+      ShouldObserveP2193AddActorRejection(route) ? this : nullptr, expected.sequence};
   if (expected.protocol != 2193 || expected.disposition != LatestStartGameDisposition::Joining) return {};
   using Disposition = packet_adapters::P2193WorldSendDisposition;
   std::uint64_t runtimeId = 0;
   P2193WorldPublication::Selection selected;
+  rejected.stage = "record";
   {
     std::scoped_lock lock(mIngressMutex);
     const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record) return {};
+    rejected.stage = "publication";
     selected = record->p2193_world.select(route, record->p2193_resources.stackConfirmed());
-    if (selected.disposition != Disposition::Forward) return {selected.disposition, {}};
+    if (selected.disposition != Disposition::Forward) {
+      if (selected.disposition == Disposition::Skip) rejected.stage = nullptr;
+      return {selected.disposition, {}};
+    }
     runtimeId = record->p2193_world.startGameRuntimeId();
   }
 
+  rejected.stage = "project";
   using Payload = packet_adapters::P2193WorldPayload;
   if (route.payload != Payload::BlockUpdate && route.payload != Payload::LevelChunk &&
       route.payload != Payload::SubChunk) {
@@ -258,11 +343,16 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
     } else {
       BinaryStream stream;
       packet.write(stream);
+      rejected.capture(stream.mBuffer);
       projected = packet_adapters::PrepareP2193WorldPayload(
           route, std::move(stream.mBuffer),
           {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase});
     }
-    if (projected.disposition != Disposition::Forward) return {projected.disposition, {}};
+    if (projected.disposition != Disposition::Forward) {
+      if (projected.disposition == Disposition::Skip) rejected.stage = nullptr;
+      rejected.projectionRejected = projected.disposition == Disposition::Reject;
+      return {projected.disposition, {}};
+    }
     if (route.payload == Payload::StartGame &&
         !MatchesStartGameIdentity(projected.bytes, static_cast<StartGamePacket const&>(packet))) return {};
     sharedProjection = terrain.ShareProjection(projected.bytes);
@@ -270,7 +360,10 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   auto outgoing = sharedProjection
       ? std::make_unique<packet_adapters::P1001BodyPacket>(std::move(sharedProjection), packet)
       : std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
+  rejected.stage = "commit";
   const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
+  if (publication == Disposition::Reject) return {publication, {}};
+  rejected.stage = nullptr;
   if (publication != Disposition::Forward) return {publication, {}};
   return {Disposition::Forward, std::move(outgoing)};
 }
@@ -314,7 +407,11 @@ void MagicStar::SendP2193WorldPacket(
     LatestConnectionSelection const& selected, packet_adapters::P2193WorldRoute route,
     native::BroadcastTerrainReuse terrain, native::PacketSend const& origin) {
   using Disposition = packet_adapters::P2193WorldSendDisposition;
-  if (selected.disposition == LatestStartGameDisposition::Reject) return;
+  if (selected.disposition == LatestStartGameDisposition::Reject) {
+    P2193AddActorRejection rejected{
+        ShouldObserveP2193AddActorRejection(route) ? this : nullptr, selected.sequence};
+    return;
+  }
   struct SpawnSendScope {
     MagicStar& plugin;
     LatestConnectionSelection const& selection;
@@ -350,6 +447,10 @@ void MagicStar::SendP2193WorldPacket(
                                     selected.sequence, static_cast<int>(id));
         }
         return;
+      }
+      if (prepared.packet) {
+        P2193AddActorRejection rejected{
+            ShouldObserveP2193AddActorRejection(route) ? this : nullptr, selected.sequence, "current"};
       }
     }
     getSelf().getLogger().info("MagicStar p2193_join stage=egress_rejected sequence={} packet_id={}",
