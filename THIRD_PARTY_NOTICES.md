@@ -1,5 +1,29 @@
 # Third-Party Notices
 
+MagicStar's own work is covered by the [MIT license](LICENSE). The third-party
+materials identified here retain their respective licenses.
+
+## Libraries used by the Windows server plugin
+
+- **LeviLamina 26.60.9** (Copyright 2024 LeviMC). MagicStar uses the LeviLamina
+  SDK and dynamically links to `LeviLamina.dll`, which is installed separately.
+  LeviLamina's open-source portions are licensed under LGPLv3; see the
+  [upstream license statement and source](https://github.com/LiteLDev/LeviLamina/tree/v26.60.9)
+  and the included [GPLv3](licenses/COPYING) and [LGPLv3](licenses/COPYING.LESSER)
+  texts. Closed-source portions are subject to the separate
+  [LeviMC EULA](https://github.com/LiteLDev/LeviLamina/blob/v26.60.9/EULA.en.md).
+  MagicStar's license does not restrict replacing the library with an
+  interface-compatible modified version or reverse engineering to debug such
+  modifications. A replacement must satisfy MagicStar's loader version and ABI
+  checks.
+- **fmt 11.2.0** is statically linked. Its [MIT license and compiled-object
+  exception](licenses/fmt-MIT.txt) are included as published by upstream.
+- **SymbolProvider 1.3.0** is statically linked. The
+  [implementation file's notice](https://github.com/LiteLDev/SymbolProvider/blob/6c93ec45c8455992ee726d92df60316c8e731c44/src/SymbolProvider.cpp#L1-L12)
+  places that file in the public domain without warranty and identifies its
+  mingw-w64 and Microsoft `delayhlp.cpp` origins and BDSLiteLoader modifications.
+  This refers to the implementation file; it is not a repository-wide license.
+
 ## Modern command catalogue protocol facts
 
 `AvailableCommandsReader.h` and `P2168AvailableCommands.h` independently
@@ -58,11 +82,30 @@ BlockPos JSON. It preserves positions, flags and sync identities while projectin
 The existing inventory ItemInstance uses the same unsigned block-ID field; zero stays a non-block sentinel.
 Native populated guards and reference agreement do not prove signed client world/rendering compatibility.
 
-`P2193BlockProjectionData.h` contains generated network-ID facts from the same native BDS source
-registry. The comparison uses the [CloudburstMC Protocol](https://github.com/CloudburstMC/Protocol)
-block palettes for protocols 2225 and 2193 and an independent
-[AllayMC](https://github.com/AllayMC/Allay) 1.26.50.5 block-state catalogue for the 2193 target.
-These comparisons check assigned IDs and typed state identities; they do not incorporate upstream implementation code.
+`P2193BlockProjectionData.h` is derived from CloudburstMC/Data's `block_palette.nbt`
+at [protocol 2225](https://github.com/CloudburstMC/Data/tree/8754b101680c9235fbf18e6c6072d5e35c5805ff)
+and [protocol 2193](https://github.com/CloudburstMC/Data/tree/659ce1e2eee3a67045693f4fd5515c6ccf571953).
+Attribution: CloudburstMC/Data contributors. The generator converts typed states
+and network IDs into C++ projection tables, omits identity rows, and adds
+explicit terrain-only replacements. The upstream palettes are licensed under
+[Apache-2.0](licenses/CloudburstMC-Data-APACHE-2.0.txt); neither pinned revision
+contains a separate upstream `NOTICE` file.
+
+Assigned IDs and state identities were checked against native BDS and
+AllayMC/BedrockData's `block_states.json` for
+[1.26.60.6](https://github.com/AllayMC/BedrockData/tree/915f9fc8185af45955c1f8aa9d30abfe52d99384)
+and [1.26.50.5](https://github.com/AllayMC/BedrockData/tree/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f),
+published under [CC0-1.0](https://github.com/AllayMC/BedrockData/blob/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f/LICENSE).
+The table does not contain Cloudburst or Allay implementation code.
+
+## JSPrismarine item and entity registry data
+
+`P2193ItemRegistryData.h` uses network IDs and item order from JSPrismarine's
+[`@jsprismarine/bedrock-data` package](https://github.com/JSPrismarine/JSPrismarine/tree/52e602487e73841c698e18fa129be7aa402db74c/packages/bedrock-data)
+captures for protocols 2225 and 2193. The published entity capture was also used
+to corroborate the 2193 entity catalogue. Copyright (c) 2026 JSPrismarine
+Contributors. The package offers MIT or MPL-2.0; MagicStar uses the
+[MIT terms](licenses/JSPrismarine-MIT.txt) for this material.
 
 ## Player-list and skin protocol references
 
