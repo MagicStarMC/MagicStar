@@ -244,7 +244,7 @@ P2168StartGameSend MagicStar::ReserveP2168StartGame(
     P2168StartGameIdentity player) {
   const auto identity = native::sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
-  auto* record = FindP2168RegistrySendRecord(identity, selected);
+  auto* record = FindLegacyWorldRecord(identity, selected);
   if (!record) return P2168StartGameSend::Rejected;
 
   auto& reserved = record->pending_start_game;
@@ -275,7 +275,7 @@ void MagicStar::CompleteP2168StartGame(
     // Release the original reservation even if a second generation now owns
     // the same address. Publication still requires a unique retained peer.
     const auto reserved = std::exchange(exact->pending_start_game, std::nullopt);
-    if (reserved->cancelled || !FindP2168RegistrySendRecord(identity, selected)) return;
+    if (reserved->cancelled || !FindLegacyWorldRecord(identity, selected)) return;
     exact->startGameForwarded = true;
     exact->startGameRuntimeId = player.runtime_id;
     exact->startGamePlayerUniqueId = player.unique_id;

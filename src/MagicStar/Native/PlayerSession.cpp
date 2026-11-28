@@ -20,7 +20,7 @@ void MagicStar::onPlayerConnect(ll::event::PlayerConnectEvent& event) {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto selected = SelectLatestConnection(event.networkIdentifier());
     std::optional<AuthenticatedPlayerIdentity> authenticatedPlayer;
-    if ((selected.protocol == 2168 &&
+    if (((selected.protocol == 2168 || selected.protocol == 975) &&
          selected.disposition == LatestStartGameDisposition::Convert) ||
         (selected.protocol == 2193 &&
          selected.disposition == LatestStartGameDisposition::Joining)) {
@@ -43,7 +43,7 @@ void MagicStar::PublishLatestPlayerConnect(
     std::optional<AuthenticatedPlayerIdentity> player) {
   std::scoped_lock lock(mIngressMutex);
   const auto& identity = selected.connection_identity;
-  if (selected.protocol != 2168 && selected.protocol != 2193) {
+  if (selected.protocol != 2168 && selected.protocol != 975 && selected.protocol != 2193) {
     // The native path can have a session before it has an ingress record.
     if (selected.sequence == 0 &&
         selected.disposition == LatestStartGameDisposition::Reject) return;
@@ -63,8 +63,8 @@ void MagicStar::PublishLatestPlayerConnect(
 
   if (selected.protocol == 2193 &&
       selected.disposition != LatestStartGameDisposition::Joining) return;
-  auto* record = selected.protocol == 2168
-      ? FindP2168RegistrySendRecord(identity, selected)
+  auto* record = selected.protocol != 2193
+      ? FindLegacyWorldRecord(identity, selected)
       : FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
   if (!record) return;
   const auto session = mSessions.lookup(identity.ownerKey);

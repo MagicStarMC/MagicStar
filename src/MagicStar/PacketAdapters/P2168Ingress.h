@@ -10,6 +10,7 @@
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/BootstrapControl.h"
+#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168Actor.h"
 #include "MagicStar/PacketAdapters/P2168BlockActorData.h"
 #include "MagicStar/PacketAdapters/P2168BossEvent.h"
@@ -69,6 +70,19 @@ struct P2168PreparedIngress {
   bool rewritten = false;
 
   switch (id) {
+    case 354:
+    case 356:
+    case 357:
+    case 358:
+    case 360:
+      return {Commit::Discard, {}};
+    case 27:
+    case 177:
+    case 190:
+    case 194:
+      return {primary && player.boundUuid && !player.boundUuid->empty() &&
+                      ValidateLegacyOptionalRequest(id, body, player.runtimeId.value_or(0))
+                  ? Commit::SpawnedPlayer : Commit::Discard, {}};
     case 18:   // MoveActorAbsolute
     case 19:   // MovePlayer
     case 32:   // MobArmorEquipment

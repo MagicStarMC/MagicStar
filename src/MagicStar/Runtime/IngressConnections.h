@@ -17,7 +17,7 @@ enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing 
 
 [[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
     return protocol == 2168 ||
-           ((protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
+           ((protocol == 944 || protocol == 975 || protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
 }
 
 template<class Peer>

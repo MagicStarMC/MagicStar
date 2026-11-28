@@ -107,7 +107,7 @@ NetworkPeer::DataStatus native::receiveIngress(
       return Status::BrokenData;
     }
     if (status != Status::HasData) {
-      if (status == Status::BrokenData && captured.protocol == 2168) {
+      if (status == Status::BrokenData && (captured.protocol == 2168 || captured.protocol == 975 || captured.protocol == 944)) {
         plugin.RejectLatestIngressSelection(captured);
       }
       return status;
@@ -194,6 +194,19 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     if (record.protocol == 2168) {
       return PrepareP2168Ingress(record, captured, std::move(retained), frame,
                                  std::move(lock), observation);
+    }
+    if (record.protocol == 975 || record.protocol == 944) {
+      P2168IngressSelection snapshot;
+      snapshot.connection = captured;
+      snapshot.connection.disposition = LatestStartGameDisposition::Convert;
+      if (!FindLegacyWorldRecord(record.identity, snapshot.connection)) return DataStatus::NoData;
+      snapshot.connection.p975_item_binding = record.p975_inventory.binding();
+      snapshot.connection.p944_item_binding = record.p944_inventory.binding();
+      if (record.startGameForwarded) snapshot.player_runtime_id = record.startGameRuntimeId;
+      snapshot.authenticated_player = record.authenticated_player;
+      snapshot.simulation_thread = mLatestLevelThread;
+      lock.unlock();
+      return snapshot.connection.protocol == 944 ? PrepareP944Ingress(snapshot, frame) : PrepareP975Ingress(snapshot, frame);
     }
     if (record.protocol == 1001) {
       return PrepareP1001Ingress(record, captured, retained, frame, header, offset, std::move(lock));

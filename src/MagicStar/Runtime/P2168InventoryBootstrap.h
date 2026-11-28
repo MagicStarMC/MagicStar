@@ -30,13 +30,13 @@ public:
         return true;
     }
 
+    template <typename Status>
     [[nodiscard]] P2168InventoryDelivery route(
-        packet_adapters::P2168InventoryStatus bootstrapStatus,
+        Status bootstrapStatus,
         std::unique_ptr<Packet>& packet,
         BindingPtr& binding
     ) {
         using Delivery = P2168InventoryDelivery;
-        using Status = packet_adapters::P2168InventoryStatus;
         if (!packet || bootstrapStatus == Status::Malformed || bootstrapStatus == Status::TooLarge) {
             return Delivery::kRejected;
         }

@@ -1,0 +1,252 @@
+#ifndef MAGICSTAR_PACKET_ADAPTERS_P975_START_GAME_H_
+#define MAGICSTAR_PACKET_ADAPTERS_P975_START_GAME_H_
+
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/P2225StartGameReader.h"
+
+namespace magicstar::packet_adapters {
+
+using P975DefinitionSha256 = std::optional<std::string> (*)(std::string_view);
+
+// The caller supplies metadata from an independently verified p975 registry.
+struct P975StartGameTargetMetadata {
+  std::uint64_t checksum;
+  bool client_generation = false;
+};
+
+struct P975StartGameSourceMetadata {
+  std::uint64_t checksum = 0;
+  std::uint32_t block_properties = 0;
+  bool hashes = false;
+  bool client_generation = false;
+  std::string base_game_version;
+};
+
+namespace detail {
+
+enum class P975DefinitionPolicy { Preserve, OmitObservedSourceOnly };
+
+struct P975StartGameSourceView {
+  std::string_view body;
+  std::string base_game_version;
+  std::uint64_t checksum;
+  std::uint32_t block_properties;
+  bool hashes;
+  bool client_generation;
+  std::size_t block_properties_offset;
+  std::size_t block_properties_size;
+  std::size_t checksum_offset;
+  std::size_t client_generation_offset;
+};
+
+struct P975StartGameReader : P2225StartGameSnapshotReader {
+  std::size_t blockOffset = 0;
+  std::size_t blockSize = 0;
+  std::size_t checksumOffset = 0;
+  std::size_t generationOffset = 0;
+
+  bool BlockList(std::size_t begin, std::size_t end, std::uint32_t) {
+    blockOffset = begin;
+    blockSize = end - begin;
+    return true;
+  }
+
+  bool Checksum(std::size_t begin, std::size_t) {
+    checksumOffset = begin;
+    return true;
+  }
+
+  bool GenerationAndLogging(std::size_t begin, const StartGameCursor&) {
+    generationOffset = begin;
+    return true;
+  }
+};
+
+[[nodiscard]] inline StartGameConversionStatus ReadP975StartGameSource(
+    std::string_view body, P975StartGameSourceView& output) {
+  using Status = StartGameConversionStatus;
+  if (body.size() > kStartGameBodyBudget) return Status::CapacityExceeded;
+  StartGameSnapshot snapshot;
+  StartGameCursor cursor(body);
+  P975StartGameReader reader{{snapshot, body}};
+  const auto status = Visit2225StartGameThroughJoin(cursor, reader);
+  if (status != Status::Converted) return status;
+  if (!VisitComplete2225StartGameTelemetry(cursor, reader) || snapshot.chat_restriction > 2)
+    return Status::InvalidCanonicalBody;
+  output = {body, std::move(snapshot.base_game_version), snapshot.checksum,
+      static_cast<std::uint32_t>(snapshot.block_properties.size()), snapshot.hashes, snapshot.client_generation,
+      reader.blockOffset, reader.blockSize, reader.checksumOffset, reader.generationOffset};
+  return Status::Converted;
+}
+
+[[nodiscard]] inline StartGameConversionStatus WriteP975StartGame(
+    const P975StartGameSourceView& source,
+    const P975StartGameTargetMetadata& target, std::string& output,
+    P975DefinitionPolicy definitions = P975DefinitionPolicy::Preserve) {
+  StartGameCursor cursor(source.body);
+  std::string converted;
+  converted.reserve(source.body.size());
+  std::size_t copied = 0;
+  auto copy_through = [&](std::size_t end) {
+    auto size = end - copied;
+    if (size > kStartGameBodyBudget - converted.size()) return false;
+    converted.append(source.body.substr(copied, size));
+    copied = end;
+    return true;
+  };
+  auto append_var = [&](std::uint32_t value) {
+    std::string encoded;
+    wire::appendVarUInt32(encoded, value);
+    if (encoded.size() > kStartGameBodyBudget - converted.size()) return false;
+    converted.append(encoded);
+    return true;
+  };
+  cursor.var64();
+  cursor.var64();
+  cursor.vars(1);
+  cursor.skip(30);
+  cursor.string();
+  cursor.vars(3);
+  cursor.booleans(1);
+  cursor.vars(4);
+  cursor.booleans(1);
+  auto editor_world = cursor.signed32();
+  auto created = cursor.boolean();
+  auto exported = cursor.boolean();
+  if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
+  cursor.skip(1); // Migration has no p975 representation.
+  copied = cursor.offset();
+  cursor.vars(1);
+  auto education_offer = cursor.signed32();
+  auto education = cursor.boolean();
+  cursor.string();
+  cursor.skip(8);
+  cursor.booleans(3);
+  cursor.vars(2);
+  cursor.booleans(2);
+  bool unsupported = editor_world != 0 || created || exported || education_offer != 0 || education;
+  auto rules = cursor.var32();
+  for (std::uint32_t index = 0; index < rules; ++index) {
+    cursor.string();
+    cursor.booleans(1);
+    switch (cursor.var32()) {
+      case 0: unsupported = true; break; // p975 has no unset gamerule value.
+      case 1: cursor.booleans(1); break;
+      case 2: {
+        if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
+        auto value = cursor.little32();
+        if (!append_var(value)) return StartGameConversionStatus::CapacityExceeded;
+        copied = cursor.offset();
+        break;
+      }
+      case 3: cursor.skip(4); break;
+    }
+  }
+  auto experiments = cursor.little32();
+  for (std::uint32_t index = 0; index < experiments; ++index) {
+    cursor.string();
+    cursor.booleans(1);
+  }
+  cursor.booleans(3);
+  if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
+  auto permission = cursor.byte();
+  if (permission > 3) return StartGameConversionStatus::InvalidCanonicalBody;
+  if (!append_var(static_cast<std::uint32_t>(permission) << 1))
+    return StartGameConversionStatus::CapacityExceeded;
+  copied = cursor.offset();
+  cursor.skip(4);
+  cursor.booleans(10);
+  cursor.string();
+  cursor.skip(8);
+  cursor.booleans(1);
+  cursor.string();
+  cursor.string();
+  if (cursor.boolean()) cursor.booleans(1);
+  cursor.skip(2);
+  if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
+  auto editor_policy = cursor.signed32();
+  auto anonymous_drops = cursor.boolean();
+  unsupported = unsupported || editor_policy != 0 || anonymous_drops;
+  copied = cursor.offset();
+  if (definitions == P975DefinitionPolicy::OmitObservedSourceOnly) {
+    if (!copy_through(source.block_properties_offset))
+      return StartGameConversionStatus::CapacityExceeded;
+    if (!append_var(0)) return StartGameConversionStatus::CapacityExceeded;
+    copied = source.block_properties_offset + source.block_properties_size;
+  }
+  // The validated source offsets avoid reinterpreting its newer optional joins.
+  if (!copy_through(source.checksum_offset)) return StartGameConversionStatus::CapacityExceeded;
+  if (converted.size() > kStartGameBodyBudget - 8) return StartGameConversionStatus::CapacityExceeded;
+  for (unsigned shift = 0; shift < 64; shift += 8)
+    converted.push_back(static_cast<char>(target.checksum >> shift));
+  copied = source.checksum_offset + 8;
+  if (!copy_through(source.client_generation_offset)) return StartGameConversionStatus::CapacityExceeded;
+  if (converted.size() == kStartGameBodyBudget) return StartGameConversionStatus::CapacityExceeded;
+  converted.push_back(static_cast<char>(target.client_generation));
+  copied = source.client_generation_offset + 1;
+  StartGameCursor join(source.body.substr(source.client_generation_offset + 3));
+  if (join.boolean()) {
+    // Gathering changed fixed UUID/string members into optional members. Presence
+    // lost the two p975 names. Refuse either rather than fabricate missing data.
+    if (join.boolean()) unsupported = true;
+    else {
+      if (join.boolean()) { join.string(); join.string(); }
+      if (join.boolean()) unsupported = true;
+    }
+  }
+  if (unsupported) return StartGameConversionStatus::UnsupportedWorld;
+  if (!copy_through(source.body.size())) return StartGameConversionStatus::CapacityExceeded;
+  output.swap(converted);
+  return StartGameConversionStatus::Converted;
+}
+
+} // namespace detail
+
+[[nodiscard]] inline StartGameConversionStatus ConvertP2225StartGameToP975(
+    std::string_view body, std::string& output,
+    const P975StartGameTargetMetadata& target) {
+  detail::P975StartGameSourceView source{};
+  auto status = detail::ReadP975StartGameSource(body, source);
+  if (status != StartGameConversionStatus::Converted) return status;
+  return detail::WriteP975StartGame(source, target, output);
+}
+
+[[nodiscard]] inline StartGameConversionStatus ConvertP2225StartGameToP975Vanilla(
+    std::string_view body, std::string& output,
+    P975StartGameSourceMetadata& source_metadata,
+    const P975StartGameTargetMetadata& target,
+    P975DefinitionSha256 sha256 = nullptr) {
+  detail::P975StartGameSourceView source{};
+  auto status = detail::ReadP975StartGameSource(body, source);
+  if (status != StartGameConversionStatus::Converted) return status;
+  if (source.base_game_version != "*")
+    return StartGameConversionStatus::UnsupportedWorld;
+  if (!source.hashes) return StartGameConversionStatus::UnsupportedPalette;
+  auto definitions = detail::P975DefinitionPolicy::Preserve;
+  if (source.block_properties != 0) {
+    // All 98 names in this exact observed source profile are absent from the
+    // pinned public 1.26.20 palette (1417 source states). Its terrain projects
+    // separately; altered, custom or reordered definitions remain unsupported.
+    if (source.block_properties != 98 || source.block_properties_size != 72860 ||
+        !sha256) return StartGameConversionStatus::UnsupportedWorld;
+    const auto digest = sha256(body.substr(source.block_properties_offset,
+                                           source.block_properties_size));
+    if (!digest || *digest !=
+        "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247")
+      return StartGameConversionStatus::UnsupportedWorld;
+    definitions = detail::P975DefinitionPolicy::OmitObservedSourceOnly;
+  }
+  P975StartGameSourceMetadata metadata{source.checksum, source.block_properties,
+      source.hashes, source.client_generation, std::string(source.base_game_version)};
+  status = detail::WriteP975StartGame(source, target, output, definitions);
+  if (status == StartGameConversionStatus::Converted) source_metadata = std::move(metadata);
+  return status;
+}
+
+} // namespace magicstar::packet_adapters
+
+#endif // MAGICSTAR_PACKET_ADAPTERS_P975_START_GAME_H_

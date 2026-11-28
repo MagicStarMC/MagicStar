@@ -1,0 +1,113 @@
+#include "MagicStar/PacketAdapters/P1001Ingress.h"
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace magicstar::tests {
+namespace {
+
+using namespace packet_adapters;
+using namespace std::string_view_literals;
+using Route = P1001IngressRoute;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string frameFor(std::uint32_t id, std::string_view body) {
+    std::string frame;
+    wire::appendVarUInt32(frame, id);
+    frame.append(body);
+    return frame;
+}
+
+void checkBootstrap() {
+    constexpr auto radius = "\x10\x0c"sv;
+    auto radiusFrame = frameFor(69, radius);
+    require(ClassifyP1001Ingress(69) == Route::Bootstrap &&
+                ValidateP1001BootstrapRequest(69, radiusFrame, radius), "radius before StartGame");
+    const auto packBody = "\x03" "abc\x01\0\0\0"sv;
+    require(ClassifyP1001Ingress(84) == Route::Bootstrap &&
+                ValidateP1001BootstrapRequest(84, frameFor(84, packBody), packBody) &&
+                !ValidateP1001BootstrapRequest(84, {}, "\x03" "abc\xff\xff\xff\xff"sv),
+            "bounded pack control preserves nonnegative chunk index");
+
+    constexpr auto announced = "\x0c"sv;
+    const auto init = frameFor(113, announced);
+    require(ClassifyP1001Ingress(113) == Route::AnnouncedPlayer &&
+                ValidateP1001AnnouncedRequest(113, init, announced, 12) &&
+                !ValidateP1001AnnouncedRequest(113, init, announced, 0) &&
+                !ValidateP1001AnnouncedRequest(113, init, announced, 13),
+            "local player initialization must match StartGame");
+    constexpr auto dimensionEnd = "\x04\x01\x78\x56\x34\x12"sv;
+    require(ValidateP1001AnnouncedRequest(312, frameFor(312, dimensionEnd), dimensionEnd, 12) &&
+                !ValidateP1001AnnouncedRequest(312, frameFor(312, "\x04\x01\x78\x56\x34"sv),
+                                               "\x04\x01\x78\x56\x34"sv, 12),
+            "loading end preserves optional dimension screen ID");
+}
+
+void checkGameplay() {
+    struct Case { std::uint32_t id; std::string_view body; };
+    constexpr Case requests[] = {
+        {9, "\0\x01\x01\x01" "a\x01" "x\0\0\0"sv},
+        {27, "\x0c\x01\0\0"sv},
+        {33, "\x06\0\0"sv},
+        {36, "\x0c\0\0\0\0\0\0\0\0"sv},
+        {47, "\x03\x01\0"sv},
+        {56, "\0\0\0\x0a\0\0"sv},
+        {101, "\x02\x01\x04null\0"sv},
+        {177, "\x04test\x03" "a\0b"sv},
+        {190, "\x01\x04test\x03" "a\0b"sv},
+        {194, "\x04\x02\x03\x01\x01\0\x02\x02\x04test"sv},
+        {306, "\0\0\0\0\0\0\0\0\0\0\0\0\x08\x01"sv},
+    };
+    for (const auto& [id, body] : requests) {
+        require(ClassifyP1001Ingress(id) == Route::Gameplay &&
+                    ValidateP1001GameplayRequest(id, frameFor(id, body), body, 12), "shared gameplay frame");
+        require(!ValidateP1001GameplayRequest(id, frameFor(id, body), body, 0), "missing player binding");
+        const auto trailing = std::string(body) + '\0';
+        require(!ValidateP1001GameplayRequest(id, frameFor(id, trailing), trailing, 12), "trailing gameplay bytes");
+        for (std::size_t length = 0; length < body.size(); ++length) {
+            const auto truncated = body.substr(0, length);
+            require(!ValidateP1001GameplayRequest(id, frameFor(id, truncated), truncated, 12), "truncated gameplay");
+        }
+    }
+    require(!ValidateP1001GameplayRequest(27, {}, "\x0c\x02\0\0"sv, 12) &&
+                !ValidateP1001GameplayRequest(36, {}, requests[3].body, 13) &&
+                !ValidateP1001GameplayRequest(47, {}, "\x03\x25\0"sv, 12) &&
+                !ValidateP1001GameplayRequest(190, {}, "\x02\x01x\0"sv, 12),
+            "reject foreign or server actor state, new container types, and malformed optionals");
+}
+
+void checkUnrouted() {
+    require(ClassifyP1001Ingress(1) == Route::RejectHandshake &&
+                ClassifyP1001Ingress(193) == Route::RejectHandshake &&
+                ClassifyP1001Ingress(8) == Route::ResourceResponse &&
+                ClassifyP1001Ingress(129) == Route::ChunkControl &&
+                ClassifyP1001Ingress(175) == Route::ChunkControl,
+            "keep specialized login and terrain controls");
+    for (const auto id : {18U, 32U, 39U, 46U, 74U, 90U, 93U, 94U, 315U, 322U, 332U, 343U, 777U}) {
+        require(ClassifyP1001Ingress(id) == Route::Discard, "unverified requests cannot fall through");
+    }
+    for (unsigned id = 353; id <= 360; ++id) {
+        require(ClassifyP1001Ingress(id) == Route::Discard, "2225-only family does not route from 1001");
+    }
+    for (const auto id : {4U, 8U, 27U, 31U, 47U, 113U, 144U, 194U, 354U}) {
+        require(ClassifyP1001Ingress(id | 0x400U) == Route::Discard &&
+                    ClassifyP1001Ingress(id | 0x1000U) == Route::Discard, "only the primary-to-primary route exists");
+    }
+    require(P1001InputNamesPlayer(31, "\x0c"sv, 12) && !P1001InputNamesPlayer(31, "\x0d"sv, 12) &&
+                P1001InputNamesPlayer(44, "\x01\x0c"sv, 12) &&
+                !P1001InputNamesPlayer(44, "\x01"sv, 12), "equipment and animation bind the actual player");
+}
+
+} // namespace
+
+void runP1001IngressCoverageTests() {
+    checkBootstrap();
+    checkGameplay();
+    checkUnrouted();
+}
+
+} // namespace magicstar::tests

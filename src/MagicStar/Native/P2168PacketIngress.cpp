@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
+#    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
 #    include "MagicStar/PacketAdapters/P2168Ingress.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -127,7 +128,13 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
   const auto& selected = snapshot.connection;
   const auto& authenticatedPlayer = snapshot.authenticated_player;
   using Commit = packet_adapters::P2168IngressCommit;
-  if (prepared.commit == Commit::Discard) return NetworkPeer::DataStatus::NoData;
+  if (prepared.commit == Commit::Discard) {
+    static native::LegacyPacketObservation observation;
+    if (packet_adapters::IsLegacySourceOnlyRequest(packet_id) ||
+        packet_adapters::IsLegacyOptionalRequest(packet_id))
+      observation.note(getSelf(), 2168, packet_id, "request_discarded");
+    return NetworkPeer::DataStatus::NoData;
+  }
 
   if (prepared.commit != Commit::Unaccepted) {
     std::unique_lock lock(mIngressMutex);
@@ -161,7 +168,7 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
     }
 
     const bool inventory = prepared.commit == Commit::BoundPlayerAndItemBinding;
-    const bool animation = prepared.commit == Commit::SpawnedPlayer;
+    const bool spawned = prepared.commit == Commit::SpawnedPlayer;
     bool forward = false;
     if (prepared.commit == Commit::CurrentBinding) {
       forward = record && (!selected.item_binding ||
@@ -171,7 +178,7 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
                 IsCurrentP2168InventoryInputLocked(snapshot, *record);
     } else if (record && snapshot.player_runtime_id && record->startGameForwarded &&
                record->startGameRuntimeId == *snapshot.player_runtime_id &&
-               (!animation || (authenticatedPlayer && record->spawnForwarded)) &&
+               (!spawned || (authenticatedPlayer && record->spawnForwarded)) &&
                (prepared.commit == Commit::CurrentPlayer ||
                 (record->authenticated_player == authenticatedPlayer &&
                  (packet_id != 74 ||
@@ -188,7 +195,7 @@ NetworkPeer::DataStatus MagicStar::CommitP2168IngressFrame(
       }
       return NetworkPeer::DataStatus::HasData;
     }
-    if (inventory || animation) return NetworkPeer::DataStatus::NoData;
+    if (inventory || spawned) return NetworkPeer::DataStatus::NoData;
   }
   // A rejected request has made no native state change. Once the primary
   // player has entered the world, only a failed session handshake is fatal.

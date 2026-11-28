@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2193Camera.h"
 #include "MagicStar/PacketAdapters/P2193ChatCommands.h"
 #include "MagicStar/PacketAdapters/P2193DataDrivenUi.h"
@@ -71,6 +72,7 @@ inline P2193IngressGate P2193MaskedRequestGate(std::uint32_t id) {
     case 92: case 155: case 342: case 350:
       return Gate::PlayerService;
     case 93: case 138: case 184: case 185: case 351:
+    case 27: case 177: case 190: case 194:
       return Gate::SpawnedPolicy;
     case 74: case 152: case 154: case 315:
       return Gate::Policy;

@@ -4,6 +4,7 @@
 #include "MagicStar/PacketAdapters/P2168Ingress.h"
 #include "MagicStar/PacketAdapters/P2168InventoryEgress.h"
 #include "MagicStar/PacketAdapters/P2168ItemRegistry.h"
+#include "MagicStar/PacketAdapters/P2193Ingress.h"
 #include "MagicStar/PacketAdapters/P2193SharedPlay.h"
 #include "MagicStar/PacketAdapters/P2193WorldContent.h"
 #include "MagicStar/PacketAdapters/P2193WorldEgress.h"
@@ -25,6 +26,51 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void checkLegacyOptionalPackets() {
+    using namespace packet_adapters;
+    using Commit = P2168IngressCommit;
+    using Gate = P2193IngressGate;
+    constexpr P2168IngressPlayerView player{12, {}, std::string_view{"verified-player"}};
+    const auto prepare = [](std::uint32_t id, std::string_view body, const P2168IngressPlayerView& sender) {
+        return PrepareP2168IngressPayload(body, id, 0, sender, {}).commit;
+    };
+    const std::pair<std::uint32_t, std::string_view> accepted[] = {
+        {27, {"\x0c\x01\0\0", 4}},
+        {177, {"\x04test\x03" "a\0b", 9}},
+        {190, {"\x01\x04test\x03" "a\0b", 10}},
+        {194, {"\x04\x02\x03\x01\x01\0\x02\x02\x04test", 13}},
+    };
+    for (const auto& [id, body] : accepted) {
+        require(ValidateLegacyOptionalRequest(id, body, 12) && prepare(id, body, player) == Commit::SpawnedPlayer,
+                "common body can only proceed through the spawned-player commit");
+        require(ClassifyP2193IngressRequest(id).gate == Gate::SpawnedPolicy &&
+                    ClassifyP2193IngressRequest(id | 0x400U).gate == Gate::Discard &&
+                    prepare(id | 0x1000U, body, player) == Commit::Discard &&
+                    prepare(id, body, {12, {}, {}}) == Commit::Discard,
+                "optional requests must not borrow a primary or authenticated identity");
+        for (std::size_t length = 0; length < body.size(); ++length)
+            require(!ValidateLegacyOptionalRequest(id, body.substr(0, length), 12), "truncated request");
+        require(!ValidateLegacyOptionalRequest(id, std::string(body) + '\0', 12), "trailing request bytes");
+    }
+    require(!ValidateLegacyOptionalRequest(27, accepted[0].second, 13) &&
+                !ValidateLegacyOptionalRequest(27, {"\x0c\x02\0\0", 4}, 12) &&
+                !ValidateLegacyOptionalRequest(27, {"\x0c\x01\x02\0", 4}, 12), "actor claims stay scoped");
+    require(!ValidateLegacyOptionalRequest(177, {"\x81\x00x\0", 4}, 12) &&
+                !ValidateLegacyEditorNetwork({"\x02\x01x\0", 4}) &&
+                ValidateP2193SharedPlayNotification(190, accepted[2].second), "editor and script framing");
+    auto malformedGameTest = std::string(accepted[3].second);
+    malformedGameTest[2] = '\x04';
+    require(!ValidateLegacyOptionalRequest(194, malformedGameTest, 12), "invalid native rotation");
+    for (std::uint32_t id = 353; id <= 360; ++id) {
+        const bool newRequest = id % 2 == 0 || id == 357;
+        require(IsLegacySourceOnlyNotification(id) == (id % 2 == 1) &&
+                    IsLegacySourceOnlyRequest(id) == newRequest &&
+                    (ClassifyP2193IngressRequest(id).gate == Gate::Discard) == newRequest &&
+                    (prepare(id, {}, player) == Commit::Discard) == newRequest,
+                "source-only requests and notifications have directional policies");
+    }
+}
+
 void checkLegacyMinecartProjection() {
     using namespace packet_adapters;
     using Status = P2225ActorDataConversionStatus;
@@ -33,7 +79,7 @@ void checkLegacyMinecartProjection() {
     detail::P2225ActorEnvelope view;
     require(detail::ReadP2225AddActor(source, view) == Status::Converted &&
                 view.actor_type == "minecraft:chest_minecart" && !view.passenger_present && source.back() == '\0',
-            "The fixture describes a complete chest minecart with an empty passenger optional");
+            "ARCH182 captured a complete chest minecart with an empty passenger optional");
 
     std::string p2168;
     const auto p2193 = PrepareP2193WorldPayload(DescribeP2193WorldPacket(13), std::string(source), {});
@@ -386,10 +432,10 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
     require(disconnect.commit == Commit::ConnectionService && !disconnect.replacement &&
                 prepare(5, {}, {}).commit == Commit::Discard,
             "well-formed terminal control uses the connection gate and invalid control is discarded");
-    for (auto id : {30U, 94U, 147U, 156U, 305U}) {
+    for (auto id : {27U, 30U, 94U, 147U, 156U, 305U}) {
         require(prepare(id, {}, {}).commit == Commit::Discard, "explicit no-data route");
     }
-    for (auto id : {18U, 27U, 701U}) {
+    for (auto id : {18U, 701U}) {
         require(prepare(id, {}, player).commit == Commit::Unaccepted,
                 "unsupported frames reach the phase-aware router");
     }
@@ -399,6 +445,7 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
+    checkLegacyOptionalPackets();
     checkLegacyMinecartProjection();
     const auto registry = makeP2168EquipmentRegistry();
     checkP2168IngressPreparation(*registry.binding);
@@ -413,8 +460,8 @@ void runSharedPlayPacketsTests() {
             "form open and form reply have different directions");
     require(is_notification(164) && is_notification(331),
             "checked debug presentation must use the shared notification route");
-    require(!is_notification(190) && !is_notification(353),
-            "pending layouts must remain outside the verified shared route");
+    require(is_notification(190) && !is_notification(353),
+            "editor is validated and source-only matchmaking stays omitted");
 
     constexpr std::string_view absent("\x07\x00\x00", 3);
     constexpr std::string_view response("\x07\x01\x02[]\x00", 6);

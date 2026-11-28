@@ -6,6 +6,7 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/P1001ServerNotifications.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/network/ClientNetworkSystem.h"
 #include "mc/network/LoopbackPacketSender.h"
@@ -93,7 +94,9 @@ void native::sendBroadcast(
         return;
     }
     auto id = packet.getId();
-    bool legacyCovered = id == MinecraftPacketIds::PlayerList ||
+    const bool legacyCovered = packet_adapters::ClassifyP1001Notification(static_cast<std::uint32_t>(id)) !=
+                                 packet_adapters::P1001NotificationRoute::Unrouted ||
+                         id == MinecraftPacketIds::PlayerList ||
                          id == MinecraftPacketIds::SetActorData ||
                          id == MinecraftPacketIds::AddActor ||
                          id == MinecraftPacketIds::MoveDeltaActor ||
@@ -116,6 +119,7 @@ void native::sendBroadcast(
     // Readiness can be revoked during collection, after a recipient changed
     // generation. Keep the original-send checks for this whole broadcast.
     const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168) ||
+                                    plugin.IsLatestLoginProtocolReady(975) || plugin.IsLatestLoginProtocolReady(944) ||
                                     plugin.IsLatestLoginProtocolReady(1001);
     try {
         targets.reserve(recipients.size());

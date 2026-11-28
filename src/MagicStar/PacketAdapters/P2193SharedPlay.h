@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/BootstrapControl.h"
+#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168PlayerRequests.h"
 #include "MagicStar/PacketAdapters/P2193EducationContent.h"
 #include "MagicStar/PacketAdapters/P2193DebugPresentation.h"
@@ -52,6 +53,7 @@ enum class P2193NotificationBody { Unrouted, Preserve, Validate };
 
 [[nodiscard]] inline P2193NotificationBody P2193SharedPlayNotificationBody(std::uint32_t id) {
     switch (id) {
+    case 190: // EditorNetwork
     case 28:  // MobEffect
     case 46:  // ContainerOpen
     case 47:  // ContainerClose
@@ -122,6 +124,8 @@ enum class P2193NotificationBody { Unrouted, Preserve, Validate };
 
 [[nodiscard]] inline bool ValidateP2193SharedPlayNotification(std::uint32_t id, std::string_view body) {
     switch (id) {
+    case 190:
+        return ValidateLegacyEditorNetwork(body);
     case 28: {
         detail::PacketCursor cursor(body);
         cursor.var64(); // Actor runtime ID

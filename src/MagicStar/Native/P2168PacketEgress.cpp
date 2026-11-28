@@ -1,6 +1,8 @@
 #include "MagicStar/MagicStar.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#include "MagicStar/Native/LegacyPacketObservation.h"
+#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/LegacyLocatorBar.h"
 #include "MagicStar/Native/MixedBlockSubmission.h"
@@ -87,6 +89,11 @@ void native::SendP2168Packet(
     MinecartIdentities::Identity minecartUpdate;
     const bool primary = recipientSubId == SubClientId::PrimaryClient &&
                          packet.mSenderSubId == SubClientId::PrimaryClient;
+    const auto wireId = static_cast<std::uint32_t>(id);
+    const auto observeOmission = [&] {
+      static native::LegacyPacketObservation observation;
+      observation.note(plugin.getSelf(), 2168, wireId, "notification_omitted");
+    };
     const auto skipUnadapted = [&] {
       return recipientSubId == SubClientId::PrimaryClient &&
              packet.mSenderSubId == SubClientId::PrimaryClient &&
@@ -100,17 +107,8 @@ void native::SendP2168Packet(
       // The pinned retail runtimes do not implement development capture.
       return;
     }
-    if (id == MinecraftPacketIds::ClientboundMatchmakingState ||
-        id == MinecraftPacketIds::ClientboundPlayAudioContent) {
-      // 2168 has no recipient packet for either optional notification.
-      return;
-    }
-    if (id == MinecraftPacketIds::ClientboundStonecutterSetRecipe) {
-      // The legacy screen selects locally and requests the recipe by network ID.
-      return;
-    }
-    if (id == MinecraftPacketIds::SetPassengerOfBlock) {
-      // Actor spawns already omit the block seat for 2168.
+    if (packet_adapters::IsLegacySourceOnlyNotification(wireId)) {
+      if (primary && plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
       return;
     }
     if (id == MinecraftPacketIds::StartGame) {
@@ -118,6 +116,20 @@ void native::SendP2168Packet(
       return;
     }
     try {
+      if (id == MinecraftPacketIds::EditorNetworkPacket) {
+        if (!primary || !plugin.CanSendP2168EditorNetwork(selected)) return;
+        BinaryStream stream;
+        packet.write(stream);
+        if (!packet_adapters::ValidateLegacyEditorNetwork(stream.mBuffer)) {
+          observeOmission();
+          return;
+        }
+        if (plugin.CanSendP2168EditorNetwork(selected) && plugin.IsLatestConnectionCurrent(source, selected)) {
+          packet_adapters::P1001BodyPacket validated(packet, std::move(stream.mBuffer));
+          origin(source, validated, recipientSubId);
+        }
+        return;
+      }
       if (id == MinecraftPacketIds::ContainerOpen ||
           id == MinecraftPacketIds::ContainerClose) {
         if (disposition != LatestStartGameDisposition::Convert ||
@@ -425,15 +437,19 @@ void native::SendP2168Packet(
               if (success) target = nativeBody();
             }
             break;
-          case MinecraftPacketIds::CameraSpline:
-            success =
-                static_cast<unsigned>(recipientSubId) == 0 &&
-                static_cast<unsigned>(packet.mSenderSubId) == 0 &&
-                packet_adapters::InspectP2168EmptyCameraSpline(
-                    nativeBody()) ==
-                    packet_adapters::P2168OptionalBootstrapStatus::kValidated;
-            if (success) target = nativeBody();
+          case MinecraftPacketIds::CameraSpline: {
+            using Status = packet_adapters::P2168OptionalBootstrapStatus;
+            if (primary) {
+              const auto status = packet_adapters::InspectP2168EmptyCameraSpline(nativeBody());
+              success = status == Status::kValidated;
+              if (status == Status::kUnsupported) {
+                if (plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
+                return;
+              }
+              if (success) target = nativeBody();
+            }
             break;
+          }
           case MinecraftPacketIds::AvailableCommands:
             success =
                 packet_adapters::ConvertP2225AvailableCommandsToP2168(

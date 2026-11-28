@@ -2,10 +2,12 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/LegacyLocatorBar.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168OptionalBootstrap.h"
 #include "MagicStar/PacketAdapters/P2193Camera.h"
 #include "MagicStar/PacketAdapters/P2193ChatCommands.h"
@@ -87,6 +89,14 @@ void native::SendP2193Packet(
       return;
     }
     const auto wire_id = static_cast<std::uint32_t>(id);
+    const auto observeOmission = [&] {
+      static native::LegacyPacketObservation observation;
+      observation.note(plugin.getSelf(), 2193, wire_id, "notification_omitted");
+    };
+    if (packet_adapters::IsLegacySourceOnlyNotification(wire_id)) {
+      if (plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
+      return;
+    }
     if (id == MinecraftPacketIds::PlaySound || id == MinecraftPacketIds::StopSound ||
         id == MinecraftPacketIds::ClientboundUpdateSoundData || id == MinecraftPacketIds::RecordStarted) {
       try {
@@ -179,7 +189,10 @@ void native::SendP2193Packet(
         } else if (pack_control) {
           if (!packet_adapters::ValidateP2193PackControlNotification(wire_id, body.mBuffer)) return;
         } else if (camera) {
-          if (!packet_adapters::ValidateP2193CameraNotification(wire_id, body.mBuffer)) return;
+          if (!packet_adapters::ValidateP2193CameraNotification(wire_id, body.mBuffer)) {
+            if (wire_id == 338) observeOmission();
+            return;
+          }
         } else if (world_content) {
           if (!packet_adapters::PrepareP2193WorldContentNotification(wire_id, body.mBuffer)) return;
         } else if (id == MinecraftPacketIds::ChangeDimension) {
@@ -194,6 +207,7 @@ void native::SendP2193Packet(
           if (!action || action->runtime_id != *runtime ||
               action->action != static_cast<std::int32_t>(PlayerActionType::ChangeDimensionAck)) return;
         } else if (!packet_adapters::ValidateP2193SharedPlayNotification(wire_id, body.mBuffer)) {
+          if (wire_id == 137 || wire_id == 190) observeOmission();
           return;
         }
         if (plugin.P2193PlayNotificationRuntime(selected, id) == runtime &&

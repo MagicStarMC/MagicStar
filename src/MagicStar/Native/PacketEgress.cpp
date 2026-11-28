@@ -157,6 +157,8 @@ void native::DispatchLatestSend(
         return;
     }
     if (!selected.peer) { return; }
+    if ((selected.protocol == 975 || selected.protocol == 944) && (recipientSubId != SubClientId::PrimaryClient ||
+                                   packet.mSenderSubId != SubClientId::PrimaryClient)) return;
     if (id == MinecraftPacketIds::NetworkSettings) {
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
         return;
@@ -209,6 +211,14 @@ void native::DispatchLatestSend(
     }
     if (selected.protocol == 1001) {
         native::SendP1001Packet(plugin, source, packet, recipientSubId, selected, id, origin);
+        return;
+    }
+    if (selected.protocol == 975) {
+        plugin.SendP975Packet(source, packet, recipientSubId, selected, origin);
+        return;
+    }
+    if (selected.protocol == 944) {
+        plugin.SendP944Packet(source, packet, recipientSubId, selected, origin);
         return;
     }
     plugin.rejectLatestStartGame(source, recipientSubId, selected);

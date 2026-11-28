@@ -160,8 +160,10 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     return detail::inspectPlayerMovementInputFields(cursor, *layout);
 }
 
-[[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
-    std::string_view frame, std::string& output, P1001TransactionResolvers const& resolve = {}
+template <typename InteractionPrefix, typename StackRequestPrefix>
+[[nodiscard]] inline PlayerAuthInputConversionStatus convertLegacyPlayerAuthInputToP2225(
+    std::string_view frame, std::string& output,
+    InteractionPrefix interactionPrefix, StackRequestPrefix stackRequestPrefix
 ) {
     using Status = PlayerAuthInputConversionStatus;
     if (frame.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
@@ -198,13 +200,13 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     std::string stackRequest;
     if (flags[34]) {
         std::size_t consumed = 0;
-        auto status = convertP1001ItemInteractionPrefixToP2225(body.substr(cursor.offset()), consumed, interaction, resolve);
+        auto status = interactionPrefix(body.substr(cursor.offset()), consumed, interaction);
         if (status != P2225InventoryConversionStatus::Converted) { return static_cast<Status>(status); }
         if (!cursor.advance(consumed)) { return Status::Malformed; }
     }
     if (flags[36]) {
         std::size_t consumed = 0;
-        auto status = convertP1001SingleItemStackRequestPrefixToP2225(body.substr(cursor.offset()), consumed, stackRequest, resolve.item);
+        auto status = stackRequestPrefix(body.substr(cursor.offset()), consumed, stackRequest);
         if (status != ItemStackRequestConversionStatus::Converted) { return static_cast<Status>(status); }
         if (!cursor.advance(consumed)) { return Status::Malformed; }
     }
@@ -266,6 +268,18 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     output.swap(converted);
     return Status::Converted;
+}
+
+[[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(
+    std::string_view frame, std::string& output, P1001TransactionResolvers const& resolve = {}
+) {
+    return convertLegacyPlayerAuthInputToP2225(frame, output,
+        [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
+            return convertP1001ItemInteractionPrefixToP2225(bytes, consumed, nested, resolve);
+        },
+        [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
+            return convertP1001SingleItemStackRequestPrefixToP2225(bytes, consumed, nested, resolve.item);
+        });
 }
 
 } // namespace magicstar::packet_adapters

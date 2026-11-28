@@ -51,7 +51,7 @@ template <typename Visitor>
     for (std::uint32_t j = 0; j < count && cursor.valid(); ++j) {
       const auto first = cursor.var32();
       const auto second = cursor.var32();
-      if (first >= chained_values || second >= fixed_enums) {
+      if (first >= chained_values || second >= chained_values) {
         return AvailableCommandsReadStatus::InvalidBody;
       }
     }
