@@ -137,6 +137,33 @@ void checkTransferProjection(ProtocolId baseProtocol) {
     }
 }
 
+void checkThirdTransferBinding() {
+    checkTransferProjection(2168);
+    // Native-checked services fixture: gathering is present with all five optional fields absent.
+    const auto gathering = "\x0f" "fixture.invalid\x38\x4a\0\1"s +
+        "\x88\x77\x66\x55\x44\x33\x22\x11\x00\xff\xee\xdd\xcc\xbb\xaa\x99"s +
+        "\x0a" "experience\0\0\x07" "creator\0\0\0"s;
+    auto output = gathering;
+    require(ProjectPacket({S2C, {2168, 2259}, 85}, output, output) && output == gathering + '\0' &&
+            ProjectPacket({S2C, {2259, 2168}, 85}, output, output) && output == gathering,
+            "direct third-version Transfer preserves the nested gathering bytes");
+    for (const auto order : {ProtocolPair{2168, 2259}, ProtocolPair{2259, 2168}}) {
+        for (PacketId id = 0; id < 1024; ++id) {
+            if (id == 85) continue;
+            for (auto direction : {C2S, S2C}) {
+                require(ClassifyPacket({direction, order, id}) == PacketRoute::UnsupportedProtocolPair,
+                        "the Transfer binding must not enable any other packet");
+            }
+        }
+    }
+    for (const auto order : {ProtocolPair{2168, 2225}, ProtocolPair{2225, 2168}, ProtocolPair{2259, 2259},
+                             ProtocolPair{2193, 2259}, ProtocolPair{2259, 2193}}) {
+        const auto refused = ProjectPacket({S2C, order, 85}, gathering, output);
+        require(refused.route == PacketRoute::UnsupportedProtocolPair && !refused.body && output == gathering,
+                "same-format and unbound Transfer pairs remain outside the rehearsal");
+    }
+}
+
 } // namespace
 
 void runPreviewBackendProjectionTests() {
@@ -144,6 +171,7 @@ void runPreviewBackendProjectionTests() {
     checkRouteCategories();
     checkModeledBodies();
     checkTransferProjection(2225);
+    checkThirdTransferBinding();
 }
 
 } // namespace magicstar::tests
