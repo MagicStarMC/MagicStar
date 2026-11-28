@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
+#    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
 #    include "MagicStar/PacketAdapters/BootstrapControl.h"
 #    include "MagicStar/PacketAdapters/P2168Actor.h"
@@ -132,7 +133,17 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
     const auto wire_id = *header & 0x3ffU;
     using Gate = packet_adapters::P2193IngressGate;
     const auto request = packet_adapters::ClassifyP2193IngressRequest(*header);
-    if (request.gate == Gate::Discard) return DataStatus::NoData;
+    const auto discardOptional = [&] {
+      lock.unlock();
+      static native::LegacyPacketObservation observation;
+      observation.note(getSelf(), 2193, wire_id, "request_discarded");
+      return DataStatus::NoData;
+    };
+    if (request.gate == Gate::Discard) {
+      if (packet_adapters::IsLegacySourceOnlyRequest(wire_id) ||
+          packet_adapters::IsLegacyOptionalRequest(wire_id)) return discardOptional();
+      return DataStatus::NoData;
+    }
     if (request.gate == Gate::ConnectionControl ||
         request.gate == Gate::PlayerService || request.gate == Gate::Camera) {
       const auto session = mSessions.lookup(record.identity.ownerKey);
@@ -171,6 +182,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
       if (!authenticated(record)) return DataStatus::NoData;
       if (!record.p2193_world.spawnForwarded() && request.gate == Gate::SpawnedPolicy)
         return DataStatus::NoData;
+      if (packet_adapters::IsLegacyOptionalRequest(wire_id)) {
+        return packet_adapters::ValidateLegacyOptionalRequest(wire_id, body, record.authenticated_player->runtime_id)
+            ? DataStatus::HasData : discardOptional();
+      }
       if (wire_id == 74) {
         return packet_adapters::InspectP2193BossEvent(body) == packet_adapters::P2193BossEventKind::Request
             ? DataStatus::HasData : DataStatus::NoData;

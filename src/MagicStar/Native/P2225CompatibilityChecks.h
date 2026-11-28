@@ -8,6 +8,8 @@ namespace magicstar::native {
 
 [[nodiscard]] bool validateP2225ToP1001Startup(ll::mod::NativeMod&);
 [[nodiscard]] bool validateP2225ToP2168Bootstrap(ll::mod::NativeMod&);
+[[nodiscard]] bool validateP2225ToP975Bootstrap(ll::mod::NativeMod&);
+[[nodiscard]] bool validateP2225ToP944Bootstrap(ll::mod::NativeMod&);
 
 bool probeP2225ToP2168StartGame(ll::mod::NativeMod&);
 bool probeP2225ToP2168InitialWorld(ll::mod::NativeMod&);

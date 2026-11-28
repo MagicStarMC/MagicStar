@@ -2,8 +2,10 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
+#    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
 #    include "MagicStar/PacketAdapters/P1001AnvilDamage.h"
+#    include "MagicStar/PacketAdapters/P1001Ingress.h"
 #    include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
 #    include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
 #    include "MagicStar/PacketAdapters/P2225Animate.h"
@@ -12,8 +14,6 @@
 #    include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
 #    include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
 #    include "ll/api/mod/NativeMod.h"
-#    include "mc/network/MinecraftPacketIds.h"
-#    include "mc/network/packet/ServerboundLoadingScreenPacketType.h"
 
 namespace magicstar {
 
@@ -23,154 +23,114 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001Ingress(
     std::optional<std::uint32_t> header, std::size_t offset,
     std::unique_lock<std::mutex> lock) {
   using DataStatus = NetworkPeer::DataStatus;
-  const auto sequence = record.sequence;
-  bool accepted = false;
-  bool resourceResponse = false;
-  bool positionRejected = false;
-  bool chunkRejected = false;
-  std::uint32_t chunkPacketId = 0;
-  auto chunkStatus = packet_adapters::P2225ChunkConversionStatus::Malformed;
-  auto positionStatus = packet_adapters::PlayerMovementConversionStatus::Malformed;
-  const auto originalSize = frame.size();
-  if (retained && retained.get() == captured.peer.get() &&
-      mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
-      mLatestLoginReady.load(std::memory_order_acquire) && header &&
-      *header <= 0x3fffU) {
-    if (record.loginState == LatestLoginState::Forwarded) {
-      const auto packetId = *header & 0x3ffU;
-      if (packetId == 30 || packetId == 31 || packetId == 147 || packetId == 144) {
-        if (!FindLatestLoginRecord(captured, LatestLoginState::Forwarded)) return DataStatus::NoData;
-        const P1001InputSnapshot selected{
-            record.startGameForwarded ? record.startGameRuntimeId : 0,
-            mLatestLevelThread,
-            mLatestStartGameReady.load(std::memory_order_acquire)};
-        lock.unlock();
-        return PrepareP1001InputFrame(captured, selected, *header, frame);
-      }
-      accepted = packetId != 1 && packetId != 193;
-      // Observe only the complete primary-client End with no optional ID.
-      // Unknown forms keep the existing native delivery path.
-      if (*header ==
-              static_cast<std::uint32_t>(
-                  MinecraftPacketIds::ServerboundLoadingScreenPacket) &&
-          frame.size() - offset == 2 &&
-          static_cast<unsigned char>(frame[offset]) ==
-              2U *
-                  static_cast<unsigned>(ServerboundLoadingScreenPacketType::
-                                            EndLoadingScreen) &&
-          frame[offset + 1] == 0 && !record.loadingEndTick &&
-          record.startGameForwarded && record.startGameRuntimeId != 0 &&
-          !record.peer.owner_before(retained) &&
-          !retained.owner_before(record.peer) &&
-          mLatestStartGameReady.load(std::memory_order_acquire)) {
-        auto session = mSessions.lookup(record.identity.ownerKey);
-        if (session && session->protocol == 1001 &&
-            session->state == SessionState::Authenticated &&
-            session->connectionToken == record.identity.connectionToken) {
-          record.loadingEndTick =
-              mLatestPositionTick.load(std::memory_order_relaxed);
-        }
-      }
-      if (packetId == 8) {
-        resourceResponse = true;
-        std::string converted;
-        accepted =
-            mLatestStartGameReady.load(std::memory_order_acquire) &&
-            packet_adapters::convertP1001ResourcePackResponseToP2225(
-                frame, converted) ==
-                packet_adapters::ResourcePackConversionStatus::Converted;
-        if (accepted) {
-          frame.swap(converted);
-        }
-      } else if (packetId == 129 || packetId == 135 || packetId == 175) {
-        std::string converted;
-        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
-          chunkStatus = packet_adapters::convertP1001ChunkControlToP2225(
-              frame, converted);
-        }
-        accepted = chunkStatus ==
-                   packet_adapters::P2225ChunkConversionStatus::Converted;
-        if (accepted) {
-          frame.swap(converted);
-        } else {
-          chunkRejected = true;
-          chunkPacketId = packetId;
-        }
-      } else if (packetId == 19) {
-        std::string converted;
-        if (mLatestStartGameReady.load(std::memory_order_acquire)) {
-          positionStatus =
-              packet_adapters::convertP1001MovePlayerFrameToP2225(
-                  frame, converted);
-        }
-        accepted =
-            positionStatus ==
-            packet_adapters::PlayerMovementConversionStatus::Converted;
-        if (accepted) {
-          frame.swap(converted);
-        } else {
-          positionRejected = true;
-        }
-      } else if (packetId == 44) {
-        std::string converted;
-        auto status = packet_adapters::convertP1001AnimateFrameToP2225(
-            frame, converted);
-        accepted =
-            mLatestStartGameReady.load(std::memory_order_acquire) &&
-            status == packet_adapters::AnimateConversionStatus::Converted;
-        if (accepted) {
-          frame.swap(converted);
-        } else {
-          getSelf().getLogger().warn(
-              "MagicStar latest_animate stage=ingress_rejected status={} "
-              "bytes={}",
-              static_cast<int>(status), originalSize);
-        }
-      } else if (packetId == 141) {
-        std::string converted;
-        auto status = packet_adapters::convertP1001AnvilDamageFrameToP2225(
-            frame, converted);
-        accepted =
-            mLatestStartGameReady.load(std::memory_order_acquire) &&
-            status ==
-                packet_adapters::AnvilDamageConversionStatus::Converted;
-        if (accepted) {
-          frame.swap(converted);
-        } else {
-          getSelf().getLogger().warn(
-              "MagicStar latest_anvil stage=ingress_rejected status={} "
-              "bytes={}",
-              static_cast<int>(status), originalSize);
-        }
-      }
+  using Route = packet_adapters::P1001IngressRoute;
+  const auto reject = [&] {
+    lock.unlock();
+    RejectLatestIngressSelection(captured);
+    getSelf().getLogger().warn(
+        "MagicStar latest_login stage=frame_rejected sequence={} protocol={}",
+        captured.sequence, captured.protocol);
+    return DataStatus::BrokenData;
+  };
+  if (!retained || retained.get() != captured.peer.get() ||
+      !header || *header > 0x3fffU) return reject();
+  if (FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record)
+    return DataStatus::NoData;
+
+  const auto packetId = *header & 0x3ffU;
+  const auto route = packet_adapters::ClassifyP1001Ingress(*header);
+  const auto discard = [&] {
+    lock.unlock();
+    static native::LegacyPacketObservation observation;
+    observation.note(getSelf(), 1001, packetId, "request_discarded");
+    return DataStatus::NoData;
+  };
+  if (route == Route::RejectHandshake) return reject();
+  if (route == Route::Discard) return discard();
+
+  const auto session = mSessions.lookup(record.identity.ownerKey);
+  if (!session || session->protocol != 1001 ||
+      session->connectionToken != record.identity.connectionToken ||
+      (session->state != SessionState::LoginForwarded &&
+       session->state != SessionState::Authenticated)) return DataStatus::NoData;
+
+  const auto body = std::string_view(frame).substr(offset);
+  if (route == Route::Bootstrap) {
+    if (packet_adapters::ValidateP1001BootstrapRequest(packetId, frame, body))
+      return DataStatus::HasData;
+    return packetId == 4 ? reject() : discard();
+  }
+
+  const auto worldReady = mLatestStartGameReady.load(std::memory_order_acquire);
+  const auto authenticated = session->state == SessionState::Authenticated;
+  const auto runtime = record.startGameForwarded ? record.startGameRuntimeId : 0;
+  if (route == Route::AnnouncedPlayer) {
+    if (!worldReady || !packet_adapters::ValidateP1001AnnouncedRequest(packetId, frame, body, runtime))
+      return discard();
+    if (packetId == 312 && authenticated && !record.loadingEndTick &&
+        body == std::string_view{"\x04\0", 2}) {
+      record.loadingEndTick = mLatestPositionTick.load(std::memory_order_relaxed);
     }
+    return DataStatus::HasData;
   }
-  lock.unlock();
-  if (!accepted) RejectLatestIngressSelection(captured);
-  if (positionRejected) {
-    getSelf().getLogger().warn(
-        "MagicStar latest_move_player stage=format_rejected phase=c2s "
-        "status={} bytes={}",
-        static_cast<int>(positionStatus), originalSize);
-  }
-  if (chunkRejected) {
-    getSelf().getLogger().warn(
-        "MagicStar latest_chunks stage=control_rejected packet_id={} "
-        "status={} bytes={}",
-        chunkPacketId, static_cast<int>(chunkStatus), originalSize);
-  }
-  if (resourceResponse) {
+
+  std::string converted;
+  if (route == Route::ResourceResponse) {
+    const auto originalSize = frame.size();
+    const bool accepted = worldReady && packet_adapters::convertP1001ResourcePackResponseToP2225(
+        frame, converted) == packet_adapters::ResourcePackConversionStatus::Converted;
+    auto status = DataStatus::HasData;
+    if (accepted) {
+      frame.swap(converted);
+      lock.unlock();
+    } else {
+      status = reject();
+    }
     getSelf().getLogger().info(
         "MagicStar latest_resource_packs stage=response packet_id=8 bytes={} "
         "target_bytes={} status={}",
         originalSize, frame.size(), accepted ? "converted" : "rejected");
+    return status;
   }
-  if (!accepted) {
-    getSelf().getLogger().warn(
-        "MagicStar latest_login stage=frame_rejected sequence={} protocol={}",
-        sequence, captured.protocol);
+  if (route == Route::ChunkControl) {
+    if (!worldReady || packet_adapters::convertP1001ChunkControlToP2225(frame, converted) !=
+            packet_adapters::P2225ChunkConversionStatus::Converted) return discard();
+    frame.swap(converted);
+    return DataStatus::HasData;
   }
-  return accepted ? DataStatus::HasData : DataStatus::BrokenData;
+
+  if (!worldReady || !authenticated || runtime == 0) return DataStatus::NoData;
+  if (route == Route::Gameplay) {
+    return packet_adapters::ValidateP1001GameplayRequest(packetId, frame, body, runtime)
+        ? DataStatus::HasData : discard();
+  }
+  if (!packet_adapters::P1001InputNamesPlayer(packetId, body, runtime)) return discard();
+  if (route == Route::InputConversion) {
+    const P1001InputSnapshot selected{runtime, mLatestLevelThread, worldReady};
+    lock.unlock();
+    return PrepareP1001InputFrame(captured, selected, *header, frame);
+  }
+
+  bool accepted = false;
+  switch (packetId) {
+  case 19:
+    accepted = packet_adapters::convertP1001MovePlayerFrameToP2225(frame, converted) ==
+               packet_adapters::PlayerMovementConversionStatus::Converted;
+    break;
+  case 44:
+    accepted = packet_adapters::convertP1001AnimateFrameToP2225(frame, converted) ==
+               packet_adapters::AnimateConversionStatus::Converted;
+    break;
+  case 141:
+    accepted = packet_adapters::convertP1001AnvilDamageFrameToP2225(frame, converted) ==
+               packet_adapters::AnvilDamageConversionStatus::Converted;
+    break;
+  default:
+    break;
+  }
+  if (!accepted) return discard();
+  frame.swap(converted);
+  return DataStatus::HasData;
 }
 
 NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
@@ -196,7 +156,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
     };
 
     bool staleWorldSelection = false;
-    bool usedWorldSession = false;
     const auto readBlock = [&](std::array<std::int32_t, 3> const& coordinates)
         -> std::optional<std::uint32_t> {
       // The loaded-block lookup belongs to the primary player's simulation thread.
@@ -211,7 +170,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
         }
         if (mLatestLevelThread != snapshot.simulation_thread || !authenticatedLocked(*record))
           return std::nullopt;
-        usedWorldSession = true;
       }
       return native::ReadLoadedPlayerBlockNetworkId(snapshot.announced_runtime_id, coordinates);
     };
@@ -252,7 +210,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
     {
       std::scoped_lock lock(mIngressMutex);
       auto* record = currentRecordLocked();
-      if (staleWorldSelection || !record || (usedWorldSession && !authenticatedLocked(*record))) {
+      if (staleWorldSelection || !record || !authenticatedLocked(*record)) {
         return DataStatus::NoData;
       }
       if ((packetId == 30 || packetId == 147) && record->inventoryObservations < 16) {

@@ -5,6 +5,7 @@
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>
+#include <functional>
 #include <utility>
 
 namespace magicstar::packet_adapters {
@@ -23,7 +24,8 @@ inline constexpr std::size_t kItemStackRequestFrameBudget = 64U * 1024U;
 inline constexpr std::size_t kItemStackRequestBodyBudget = kItemStackRequestFrameBudget - 3;
 
 using P1001StackRequestItemIdentity = ItemIdentity;
-using P1001StackRequestItemResolver = std::optional<P1001StackRequestItemIdentity>(*)(std::int16_t, std::uint32_t);
+using P1001StackRequestItemResolver = std::function<std::optional<P1001StackRequestItemIdentity>(std::int16_t, std::uint32_t)>;
+using StackRequestBlockProjector = std::optional<std::uint32_t>(*)(std::uint32_t);
 
 namespace detail {
 struct P1001StackRequestCursor {
@@ -32,8 +34,10 @@ struct P1001StackRequestCursor {
     bool valid = true;
     bool tooLarge = false;
     std::string converted;
+    StackRequestBlockProjector projectBlock;
 
-    explicit P1001StackRequestCursor(std::string_view body) : bytes(body) {}
+    P1001StackRequestCursor(std::string_view body, StackRequestBlockProjector projector)
+        : bytes(body), projectBlock(projector) {}
 
     std::string_view take(std::size_t count) {
         if (!valid || count > bytes.size() - offset) { valid = false; return {}; }
@@ -91,7 +95,7 @@ struct P1001StackRequestCursor {
         converted.append(bytes.substr(start, offset - start));
         signedVarToFixed32();
     }
-    bool recipeIngredient(P1001StackRequestItemResolver resolveItem) {
+    bool recipeIngredient(const P1001StackRequestItemResolver& resolveItem) {
         auto type = byte();
         if (type > 4) { return false; }
         auto targetType = type == 4 ? 1 : type;
@@ -161,7 +165,7 @@ struct P1001StackRequestCursor {
         converted.push_back(static_cast<char>(count >> 8));
         return valid;
     }
-    bool resultItem(P1001StackRequestItemResolver resolveItem) {
+    bool resultItem(const P1001StackRequestItemResolver& resolveItem) {
         auto encodedId = var32();
         auto id = std::bit_cast<std::int32_t>((encodedId >> 1) ^ (0U - (encodedId & 1U)));
         if (!valid) { return false; }
@@ -182,7 +186,7 @@ struct P1001StackRequestCursor {
             || identity->identifier.find('\0') != std::string::npos) { return false; }
         if (block != 0) {
             // The actual item's block is authoritative. A lossy terrain alias is never inverted.
-            auto projected = projectP2225BlockNetworkIdToP1001(identity->blockNetworkId);
+            auto projected = projectBlock(identity->blockNetworkId);
             if (!projected || *projected != block) { return false; }
         }
         converted.append("\1\1", 2); // Name descriptor variant and its legacy type selector.
@@ -197,7 +201,7 @@ struct P1001StackRequestCursor {
 };
 
 inline ItemStackRequestConversionStatus copyP1001StackRequest(
-    P1001StackRequestCursor& cursor, P1001ItemStackRequestDiagnostics& counts, P1001StackRequestItemResolver resolveItem
+    P1001StackRequestCursor& cursor, P1001ItemStackRequestDiagnostics& counts, const P1001StackRequestItemResolver& resolveItem
 ) {
     using Status = ItemStackRequestConversionStatus;
     auto rejectAction = [&](std::uint8_t id) {
@@ -279,10 +283,11 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
 // PlayerAuthInput embeds one request, followed immediately by block actions.
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001SingleItemStackRequestPrefixToP2225(
     std::string_view bytes, std::size_t& consumed, std::string& output,
-    P1001StackRequestItemResolver resolveItem = nullptr
+    const P1001StackRequestItemResolver& resolveItem = {},
+    StackRequestBlockProjector projectBlock = projectP2225BlockNetworkIdToP1001
 ) {
     using Status = ItemStackRequestConversionStatus;
-    detail::P1001StackRequestCursor cursor(bytes);
+    detail::P1001StackRequestCursor cursor(bytes, projectBlock);
     P1001ItemStackRequestDiagnostics counts;
     auto status = detail::copyP1001StackRequest(cursor, counts, resolveItem);
     if (status != Status::Converted) { return status; }
@@ -298,13 +303,14 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
 // Fixed schemas: s6h-public-schemas.json, gophertunnel 6353c49 (1001) and 312cf3a (2225).
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001ItemStackRequestBodyToP2225(
     std::string_view body, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr,
-    P1001StackRequestItemResolver resolveItem = nullptr
+    const P1001StackRequestItemResolver& resolveItem = {},
+    StackRequestBlockProjector projectBlock = projectP2225BlockNetworkIdToP1001
 ) {
     using Status = ItemStackRequestConversionStatus;
     P1001ItemStackRequestDiagnostics counts;
     if (diagnostics) { *diagnostics = counts; }
     if (body.size() > kItemStackRequestBodyBudget) { return Status::TooLarge; }
-    detail::P1001StackRequestCursor cursor{body};
+    detail::P1001StackRequestCursor cursor{body, projectBlock};
     auto finish = [&](Status status) {
         if (diagnostics) { *diagnostics = counts; }
         return status;
@@ -324,7 +330,8 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
 
 [[nodiscard]] inline ItemStackRequestConversionStatus convertP1001ItemStackRequestFrameToP2225(
     std::string_view frame, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr,
-    P1001StackRequestItemResolver resolveItem = nullptr
+    const P1001StackRequestItemResolver& resolveItem = {},
+    StackRequestBlockProjector projectBlock = projectP2225BlockNetworkIdToP1001
 ) {
     using Status = ItemStackRequestConversionStatus;
     if (diagnostics) { *diagnostics = {}; }
@@ -333,7 +340,7 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
     auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     if (!header || *header > 0x3fffU || (*header & 0x3ffU) != 147) { return Status::Malformed; }
     std::string convertedBody;
-    auto status = convertP1001ItemStackRequestBodyToP2225(frame.substr(offset), convertedBody, diagnostics, resolveItem);
+    auto status = convertP1001ItemStackRequestBodyToP2225(frame.substr(offset), convertedBody, diagnostics, resolveItem, projectBlock);
     if (status != Status::Converted) { return status; }
     std::string converted(frame.substr(0, offset));
     converted.append(convertedBody);

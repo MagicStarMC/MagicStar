@@ -1,10 +1,12 @@
 #include "MagicStar/MagicStar.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
+#include "MagicStar/PacketAdapters/P1001ServerNotifications.h"
 #include "MagicStar/PacketAdapters/P2225ActorData.h"
 #include "MagicStar/PacketAdapters/P2225AddActor.h"
 #include "MagicStar/PacketAdapters/P2225AddItemActor.h"
@@ -31,12 +33,57 @@
 
 namespace magicstar {
 
+bool MagicStar::CanSendP1001Play(LatestConnectionSelection const& expected) {
+    if (expected.protocol != 1001 || expected.disposition != LatestStartGameDisposition::Convert) return false;
+    std::scoped_lock lock(mIngressMutex);
+    const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+    return record && record->startGameForwarded && record->startGameRuntimeId != 0 &&
+           mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken, 1001);
+}
+
 void native::SendP1001Packet(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
     MinecraftPacketIds id, PacketSend const& origin
 ) {
     const auto disposition = selected.disposition;
+    const auto wireId = static_cast<std::uint32_t>(id);
+    using Route = packet_adapters::P1001NotificationRoute;
+    using Status = packet_adapters::P1001NotificationStatus;
+    const auto notification = packet_adapters::ClassifyP1001Notification(wireId);
+    if (notification != Route::Unrouted) {
+        if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient) return;
+        static native::LegacyPacketObservation observation;
+        try {
+            const auto current = [&] {
+                return (notification != Route::Play || plugin.CanSendP1001Play(selected)) &&
+                       plugin.IsLatestConnectionCurrent(source, selected);
+            };
+            if (!current()) return;
+            if (notification == Route::Omit) {
+                observation.note(plugin.getSelf(), 1001, wireId, "notification_omitted");
+                return;
+            }
+            if (disposition != LatestStartGameDisposition::Convert ||
+                (notification == Route::Bootstrap && !plugin.IsLatestLoginCurrent(selected, LatestLoginState::Forwarded))) return;
+            BinaryStream stream;
+            packet.write(stream);
+            std::string target;
+            const auto status = packet_adapters::PrepareP1001Notification(wireId, stream.mBuffer, target);
+            if (!current()) return;
+            if (status == Status::Converted || status == Status::Preserved) {
+                packet_adapters::P1001BodyPacket validated(packet, status == Status::Converted
+                    ? std::move(target) : std::move(stream.mBuffer));
+                origin(source, validated, recipientSubId);
+            } else {
+                observation.note(plugin.getSelf(), 1001, wireId, status == Status::Omitted
+                    ? "notification_omitted" : "notification_rejected");
+            }
+        } catch (...) {
+            observation.note(plugin.getSelf(), 1001, wireId, "notification_rejected");
+        }
+        return;
+    }
     if (id == MinecraftPacketIds::StartGame) {
         plugin.SendP1001StartGame(source, packet, recipientSubId, selected, origin);
         return;
@@ -57,7 +104,7 @@ void native::SendP1001Packet(
         && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor
         && id != MinecraftPacketIds::AddItemActor
         && id != MinecraftPacketIds::MoveDeltaActor) {
-        origin(source, packet, recipientSubId);
+        if (plugin.IsLatestConnectionCurrent(source, selected)) origin(source, packet, recipientSubId);
         return;
     }
     std::optional<packet_adapters::P1001BodyPacket> converted;

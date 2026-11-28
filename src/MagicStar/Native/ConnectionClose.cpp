@@ -95,6 +95,8 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
                     // Native teardown may emit its last controls before it returns.
                     record->loginState = LatestLoginState::Closing;
                     record->p2168_recipes.close();
+                    record->p975_recipes.close();
+                    record->p944_recipes.close();
                     record->p2193_recipes.close();
                     (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
                     return closing;
@@ -128,20 +130,22 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   if (record.pending_start_game) record.pending_start_game->cancelled = true;
   // Before admission, RequestNetworkSettings still owns the native version
   // rejection. Only schedule a disconnect once MagicStar has taken the route.
-  if (record.protocol == 2168 && record.loginState != LatestLoginState::None) {
+  if ((record.protocol == 2168 || record.protocol == 975 || record.protocol == 944) && record.loginState != LatestLoginState::None) {
     if (!p2168Route) {
       const auto session = mSessions.lookup(record.identity.ownerKey);
-      p2168Route = session && session->protocol == 2168 &&
+      p2168Route = session && session->protocol == record.protocol &&
                            session->connectionToken == record.identity.connectionToken &&
                            session->state == SessionState::Authenticated
                        ? P2168DisconnectRoute::Player : P2168DisconnectRoute::Transport;
     }
     mP2168Disconnects.push_back({selected.peer, selected.sequence, selected.connection_identity,
-                                 record.disconnect_source, *p2168Route});
+                                 record.disconnect_source, *p2168Route, record.protocol});
   }
   record.loginState = LatestLoginState::Closing;
   record.pending_start_game.reset();
   record.p2168_recipes.close();
+  record.p975_recipes.close();
+  record.p944_recipes.close();
   record.p2193_recipes.close();
   (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
 }
@@ -163,7 +167,7 @@ void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
     auto peer = request.peer.lock();
     if (!peer) return;
     IngressSelection<BatchedNetworkPeer> expected{
-        2168, request.sequence, std::move(peer), std::move(request.identity)};
+        request.protocol, request.sequence, std::move(peer), std::move(request.identity)};
 
     const auto check = [&] {
         std::scoped_lock lock(mIngressMutex);

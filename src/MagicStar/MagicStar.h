@@ -141,6 +141,9 @@ struct RespawnBindingSample {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 namespace packet_adapters {
 class P2168RecipeCatalog;
+class P975ItemBinding;
+class P944ItemBinding;
+class P975RecipeCatalog;
 struct P2168PreparedIngress;
 enum class LegacyLevelEventStatus;
 enum class P2168TelemetryStatus;
@@ -163,12 +166,17 @@ enum class LatestStartGameDisposition {
 using P2168InventoryState =
     P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2168ItemBinding>;
 using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
+using P975InventoryState = P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P975ItemBinding>;
+using P944InventoryState = P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P944ItemBinding>;
+using P975RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P975RecipeCatalog>;
 using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 
 struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
+    P975InventoryState::BindingPtr p975_item_binding;
+    P944InventoryState::BindingPtr p944_item_binding;
 
     [[nodiscard]] bool matchesRoute(LatestConnectionSelection const& captured) const {
         return disposition == captured.disposition && protocol == captured.protocol &&
@@ -225,6 +233,7 @@ struct P2168DisconnectRequest {
     SessionIdentity identity;
     std::shared_ptr<const NetworkIdentifier> source;
     P2168DisconnectRoute route;
+    int protocol;
 };
 #endif
 
@@ -351,6 +360,12 @@ public:
     void RemoveP2168Minecart(LatestConnectionSelection const&, std::int64_t unique_id);
     void ClearP2168Minecarts(LatestConnectionSelection const&);
     bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
+    bool CanSendP2168EditorNetwork(LatestConnectionSelection const&);
+    bool CanSendP1001Play(LatestConnectionSelection const&);
+    void SendP975Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP944Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
 #endif
 
@@ -423,6 +438,10 @@ private:
         P2193DimensionTransition p2193_dimension_transition;
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2168InventoryState p2168_inventory;
+        P975InventoryState p975_inventory;
+        P975RecipeState p975_recipes;
+        P944InventoryState p944_inventory;
+        P975RecipeState p944_recipes;
         P2168RecipeState p2168_recipes;
         MinecartIdentities p2168_minecarts;
         bool movementFrameObserved = false;
@@ -485,6 +504,8 @@ private:
         IngressRecord&, LatestConnectionSelection const&, std::shared_ptr<BatchedNetworkPeer>,
         std::string&, std::unique_lock<std::mutex>, packet_adapters::InventoryRequestObservation*) noexcept;
     bool IsCurrentP2168InventoryInputLocked(P2168IngressSelection const&, IngressRecord const&);
+    NetworkPeer::DataStatus PrepareP975Ingress(P2168IngressSelection const&, std::string&);
+    NetworkPeer::DataStatus PrepareP944Ingress(P2168IngressSelection const&, std::string&);
     NetworkPeer::DataStatus PrepareP2168IngressFrame(P2168IngressSelection const&, std::string&,
                                                     packet_adapters::InventoryRequestObservation*) noexcept;
     NetworkPeer::DataStatus CommitP2168IngressFrame(
@@ -552,6 +573,9 @@ private:
     IngressRecord* FindLatestLoginRecord(LatestConnectionSelection const&, LatestLoginState);
     // Requires mIngressMutex; shares generation and readiness checks for both transitions.
     IngressRecord* FindP2168RegistrySendRecord(SessionIdentity const&, LatestConnectionSelection const&);
+    IngressRecord* FindLegacyWorldRecord(SessionIdentity const&, LatestConnectionSelection const&);
+    std::atomic_bool mP975BootstrapReady{false};
+    std::atomic_bool mP944BootstrapReady{false};
     std::atomic_bool mP2168BootstrapReady{false};
     std::atomic_bool mLatestStartGameReady{false};
     MovementPositionProbe mLatestMovementProbe;

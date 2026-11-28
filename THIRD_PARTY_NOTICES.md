@@ -24,6 +24,15 @@ materials identified here retain their respective licenses.
   mingw-w64 and Microsoft `delayhlp.cpp` origins and BDSLiteLoader modifications.
   This refers to the implementation file; it is not a repository-wide license.
 
+## Bedrock 944 data provenance
+
+`P944RegistryData.h` and `P944ActorDirectory.h` use the block palette, item names,
+component metadata, and entity directory from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/tree/96e312da22655aa7081dac943d450cafbf199d63)
+commit `96e312da22655aa7081dac943d450cafbf199d63`. The generator verifies the inputs
+and cross-checks registry identities against native 2225 data. The pinned data
+tree has no standalone license or notice file; do not assume the separate
+CloudburstMC/Protocol project's Apache-2.0 license covers this data copy.
+
 ## Modern command catalogue protocol facts
 
 `AvailableCommandsReader.h` and `P2168AvailableCommands.h` independently
