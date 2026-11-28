@@ -1,8 +1,8 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/p2225_disconnect.h"
-#include "MagicStar/PacketAdapters/p2225_movement_requests.h"
+#include "MagicStar/PacketAdapters/P2225Disconnect.h"
+#include "MagicStar/PacketAdapters/P2225MovementRequests.h"
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/p2168_inventory.h"
+#include "MagicStar/PacketAdapters/P2168Inventory.h"
 
 #include <cstddef>
 #include <memory>

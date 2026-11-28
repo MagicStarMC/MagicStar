@@ -4,6 +4,7 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/IsolatedCanary.h"
 #include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
@@ -11,8 +12,8 @@
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
-#include "MagicStar/PacketAdapters/p2168_start_game.h"
-#include "MagicStar/PacketAdapters/p2193_world_egress.h"
+#include "MagicStar/PacketAdapters/P2168StartGame.h"
+#include "MagicStar/PacketAdapters/P2193WorldEgress.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -22,10 +23,6 @@
 #include "mc/network/packet/StartGamePacket.h"
 #include "mc/world/actor/DataItem2.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
-
-#if defined(_WIN32)
-#include <Windows.h>
-#endif
 
 #include <atomic>
 #include <memory>
@@ -40,22 +37,8 @@ namespace {
 bool ShouldObserveP2193AddActorRejection(packet_adapters::P2193WorldRoute route) noexcept {
   if (route.wireId != static_cast<std::uint32_t>(MinecraftPacketIds::AddActor) ||
       route.payload != packet_adapters::P2193WorldPayload::AddActor) return false;
-#if defined(_WIN32)
-  static const bool enabled = []() noexcept {
-    char value[9]{};
-    const auto length = GetEnvironmentVariableA(
-        "MAGICSTAR_P2193_ACTOR_REJECTION", value, static_cast<DWORD>(sizeof(value)));
-    if (length != 8 || std::string_view(value, length) != "isolated") return false;
-    constexpr std::wstring_view executable =
-        L"";
-    wchar_t path[executable.size() + 1]{};
-    const auto pathLength = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(executable.size() + 1));
-    return pathLength == executable.size() && std::wstring_view(path, pathLength) == executable;
-  }();
+  static const bool enabled = native::IsolatedCanaryRequested("MAGICSTAR_P2193_ACTOR_REJECTION");
   return enabled;
-#else
-  return false;
-#endif
 }
 
 struct P2193AddActorRejection {

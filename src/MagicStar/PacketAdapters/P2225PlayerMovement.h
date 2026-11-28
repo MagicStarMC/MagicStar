@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/p2225_player_movement.h"
+#include "MagicStar/PacketAdapters/P2225PlayerMovementCodec.h"
 namespace magicstar::packet_adapters {
 namespace detail {
 inline PlayerMovementConversionStatus inspectP2225MovePlayerBody(

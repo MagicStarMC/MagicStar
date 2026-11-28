@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
-#include "MagicStar/PacketAdapters/p2225_start_game_reader.h"
+#include "MagicStar/PacketAdapters/P2225StartGameReader.h"
 
 namespace magicstar::packet_adapters {
 

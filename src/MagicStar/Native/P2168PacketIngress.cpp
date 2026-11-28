@@ -3,7 +3,7 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
-#    include "MagicStar/PacketAdapters/p2168_ingress.h"
+#    include "MagicStar/PacketAdapters/P2168Ingress.h"
 #    include "ll/api/mod/NativeMod.h"
 
 #    include <utility>

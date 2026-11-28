@@ -4,7 +4,7 @@
 
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
-#include "MagicStar/PacketAdapters/p2225_actor_data.h"
+#include "MagicStar/PacketAdapters/P2225ActorDataCodec.h"
 
 namespace magicstar::packet_adapters {
 

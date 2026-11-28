@@ -1,4 +1,5 @@
 #include "MagicStar/MagicStar.h"
+#include "MagicStar/Native/IsolatedCanary.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
@@ -29,12 +30,12 @@
 #    include "MagicStar/Common/PacketCursor.h"
 #    include "MagicStar/Native/P2225CompatibilityChecks.h"
 #    include "MagicStar/Native/PacketBodyDigest.h"
-#    include "MagicStar/PacketAdapters/p2168_inventory.h"
-#    include "MagicStar/PacketAdapters/p2168_legacy_telemetry.h"
-#    include "MagicStar/PacketAdapters/p2168_position_tracking.h"
-#    include "MagicStar/PacketAdapters/p2193_data_driven_ui.h"
-#    include "MagicStar/PacketAdapters/p2193_pack_controls.h"
-#    include "MagicStar/PacketAdapters/p2225_start_game_reader.h"
+#    include "MagicStar/PacketAdapters/P2168Inventory.h"
+#    include "MagicStar/PacketAdapters/P2168LegacyTelemetry.h"
+#    include "MagicStar/PacketAdapters/P2168PositionTracking.h"
+#    include "MagicStar/PacketAdapters/P2193DataDrivenUi.h"
+#    include "MagicStar/PacketAdapters/P2193PackControls.h"
+#    include "MagicStar/PacketAdapters/P2225StartGameReader.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "mc/deps/core/string/HashedString.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -190,25 +191,7 @@ static_assert(static_cast<int>(MinecraftPacketIds::ItemRegistryPacket) == 162,
               "MagicStar requires the pinned item registry wire ID");
 
 bool IsolatedLatestLoginRequested(char const* variable) {
-#    if defined(_WIN32)
-    std::array<char, 9> value{};
-    auto length = GetEnvironmentVariableA(variable, value.data(), static_cast<DWORD>(value.size()));
-    if (length != 8 || std::string_view(value.data(), length) != "isolated") { return false; }
-    std::array<wchar_t, 32768> path{};
-    auto pathLength = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (pathLength == 0 || pathLength >= path.size()) { return false; }
-    std::wstring_view executable(path.data(), pathLength);
-    constexpr std::wstring_view prefix = L"";
-    constexpr std::wstring_view suffix = L"\\bedrock_server_mod.exe";
-    if (executable.size() != prefix.size() + 12 + suffix.size()
-        || !executable.starts_with(prefix) || !executable.ends_with(suffix)) { return false; }
-    for (auto digit : executable.substr(prefix.size(), 12)) {
-        if (!((digit >= L'0' && digit <= L'9') || (digit >= L'a' && digit <= L'f'))) { return false; }
-    }
-    return true;
-#    else
-    return false;
-#    endif
+    return native::IsolatedCanaryRequested(variable);
 }
 bool TakeInventoryObservationBudget(ll::mod::NativeMod& mod) {
     static std::atomic<std::uint64_t> batches{0};

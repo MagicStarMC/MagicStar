@@ -2,8 +2,8 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/p2225_start_game_reader.h"
-#include "MagicStar/PacketAdapters/resource_pack_reader.h"
+#include "MagicStar/PacketAdapters/P2225StartGameReader.h"
+#include "MagicStar/PacketAdapters/ResourcePackReader.h"
 
 #include <cstddef>
 #include <cstdint>

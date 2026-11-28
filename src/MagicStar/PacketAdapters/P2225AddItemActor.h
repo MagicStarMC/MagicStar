@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/P2225ActorData.h"
-#include "MagicStar/PacketAdapters/p2225_actor.h"
+#include "MagicStar/PacketAdapters/P2225Actor.h"
 
 namespace magicstar::packet_adapters {
 

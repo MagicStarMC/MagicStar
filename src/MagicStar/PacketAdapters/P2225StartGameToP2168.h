@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/p2168_start_game.h"
+#include "MagicStar/PacketAdapters/P2168StartGame.h"
 
 namespace magicstar::packet_adapters {
 

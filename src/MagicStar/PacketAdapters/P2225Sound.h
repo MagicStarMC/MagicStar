@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/p2225_sound_reader.h"
+#include "MagicStar/PacketAdapters/P2225SoundReader.h"
 
 namespace magicstar::packet_adapters {
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/login_frame.h"
+#include "MagicStar/PacketAdapters/LoginFrame.h"
 
 namespace magicstar::packet_adapters {
 

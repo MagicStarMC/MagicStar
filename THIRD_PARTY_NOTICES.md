@@ -2,7 +2,7 @@
 
 ## Modern command catalogue protocol facts
 
-`available_commands_reader.h` and `p2168_available_commands.h` independently
+`AvailableCommandsReader.h` and `P2168AvailableCommands.h` independently
 implement the bounded AvailableCommands grammar documented by the fixed
 gophertunnel commits `b36ddade9b46092f7520c4bc5d0cf0ae00c69e31` and
 `312cf3a12c0e` (`packet/available_commands.go`, `protocol/command.go`).
@@ -57,6 +57,12 @@ UpdateBlockSyncedPacketPayload, UpdateSubChunkBlocksChangedInfo/UpdateSubChunkNe
 BlockPos JSON. It preserves positions, flags and sync identities while projecting only block IDs.
 The existing inventory ItemInstance uses the same unsigned block-ID field; zero stays a non-block sentinel.
 Native populated guards and reference agreement do not prove signed client world/rendering compatibility.
+
+`P2193BlockProjectionData.h` contains generated network-ID facts from the same native BDS source
+registry. The comparison uses the [CloudburstMC Protocol](https://github.com/CloudburstMC/Protocol)
+block palettes for protocols 2225 and 2193 and an independent
+[AllayMC](https://github.com/AllayMC/Allay) 1.26.50.5 block-state catalogue for the 2193 target.
+These comparisons check assigned IDs and typed state identities; they do not incorporate upstream implementation code.
 
 ## Player-list and skin protocol references
 

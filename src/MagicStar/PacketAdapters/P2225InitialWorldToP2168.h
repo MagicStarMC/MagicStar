@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
-#include "MagicStar/PacketAdapters/p2225_dimension_data_reader.h"
+#include "MagicStar/PacketAdapters/P2225DimensionDataReader.h"
 
 #include <bit>
 #include <cstdint>

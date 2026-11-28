@@ -2,8 +2,8 @@
 
 #include "MagicStar/PacketAdapters/AdapterContract.h"
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/p2225_sound_reader.h"
-#include "MagicStar/PacketAdapters/p2225_transfer_reader.h"
+#include "MagicStar/PacketAdapters/P2225SoundReader.h"
+#include "MagicStar/PacketAdapters/P2225TransferReader.h"
 
 #include <cstddef>
 #include <cstdint>

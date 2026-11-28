@@ -4,7 +4,7 @@
 #include <optional>
 
 #include "MagicStar/PacketAdapters/P2225BlockProjectionData.h"
-#include "MagicStar/PacketAdapters/block_projection.h"
+#include "MagicStar/PacketAdapters/BlockProjection.h"
 
 namespace magicstar::packet_adapters {
 

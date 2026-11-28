@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_education_content.h"
+#include "MagicStar/PacketAdapters/P2193EducationContent.h"
 
 #include <cstdint>
 #include <stdexcept>

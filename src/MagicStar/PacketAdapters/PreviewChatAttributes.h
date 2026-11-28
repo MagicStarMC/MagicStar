@@ -1,9 +1,9 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/available_commands_reader.h"
-#include "MagicStar/PacketAdapters/p2225_attribute_layer_reader.h"
-#include "MagicStar/PacketAdapters/p2225_text_reader.h"
+#include "MagicStar/PacketAdapters/AvailableCommandsReader.h"
+#include "MagicStar/PacketAdapters/P2225AttributeLayerReader.h"
+#include "MagicStar/PacketAdapters/P2225TextReader.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
-#include "MagicStar/PacketAdapters/item_identity.h"
+#include "MagicStar/PacketAdapters/ItemIdentity.h"
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
 
 #include <bit>

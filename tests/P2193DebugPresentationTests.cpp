@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_debug_presentation.h"
+#include "MagicStar/PacketAdapters/P2193DebugPresentation.h"
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
 

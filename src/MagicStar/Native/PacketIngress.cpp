@@ -4,7 +4,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#    include "MagicStar/PacketAdapters/login_frame.h"
+#    include "MagicStar/PacketAdapters/LoginFrame.h"
 #    include "ll/api/mod/NativeMod.h"
 #endif
 

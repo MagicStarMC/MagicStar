@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/p2225_actor.h"
+#include "MagicStar/PacketAdapters/P2225Actor.h"
 
 #include <algorithm>
 #include <array>

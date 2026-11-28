@@ -7,7 +7,7 @@
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/p2168_native_bootstrap.h"
+#include "MagicStar/PacketAdapters/P2168NativeBootstrap.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/NetworkConnection.h"

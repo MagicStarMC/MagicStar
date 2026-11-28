@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
-#include "MagicStar/PacketAdapters/p2225_block_updates.h"
+#include "MagicStar/PacketAdapters/P2225BlockUpdateConversion.h"
 
 namespace magicstar::packet_adapters {
 [[nodiscard]] inline P2225ChunkConversionStatus convertP2225BlockUpdateToP1001(

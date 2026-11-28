@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_sound.h"
+#include "MagicStar/PacketAdapters/P2193Sound.h"
 #include "MagicStar/Runtime/P2193SoundOutbox.h"
 
 #include <array>

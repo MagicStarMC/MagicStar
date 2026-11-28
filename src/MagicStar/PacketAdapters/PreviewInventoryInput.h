@@ -2,7 +2,7 @@
 
 #include "MagicStar/PacketAdapters/PreviewInventoryModel.h"
 #include "MagicStar/PacketAdapters/PreviewPlayerMovement.h"
-#include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
+#include "MagicStar/PacketAdapters/P2225InventoryTransactionReader.h"
 
 #include <array>
 #include <bit>

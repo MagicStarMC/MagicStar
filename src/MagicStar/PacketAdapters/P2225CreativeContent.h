@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/P2225Inventory.h"
-#include "MagicStar/PacketAdapters/p2225_creative_content_reader.h"
+#include "MagicStar/PacketAdapters/P2225CreativeContentReader.h"
 
 namespace magicstar::packet_adapters {
 

@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/p2225_chunk_delivery.h"
+#include "MagicStar/PacketAdapters/P2225ChunkConversion.h"
 
 namespace magicstar::packet_adapters {
 namespace detail {
