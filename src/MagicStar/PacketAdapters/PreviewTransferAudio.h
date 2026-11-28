@@ -33,6 +33,17 @@ enum class TransferFormat { Gathering, GatheringWithOptionalUi };
     }
 }
 
+enum class SoundFormat { Base, WithDelayAndAttachment };
+
+[[nodiscard]] constexpr std::optional<SoundFormat> SoundFormatFor(ProtocolId protocol) noexcept {
+    switch (protocol) {
+    case 2193:
+    case 2225: return SoundFormat::Base;
+    case 2259: return SoundFormat::WithDelayAndAttachment;
+    default: return std::nullopt;
+    }
+}
+
 struct TransferLayout {
     std::size_t shared_size = 0;
     bool gathering_present = false;
@@ -86,13 +97,13 @@ struct SignedAudioPrefix {
 
 } // namespace implementation
 
-[[nodiscard]] inline BodyCheck InspectSound(std::string_view body, WireModel source, SoundLayout& layout) {
+[[nodiscard]] inline BodyCheck InspectSound(std::string_view body, SoundFormat source, SoundLayout& layout) {
     SoundLayout parsed;
     BodyCheck tailCheck;
     detail::P2225PlaySoundView view;
     const auto status = detail::ReadPlaySoundWithTail(body, view, [&](detail::P2225InventoryCursor& cursor) {
         parsed.shared_size = cursor.offset();
-        if (source != WireModel::P2259) return;
+        if (source != SoundFormat::WithDelayAndAttachment) return;
 
         // The current body model uses the pinned 2225 optional-field encoding.
         parsed.delay_present = cursor.boolean();
@@ -160,13 +171,13 @@ struct SignedAudioPrefix {
 }
 
 [[nodiscard]] inline BodyCheck ProjectSound(
-    std::string_view body, WireModel source, WireModel target, std::string& output, SoundLayout& layout) {
+    std::string_view body, SoundFormat source, SoundFormat target, std::string& output, SoundLayout& layout) {
     SoundLayout parsed;
     const auto check = InspectSound(body, source, parsed);
     if (!check) return check;
     if (parsed.delay_present || parsed.attached_actor)
         return {BodyDisposition::CannotRepresent, "delay or attachment requires verified native playback"};
-    const auto markerSize = target == WireModel::P2259 ? 2U : 0U;
+    const auto markerSize = target == SoundFormat::WithDelayAndAttachment ? 2U : 0U;
     if (parsed.shared_size + markerSize > kP2225SoundBodyBudget)
         return {BodyDisposition::CapacityExceeded, "projected PlaySound exceeds the replay budget"};
 
@@ -183,7 +194,8 @@ struct SignedAudioPrefix {
     const auto check = implementation::ReadSignedAudioPrefix(body, source, prefix);
     if (!check) return check;
     SoundLayout sound;
-    const auto nested = InspectSound(body.substr(prefix.encoded_size), source, sound);
+    const auto sourceFormat = SoundFormatFor(static_cast<ProtocolId>(source)).value();
+    const auto nested = InspectSound(body.substr(prefix.encoded_size), sourceFormat, sound);
     if (!nested) return nested;
     layout = {prefix.playback, prefix.metadata_bytes, prefix.content_bytes, sound};
     return {};
@@ -196,7 +208,9 @@ struct SignedAudioPrefix {
     if (!check) return check;
     SoundLayout sound;
     std::string projectedSound;
-    const auto nested = ProjectSound(body.substr(prefix.encoded_size), source, target, projectedSound, sound);
+    const auto sourceFormat = SoundFormatFor(static_cast<ProtocolId>(source)).value();
+    const auto targetFormat = SoundFormatFor(static_cast<ProtocolId>(target)).value();
+    const auto nested = ProjectSound(body.substr(prefix.encoded_size), sourceFormat, targetFormat, projectedSound, sound);
     if (!nested) return nested;
     if (prefix.playback == PlaybackType::ConcurrentMusic)
         return {BodyDisposition::CannotRepresent, "concurrent music requires verified native playback"};

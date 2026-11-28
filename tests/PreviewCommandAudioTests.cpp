@@ -108,8 +108,10 @@ void checkTransferAndAudio() {
     const auto sound = "\1s"s + std::string(15, '\0');
     const auto attached = sound + "\0\1\0"s;
     audio::SoundLayout soundLayout;
-    require(audio::InspectSound(attached, WireModel::P2259, soundLayout) && soundLayout.attached_actor == 0 &&
-                audio::ProjectSound(attached, WireModel::P2259, WireModel::P2225, output, soundLayout)
+    constexpr auto withSoundOptions = audio::SoundFormat::WithDelayAndAttachment;
+    require(audio::InspectSound(attached, withSoundOptions, soundLayout) &&
+                soundLayout.shared_size == sound.size() && !soundLayout.delay_present && soundLayout.attached_actor == 0 &&
+                audio::ProjectSound(attached, withSoundOptions, audio::SoundFormat::Base, output, soundLayout)
                     .disposition == BodyDisposition::CannotRepresent &&
                 output == transfer + '\0' && soundLayout.attached_actor == 0,
             "distinguish a present zero actor value from absence");

@@ -164,6 +164,54 @@ void checkThirdTransferBinding() {
     }
 }
 
+void checkThirdSoundBinding() {
+    constexpr ProtocolPair forward{2193, 2259};
+    constexpr ProtocolPair reverse{2259, 2193};
+    constexpr PacketId playSound = 86;
+    // 2225 native writer control "play-sound-loop-2-handle-present".
+    const auto base = "\x09" "note.harp" "\x22\x82\x01\x2d\0\0\x20\x3f\0\0\xb0\x3f"
+                      "\4\0\1\x11\x32\x54\x76\x98\xba\xdc\xfe\0"s;
+    const auto preview = base + "\0\0"s;
+    auto output = base;
+    require(ProjectPacket({S2C, forward, playSound}, output, output) && output == preview &&
+            ProjectPacket({S2C, reverse, playSound}, output, output) && output == base,
+            "direct PlaySound projection preserves native base bytes in both orders, even when aliased");
+
+    const auto rejected = [&](ProtocolPair pair, std::string_view body, BodyDisposition why) {
+        const auto projection = ProjectPacket({S2C, pair, playSound}, body, output);
+        return projection.route == PacketRoute::ModeledBody && projection.body &&
+               projection.body->disposition == why && output == base;
+    };
+    const auto delayed = base + "\1\0\0\x80\x3f\0"s;
+    const auto attached = base + "\0\1\0"s;
+    require(rejected(reverse, delayed, BodyDisposition::CannotRepresent) &&
+            rejected(reverse, attached, BodyDisposition::CannotRepresent) &&
+            rejected(reverse, delayed + '\0', BodyDisposition::InvalidBody) &&
+            rejected(reverse, attached.substr(0, attached.size() - 1), BodyDisposition::InvalidBody) &&
+            rejected(reverse, base, BodyDisposition::InvalidBody) &&
+            rejected(forward, preview, BodyDisposition::InvalidBody),
+            "validate PlaySound framing before refusing delay or attachment and preserve output on failure");
+
+    for (const auto pair : {forward, reverse}) {
+        const auto inbound = ProjectPacket({C2S, pair, playSound}, {}, output);
+        require(inbound.route == PacketRoute::UnsupportedDirection && !inbound.body && output == base,
+                "direct PlaySound has no client-to-server projection");
+        for (PacketId id = 0; id < 1024; ++id) {
+            if (id == playSound) continue;
+            for (const auto direction : {C2S, S2C}) {
+                require(ClassifyPacket({direction, pair, id}) == PacketRoute::UnsupportedProtocolPair,
+                        "the PlaySound binding must not enable any other packet");
+            }
+        }
+    }
+    for (const auto pair : {ProtocolPair{2193, 2225}, ProtocolPair{2225, 2193}, ProtocolPair{2193, 2193},
+                            ProtocolPair{2259, 2259}, ProtocolPair{2193, 0}, ProtocolPair{0, 2259}}) {
+        const auto unsupported = ProjectPacket({S2C, pair, playSound}, base, output);
+        require(unsupported.route == PacketRoute::UnsupportedProtocolPair && !unsupported.body && output == base,
+                "same-format and unknown protocol pairs cannot project PlaySound");
+    }
+}
+
 } // namespace
 
 void runPreviewBackendProjectionTests() {
@@ -172,6 +220,7 @@ void runPreviewBackendProjectionTests() {
     checkModeledBodies();
     checkTransferProjection(2225);
     checkThirdTransferBinding();
+    checkThirdSoundBinding();
 }
 
 } // namespace magicstar::tests
