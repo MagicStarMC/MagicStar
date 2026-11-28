@@ -26,6 +26,7 @@ enum class TransferFormat { Gathering, GatheringWithOptionalUi };
 
 [[nodiscard]] constexpr std::optional<TransferFormat> TransferFormatFor(ProtocolId protocol) noexcept {
     switch (protocol) {
+    case 2168:
     case 2225: return TransferFormat::Gathering;
     case 2259: return TransferFormat::GatheringWithOptionalUi;
     default: return std::nullopt;
