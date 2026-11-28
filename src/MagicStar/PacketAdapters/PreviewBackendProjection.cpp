@@ -11,6 +11,8 @@
 #include "MagicStar/PacketAdapters/PreviewStartup.h"
 #include "MagicStar/PacketAdapters/PreviewTransferAudio.h"
 
+#include <variant>
+
 namespace magicstar::packet_adapters::preview_backend {
 namespace {
 
@@ -51,7 +53,6 @@ struct PacketPolicy {
     case 49:
     case 50:
     case 79:
-    case 86:
     case 148:
     case 160:
     case 317:
@@ -177,10 +178,6 @@ struct PacketPolicy {
         preview_command::OutputLayout layout;
         return preview_command::ProjectOutput(body, source, target, output, layout);
     }
-    case 86: {
-        preview_audio::SoundLayout layout;
-        return preview_audio::ProjectSound(body, source, target, output, layout);
-    }
     case 144:
         return ProjectPlayerInput(body, source, target, output);
     case 152: {
@@ -214,25 +211,35 @@ struct PacketPolicy {
     }
 }
 
-struct TransferFormats {
-    preview_audio::TransferFormat source;
-    preview_audio::TransferFormat target;
+template <typename Format>
+struct FormatPair {
+    Format source;
+    Format target;
 };
+
+using TransferFormats = FormatPair<preview_audio::TransferFormat>;
+using SoundFormats = FormatPair<preview_audio::SoundFormat>;
 
 struct PacketSelection {
     PacketRoute route;
-    std::optional<TransferFormats> transfer = std::nullopt;
+    std::variant<std::monostate, TransferFormats, SoundFormats> formats{};
 };
 
+template <typename Format>
+[[nodiscard]] PacketSelection SelectServerFormats(
+    AdapterKey const& key, std::optional<Format> (*formatFor)(ProtocolId) noexcept) noexcept {
+    const auto source = formatFor(key.protocols.source);
+    const auto target = formatFor(key.protocols.target);
+    // This rehearsal only covers crossing the two reviewed layouts of each packet.
+    if (!source || !target || source == target) return {PacketRoute::UnsupportedProtocolPair};
+    if (key.direction != ServerToClient) return {PacketRoute::UnsupportedDirection};
+    return {PacketRoute::ModeledBody, FormatPair<Format>{*source, *target}};
+}
+
 [[nodiscard]] PacketSelection SelectProjection(AdapterKey const& key) noexcept {
-    if (key.sourcePacketId == 85) {
-        const auto source = preview_audio::TransferFormatFor(key.protocols.source);
-        const auto target = preview_audio::TransferFormatFor(key.protocols.target);
-        // This rehearsal only covers crossing the two reviewed layouts.
-        if (!source || !target || source == target) return {PacketRoute::UnsupportedProtocolPair};
-        if (key.direction != ServerToClient) return {PacketRoute::UnsupportedDirection};
-        return {PacketRoute::ModeledBody, TransferFormats{*source, *target}};
-    }
+    if (key.sourcePacketId == 85) return SelectServerFormats(key, preview_audio::TransferFormatFor);
+    if (key.sourcePacketId == 86) return SelectServerFormats(key, preview_audio::SoundFormatFor);
+
     constexpr auto fixed = static_cast<ProtocolId>(WireModel::P2225);
     constexpr auto preview = static_cast<ProtocolId>(WireModel::P2259);
     if (key.protocols != ProtocolPair{fixed, preview} && key.protocols != ProtocolPair{preview, fixed})
@@ -254,10 +261,14 @@ PacketRoute ClassifyPacket(AdapterKey const& key) noexcept {
 }
 
 PacketProjection ProjectPacket(AdapterKey const& key, std::string_view sourceBody, std::string& output) {
-    const auto [route, transfer] = SelectProjection(key);
-    if (transfer) {
+    const auto [route, formats] = SelectProjection(key);
+    if (const auto* transfer = std::get_if<TransferFormats>(&formats)) {
         preview_audio::TransferLayout layout;
         return {route, preview_audio::ProjectTransfer(sourceBody, transfer->source, transfer->target, output, layout)};
+    }
+    if (const auto* sound = std::get_if<SoundFormats>(&formats)) {
+        preview_audio::SoundLayout layout;
+        return {route, preview_audio::ProjectSound(sourceBody, sound->source, sound->target, output, layout)};
     }
     if (route == PacketRoute::NativeNegotiation) {
         const auto source = static_cast<WireModel>(key.protocols.source);
