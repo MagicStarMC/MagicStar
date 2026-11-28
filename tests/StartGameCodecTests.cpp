@@ -17,6 +17,7 @@ using Status = StartGameConversionStatus;
 struct StartGameFixture {
   std::string before_migration;
   std::string before_checksum;
+  std::size_t definitions_in_world{};
   std::string after_checksum;
   std::string join;
   std::string ids;
@@ -43,7 +44,9 @@ StartGameFixture makeFixture() {
   world.append(11, '\0');  // Limited world, New Nether and education URI
   world += "\x01\x00\x02\x01\x03\x01"s;
   world += "\x05level\x05World\x03id!\x01\x06\x01"s;
-  world += "12345678\x01\x00\x03" "mpc\x01\x02v!\x0a\x00\x00"s;
+  world += "12345678\x01"s;
+  fixture.definitions_in_world = world.size();
+  world += "\x00\x03" "mpc\x01\x02v!\x0a\x00\x00"s;
 
   fixture.after_checksum = std::string(16, 'T') + "\x01\x01\x00"s;
   auto& join = fixture.join;
@@ -166,6 +169,91 @@ void runStartGameCodecTests() {
                     ProjectionStatus::Converted && projected == no_join,
             "StartGame without outer JoinInformation must remain byte-identical");
 
+    using WorldStatus = StartGameWorldProjectionStatus;
+    const auto world_begin = fixture.before_migration.size() + 1;
+    const auto definitions_begin = world_begin + fixture.definitions_in_world;
+    const auto checksum_begin = world_begin + fixture.before_checksum.size();
+    const auto generation = checksum_begin + 8 + 16;
+    const auto definitions = "\x02\x01z\x0a\x00\x01\x01x\x01\x00\x01" "a\x0a\x00\x00"s;
+    const auto with_target_world = [&](std::string body) {
+      body[generation] = 0;
+      body.replace(checksum_begin, 8, "87654321");
+      body.replace(definitions_begin, 1, definitions);
+      return body;
+    };
+    auto reference = no_join;
+    reference.replace(checksum_begin + 8, 16, 16, 'R');
+    reference.replace(reference.size() - fixture.ids.size(), fixture.ids.size(), 4, '\0');
+    reference = with_target_world(reference);
+    auto preview_world = explicit_disabled;
+    preview_world[fixture.before_migration.size()] = 1;
+    auto fixed_world = source;
+    fixed_world[fixture.before_migration.size()] = 1;
+    require(ProjectStartGame(preview_world, WireModel::P2259, WireModel::P2225, projected) ==
+                ProjectionStatus::Converted && projected == fixed_world,
+            "shape projection preserves the original registry and editor migration");
+    const auto expected_world = with_target_world(fixed_world);
+    projected = "left" + preview_world + reference + "right";
+    const std::string_view aliased = projected;
+    require(ProjectPreviewStartGameTo2225World(aliased.substr(4, preview_world.size()),
+                aliased.substr(4 + preview_world.size(), reference.size()), projected) ==
+                WorldStatus::Converted && projected == expected_world,
+            "world projection with both inputs aliased must change only the three world fields");
+    require(detail::Decode2225StartGame(projected, snapshot) == Status::Converted &&
+                snapshot.editor_migration == 1 && !snapshot.client_generation && snapshot.hashes &&
+                snapshot.block_properties.size() == 2 && snapshot.block_properties[0].name == "z" &&
+                snapshot.block_properties[1].name == "a" && snapshot.checksum == 0x3132333435363738ULL &&
+                snapshot.template_id[0] == 'T' && snapshot.owner_id == "o",
+            "complete fixed decoding must recover the target registry and preserve source metadata");
+    require(ProjectPreviewStartGameTo2225World(no_join, reference, projected) == WorldStatus::Converted &&
+                projected == with_target_world(no_join),
+            "a preview without JoinInformation still needs the target registry");
+    projected = "unchanged";
+    auto broken_nbt = reference;
+    broken_nbt[definitions_begin + 3] = 9;
+    auto wrong_mode = no_join;
+    wrong_mode[generation + 1] = 0;
+    auto reserved_migration = source;
+    reserved_migration[fixture.before_migration.size()] = 2;
+    auto opaque_preview = preview_world;
+    opaque_preview[fixture.before_migration.size()] = 2;
+    require(ProjectStartGame(opaque_preview, WireModel::P2259, WireModel::P2225, projected) ==
+                ProjectionStatus::Converted && projected == reserved_migration,
+            "shape projection must retain previously accepted opaque migration bytes");
+    projected = "unchanged";
+    require(ProjectPreviewStartGameTo2225World(preview_world + 'x', reference, projected) ==
+                WorldStatus::InvalidPreviewBody &&
+                ProjectPreviewStartGameTo2225World(opaque_preview, reference, projected) == WorldStatus::InvalidPreviewBody &&
+                ProjectPreviewStartGameTo2225World(preview_world, {}, projected) == WorldStatus::Invalid2225Reference &&
+                ProjectPreviewStartGameTo2225World(preview_world, broken_nbt, projected) == WorldStatus::Invalid2225Reference &&
+                ProjectPreviewStartGameTo2225World(preview_world, reference + 'x', projected) == WorldStatus::Invalid2225Reference &&
+                ProjectPreviewStartGameTo2225World(preview_world, reserved_migration, projected) == WorldStatus::Invalid2225Reference &&
+                ProjectPreviewStartGameTo2225World(preview_world, wrong_mode, projected) == WorldStatus::IncompatibleBlockIdMode &&
+                ProjectPreviewStartGameTo2225World(enabled, reference, projected) == WorldStatus::ManagedChatEnabled &&
+                projected == "unchanged",
+            "malformed input, missing authority, incompatible block IDs and Managed Chat must refuse atomically");
+
+    auto padded_preview = [&](std::size_t size) {
+      std::string body = preview_world.substr(0, preview_world.size() - fixture.ids.size());
+      body.append(3, '\0');
+      const auto owner_size = static_cast<std::uint32_t>(size - body.size() - 4);
+      wire::appendVarUInt32(body, owner_size);
+      body.append(owner_size, 'o');
+      return body;
+    };
+    const auto growth = definitions.size() - 1 - 2; // Replace empty list, remove disabled Managed Chat.
+    require(ProjectPreviewStartGameTo2225World(padded_preview(kStartGameBodyBudget - growth),
+                reference, projected) == WorldStatus::Converted && projected.size() == kStartGameBodyBudget,
+            "target definitions may grow a projected body up to the exact budget");
+    projected = "unchanged";
+    const std::string oversized(kStartGameBodyBudget + 1, '\0');
+    require(ProjectPreviewStartGameTo2225World(padded_preview(kStartGameBodyBudget - growth + 1),
+                reference, projected) == WorldStatus::CapacityExceeded &&
+                ProjectPreviewStartGameTo2225World(oversized, reference, projected) == WorldStatus::CapacityExceeded &&
+                ProjectPreviewStartGameTo2225World(preview_world, oversized, projected) == WorldStatus::CapacityExceeded &&
+                projected == "unchanged",
+            "source, reference and output budgets must be checked before publishing the result");
+
     const auto owner_length = static_cast<std::uint32_t>(kStartGameBodyBudget - join_end - 7);
     auto filled = source.substr(0, join_end);
     filled.append(3, '\0');
@@ -174,7 +262,7 @@ void runStartGameCodecTests() {
     require(filled.size() == kStartGameBodyBudget &&
                 InspectStartGame(filled, WireModel::P2225, layout) == StartGameReadStatus::Read &&
                 ProjectStartGame(filled, WireModel::P2225, WireModel::P2259, projected) ==
-                    ProjectionStatus::CapacityExceeded && projected == no_join,
+                    ProjectionStatus::CapacityExceeded && projected == "unchanged",
             "adding the marker must respect the output budget even for a valid input");
   }
 

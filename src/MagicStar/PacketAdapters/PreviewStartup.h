@@ -76,12 +76,50 @@ struct StartGameJoinLayout {
   std::optional<bool> managed_chat;
 };
 
-[[nodiscard]] inline StartGameReadStatus InspectStartGame(
-    std::string_view body, WireModel model, StartGameJoinLayout& output) {
+namespace start_game {
+
+// These are the three encoded fields of StartGameTargetWorld. The fixed
+// reference owns the definition order and the exact network NBT for each row.
+struct WorldLayout {
+  std::size_t definitions_begin{}, definitions_end{}, checksum{}, client_generation{};
+  std::uint8_t editor_migration{};
+  bool hashes{};
+};
+
+struct LayoutReader : detail::P2225StartGameSnapshotReader {
+  WorldLayout world{};
+
+  // Locating wire boundaries does not require materializing repeated rows.
+  static void Rule(std::string_view, bool, decltype(detail::StartGameRule::value)) {}
+  static void Experiment(std::string_view, bool) {}
+  static bool BlockDefinition(detail::StartGameCursor& cursor, std::string_view) {
+    return detail::ReadNetworkNbtCompound(cursor);
+  }
+  static bool PlayerProperties(detail::StartGameCursor& cursor) {
+    return detail::ReadNetworkNbtCompound(cursor);
+  }
+  bool BlockList(std::size_t begin, std::size_t end, std::uint32_t) {
+    world.definitions_begin = begin;
+    world.definitions_end = end;
+    return true;
+  }
+  bool Checksum(std::size_t begin, std::size_t) {
+    world.checksum = begin;
+    return true;
+  }
+  bool GenerationAndLogging(std::size_t begin, const detail::StartGameCursor&) {
+    world.client_generation = begin;
+    return true;
+  }
+};
+
+[[nodiscard]] inline StartGameReadStatus ReadLayout(
+    std::string_view body, WireModel model, StartGameJoinLayout& join, WorldLayout& world) {
   if (body.size() > kStartGameBodyBudget) return StartGameReadStatus::CapacityExceeded;
   detail::StartGameCursor cursor(body);
   detail::StartGameSnapshot snapshot;
-  if (!detail::Read2225StartGameThroughJoin(cursor, body, snapshot))
+  LayoutReader reader{{snapshot, body}};
+  if (detail::Visit2225StartGameThroughJoin(cursor, reader) != StartGameConversionStatus::Converted)
     return StartGameReadStatus::InvalidSharedFields;
 
   const auto common_end = cursor.offset();
@@ -94,8 +132,19 @@ struct StartGameJoinLayout {
   const auto telemetry_offset = cursor.offset();
   if (!detail::ReadCompleteStartGameTelemetry(cursor, snapshot) || snapshot.chat_restriction > 2)
     return StartGameReadStatus::InvalidTelemetry;
-  output = {snapshot.join.has_value(), common_end, telemetry_offset, managed_chat};
+  join = {snapshot.join.has_value(), common_end, telemetry_offset, managed_chat};
+  world = reader.world;
+  world.hashes = snapshot.hashes;
+  world.editor_migration = snapshot.editor_migration;
   return StartGameReadStatus::Read;
+}
+
+} // namespace start_game
+
+[[nodiscard]] inline StartGameReadStatus InspectStartGame(
+    std::string_view body, WireModel model, StartGameJoinLayout& output) {
+  start_game::WorldLayout world;
+  return start_game::ReadLayout(body, model, output, world);
 }
 
 [[nodiscard]] inline ProjectionStatus ProjectStartGame(
@@ -117,6 +166,53 @@ struct StartGameJoinLayout {
   projected.append(body.substr(layout.telemetry_offset));
   output.swap(projected);
   return ProjectionStatus::Converted;
+}
+
+enum class StartGameWorldProjectionStatus {
+  Converted, InvalidPreviewBody, Invalid2225Reference, ManagedChatEnabled,
+  IncompatibleBlockIdMode, CapacityExceeded,
+};
+
+// The caller must supply a StartGame captured from the intended 2225 world.
+// Its registry cannot be inferred from a preview body or from a protocol ID.
+[[nodiscard]] inline StartGameWorldProjectionStatus ProjectPreviewStartGameTo2225World(
+    std::string_view preview, std::string_view reference2225, std::string& output) {
+  using Status = StartGameWorldProjectionStatus;
+  if (preview.size() > kStartGameBodyBudget || reference2225.size() > kStartGameBodyBudget)
+    return Status::CapacityExceeded;
+
+  StartGameJoinLayout join, reference_join;
+  start_game::WorldLayout source, target;
+  if (start_game::ReadLayout(preview, WireModel::P2259, join, source) != StartGameReadStatus::Read ||
+      source.editor_migration > 1)
+    return Status::InvalidPreviewBody;
+  if (start_game::ReadLayout(reference2225, WireModel::P2225, reference_join, target) !=
+          StartGameReadStatus::Read || target.editor_migration > 1)
+    return Status::Invalid2225Reference;
+  if (join.managed_chat.value_or(false)) return Status::ManagedChatEnabled;
+  // Replacing definitions cannot translate between sequential IDs and hashes.
+  if (source.hashes != target.hashes) return Status::IncompatibleBlockIdMode;
+
+  const auto definitions = reference2225.substr(target.definitions_begin,
+                                                 target.definitions_end - target.definitions_begin);
+  const auto retained = preview.size() - (source.definitions_end - source.definitions_begin) -
+                        (join.telemetry_offset - join.common_end);
+  if (definitions.size() > kStartGameBodyBudget - retained) return Status::CapacityExceeded;
+
+  std::string projected;
+  projected.reserve(retained + definitions.size());
+  projected.append(preview.substr(0, source.definitions_begin));
+  projected.append(definitions);
+  projected.append(preview.substr(source.definitions_end, source.checksum - source.definitions_end));
+  projected.append(reference2225.substr(target.checksum, sizeof(std::uint64_t)));
+  const auto template_begin = source.checksum + sizeof(std::uint64_t);
+  projected.append(preview.substr(template_begin, source.client_generation - template_begin));
+  projected.push_back(reference2225[target.client_generation]);
+  const auto after_generation = source.client_generation + 1;
+  projected.append(preview.substr(after_generation, join.common_end - after_generation));
+  projected.append(preview.substr(join.telemetry_offset));
+  output.swap(projected);
+  return Status::Converted;
 }
 
 } // namespace magicstar::packet_adapters::preview_startup
