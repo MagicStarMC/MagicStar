@@ -92,13 +92,15 @@ void checkTransferAndAudio() {
     const auto transfer = "\3srv\xbc\x4a\1\0"s;
     auto output = transfer;
     audio::TransferLayout transferLayout;
-    require(audio::ProjectTransfer(output, WireModel::P2225, WireModel::P2259, output, transferLayout) &&
+    constexpr auto base = audio::TransferFormat::Gathering;
+    constexpr auto withUi = audio::TransferFormat::GatheringWithOptionalUi;
+    require(audio::ProjectTransfer(output, base, withUi, output, transferLayout) &&
                 output == transfer + '\0' && !transferLayout.gathering_present && !transferLayout.ui_present,
             "preserve transfer framing and append one absent UI marker");
     const auto transferWithUi = transfer + '\1' + std::string(10, '\0');
-    require(audio::InspectTransfer(transferWithUi, WireModel::P2259, transferLayout) &&
+    require(audio::InspectTransfer(transferWithUi, withUi, transferLayout) &&
                 transferLayout.ui_present &&
-                audio::ProjectTransfer(transferWithUi, WireModel::P2259, WireModel::P2225, output, transferLayout)
+                audio::ProjectTransfer(transferWithUi, withUi, base, output, transferLayout)
                     .disposition == BodyDisposition::CannotRepresent &&
                 output == transfer + '\0' && transferLayout.ui_present,
             "inspect a complete transfer UI without projecting its behavior");

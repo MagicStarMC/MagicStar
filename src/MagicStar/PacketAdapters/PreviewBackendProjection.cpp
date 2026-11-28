@@ -51,7 +51,6 @@ struct PacketPolicy {
     case 49:
     case 50:
     case 79:
-    case 85:
     case 86:
     case 148:
     case 160:
@@ -178,10 +177,6 @@ struct PacketPolicy {
         preview_command::OutputLayout layout;
         return preview_command::ProjectOutput(body, source, target, output, layout);
     }
-    case 85: {
-        preview_audio::TransferLayout layout;
-        return preview_audio::ProjectTransfer(body, source, target, output, layout);
-    }
     case 86: {
         preview_audio::SoundLayout layout;
         return preview_audio::ProjectSound(body, source, target, output, layout);
@@ -219,25 +214,51 @@ struct PacketPolicy {
     }
 }
 
-} // namespace
+struct TransferFormats {
+    preview_audio::TransferFormat source;
+    preview_audio::TransferFormat target;
+};
 
-PacketRoute ClassifyPacket(AdapterKey const& key) noexcept {
+struct PacketSelection {
+    PacketRoute route;
+    std::optional<TransferFormats> transfer = std::nullopt;
+};
+
+[[nodiscard]] PacketSelection SelectProjection(AdapterKey const& key) noexcept {
+    if (key.sourcePacketId == 85) {
+        const auto source = preview_audio::TransferFormatFor(key.protocols.source);
+        const auto target = preview_audio::TransferFormatFor(key.protocols.target);
+        // This rehearsal only covers crossing the two reviewed layouts.
+        if (!source || !target || source == target) return {PacketRoute::UnsupportedProtocolPair};
+        if (key.direction != ServerToClient) return {PacketRoute::UnsupportedDirection};
+        return {PacketRoute::ModeledBody, TransferFormats{*source, *target}};
+    }
     constexpr auto fixed = static_cast<ProtocolId>(WireModel::P2225);
     constexpr auto preview = static_cast<ProtocolId>(WireModel::P2259);
     if (key.protocols != ProtocolPair{fixed, preview} && key.protocols != ProtocolPair{preview, fixed})
-        return PacketRoute::UnsupportedProtocolPair;
+        return {PacketRoute::UnsupportedProtocolPair};
     if (!AdapterRegistry::isValidDirection(key.direction))
-        return PacketRoute::UnsupportedDirection;
+        return {PacketRoute::UnsupportedDirection};
 
     const auto source = static_cast<WireModel>(key.protocols.source);
     const auto policy = SelectPacket(key.sourcePacketId, source);
     if (policy.direction && key.direction != *policy.direction)
-        return PacketRoute::UnsupportedDirection;
-    return policy.route;
+        return {PacketRoute::UnsupportedDirection};
+    return {policy.route};
+}
+
+} // namespace
+
+PacketRoute ClassifyPacket(AdapterKey const& key) noexcept {
+    return SelectProjection(key).route;
 }
 
 PacketProjection ProjectPacket(AdapterKey const& key, std::string_view sourceBody, std::string& output) {
-    const auto route = ClassifyPacket(key);
+    const auto [route, transfer] = SelectProjection(key);
+    if (transfer) {
+        preview_audio::TransferLayout layout;
+        return {route, preview_audio::ProjectTransfer(sourceBody, transfer->source, transfer->target, output, layout)};
+    }
     if (route == PacketRoute::NativeNegotiation) {
         const auto source = static_cast<WireModel>(key.protocols.source);
         return {route, CheckNativeNegotiation(key.sourcePacketId, sourceBody, source)};

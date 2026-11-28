@@ -103,12 +103,47 @@ void checkModeledBodies() {
             "carry the typed capacity result to the packet-level caller");
 }
 
+void checkTransferProjection(ProtocolId baseProtocol) {
+    const ProtocolPair forward{baseProtocol, 2259};
+    const ProtocolPair reverse{2259, baseProtocol};
+    const auto base = "\3srv\xbc\x4a\1\0"s;
+    auto output = base;
+    require(ProjectPacket({S2C, forward, 85}, output, output) && output == base + '\0' &&
+            ProjectPacket({S2C, reverse, 85}, output, output) && output == base,
+            "Transfer adds/removes only the absent UI marker, including aliased bodies");
+
+    const auto rejected = [&](ProtocolPair pair, const std::string& body, BodyDisposition why) {
+        const auto projection = ProjectPacket({S2C, pair, 85}, body, output);
+        return projection.route == PacketRoute::ModeledBody && projection.body &&
+               projection.body->disposition == why && output == base;
+    };
+    const auto ui = base + '\1' + std::string(10, '\0');
+    require(rejected(reverse, ui, BodyDisposition::CannotRepresent) &&
+            rejected(reverse, ui.substr(0, ui.size() - 1), BodyDisposition::InvalidBody) &&
+            rejected(reverse, base, BodyDisposition::InvalidBody) &&
+            rejected(forward, base + '\0', BodyDisposition::InvalidBody),
+            "fully validate Transfer framing before refusing a present UI");
+
+    constexpr std::size_t budget = 1024 * 1024;
+    // A three-byte string length and four fixed bytes leave no space for the target UI marker.
+    const auto exact = "\xf9\xff\x3f"s + std::string(budget - 7, 'a') + "\xbc\x4a\1\0"s;
+    require(rejected(forward, exact, BodyDisposition::CapacityExceeded) &&
+            rejected(reverse, exact + '\0', BodyDisposition::CapacityExceeded),
+            "count the complete source and target Transfer bodies against the budget");
+    for (const auto order : {forward, reverse}) {
+        const auto wrong = ProjectPacket({C2S, order, 85}, {}, output);
+        require(wrong.route == PacketRoute::UnsupportedDirection && !wrong.body && output == base,
+                "Transfer has no inbound projection in either protocol order");
+    }
+}
+
 } // namespace
 
 void runPreviewBackendProjectionTests() {
     checkNegotiationOwnership();
     checkRouteCategories();
     checkModeledBodies();
+    checkTransferProjection(2225);
 }
 
 } // namespace magicstar::tests

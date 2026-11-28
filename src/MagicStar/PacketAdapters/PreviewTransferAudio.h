@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/AdapterContract.h"
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
 #include "MagicStar/PacketAdapters/p2225_sound_reader.h"
 #include "MagicStar/PacketAdapters/p2225_transfer_reader.h"
@@ -20,6 +21,16 @@ using preview_wire::WireModel;
 inline constexpr std::size_t kTransferAndAudioBodyBudget = 1024 * 1024;
 
 enum class PlaybackType { Music, Sound, ConcurrentMusic };
+
+enum class TransferFormat { Gathering, GatheringWithOptionalUi };
+
+[[nodiscard]] constexpr std::optional<TransferFormat> TransferFormatFor(ProtocolId protocol) noexcept {
+    switch (protocol) {
+    case 2225: return TransferFormat::Gathering;
+    case 2259: return TransferFormat::GatheringWithOptionalUi;
+    default: return std::nullopt;
+    }
+}
 
 struct TransferLayout {
     std::size_t shared_size = 0;
@@ -107,14 +118,14 @@ struct SignedAudioPrefix {
 }
 
 [[nodiscard]] inline BodyCheck InspectTransfer(
-    std::string_view body, WireModel source, TransferLayout& layout) {
+    std::string_view body, TransferFormat source, TransferLayout& layout) {
     if (body.size() > kTransferAndAudioBodyBudget) return implementation::kInputLimit;
     detail::P2225InventoryCursor cursor(body);
     const auto gathering = detail::ReadP2225TransferFields(cursor);
     if (!gathering) return {BodyDisposition::InvalidBody, "invalid transfer fields"};
 
     const auto sharedSize = cursor.offset();
-    const bool ui = source == WireModel::P2259 && cursor.boolean();
+    const bool ui = source == TransferFormat::GatheringWithOptionalUi && cursor.boolean();
     if (ui) {
         cursor.slice();
         cursor.slice();
@@ -130,13 +141,13 @@ struct SignedAudioPrefix {
 }
 
 [[nodiscard]] inline BodyCheck ProjectTransfer(
-    std::string_view body, WireModel source, WireModel target, std::string& output, TransferLayout& layout) {
+    std::string_view body, TransferFormat source, TransferFormat target, std::string& output, TransferLayout& layout) {
     TransferLayout parsed;
     const auto check = InspectTransfer(body, source, parsed);
     if (!check) return check;
     if (parsed.ui_present)
         return {BodyDisposition::CannotRepresent, "transfer UI requires verified native behavior"};
-    const auto markerSize = target == WireModel::P2259 ? 1U : 0U;
+    const auto markerSize = target == TransferFormat::GatheringWithOptionalUi ? 1U : 0U;
     if (parsed.shared_size + markerSize > kTransferAndAudioBodyBudget)
         return {BodyDisposition::CapacityExceeded, "projected transfer or audio body exceeds the replay budget"};
 
