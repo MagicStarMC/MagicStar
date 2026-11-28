@@ -1,3 +1,4 @@
+#include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/PacketAdapters/p2168_terrain_egress.h"
 #include "MagicStar/PacketAdapters/p2193_initial_world.h"
 #include "MagicStar/PacketAdapters/p2225_block_updates.h"
@@ -70,6 +71,94 @@ std::string blockUpdate(std::uint32_t packet, std::uint32_t block) {
   return bytes;
 }
 
+void checkMixedBlockSubmission() {
+  using native::MixedBlockSubmission;
+  constexpr std::uint32_t runtime2225 = 0x00b73913U;
+  constexpr std::uint32_t runtime2168 = 0xeaafaa3bU;
+  constexpr std::uint64_t sequence2168 = 0x100000001ULL;
+  constexpr std::uint64_t sequence2193 = sequence2168 + 1;
+
+  const auto updateAt = [](std::uint32_t runtimeId, std::int32_t x = -129, std::int32_t y = -64,
+                           std::int32_t z = 16384, std::uint32_t flags = 129, std::uint32_t layer = 1) {
+    std::string bytes;
+    for (const auto position : {x, y, z}) detail::AppendChunkSigned(bytes, position);
+    for (const auto field : {runtimeId, flags, layer}) wire::appendVarUInt32(bytes, field);
+    return bytes;
+  };
+  const auto input = updateAt(runtime2225);
+  std::string projected2168;
+  std::string projected2193;
+  require(PrepareP2168TerrainEgress(21, input, projected2168) &&
+              detail::ConvertBlockUpdate<detail::P2193ChunkTarget>(21, input, projected2193) == Status::Converted,
+          "project the same UpdateBlock into both targets");
+
+  for (const bool first2168 : {true, false}) {
+    MixedBlockSubmission receipt;
+    require(!receipt.complete(), "an empty broadcast should have no mixed submission");
+    if (first2168) receipt.submitted2168(sequence2168, projected2168);
+    else receipt.submitted2193(sequence2193, projected2193);
+    require(!receipt.complete(), "one target submission should leave the broadcast incomplete");
+    if (first2168) receipt.submitted2193(sequence2193, projected2193);
+    else receipt.submitted2168(sequence2168, projected2168);
+    require(receipt.complete() && receipt.p2168.sequence == sequence2168 && receipt.p2193.sequence == sequence2193 &&
+                receipt.p2168.x == -129 && receipt.p2168.y == -64 && receipt.p2168.z == 16384 &&
+                receipt.p2168.flags == 129 && receipt.p2168.layer == 1 &&
+                receipt.p2168.runtimeId == runtime2168 && receipt.p2193.runtimeId == runtime2225,
+            "both submission orders should retain the position and each projection's runtime ID");
+  }
+
+  for (const auto& different : {updateAt(runtime2225, -130), updateAt(runtime2225, -129, -63),
+                               updateAt(runtime2225, -129, -64, 16385),
+                               updateAt(runtime2225, -129, -64, 16384, 130),
+                               updateAt(runtime2225, -129, -64, 16384, 129, 0)}) {
+    MixedBlockSubmission receipt;
+    receipt.submitted2168(sequence2168, projected2168);
+    receipt.submitted2193(sequence2193, different);
+    require(!receipt.complete(), "different position, flags or layer should prevent pairing");
+  }
+
+  for (const auto sequence : {std::uint64_t{0}, sequence2168}) {
+    MixedBlockSubmission receipt;
+    receipt.submitted2168(sequence2168, projected2168);
+    receipt.submitted2193(sequence, projected2193);
+    require(!receipt.complete(), "zero or reused sequence should prevent pairing");
+    receipt.submitted2193(sequence2193, projected2193);
+    require(!receipt.complete(), "a later submission should not repair an invalid sequence");
+  }
+
+  const auto trailing = projected2193 + '\0';
+  const std::string_view truncated = std::string_view(projected2193).substr(0, projected2193.size() - 1);
+  const std::string_view redundantVarUInt{"\x80\0", 2};
+  for (const auto malformed : {std::string_view{}, truncated, std::string_view(trailing), redundantVarUInt}) {
+    MixedBlockSubmission receipt;
+    receipt.submitted2193(sequence2193, malformed);
+    receipt.submitted2168(sequence2168, projected2168);
+    require(!receipt.complete() && receipt.p2193.sequence == 0,
+            "malformed and trailing UpdateBlock bytes should never yield a receipt");
+    receipt.submitted2193(sequence2193 + 1, projected2193);
+    require(!receipt.complete() && receipt.p2193.sequence == sequence2193 + 1,
+            "a valid submission should populate its receipt without repairing an invalid pair");
+  }
+
+  MixedBlockSubmission outer;
+  outer.submitted2168(sequence2168, projected2168);
+  {
+    MixedBlockSubmission inner;
+    inner.submitted2193(sequence2193 + 1, updateAt(0, -130));
+    inner.submitted2168(sequence2168 + 3, updateAt(runtime2168, -130));
+    require(inner.complete() && inner.p2193.runtimeId == 0 && !outer.complete(),
+            "nested broadcasts should pair their own submissions and accept runtime ID zero");
+    inner.submitted2168(sequence2168 + 4, updateAt(0, -130));
+    require(!inner.complete() && inner.p2168.runtimeId == runtime2168,
+            "a repeated 2168 submission should invalidate the pair and retain the first receipt");
+  }
+  outer.submitted2193(sequence2193, projected2193);
+  require(outer.complete(), "the outer broadcast should pair after an independent nested broadcast");
+  outer.submitted2193(sequence2193 + 1, projected2193);
+  require(!outer.complete() && outer.p2193.sequence == sequence2193,
+          "a repeated 2193 submission should invalidate the pair and retain the first receipt");
+}
+
 void checkPaletteTargetScratch() {
   constexpr unsigned bits = 5;
   constexpr unsigned per_word = 32 / bits;
@@ -126,6 +215,7 @@ void checkPaletteTargetScratch() {
 
 void runTerrainChunkDeliveryTests() {
   checkPaletteTargetScratch();
+  checkMixedBlockSubmission();
   constexpr std::uint32_t source = 0x0012287bU;
   constexpr std::uint32_t other_source = 0x00b73913U;
   constexpr std::uint32_t target = 0xe31b2e5cU;

@@ -8,6 +8,7 @@
 
 namespace magicstar::native {
 
+class MixedBlockSubmission;
 enum class TerrainProjectionTarget { P2168, P2193 };
 
 // Only the other target can consume the source, once within this broadcast.
@@ -33,8 +34,11 @@ class BroadcastTerrainSource {
 struct BroadcastTerrainReuse {
     BroadcastTerrainReuse() = default;
     BroadcastTerrainReuse(
-        TerrainProjectionTarget target, std::shared_ptr<const std::string>* projected, BroadcastTerrainSource* source
-    ) noexcept : target_(target), projected_(projected), source_(source) {}
+        TerrainProjectionTarget target, std::shared_ptr<const std::string>* projected, BroadcastTerrainSource* source,
+        MixedBlockSubmission* blockSubmission = nullptr
+    ) noexcept : target_(target), projected_(projected), source_(source), blockSubmission_(blockSubmission) {}
+
+    [[nodiscard]] MixedBlockSubmission* BlockSubmission() const noexcept { return blockSubmission_; }
 
     [[nodiscard]] std::shared_ptr<const std::string> CachedProjection() const noexcept {
         return projected_ ? *projected_ : nullptr;
@@ -63,6 +67,7 @@ private:
     TerrainProjectionTarget target_ = TerrainProjectionTarget::P2168;
     std::shared_ptr<const std::string>* projected_ = nullptr;
     BroadcastTerrainSource* source_ = nullptr;
+    MixedBlockSubmission* blockSubmission_ = nullptr;
 };
 
 } // namespace magicstar::native

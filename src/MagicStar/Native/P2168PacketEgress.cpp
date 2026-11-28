@@ -3,6 +3,7 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/LegacyLocatorBar.h"
+#include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
@@ -680,6 +681,10 @@ void native::SendP2168Packet(
       }
       if (minecartUpdate && !plugin.IsP2168MinecartCurrent(selected, minecartUpdate)) return;
       origin(source, *converted, recipientSubId);
+      if (auto* submission = terrain.BlockSubmission(); submission &&
+          converted->getId() == MinecraftPacketIds::UpdateBlock && converted->mSenderSubId == SubClientId::PrimaryClient) {
+        submission->submitted2168(selected.sequence, converted->body());
+      }
       if (inventoryResponses) plugin.ObserveInventoryResponses(selected, *inventoryResponses);
       plugin.ObserveInventoryUpdate(selected, id, converted->body());
       if (id == MinecraftPacketIds::LegacyTelemetryEvent) {

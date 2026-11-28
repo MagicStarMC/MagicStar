@@ -1,10 +1,12 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/MagicStar.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "ll/api/mod/NativeMod.h"
 #include "mc/network/ClientNetworkSystem.h"
 #include "mc/network/LoopbackPacketSender.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -13,8 +15,10 @@
 #include "mc/network/Packet.h"
 #include "mc/network/ServerNetworkSystem.h"
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -37,12 +41,18 @@ public:
         if (auto* target = FindCandidate(selection)) ++target->candidate_count;
     }
 
-    native::BroadcastTerrainReuse Reuse(const LatestConnectionSelection& selection) {
+    [[nodiscard]] bool HasSinglePair() const noexcept {
+        return p2168_.candidate_count == 1 && p2193_.candidate_count == 1;
+    }
+
+    native::BroadcastTerrainReuse Reuse(
+        const LatestConnectionSelection& selection, native::MixedBlockSubmission* submission
+    ) {
         auto* target = FindCandidate(selection);
         if (!target) return {};
         const bool mixed = p2168_.candidate_count != 0 && p2193_.candidate_count != 0;
         return {target->protocol, target->candidate_count > 1 ? &target->body : nullptr,
-                mixed ? &source_ : nullptr};
+                mixed ? &source_ : nullptr, submission};
     }
 
 private:
@@ -129,14 +139,42 @@ void native::sendBroadcast(
         static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
     );
     const PacketSend send{network, sendOriginal};
+    static std::atomic<unsigned> mixedBlockReceipts{0};
+    constexpr unsigned receiptLimit = 256;
+    std::optional<MixedBlockSubmission> submission;
+    if (id == MinecraftPacketIds::UpdateBlock && packet.mSenderSubId == SubClientId::PrimaryClient &&
+        terrainBodies.HasSinglePair() && plugin.MixedBlockObservationEnabled() &&
+        mixedBlockReceipts.load(std::memory_order_relaxed) < receiptLimit) {
+        submission.emplace();
+    }
     for (auto const& target : targets) {
         if (split) {
+            auto* observe = submission && target.subId == SubClientId::PrimaryClient ? &*submission : nullptr;
             DispatchLatestSend(plugin, target.id, packet, target.subId, target.selection,
-                send, terrainBodies.Reuse(target.selection));
+                send, terrainBodies.Reuse(target.selection, observe));
         } else if (plugin.IsLatestConnectionCurrent(target.id, target.selection)) {
             send(target.id, packet, target.subId);
         }
     }
+    if (!submission || !submission->complete()) return;
+    try {
+        const auto& p2168 = submission->p2168;
+        const auto& p2193 = submission->p2193;
+        // A later native send can reenter and close an earlier recipient.
+        for (const auto& target : targets) {
+            if ((target.selection.sequence == p2168.sequence || target.selection.sequence == p2193.sequence) &&
+                !plugin.IsLatestConnectionCurrent(target.id, target.selection)) return;
+        }
+        auto count = mixedBlockReceipts.load(std::memory_order_relaxed);
+        do {
+            if (count >= receiptLimit) return;
+        } while (!mixedBlockReceipts.compare_exchange_weak(count, count + 1, std::memory_order_relaxed));
+        plugin.getSelf().getLogger().info(
+            "MagicStar mixed_block stage=submitted broadcast_id={} packet_id=21 x={} y={} z={} flags={} layer={} "
+            "sequence2168={} runtime2168={} sequence2193={} runtime2193={}",
+            count + 1, p2168.x, p2168.y, p2168.z, p2168.flags, p2168.layer,
+            p2168.sequence, p2168.runtimeId, p2193.sequence, p2193.runtimeId);
+    } catch (...) {}
 }
 } // namespace magicstar
 #endif
