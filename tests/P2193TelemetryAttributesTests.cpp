@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_telemetry_attributes.h"
+#include "MagicStar/PacketAdapters/P2193TelemetryAttributes.h"
 
 #include <array>
 #include <cstddef>

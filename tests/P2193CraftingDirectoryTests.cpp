@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_crafting_directory.h"
+#include "MagicStar/PacketAdapters/P2193CraftingDirectory.h"
 
 #include <array>
 #include <bit>

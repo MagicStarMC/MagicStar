@@ -1,6 +1,6 @@
 #include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#include "MagicStar/PacketAdapters/p2193_gameplay.h"
-#include "MagicStar/PacketAdapters/p2193_inventory_feedback.h"
+#include "MagicStar/PacketAdapters/P2193Gameplay.h"
+#include "MagicStar/PacketAdapters/P2193InventoryFeedback.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
 #include <array>

@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_camera.h"
+#include "MagicStar/PacketAdapters/P2193Camera.h"
 
 #include "MagicStar/PacketAdapters/PacketWire.h"
 

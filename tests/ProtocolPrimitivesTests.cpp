@@ -1,7 +1,7 @@
 #include "MagicStar/PacketAdapters/PacketWire.h"
 #include "MagicStar/PacketAdapters/StartGameSnapshot.h"
-#include "MagicStar/PacketAdapters/network_nbt_reader.h"
-#include "MagicStar/PacketAdapters/p2168_block_actor_data.h"
+#include "MagicStar/PacketAdapters/NetworkNbtReader.h"
+#include "MagicStar/PacketAdapters/P2168BlockActorData.h"
 
 #include <cstdint>
 #include <limits>

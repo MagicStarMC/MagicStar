@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/p2193_creative_catalog.h"
+#include "MagicStar/PacketAdapters/P2193CreativeCatalog.h"
 
 #include <array>
 #include <cstddef>

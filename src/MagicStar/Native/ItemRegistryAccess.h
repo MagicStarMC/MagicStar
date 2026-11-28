@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/item_identity.h"
+#include "MagicStar/PacketAdapters/ItemIdentity.h"
 
 #include <cstdint>
 #include <optional>

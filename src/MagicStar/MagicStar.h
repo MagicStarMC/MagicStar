@@ -31,9 +31,9 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#    include "MagicStar/PacketAdapters/p2168_item.h"
-#    include "MagicStar/PacketAdapters/p2193_item.h"
-#    include "MagicStar/PacketAdapters/p2193_resource_packs.h"
+#    include "MagicStar/PacketAdapters/P2168Item.h"
+#    include "MagicStar/PacketAdapters/P2193Item.h"
+#    include "MagicStar/PacketAdapters/P2193ResourcePacks.h"
 #    include "MagicStar/Runtime/MinecartIdentities.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"

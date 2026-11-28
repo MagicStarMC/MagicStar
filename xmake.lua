@@ -102,6 +102,7 @@ target("MagicStar")
     end
 
     if is_plat("windows") then
+        add_shflags("/PDBALTPATH:MagicStar.pdb", {force = true})
         set_exceptions("none")
         add_cxflags(
             "/EHa",

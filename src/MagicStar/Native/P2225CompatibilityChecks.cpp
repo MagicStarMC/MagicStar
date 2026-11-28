@@ -27,8 +27,8 @@
 #include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
 #include "MagicStar/PacketAdapters/P2225StartGameToP2168.h"
 #include "MagicStar/PacketAdapters/PacketWire.h"
-#include "MagicStar/PacketAdapters/p2168_resource_packs.h"
-#include "MagicStar/PacketAdapters/p2168_start_game.h"
+#include "MagicStar/PacketAdapters/P2168ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P2168StartGame.h"
 
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"

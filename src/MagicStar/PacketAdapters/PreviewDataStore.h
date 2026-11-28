@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/PreviewWireModel.h"
-#include "MagicStar/PacketAdapters/p2225_data_store.h"
+#include "MagicStar/PacketAdapters/P2225DataStore.h"
 
 #include <cstddef>
 #include <cstdint>

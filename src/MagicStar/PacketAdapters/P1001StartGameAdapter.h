@@ -5,7 +5,7 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/StartGameContract.h"
-#include "MagicStar/PacketAdapters/network_nbt_reader.h"
+#include "MagicStar/PacketAdapters/NetworkNbtReader.h"
 
 namespace magicstar::packet_adapters {
 

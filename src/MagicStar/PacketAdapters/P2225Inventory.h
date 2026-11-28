@@ -2,12 +2,12 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P2225_INVENTORY_H_
 
 #include "MagicStar/PacketAdapters/P2225BlockProjection.h"
-#include "MagicStar/PacketAdapters/p2225_equipment_reader.h"
-#include "MagicStar/PacketAdapters/p2225_inventory_content_reader.h"
-#include "MagicStar/PacketAdapters/p2225_inventory_slot_reader.h"
-#include "MagicStar/PacketAdapters/p2225_inventory_transaction_reader.h"
-#include "MagicStar/PacketAdapters/p2225_item.h"
-#include "MagicStar/PacketAdapters/p2225_stack_response_reader.h"
+#include "MagicStar/PacketAdapters/P2225EquipmentReader.h"
+#include "MagicStar/PacketAdapters/P2225InventoryContentReader.h"
+#include "MagicStar/PacketAdapters/P2225InventorySlotReader.h"
+#include "MagicStar/PacketAdapters/P2225InventoryTransactionReader.h"
+#include "MagicStar/PacketAdapters/P2225Item.h"
+#include "MagicStar/PacketAdapters/P2225StackResponseReader.h"
 
 namespace magicstar::packet_adapters {
 

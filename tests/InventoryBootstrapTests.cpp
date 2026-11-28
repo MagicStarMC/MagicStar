@@ -1,5 +1,5 @@
-#include "MagicStar/PacketAdapters/p2168_crafting_data.h"
-#include "MagicStar/PacketAdapters/p2193_crafting_directory.h"
+#include "MagicStar/PacketAdapters/P2168CraftingData.h"
+#include "MagicStar/PacketAdapters/P2193CraftingDirectory.h"
 #include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #include "MagicStar/Runtime/RecipeDelivery.h"
 

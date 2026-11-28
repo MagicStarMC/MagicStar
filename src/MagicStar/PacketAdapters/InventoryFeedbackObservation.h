@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/p2225_stack_response_reader.h"
+#include "MagicStar/PacketAdapters/P2225StackResponseReader.h"
 
 #include <algorithm>
 #include <array>

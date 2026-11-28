@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/resource_pack_reader.h"
+#include "MagicStar/PacketAdapters/ResourcePackReader.h"
 
 namespace magicstar::packet_adapters {
 
