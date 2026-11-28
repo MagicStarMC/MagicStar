@@ -35,7 +35,7 @@ BDS 1.26.60.6 默认使用 **NetherNet**。此前显式配置 `transport=raknet`
 默认版可执行 `xmake f -c -y -p windows -a x64 -m release --tests=n --p1001_login_canary=n --latest_p1001_login_canary=n`，
 再执行 `xmake build MagicStar` 和 `xmake package MagicStar`。默认版和隔离版共用同一份后端配置，
 其中分别记录 LeviLamina 依赖、BDS 安装包、官方镜像版本和 SHA-256、运行时数据、游戏版本标签及原生协议。
-[当前后端配置](config/backend-profile.lua)
+[加载器与安装包配置](config/backend-profile.lua) · [镜像、协议及 Mojang 归档摘要](config/backend-image.json)
 
 更新后端配置后运行 `xmake sync-backend-profile`，生成 C++ 常量并同步 `tooth.json` 的 Windows 服务端依赖。
 配置时会检查这两个文件与后端配置的一致性。服务端启动时复核实际 LeviLamina 版本、原生协议和官方 BDS 镜像摘要。
