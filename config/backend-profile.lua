@@ -1,8 +1,6 @@
+-- The build and the candidate preflight share the image identity in backend-image.json.
 local profile = {
-    protocol = 2225,
     game_version = "1.26.60",
-    bds_image_version = "1.26.60.6",
-    bds_image_sha256 = "D7B26D6C5E8F3E910F66E8CBF7E1DFDE06E570032349BF7ABDD070DEB6E9D884",
     levilamina_version = "26.60.9",
     bds_package_version = "1.26.60",
     runtime_data_version = "26.60.6-server.17"
