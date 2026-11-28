@@ -4,6 +4,7 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
@@ -473,6 +474,10 @@ void MagicStar::SendP2193WorldPacket(
         if ((id == MinecraftPacketIds::AddActor || id == MinecraftPacketIds::RemoveActor || prepared.minecart) &&
             !CommitP2193ActorSend(selected, packet, id, prepared.minecart)) return;
         origin(source, *prepared.packet, recipientSubId);
+        if (auto* submission = terrain.BlockSubmission(); submission &&
+            prepared.packet->getId() == MinecraftPacketIds::UpdateBlock && prepared.packet->mSenderSubId == SubClientId::PrimaryClient) {
+          submission->submitted2193(selected.sequence, prepared.packet->body());
+        }
         if (id == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
           if (const auto responses = packet_adapters::ReadInventoryResponseObservation(prepared.packet->body()))
             ObserveInventoryResponses(selected, *responses);

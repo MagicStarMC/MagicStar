@@ -755,6 +755,11 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
   return record && record->loginState == LatestLoginState::Forwarded ? record : nullptr;
 }
 
+bool MagicStar::MixedBlockObservationEnabled() const noexcept {
+  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_MIXED_BLOCK_OBSERVATION");
+  return enabled;
+}
+
 bool MagicStar::InventoryObservationEnabled() const noexcept {
   static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_OBSERVATION");
   return enabled;

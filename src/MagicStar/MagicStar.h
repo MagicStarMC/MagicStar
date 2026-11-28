@@ -322,6 +322,7 @@ public:
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
     void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
+    [[nodiscard]] bool MixedBlockObservationEnabled() const noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
     [[nodiscard]] std::optional<LatestConnectionSelection> CaptureNativeInventoryFeedback(
         NetworkSystem&, NetworkIdentifier const&) noexcept;
