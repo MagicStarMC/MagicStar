@@ -1,0 +1,128 @@
+{
+  "blocks": {
+    "added": {
+      "minecraft:golden_dandelion": "0xd2c57059"
+    },
+    "common_identical": 15845,
+    "counts": [
+      15845,
+      15846
+    ]
+  },
+  "cloudburst_data": {
+    "924": "ad9bc6df5942fa61d0dacd88d24cca471fac8a79",
+    "944": "96e312da22655aa7081dac943d450cafbf199d63"
+  },
+  "cloudburst_protocol": "7163a6aedaefbc1d188431ef90ebc703b1138340",
+  "direction": "924 -> 944",
+  "gophertunnel": {
+    "added": [
+      "attribute_layer.go",
+      "clock.go",
+      "data_store.go",
+      "packet/clientbound_attribute_layer_sync.go",
+      "packet/clientbound_data_store.go",
+      "packet/locator_bar.go",
+      "packet/party_changed.go",
+      "packet/resource_packs_ready_for_validation.go",
+      "packet/serverbound_data_driven_screen_closed.go",
+      "packet/serverbound_data_store.go",
+      "packet/sync_world_clocks.go",
+      "waypoint.go"
+    ],
+    "changed": [
+      "block.go",
+      "camera.go",
+      "container.go",
+      "entity_metadata.go",
+      "graphics.go",
+      "info.go",
+      "inventory.go",
+      "io.go",
+      "login/request.go",
+      "map.go",
+      "memory_category.go",
+      "packet/add_volume_entity.go",
+      "packet/anvil_damage.go",
+      "packet/block_actor_data.go",
+      "packet/block_event.go",
+      "packet/clientbound_data_driven_ui_close_all_screens.go",
+      "packet/clientbound_data_driven_ui_show_screen.go",
+      "packet/command_block_update.go",
+      "packet/container_open.go",
+      "packet/graphics_override_parameter.go",
+      "packet/id.go",
+      "packet/lectern_update.go",
+      "packet/level_sound_event.go",
+      "packet/open_sign.go",
+      "packet/player_action.go",
+      "packet/pool.go",
+      "packet/server_bound_diagnostics.go",
+      "packet/set_spawn_position.go",
+      "packet/start_game.go",
+      "packet/structure_block_update.go",
+      "packet/structure_template_data_request.go",
+      "packet/update_block.go",
+      "packet/update_block_synced.go",
+      "packet/update_client_input_locks.go",
+      "packet/update_sub_chunk_blocks.go",
+      "packet/voxel_shapes.go",
+      "reader.go",
+      "reader_big_endian.go",
+      "reader_little_endian.go",
+      "server_join_information.go",
+      "structure.go",
+      "writer.go",
+      "writer_big_endian.go",
+      "writer_little_endian.go"
+    ],
+    "protocol_tree_sha256": {
+      "924": "fc9a66832f404704181480df25b33acfe102b2293cabb1df831dcdd30990ee53",
+      "944": "ec8e1a790deeb8fab3aa907c1ce790dce3eea7e7bbecd1985cbccf0687c0d9ef"
+    },
+    "removed": []
+  },
+  "items": {
+    "added": {
+      "minecraft:golden_dandelion": -1091
+    },
+    "common_identical": 1905,
+    "counts": [
+      1905,
+      1906
+    ]
+  },
+  "new_packets": {
+    "340": "ResourcePacksReadyForValidationPacket",
+    "341": "LocatorBarPacket",
+    "342": "PartyChangedPacket",
+    "343": "ServerboundDataDrivenScreenClosedPacket",
+    "344": "SyncWorldClocksPacket",
+    "345": "ClientboundAttributeLayerSyncPacket"
+  },
+  "serializer_overrides": [
+    "CameraInstructionPacket",
+    "CameraSplinePacket",
+    "ClientboundDataDrivenUICloseScreenPacket",
+    "ClientboundDataDrivenUIShowScreenPacket",
+    "LevelEventPacket",
+    "LevelEventGenericPacket",
+    "LevelSoundEventPacket",
+    "PlayerAuthInputPacket",
+    "StartGamePacket",
+    "UpdateClientInputLocksPacket",
+    "VoxelShapesPacket"
+  ],
+  "shared_entity_directory_sha256": "41ec8c89289cb8e112a0168f38fb8633d860662edc65d4bb04426ccdac633b91",
+  "typed_components": {
+    "added": [
+      "minecraft:golden_dandelion"
+    ],
+    "common_changed": [],
+    "counts": [
+      1905,
+      1906
+    ],
+    "removed": []
+  }
+}

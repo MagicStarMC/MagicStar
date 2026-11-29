@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P2193PlayerAppearance.h"
+#include "MagicStar/PacketAdapters/P2193/P2193PlayerAppearance.h"
 
 #include <cstdint>
 #include <stdexcept>

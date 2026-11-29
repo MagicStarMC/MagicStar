@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/P2168PlayerRequests.h"
-#include "MagicStar/PacketAdapters/P2168PositionTracking.h"
-#include "MagicStar/PacketAdapters/P2193TrackingDiagnostics.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PlayerRequests.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PositionTracking.h"
+#include "MagicStar/PacketAdapters/P2193/P2193TrackingDiagnostics.h"
 
 #include <cstddef>
 #include <cstdint>

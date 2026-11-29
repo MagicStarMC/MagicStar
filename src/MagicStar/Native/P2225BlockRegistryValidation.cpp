@@ -2,7 +2,7 @@
 
 #if defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
-#include "MagicStar/PacketAdapters/P2225BlockProjection.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockProjection.h"
 
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"

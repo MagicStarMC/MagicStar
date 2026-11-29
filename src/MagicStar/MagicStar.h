@@ -30,10 +30,10 @@
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#    include "MagicStar/PacketAdapters/P2168Item.h"
-#    include "MagicStar/PacketAdapters/P2193Item.h"
-#    include "MagicStar/PacketAdapters/P2193ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168Item.h"
+#    include "MagicStar/PacketAdapters/P2193/P2193Item.h"
+#    include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
 #    include "MagicStar/Runtime/MinecartIdentities.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
@@ -576,6 +576,7 @@ private:
     IngressRecord* FindLegacyWorldRecord(SessionIdentity const&, LatestConnectionSelection const&);
     std::atomic_bool mP975BootstrapReady{false};
     std::atomic_bool mP944BootstrapReady{false};
+    std::atomic_bool mP924BootstrapReady{false};
     std::atomic_bool mP2168BootstrapReady{false};
     std::atomic_bool mLatestStartGameReady{false};
     MovementPositionProbe mLatestMovementProbe;

@@ -1,0 +1,36 @@
+// Run with the pinned Cloudburst Protocol checkout's Gradle wrapper.
+gradle.projectsEvaluated {
+    def codecProject = gradle.rootProject.project(':bedrock-codec')
+    codecProject.tasks.register('magicstarPacketInventory') {
+        dependsOn codecProject.sourceSets.main.runtimeClasspath
+        doLast {
+            def urls = codecProject.sourceSets.main.runtimeClasspath.files.collect { it.toURI().toURL() }
+            // Keep the upstream registry and its service providers on the same classpath.
+            def thread = Thread.currentThread()
+            def previousLoader = thread.contextClassLoader
+            new URLClassLoader(urls as URL[], ClassLoader.systemClassLoader.parent).withCloseable { loader ->
+                try {
+                    thread.contextClassLoader = loader
+                    println 'protocol\tid\tpacket\trecipient\tserializer'
+                    for (int protocol : [2168, 2193, 2225]) {
+                        def registry = loader.loadClass("org.cloudburstmc.protocol.bedrock.codec.v${protocol}.Bedrock_v${protocol}")
+                        def codec = registry.getField('CODEC').get(null)
+                        if (codec.getProtocolVersion() != protocol) {
+                            throw new GradleException("Unexpected Cloudburst protocol ${codec.getProtocolVersion()}")
+                        }
+                        // The packet ID occupies the low ten bits of the Bedrock game packet header.
+                        for (int id = 0; id < 1024; ++id) {
+                            def definition = codec.getPacketDefinition(id)
+                            if (definition != null) {
+                                def packet = definition.getFactory().get().getClass().simpleName
+                                println([protocol, id, packet, definition.getRecipient(), definition.getSerializer().getClass().name].join('\t'))
+                            }
+                        }
+                    }
+                } finally {
+                    thread.contextClassLoader = previousLoader
+                }
+            }
+        }
+    }
+}

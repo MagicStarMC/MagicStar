@@ -1,5 +1,5 @@
-#include "MagicStar/PacketAdapters/ReferencePacketCatalog.h"
-#include "MagicStar/PacketAdapters/TargetIdentityEvidence.h"
+#include "MagicStar/PacketAdapters/Common/ReferencePacketCatalog.h"
+#include "MagicStar/PacketAdapters/Common/TargetIdentityEvidence.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <algorithm>

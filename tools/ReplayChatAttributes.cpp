@@ -1,6 +1,6 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewChatAttributes.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewChatAttributes.h"
 
 #include <iostream>
 #include <sstream>

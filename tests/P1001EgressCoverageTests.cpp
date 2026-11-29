@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P1001ServerNotifications.h"
+#include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
 
 #include <stdexcept>
 #include <string>
@@ -27,7 +27,7 @@ void runP1001EgressCoverageTests() {
 
     for (const auto id : {16U, 324U, 351U, 353U, 355U, 357U, 359U})
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Omit, "absent or disabled retail notification");
-    for (const auto id : {82U, 83U, 180U, 338U})
+    for (const auto id : {76U, 82U, 83U, 180U, 338U})
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Bootstrap, "bootstrap ordering");
     for (const auto id : {12U, 25U, 27U, 32U, 46U, 47U, 56U, 74U, 81U, 85U, 93U, 123U, 124U, 177U, 190U})
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Play, "authenticated play route required");
@@ -73,6 +73,7 @@ void runP1001EgressCoverageTests() {
     check(56, "\0\0\0\x0a\0"sv, Status::Rejected);
     check(74, "\x02\0\0\0\0\0\0\0\1\2"sv, Status::Converted, "\x02\0\0\0\0\0\0\0\0\1\2"sv);
     check(74, "\x02\1\0\0\0\0\0\0\1\2"sv, Status::Omitted);
+    check(76, std::string(8, '\0'), Status::Converted, std::string(8, '\0'));
     check(82, std::string(20, '\0'), Status::Preserved);
     check(83, std::string(15, '\0'), Status::Rejected);
     check(83, std::string(14, '\0'), Status::Preserved);

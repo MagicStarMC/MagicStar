@@ -1,8 +1,8 @@
 #pragma once
 
 #include "MagicStar/Native/ItemRegistryAccess.h"
-#include "MagicStar/PacketAdapters/P975InventoryTransaction.h"
-#include "MagicStar/PacketAdapters/P975ItemBinding.h"
+#include "MagicStar/PacketAdapters/P975/P975InventoryTransaction.h"
+#include "MagicStar/PacketAdapters/P975/P975ItemBinding.h"
 
 namespace magicstar::native {
 

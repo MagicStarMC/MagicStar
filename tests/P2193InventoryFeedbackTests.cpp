@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#include "MagicStar/PacketAdapters/P2193Gameplay.h"
-#include "MagicStar/PacketAdapters/P2193InventoryFeedback.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/P2193/P2193Gameplay.h"
+#include "MagicStar/PacketAdapters/P2193/P2193InventoryFeedback.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
 #include <array>
@@ -160,6 +160,41 @@ void checkRequestObservation(const P2193ItemBinding& binding) {
           "the observation must preserve failure and output atomicity");
 }
 
+void checkItemUse(const P2193ItemBinding& binding) {
+  unsigned worldReads = 0;
+  const P2193InteractionAccess access{binding, {}, [&](const auto&) -> std::optional<std::uint32_t> {
+    ++worldReads;
+    return std::nullopt;
+  }};
+  constexpr auto use = "\x02\x02\x04\x80\x01\x06\x07\x01\0"sv;
+  const auto vectorsAndStack = std::string(32, '\0');
+  std::string block;
+  wire::appendVarUInt32(block, 0xdbf44120U);
+  const auto source = std::string(use) + vectorsAndStack + block + std::string("\1\1"sv);
+  auto target = std::string(use) + vectorsAndStack + std::string("\0\1\1"sv);
+  target[6] = '\xff';
+  std::string output;
+  require(ConvertP2193TransactionToP2225(std::string("\0\0\2\0"sv) + source, output, access) == Status::Converted &&
+              output == std::string("\0\0\2\0"sv) + target && !worldReads,
+          "2193 ClickAir clears nonzero block and face placeholders without a world read");
+  const auto prefix = std::string(8 * 4, '\0') + std::string("\1\x44\1\0\0"sv) +
+      std::string(21, '\0') + '\1' + std::string(3, '\0');
+  const auto suffix = std::string(32, '\0');
+  require(ConvertP2193GameplayInputToP2225(prefix + source + suffix, output, access) == Status::Converted &&
+              output == prefix + target + suffix && !worldReads,
+          "2193 PlayerAuthInput translates the same embedded interaction");
+  for (char action : {'\0', '\2'}) {
+    const auto release = std::string("\0\0\4\0"sv) + action + '\1' + std::string(20, '\0');
+    require(ConvertP2193TransactionToP2225(release, output, access) == Status::Converted &&
+                output == release + '\0' && !worldReads,
+            "2193 Release/Consume preserve the empty-hand slot and supply native hand selector");
+  }
+  require(ConvertP2225CompletedUsingItemToP2193("\x73\3\1\0\0\0"sv, output, binding) == Status::Converted &&
+              output == "\x72\3\1\0\0\0"sv &&
+              ConvertP2225ActorEventToP2193("\1\x45\4\0"sv, output, binding) == Status::Converted &&
+              output == "\1\x45\4\0"sv, "2193 preserves item completion and stack merge feedback");
+}
+
 void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
   using Disposition = P2193WorldSendDisposition;
   constexpr bool packsPending = false;
@@ -255,6 +290,7 @@ void runP2193InventoryFeedbackTests() {
   checkInventoryDecisionProjection(registry);
   const auto& binding = *registry.binding;
   checkRequestObservation(binding);
+  checkItemUse(binding);
   const auto convert = [&](std::string_view body, std::string& output) {
     return ConvertP2225InventoryTransactionToP2193(body, output, binding);
   };

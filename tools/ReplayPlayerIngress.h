@@ -1,7 +1,7 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
-#include "MagicStar/PacketAdapters/PreviewWireModel.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerAuthInput.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewWireModel.h"
 
 #include <cstddef>
 #include <fstream>

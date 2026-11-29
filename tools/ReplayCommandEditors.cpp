@@ -1,6 +1,6 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewCommandEditors.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewCommandEditors.h"
 
 #include <iostream>
 #include <sstream>

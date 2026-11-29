@@ -3,9 +3,9 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2168CraftingData.h"
-#include "MagicStar/PacketAdapters/P2193WorldEgress.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2168/P2168CraftingData.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"

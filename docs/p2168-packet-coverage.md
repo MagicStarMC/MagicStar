@@ -21,7 +21,7 @@
 
 2026-11-23，合并树接入 26.40 Editor 的 StartGame 11 与 ItemRegistry 162 修复。StartGame 仅在关闭成就、`EditorProject` 和 `MatchWorldType` 同时成立时省略值为 1 的迁移标记。Editor 物品表须包含完整普通注册表和已核实的 `editor:map_marker_spawn_egg`。发送时沿用后端 ID 885，并从实际公布的条目建立当前连接绑定。
 
-合并树基线拒绝 8 份 Editor StartGame 样本和 Editor 注册表。更新后 420 份 StartGame 接受样本、11 份拒绝样本及 8,351 项注册表检查全部通过。普通世界输出与参考字节一致，488 条包方向记录与基线一致。两种 Release 构建在固定服务端路径完成登录前验证，退出后恢复隔离配置和端口。回执和回放在 `.tmp/comp-editor-bootstrap/`。Editor 出生及教程的实机证据来自独立分支，此次合并构建的客户端 Editor 玩法仍待验收。
+合并树基线拒绝 8 份 Editor StartGame 样本和 Editor 注册表。更新后 420 份 StartGame 接受样本、11 份拒绝样本及 8,351 项注册表检查全部通过。普通世界输出与参考字节一致，488 条包方向记录与基线一致。两种 Release 构建在固定服务端路径完成登录前验证，退出后恢复隔离配置和端口。回执和回放在 `local verification records`。Editor 出生及教程的实机证据来自独立分支，此次合并构建的客户端 Editor 玩法仍待验收。
 
 26.40 的 `Block / ClientDisconnection-90` 在测试世界复现时，服务端拒绝了 13 `AddActor`。复制该世界后，诊断版抓到运输矿车的完整 434 字节包体。非零显示方块 ID 位于整型元数据键 16，固定映射中两版均为 `0xdbf44120`。2168 现在仅对已确认的 `minecraft:chest_minecart` 通过该映射处理键 16，保留实体和其他字段。其他实体类型仍使用原有校验。
 
@@ -29,7 +29,7 @@
 
 26.40 省略匹配状态 353、切石机选择回显 355、方块座位更新 357 和签名音频播放 359。这四个包在序列化前省略，切石机仍由旧客户端按配方网络 ID 发起制作。玩家和实体出生包 12、13 使用共享原生读取器， 保留可表达字段及普通实体连接，去掉方块座位字段。原生 2225 收件人继续接收原包。未适配但确认可省略的通知按此规则维持连接。尚缺客户端侧方块座位呈现验证。
 
-已认证的 2168 主连接在收到 StartGame、物品注册表和出生通知后，会省略以下无法表达的下行变体。ActorEvent 27 仅省略已识别呈现事件中缺少目标解释的数据。CompletedUsingItem 146 要求当前转换已取得物品绑定。CameraPresets 198 要先完整解析，再识别目标版无法表达的继承或初始旋转。已支持的变体依照原路由发送，启动阶段继续执行各自的校验。
+2168 的 ActorEvent 27 与 CompletedUsingItem 142 在缺少目标表示时只省略该条通知。使用完成通知依赖当前物品绑定。CameraPresets 198 要先完整解析，再识别目标版无法表达的继承或初始旋转。已支持的变体依照各自的校验发送。
 
 2026-11-22 热修复测。26.40 实机在 09:43:26 出生后，同一连接的 25 多次因缺少映射被省略。09:45:21 击杀遥测 65 转换成功，09:45:29 原生服务器仍确认一名玩家在线。09:45:54 离开前没有适配路由拒绝。回执为 evidence-20261122-093253-647251。
 
@@ -48,13 +48,13 @@
 
 89 AddBehaviorTree, 95 AutomationClientConnect and 195 GameTestResults send the original BDS packet to the current primary 2168 recipient. The two native factories created those packets and 194 GameTestRequest. Both native and four reference codecs each rewrote ten supported bodies byte for byte. Both BDS readers rejected four empty inputs.
 
-The 6,912 added mixed-send decisions, 863 ingress body checks, 2,374 ingress route decisions, both builds, four isolated settings exchanges and fourteen offline tests passed. The corpus exercised serialization with a reserved example URI. The audit leaves five C2S and one S2C directions across five common IDs, plus eight 2225-only IDs. Incoming 194 requires native authorization evidence. Actual automation, world behavior and mixed play remain open. See `.tmp/artifacts/p2168-next/automation-tests-20261121/`.
+The 6,912 added mixed-send decisions, 863 ingress body checks, 2,374 ingress route decisions, both builds, four isolated settings exchanges and fourteen offline tests passed. The corpus exercised serialization with a reserved example URI. The audit leaves five C2S and one S2C directions across five common IDs, plus eight 2225-only IDs. Incoming 194 requires native authorization evidence. Actual automation, world behavior and mixed play remain open. See `local verification records`.
 
 ## EDU photos and Code Builder, 2026-11-21
 
 99 PhotoTransfer and 150 CodeBuilder use the primary native send path. The photo contents remain opaque bytes. 171 CreatePhoto and 178 CodeBuilderSource are passed to BDS after StartGame for the current authenticated primary player. The ingress reader checks the eight-byte actor field and two strings for 171, and the three shared byte enum ranges for 178.
 
-Both native codecs, both fixed Go codecs and both effective Cloudburst codecs reproduced all 92 supported bodies. The cases include a 37,120-byte binary photo and all 72 documented Code Builder enum combinations. The 858 body cases, 2,364 receive decisions, fifteen baseline receive scenarios and 4,608 added mixed send decisions passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves five C2S and four S2C directions across eight common IDs, plus eight 2225-only IDs. Actual EDU behavior and mixed gameplay remain open. Evidence is in `.tmp/artifacts/p2168-next/edu-creation-20261121/`.
+Both native codecs, both fixed Go codecs and both effective Cloudburst codecs reproduced all 92 supported bodies. The cases include a 37,120-byte binary photo and all 72 documented Code Builder enum combinations. The 858 body cases, 2,364 receive decisions, fifteen baseline receive scenarios and 4,608 added mixed send decisions passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves five C2S and four S2C directions across eight common IDs, plus eight 2225-only IDs. Actual EDU behavior and mixed gameplay remain open. Evidence is in `local verification records`.
 
 ## EDU classroom packets, 2026-11-21
 
@@ -62,13 +62,13 @@ Both native codecs, both fixed Go codecs and both effective Cloudburst codecs re
 
 The two BDS versions produced identical output for 76 bodies. They preserved 58 inputs byte for byte and identically normalized eighteen agent JSON responses. The fixed 2225 Go SDK matches all 76 native outputs. The 2168 Go SDK matches 74 and both effective Cloudburst codecs match 72. The differences involve the 137 nested agent capability and external link options. Both native versions carry the same optional URL and display-name strings.
 
-The 212 body checks, 610 receive decisions and 9,216 added mixed send decisions passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 7 C2S and 6 S2C directions across 12 common IDs, plus eight 2225-only IDs. EDU classroom behavior on actual clients and mixed gameplay remain open. See `.tmp/artifacts/p2168-next/edu-classroom-20261121/`.
+The 212 body checks, 610 receive decisions and 9,216 added mixed send decisions passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 7 C2S and 6 S2C directions across 12 common IDs, plus eight 2225-only IDs. EDU classroom behavior on actual clients and mixed gameplay remain open. See `local verification records`.
 
 ## Inbound connection and diagnostic traffic, 2026-11-21
 
 5 Disconnect accepts the shared reasons 0 through 147 and the complete native message variant. It goes to the native handler for the current primary connection after Login dispatch, including before a player is bound. 155 DebugInfo takes the existing authenticated primary service path. The actor ID and opaque debug string remain intact. Both dedicated-server handlers lack a PacketViolationWarning override. The 2168 receive path discards 156 and continues the batch.
 
-Both native versions and both fixed Go codecs rewrote all 22 accepted fixtures. The effective Cloudburst codecs matched 21 in each version and reject the 32,769-byte debug specimen at their generic 32,768-byte limit. The two native codecs accept that specimen. The 104 body checks, 682 receive decisions, fifteen earlier receive regressions and 283,392 mixed send regression checks passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 8 C2S and 10 S2C directions across 16 common IDs. Eight 2225-only IDs remain. Client-side disconnect and reconnect behavior and mixed gameplay remain open. See `.tmp/artifacts/p2168-next/connection-diagnostics-20261121/`.
+Both native versions and both fixed Go codecs rewrote all 22 accepted fixtures. The effective Cloudburst codecs matched 21 in each version and reject the 32,769-byte debug specimen at their generic 32,768-byte limit. The two native codecs accept that specimen. The 104 body checks, 682 receive decisions, fifteen earlier receive regressions and 283,392 mixed send regression checks passed. Both builds, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 8 C2S and 10 S2C directions across 16 common IDs. Eight 2225-only IDs remain. Client-side disconnect and reconnect behavior and mixed gameplay remain open. See `local verification records`.
 
 ## Purchase receipts, entitlement refresh and achievements, 2026-11-21
 
@@ -76,7 +76,7 @@ Both native versions and both fixed Go codecs rewrote all 22 accepted fixtures. 
 
 305 RefreshEntitlements is empty in both native versions. Neither pinned ServerNetworkHandler declares an override for it. The 2168 route discards it and continues the receive batch, including before StartGame. 309 AwardAchievement preserves the native signed little-endian ID on the current primary send route.
 
-Both native codecs rewrote twelve accepted fixtures. The 78 body checks, 345 receive decisions, fifteen existing receive regressions and 2,304 added send decisions passed. Both build variants, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 11 C2S and 10 S2C undeclared directions across 19 common IDs. Eight 2225-only IDs remain. Actual purchase and achievement behavior and mixed gameplay remain open. See `.tmp/artifacts/p2168-next/commerce-20261121/` and the native captures under `player-services-20261121/`.
+Both native codecs rewrote twelve accepted fixtures. The 78 body checks, 345 receive decisions, fifteen existing receive regressions and 2,304 added send decisions passed. Both build variants, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 11 C2S and 10 S2C undeclared directions across 19 common IDs. Eight 2225-only IDs remain. Actual purchase and achievement behavior and mixed gameplay remain open. See `local verification records` and the native captures under `player-services-20261121/`.
 
 ## Party and server information, 2026-11-21
 
@@ -84,7 +84,7 @@ Both native codecs rewrote twelve accepted fixtures. The 78 body checks, 345 rec
 
 346 ServerStoreInfo, 347 ServerPresenceInfo and 349 SendPartyDestinationCookie use the native primary-recipient path. The native 347 configuration uses a nested optional rich presence ID. Both BDS versions and both effective Cloudburst codecs match all 33 fixtures. The pinned 2225 Go SDK agrees. The pinned 2168 Go SDK still expects the legacy three-field presence configuration and rejects four native present configurations. Both native versions encode 349 with the strings `notify`, `optin` and `optout`.
 
-The 56 body cases, 247 receive decisions, fifteen earlier receive regressions, 6,912 added send decisions, both packages, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 13 C2S and 11 S2C undeclared directions across 22 common IDs. Eight 2225-only packet IDs still need handling. Real party services and mixed gameplay remain open. See `.tmp/artifacts/p2168-next/player-services-20261121/`.
+The 56 body cases, 247 receive decisions, fifteen earlier receive regressions, 6,912 added send decisions, both packages, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 13 C2S and 11 S2C undeclared directions across 22 common IDs. Eight 2225-only packet IDs still need handling. Real party services and mixed gameplay remain open. See `local verification records`.
 
 ## Movement directions and level sound, 2026-11-21
 
@@ -92,13 +92,13 @@ The 2168 send path delivers the native `ChangeDimensionAck` value of PlayerActio
 
 123 LevelSoundEvent now admits the shared sound name and field grammar for the authenticated primary player and forwards the original request to BDS. The shared data policy accepts `-1`, `0` and the verified opaque signed32 field for `splash`. Unproven auxiliary data is discarded. The two dedicated-server SDKs declare no gameplay handler override for 18, 19, 32, 39, 40, 41 or 326. Their ingress IDs explicitly use the existing rejection path, which continues the receive batch after StartGame. The fixed Cloudburst direction declarations remain visible in the inventory.
 
-Both native runtimes and both fixed Go SDKs rewrote 44 fixtures each. All 1,617 incoming body cases, 3,564 receive decisions, fifteen earlier receive regressions, 94,464 added send decisions and 1,185 sound egress cases passed. Both products, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 15 C2S and 14 S2C undeclared directions across 27 of the 229 common IDs, plus eight outstanding 2225-only IDs. Real dimension changes, client sound behavior and mixed gameplay remain open. See `.tmp/artifacts/p2168-next/movement-directions-20261121/`.
+Both native runtimes and both fixed Go SDKs rewrote 44 fixtures each. All 1,617 incoming body cases, 3,564 receive decisions, fifteen earlier receive regressions, 94,464 added send decisions and 1,185 sound egress cases passed. Both products, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audit leaves 15 C2S and 14 S2C undeclared directions across 27 of the 229 common IDs, plus eight outstanding 2225-only IDs. Real dimension changes, client sound behavior and mixed gameplay remain open. See `local verification records`.
 
 ## World settings, 2026-11-21
 
 60 SetDifficulty, 62 SetPlayerGameType, 105 SetDefaultGameType and 139 MultiplayerSettings use the same request bodies in 2168 and 2225. The bridge validates the documented difficulty, game-type and multiplayer action values, then forwards the original bytes from the authenticated primary player after StartGame. BDS controls whether the request can change a setting. The corresponding 139 Education Edition response uses the current primary connection's native send route.
 
-Each pinned runtime read and rewrote 17 supported bodies byte for byte. The 54 body cases, 210 receive decisions, fifteen existing receive regressions and 2,304 added send decisions passed. Both products built and four isolated NetworkSettings exchanges passed without sending Login. Fourteen offline tests passed. The audit leaves 23 C2S and 15 S2C undeclared directions across 36 of the 229 common IDs. Eight 2225-only IDs still need compatibility behavior. Actual permission effects, Education Edition join codes and mixed gameplay remain unverified. See `.tmp/artifacts/p2168-next/world-settings-20261121/`.
+Each pinned runtime read and rewrote 17 supported bodies byte for byte. The 54 body cases, 210 receive decisions, fifteen existing receive regressions and 2,304 added send decisions passed. Both products built and four isolated NetworkSettings exchanges passed without sending Login. Fourteen offline tests passed. The audit leaves 23 C2S and 15 S2C undeclared directions across 36 of the 229 common IDs. Eight 2225-only IDs still need compatibility behavior. Actual permission effects, Education Edition join codes and mixed gameplay remain unverified. See `local verification records`.
 
 ## Graphics and debug presentation, 2026-11-21
 
@@ -106,13 +106,13 @@ Each pinned runtime read and rewrote 17 supported bodies byte for byte. The 54 b
 
 328 keeps all shared shape and partial-update bytes and removes the newer text line-gap float. The payload tag locates the text even when the shape type is absent or different. Both native runtimes normalize the tested unequal cylinder radii in the same way. The 21 projection pairs use each runtime's actual rewritten bytes. The retail path for 324 is an explicit omission before serialization. Neither pinned native factory can create it and the fixed SDK documents capture as development-only.
 
-All 1,770 body cases, 87,552 added send decisions, both packages, four isolated settings exchanges and fourteen offline tests passed. The current audit leaves 16 S2C and 27 C2S undeclared directions across 40 common packet IDs. Actual client rendering, login, and mixed-session behavior remain open. See `.tmp/artifacts/p2168-next/graphics-debug-20261121/`.
+All 1,770 body cases, 87,552 added send decisions, both packages, four isolated settings exchanges and fourteen offline tests passed. The current audit leaves 16 S2C and 27 C2S undeclared directions across 40 common packet IDs. Actual client rendering, login, and mixed-session behavior remain open. See `local verification records`.
 
 ## Attribute-layer synchronization, 2026-11-21
 
 345 forwards layer settings and attribute removals with their original bytes. Snapshot and update records project constants, identical transition operands, and the destination operand of a settled ordinary transition with an empty clock name. The legacy color operand uses four little-endian int32 channels. A mixed update retains the supported records in order. A layer snapshot also retains the layer settings. An update whose only records are unsupported timelines is omitted for the current connection. Other active transitions need a legacy current value or carry named-clock and noise state that the legacy record does not encode. Active transition rendering remains open. Mojang's pinned 2225 packet description marks this feature disabled.
 
-Native 2225 and 2168 respectively rewrote 29 source and 20 target fixture bodies exactly, with another 24 operation and length controls on each runtime. All 2,737 body cases, 94,464 added send decisions, both packages, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audited coverage now has 22 S2C and 27 C2S undeclared directions across 46 common packet IDs. See `.tmp/artifacts/p2168-next/attribute-layer-20261121/`.
+Native 2225 and 2168 respectively rewrote 29 source and 20 target fixture bodies exactly, with another 24 operation and length controls on each runtime. All 2,737 body cases, 94,464 added send decisions, both packages, four isolated NetworkSettings exchanges and fourteen offline tests passed. The audited coverage now has 22 S2C and 27 C2S undeclared directions across 46 common packet IDs. See `local verification records`.
 
 ## Entity presentation and boss events, 2026-11-21
 
@@ -120,7 +120,7 @@ Native 2225 and 2168 respectively rewrote 29 source and 20 target fixture bodies
 
 The 2168 BossEvent body carries a player unique actor ID after the boss ID. Downstream notifications insert the native 2168 default player ID of zero. The three client request actions have an explicit omission policy on that send path. Upstream register, unregister and query are admitted only for the currently authenticated primary player. The legacy player ID must match the unique actor ID published with that connection's StartGame. The converter then removes that field and delivers the original boss ID and shared payload to BDS for membership and query handling. Both codecs reject names over 256 bytes and unknown actions, colors and overlays.
 
-The two pinned runtimes each rewrote 43 samples exactly, including 27 BossEvent pairs. The adapter and actual route extractions passed 1,739 incoming body checks, 2,019 receive decisions, 5,209 outgoing body checks and 43,776 added send decisions. The StartGame publication check covers initial, repeated, mismatched and stale-generation identities. Both packages and four isolated NetworkSettings exchanges passed, along with fourteen offline tests. The audit leaves 23 S2C and 27 C2S undeclared directions across 47 common IDs. Real 26.40 boss actions and mixed play remain open. The active desktop client was 26.50 during the final checks. See `.tmp/artifacts/p2168-next/entity-boss-20261121/`.
+The two pinned runtimes each rewrote 43 samples exactly, including 27 BossEvent pairs. The adapter and actual route extractions passed 1,739 incoming body checks, 2,019 receive decisions, 5,209 outgoing body checks and 43,776 added send decisions. The StartGame publication check covers initial, repeated, mismatched and stale-generation identities. Both packages and four isolated NetworkSettings exchanges passed, along with fourteen offline tests. The audit leaves 23 S2C and 27 C2S undeclared directions across 47 common IDs. Real 26.40 boss actions and mixed play remain open. The active desktop client was 26.50 during the final checks. See `local verification records`.
 
 ## Connection and diagnostics, 2026-11-21
 
@@ -128,19 +128,19 @@ Disconnect (5) still goes through the terminal control path in login and closing
 
 ServerboundDiagnostics (315) preserves the nine timing values and shared array records. Each translated entity report carries absent position and dimension fields. Both pinned runtime codecs use the same system category presence flag, including present-empty. The earlier 2168 layout without that flag failed native replay for populated categories. The 2168 PersonaTextures counter has no 2225 category. Omit it and shift the later counters to their matching 2225 ordinals.
 
-The pinned runtimes read and exactly rewrote 27 source-client and 36 backend samples. The final 1,769 body checks, 1,916 receive checks, 69,120 added send decisions, fifteen ingress regressions and fourteen offline tests passed. Both products built and passed package hash checks. The canary completed four isolated NetworkSettings exchanges. The audit has 27 S2C and 28 C2S undeclared directions across 51 common IDs. Keep ingress 5 and 155 under direction review, since the public purpose is server-to-client and the shared registry and server declarations also allow decoding. Live diagnostics, settings authorization and world acceptance remain open. See `.tmp/artifacts/p2168-next/lifecycle-diagnostics-20261121/`.
+The pinned runtimes read and exactly rewrote 27 source-client and 36 backend samples. The final 1,769 body checks, 1,916 receive checks, 69,120 added send decisions, fifteen ingress regressions and fourteen offline tests passed. Both products built and passed package hash checks. The canary completed four isolated NetworkSettings exchanges. The audit has 27 S2C and 28 C2S undeclared directions across 51 common IDs. Keep ingress 5 and 155 under direction review, since the public purpose is server-to-client and the shared registry and server declarations also allow decoding. Live diagnostics, settings authorization and world acceptance remain open. See `local verification records`.
 
 ## Player controls, 2026-11-21
 
 The authenticated primary-player route forwards 48 PlayerHotbar, 75 ShowCredits, 140 SettingsCommand and 141 AnvilDamage with their original bytes. The credits completion must match the player's StartGame runtime ID. The backend checks inventory selection, command permissions and anvil state.
 
-Both pinned native versions fully decoded and exactly rewrote 22 shared bodies. The 598 body checks and 753 receive checks cover integer and body limits, flags, truncation, credits state and identity, phase, subclients and replaced connections. Fifteen existing ingress scenarios and fourteen offline tests also passed. Both products built and passed package hash checks. The canary completed four isolated NetworkSettings exchanges and stopped with the configuration restored. The current inventory has 29 S2C and 30 C2S undeclared directions across 53 common IDs. Live player-control actions remain open. See `.tmp/artifacts/p2168-next/player-controls-20261121/`.
+Both pinned native versions fully decoded and exactly rewrote 22 shared bodies. The 598 body checks and 753 receive checks cover integer and body limits, flags, truncation, credits state and identity, phase, subclients and replaced connections. Fifteen existing ingress scenarios and fourteen offline tests also passed. Both products built and passed package hash checks. The canary completed four isolated NetworkSettings exchanges and stopped with the configuration restored. The current inventory has 29 S2C and 30 C2S undeclared directions across 53 common IDs. Live player-control actions remain open. See `local verification records`.
 
 ## Resource packs and client settings, 2026-11-21
 
 191 S2C preserves the native feature names and opaque binary JSON. 323 C2S preserves the two independent graphics and profanity optionals. Empty 340 and valid 323 reach BDS on the current primary connection after Login has been forwarded, including before StartGame. BDS controls pack exchange order. 329 requires the authenticated primary player and admits the shared float, boolean and string variants. BDS resolves the pack and validates the setting. The list variant is exclusive to 2225.
 
-The two native codecs read and exactly rewrote 27 common samples. Both rejected a 129-byte setting name. The 2168 reader rejected the list control that 2225 accepted. Body and route checks cover truncation, option flags and enums, the 128-byte name boundary, login and StartGame phase, subclients and connection replacement. All 729 body, 905 receive and 2,304 new send checks passed. Both products built and passed the isolated settings exchanges. The inventory has 29 S2C and 34 C2S undeclared directions across 57 common IDs. Client resource loading, setting changes and client-side generation remain open. See `.tmp/artifacts/p2168-next/resource-settings-20261121/`.
+The two native codecs read and exactly rewrote 27 common samples. Both rejected a 129-byte setting name. The 2168 reader rejected the list control that 2225 accepted. Body and route checks cover truncation, option flags and enums, the 128-byte name boundary, login and StartGame phase, subclients and connection replacement. All 729 body, 905 receive and 2,304 new send checks passed. Both products built and passed the isolated settings exchanges. The inventory has 29 S2C and 34 C2S undeclared directions across 57 common IDs. Client resource loading, setting changes and client-side generation remain open. See `local verification records`.
 
 ## Block events, particles and entity presentation, 2026-11-21
 
@@ -148,7 +148,7 @@ The native S2C route now covers 26, 118, 166, 167 and 182. The current inventory
 
 2168 fully decoded and exactly rewrote all 15 bodies written from typed 2225 packets. Samples include signed block-event fields, absent and present Molang maps, wide volume entity IDs, vanilla dimensions, nested component NBT and mixed property values. Both readers rejected a 118 body missing the presence byte. The target replay uses independent fixture lines. It has no client display evidence.
 
-All 11,520 added send cases passed. Both products built and packaged successfully, and the isolated canary answered four NetworkSettings requests. Evidence is under `.tmp/artifacts/p2168-next/world-presentation-20261121/` and `world-presentation-replay-20261121/`.
+All 11,520 added send cases passed. Both products built and packaged successfully, and the isolated canary answered four NetworkSettings requests. Evidence is under `local verification records` and `world-presentation-replay-20261121/`.
 
 ## Data-driven UI and data stores, 2026-11-21
 
@@ -156,7 +156,7 @@ Added native S2C 330 and 333–336 and authenticated C2S 332 and 343. The pinned
 
 Packet 343 uses an LE32 form ID followed by a lowercase reason string. Both native versions rejected the five numeric controls. The 332 validator checks the three value types, names, finite numbers and both counters. Packet 336 retains the native current-before-total tick order. Native S2C routes preserve the original objects and enforce the common batch count, screen identifier limit and texture-shift action range.
 
-The exact route and body tests passed 499 body, 749 receive and 43,776 new S2C cases. Both products built and the isolated canary passed four settings exchanges. Client UI, data-store authorization and script callbacks remain unverified. Evidence is under `.tmp/artifacts/p2168-next/data-driven-ui-20261121/`.
+The exact route and body tests passed 499 body, 749 receive and 43,776 new S2C cases. Both products built and the isolated canary passed four settings exchanges. Client UI, data-store authorization and script callbacks remain unverified. Evidence is under `local verification records`.
 
 ## World editor requests and replies, 2026-11-21
 
@@ -164,7 +164,7 @@ The fixed official and Protocol inventories now have five more C2S declarations 
 
 Both native versions wrote identical bodies for all 36 pairs and decoded all cross-version bodies. CommandBlockUpdate uses two consecutive strings for its name, with empty filtered names normalized to absent. StructureBlockUpdate uses an explicit optional filtered name in both native versions. The older Go snapshot and the fixed Cloudburst serializer disagree on that field. Both native readers normalize the same 132 seed to the same value. The route forwards original validated request bytes and keeps backend authority. The typed 133 writer preserves the optional Network Little Endian compound and the three common response types.
 
-The extracted validators and routes passed 1,611 body, 3,401 receive and 11,520 added reply cases, and retained the prior receive and locator regressions. The two package hashes matched the builds, and four isolated NetworkSettings exchanges passed. Native request handling, editor permissions and client UI remain unverified. Captures and final receipts are under `.tmp/artifacts/p2168-next/world-editors-20261121/`.
+The extracted validators and routes passed 1,611 body, 3,401 receive and 11,520 added reply cases, and retained the prior receive and locator regressions. The two package hashes matched the builds, and four isolated NetworkSettings exchanges passed. Native request handling, editor permissions and client UI remain unverified. Captures and final receipts are under `local verification records`.
 
 ## Player location and locator bar, 2026-11-21
 
@@ -172,7 +172,7 @@ Packets 326 and 341 use the native serializer for the current primary 2168 recip
 
 Both BDS versions consumed and rewrote all 538 valid native samples byte for byte. Packet 326 uses outer variant 1 and inner enum 1 for Hide (`01 02`). Both readers reject inner enum 0 on that variant. The pinned 2168 Go writer emits `01 00` for Hide, which explains its seven rewrite differences. The 341 corpus covers all 128 optional combinations for each of the four actions, independent actor IDs, all three vanilla dimensions, packed color and arrays through 40,000 entries. Both Go readers agree with the typed values. The 40,000-entry check uses the SDK reader without its generic slice budget.
 
-The production send branch passed 39,168 extracted routing cases, including secondary subclients, generation changes during inspection, invalid variants and waypoint bounds. The two packages and the isolated 2168/1001/2225/2168 settings exchanges passed. Client locator rendering remains unverified. Receipts are under `.tmp/artifacts/p2168-next/locator-20261121/`.
+The production send branch passed 39,168 extracted routing cases, including secondary subclients, generation changes during inspection, invalid variants and waypoint bounds. The two packages and the isolated 2168/1001/2225/2168 settings exchanges passed. Client locator rendering remains unverified. Receipts are under `local verification records`.
 
 ## Combat telemetry, prediction reports and receive continuity, 2026-11-21
 
@@ -205,7 +205,7 @@ The two pinned Mojang releases publish 229 and 239 packet IDs. All 229 target ID
 | Unreachable after disabling cache (136) or explicitly rejected (135) | 1 | 1 |
 | No matching product route declaration | 51 | 45 |
 
-Eight IDs lack both directions, leaving 88 distinct common IDs with at least one open direction. Cloudburst marks some directions more broadly than native game modes use. The tool also distinguishes forwarding a validated empty spline (338) from omitting the validated 351/352 notifications. Run `tools/audit_protocol_coverage.py` with both pinned Mojang roots (`--source-official` and `--target-official`) and the TSV exported by `tools/cloudburst_packet_inventory.gradle` (`--cloudburst-tsv`). The compiled registries and complete audit receipts are under `.tmp/artifacts/p2168-next/movement-controls-20261121/` and `coverage-official-20261121/`.
+Eight IDs lack both directions, leaving 88 distinct common IDs with at least one open direction. Cloudburst marks some directions more broadly than native game modes use. The tool also distinguishes forwarding a validated empty spline (338) from omitting the validated 351/352 notifications. Run `tools/audit_protocol_coverage.py` with both pinned Mojang roots (`--source-official` and `--target-official`) and the TSV exported by `tools/cloudburst_packet_inventory.gradle` (`--cloudburst-tsv`). The compiled registries and complete audit receipts are under `local verification records` and `coverage-official-20261121/`.
 
 For packet 30, the actual old and new primary send branches were compiled against the registered native fixture pairs. All 180 registered conversions match the original target bytes. Thirteen bootstrap conversions match independently specified target bytes, 603 failures preserve the output, and 90 secondary-client combinations reject before binding. BDS negotiation on isolated 50524 succeeded for 2168, 1001, 2225 and 2168 in the same process. The original real-client incident predates the candidate DLL. The original capture contained no transaction body. See `join-compat-20261121/join30_receipt.json` and its build and negotiation receipts.
 
@@ -225,12 +225,12 @@ Cloudburst's running 2168 and 2225 registries select the same serializer for eac
 From a Cloudburst Protocol checkout at `7163a6aedaefbc1d188431ef90ebc703b1138340`, run the following with its Gradle wrapper. The TSV lists the effective packet class, recipient and serializer for each registered ID. The upstream registries contain 235 IDs in 2168 and 245 in 2225. Of the 235 shared IDs, 20 select a different serializer class. Helper implementations and enum tables can also change within a shared serializer.
 
 ```powershell
-.\gradlew.bat --quiet --console=plain -I '<repo>/tools/cloudburst_packet_inventory.gradle' :bedrock-codec:magicstarPacketInventory > cloudburst-packets.tsv
+.\gradlew.bat --quiet --console=plain -I '../MagicStar/tools/cloudburst_packet_inventory.gradle' :bedrock-codec:magicstarPacketInventory > cloudburst-packets.tsv
 ```
 
 The MagicStar audit still covers 244 IDs. The four new S2C registrations bring native forwarding to 81 and the absent count to 106. The other S2C counts are 46 handled, 2 optional omissions and 9 unregistered. C2S has 38 handled, 47 absent and 159 unregistered. The extracted selection and send paths passed 309,888 cases covering current and stale connections, disposition, all subclient pairs, enum boundaries and the 1001/2225 pass-through paths. The existing inventory and map suite passed 386,565 checks. These route runs substitute native objects and transport. The isolated canary completed four pre-Login settings exchanges and stopped normally. Client input, movement prediction and camera behavior in a live game remain open.
 
-Receipts are under `.tmp/artifacts/p2168-next/movement-controls-20261121/`. `cloudburst.tsv` contains the upstream inventory, `cloudburst-wire.json` records the actual Java comparisons, `native-sdk.json` records both native and Go round trips, and `routes.json` contains the four-ID coverage change. `build-receipt.json` and `negotiation-20261121-140902-646907/receipt.json` identify the verified canary.
+Receipts are under `local verification records`. `cloudburst.tsv` contains the upstream inventory, `cloudburst-wire.json` records the actual Java comparisons, `native-sdk.json` records both native and Go round trips, and `routes.json` contains the four-ID coverage change. `build-receipt.json` and `negotiation-20261121-140902-646907/receipt.json` identify the verified canary.
 
 All 14 existing offline Python tests passed. The native C++ test target compiled in a fresh directory and stopped at `975 must be enabled`, the same first failure recorded at the parent commit. The current run is in `unit.json`.
 
@@ -251,7 +251,7 @@ Real 2168 entities produced all four complete packets. The 2225 SDK marks its co
 
 Registry publication is scoped to the primary player. In a source-extracted sequence, sending 162 from subclient 0 to subclient 1 previously published the connection's binding. The branch now checks both subclients before registry preparation. A valid primary send publishes only after native send returns and the connection generation is rechecked. The 81 branch requires that binding and uses the common generation check before sending. The sequence tests substitute transport and connection lookup.
 
-| Verification | Receipt under `.tmp/artifacts/p2168-next/` |
+| Verification | Receipt under `local verification records` |
 |---|---|
 | Ten mount components per version, 14 distinct descriptor names, 15 bodies per fixed SDK in the ordinary run | `equipment-final-20261121/native-sdk.json` |
 | Four chested species per version, four reordered compounds per version, 19 bodies per fixed SDK in the chested run | `equipment-release-20261121/final-audit.json` |
@@ -270,7 +270,7 @@ Actual source ItemStack save produces23921 nonempty items from all23960 source s
 
 Independent name construction covers2080registry entries at aux0/7/32767 (6240/version), then replays6228 nonempty source tags in both runtimes.2168 has5853 matching projected loads,303 unadvertised inputs and72 empty-target cases from24 shared names. Those24 experimental names are explicitly unavailable for80. One trip_wire aux differs while the actual block matches strict projection: aux is derived from each version's state layout, so source Damage is retained. Native default-world loader evidence does not prove experimental client behavior or arbitrary custom NBT semantics. All embedded Block versions observed are18168865; other versions remain unavailable.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |23960 state construction,23921/version block replay,6240/version name construction,6228/version item replay|`trade-validation-20261120/native-verification.json`|
 |Both native MerchantRecipeList generators, including empty Recipes;10typed observations/version|`trade-extra-native-20261120/evidence-*/capture/report.json`|
@@ -283,7 +283,7 @@ Independent name construction covers2080registry entries at aux0/7/32767 (6240/v
 
 The initial native capture's controller rejected a dynamic UDP pair64040/64042 because it assumed adjacency. That failed receipt is retained; the server stopped normally and restored. After querying both Windows UDP dynamic ranges, only the new probe controller accepts the observed IPv4/IPv6 pair within49152..65535 without adjacency, retaining exact gameplay ports and module ownership checks. Subsequent runs passed. Fixed SDK NBT key order is not a general exact-byte guarantee; this9-body run happened to re-encode exactly. Egress probes substitute native packets, sender and connection lookup; they do not verify native permissions or trading UI. Current coverage is77trusted/45handled/2omission/111absent/9notregistered S2C,38handled/47absent/159notregistered C2S. Full2168 completion remains open.
 
-ARCH131 subsequently confirmed the trading UI and a native farmer transaction on both 2168 and 2193. The authenticated player carried the first purchase across the version switch and bought another six bread from the same farmer. Both sessions received successful native inventory responses. [ARCH131 acceptance](../process.md#arch131-native-villager-trading-across-sequential-clients)
+ARCH131 subsequently confirmed the trading UI and a native farmer transaction on both 2168 and 2193. The authenticated player carried the first purchase across the version switch and bought another six bread from the same farmer. Both sessions received successful native inventory responses. ARCH131 acceptance
 
 ## 2026-11-20: position tracking request and response
 
@@ -291,7 +291,7 @@ ARCH131 subsequently confirmed the trading UI and a native farmer transaction on
 
 The combined153/154/80 experiment obtains actual2168 TrackingRecord::serialize records (`dim/id/pos/status/version`, ID `0x80000000`) and actual MerchantRecipeList::createTag output on both versions.2225 TrackingRecord::serialize is unavailable and was not invoked. Target190/source181 native observations fully consume, preserve typed fields and exactly rewrite;95 shared cross inputs agree. Both fixed SDKs fully read95 inputs each with matching typed fields. Go NBT map iteration changes first-write tag order (36target/34source nonexact in the recorded run); this is recorded, not called byte-exact. No SDK corrections were needed. Synthetic packet data is separate from actual record/tag generation, and neither establishes GUI or handler behavior.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |Dual-native and SDK field comparison; actual tag-generation scope|`tracking-trade-cross-20261120/verification.json`|
 |6436 response bodies/126528 egress cases;1830 requests/606208 ingress cases|`tracking-validation-20261120/receipt.json`|
@@ -310,7 +310,7 @@ Map67 completely parses nine independent optionals, including tracked type Other
 
 Both native versions processed644 projected controls each (595map bodies and49typed controls), all fully read with stable second writes.504 first rewrites normalize independently constructed optionals; lone scale4 without an update flag becomes0. These synthetic normalizations are not byte-exact or universally field-preserving claims. Original invalid index/icon controls remain recorded. Each corrected fixed SDK passes1214 full/exact/typed rounds. Both upstream SDKs reject native Other tracking;2168 also misreads five canonical unsigned armor masks. Two high-bit mask cases per SDK are native bitset normalization differences, not SDK defects. The corrected bounded oracle disables the Go1024 slice cap; module caches are unchanged.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |77015 request bodies;49152 actual extracted ingress checks|`content-validation-20261120/request-receipt.json`|
 |29344 map checks;605 controls;595 native replay bodies|`content-validation-20261120/map-receipt.json`|
@@ -329,7 +329,7 @@ Emote138 and EmoteList152 now accept complete bounded primary-player requests af
 
 Both native versions use mandatory spline type/name/load fields. The fixed2168Go optional representation is contradicted by16explicit rejected candidate bodies/version and by typed native mutation/readback of every spline field. These mutations start from an accepted synthetic native seed, not a gameplay-produced camera. The temporary2168oracle corrects only these three fields; the original executable and948upstream failures remain recorded. Both native versions reject inverse_lerp, which the Go SDK lists but the native enum identifies as Count32. Six SDK rewrites/version quantize float RGB values; native cross-version bytes and typed fields remain exact. No camera motion, emote entitlements or rendering acceptance is claimed.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |134successful initial native controls/version;16incorrect optional-spline failures/version|`entity-camera-native-20261120/verification.json`|
 |942successful cross-native controls/version;512top-level option combinations,256Set masks,32easing types;2826SDKreads/version|`entity-camera-cross-20261120/verification.json`|
@@ -351,7 +351,7 @@ Native PlayerConnect binds UUID/runtime by value to the current retained2168 gen
 
 BlockActorData56 validates three signed coordinates and a complete network-NBT root Compound, then preserves all bytes and unknown keys. The8MiB bound is local policy. Shared NBT framing accepts Java TAG12 LongArray, but both native readers rejected the explicit controls; those observations are excluded from successful native counts. Supported native tags0..11, nested unknown keys, arrays/lists and negativeY were checked separately. No arbitrary NBT integer is guessed to be a registry ID. Native packet reading and gameplay handlers still own tag support, permissions and content validity; no unauthorized-world-edit handler test or live skin rendering is claimed.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |554typed native UI/player checks;1662full/exact rounds per fixed SDK|`ui-player-controls-cross-20261120/verification.json`|
 |56415request body checks,147456ingress routes; chat1327/32768 and244SDK rounds/version|`controls-validation-20261120/receipt.json`, `controls-chat-replay-20261120/receipt.json`|
@@ -372,7 +372,7 @@ The user reports a creeper explosion followed by Block, then no damage after a f
 
 The target now preserves ordinary2025/data0,3601/data0 and nonnegative int32 speeds for3600/3602. Generic124/event2026 is inspected as bare unordered NBT children with four finite float fields(originX/Y/Z,radius), integer size, every pos{i}x/y/z and a required unique final End. Radius must be nonnegative. Fields may appear in any order, including size last; unknown, duplicate, incomplete, invalid-index and trailing data refuse. The1MiB/4096position bounds are local inspection policy. The original body is retained;9801 keeps its existing1KiB budget and2029 remains an explicit omission. Current-generation and primary-subclient send boundaries are unchanged.
 
-| Validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Validation | Receipt below `local verification records` |
 |---|---|
 |22 native cases per version:17 ordinary and5 generic, complete reads and exact rewrites;264 fixed-SDK read/write checks and40End counterexamples|`explosion-native-20261120/sdk-verification.json`|
 |89,678 unchanged particle/Fizz cases plus512 existing send controls|`explosion-events-20261120/receipt.json`|
@@ -394,7 +394,7 @@ The current source preserves nonzero `ActorEvent/Feed` only when its signed high
 
 The subsequent diagnostic first refused `LevelEvent` 25 at 23:08:54 on November 19 (China time): body `da1fc340b7c0b4247a421c054e428208`, event 2029/Fizz, data 513. Its data semantics remain unproved. After complete bounded/canonical parsing, finite position checks and full consumption, the target policy now explicitly returns `kOmitted` for 2029. It leaves output unchanged, including aliased output; the sender returns without sending an empty packet. This deliberately loses Fizz presentation for all valid 2029 payloads and is not semantic equivalence. Other particle events retain their existing policies. Primary sender/recipient checks remain, and the common omission exit rechecks the retained connection. The existing rejection helper matches the peer, sequence and connection identity before closing, so an obsolete selection does not target a replacement connection.
 
-| Current validation | Receipt below `.tmp/artifacts/p2168-next/` |
+| Current validation | Receipt below `local verification records` |
 |---|---|
 | Original rejection reproduced; 89,678 policy cases on each baseline/current header, including all 23,960 block rows, captured Fizz, malformed data, finite boundaries and aliases | `fizz-omit-20261119/receipt.json` |
 | 512 extracted LevelEvent/LevelSoundEvent case and common-tail controls; primary/subclient/current/expired selection, no empty sends | `fizz-omit-20261119/receipt.json` |
@@ -420,7 +420,7 @@ The typed native ActorEvent policy now preserves the observed `CaravanUpdated/2`
 
 **Remaining unexpected disconnect:** the movement diagnostic first refused outbound `ActorEvent/Feed=57` at 15:34:44 (`21398080981100`: runtime 33, signed data `18022400` / `0x01130000`, no firing position), leading to disconnect. Neither the underlying data meaning nor target item identity is established by the capture alone. The next steps are to verify the Feed payload's semantic projection and get real nonzero directional input with a same-player server-position delta. The separate nonfatal one-byte C2S 102 refusal coincided with opening the settings UI; it did not interrupt either diagnostic session at that time.
 
-| Verification | Receipt under `.tmp/artifacts/p2168-next/` |
+| Verification | Receipt under `local verification records` |
 |---|---|
 | Caravan dual native replays | `caravan-native-20261119/evidence-2168-20261119-143742-183571/`, `caravan-native-20261119/evidence-2225-20261119-143758-883794/` |
 | Leash dual native replays | `leash-native-20261119/evidence-2168-20261119-145549-248994/`, `leash-native-20261119/evidence-2225-20261119-145605-508483/` |
@@ -438,7 +438,7 @@ Common `LevelSoundEvent` names still forward when their extra data is `-1` or `0
 
 An isolated follow-up then reached `SetLastHurtBy` (96). Five native varint32 fixtures (including Skeleton) fully decode and rewrite identically twice on each installed version; five fixed-width alternatives per version do not consume the body. The fixed ActorType headers differ only by source additions Frostbite and IceBall. The product forwards the native packet under the existing primary/current-generation guard and omits those two source-only attackers rather than misidentify them. No client ingress was added.
 
-Latest products: `96b1e05f0200` isolated canary and `589a06e337eb` default. Both builds and bin hashes matched; the same process returned NetworkSettings for 2168, 1001, 2225 and 2168 with no probe Login. One earlier launch stopped/restored after the native dynamic UDP pair failed the controller's isolation check; the retry passed with the isolation checks unchanged. The 89 recipe and 1,327 chat body/32,768 route replays used final sources. Evidence: `world-hurt-build-20261119/`, `world-optional-sound-build-20261119/sound-policy/`, `hurt-notification-native-20261119/`, `world-hurt-recipe-replay-20261119/`, `world-hurt-chat-replay-20261119/` under ignored `.tmp/artifacts/p2168-next/`.
+Latest products: `96b1e05f0200` isolated canary and `589a06e337eb` default. Both builds and bin hashes matched; the same process returned NetworkSettings for 2168, 1001, 2225 and 2168 with no probe Login. One earlier launch stopped/restored after the native dynamic UDP pair failed the controller's isolation check; the retry passed with the isolation checks unchanged. The 89 recipe and 1,327 chat body/32,768 route replays used final sources. Evidence: `world-hurt-build-20261119/`, `world-optional-sound-build-20261119/sound-policy/`, `hurt-notification-native-20261119/`, `world-hurt-recipe-replay-20261119/`, `world-hurt-chat-replay-20261119/` under ignored `local verification records`.
 
 After the Microsoft authentication error, the client was normally closed, reopened, and left until the existing sign-in completed. The final product canary authenticated again at 14:12:08 China time and rendered the forest and HUD, then reported Block about 24 seconds after the server's spawn. The final diagnostic captured the next first rejection at 14:23:18: ActorEvent (27), `CaravanUpdated=64`, data `2`, body `24400400`, no trigger position. Both fixed headers identify the event, but no evidence yet defines its nonzero data semantics. Next compare real caravan updates in the two native versions and group the nonzero actor notifications by data semantics. The failure is after authentication; no server-confirmed player movement, clean save/exit-and-rejoin, or chat delivery was verified. All owned isolated runs stopped and restored; `50520/50521` remained unchanged. See `world-hurt-build-20261119/official-client.json` for product and diagnostic timelines.
 
@@ -452,7 +452,7 @@ The Windows 1.26.40 client authenticated on isolated `50524`, loaded the world, 
 
 The earlier product canary `1cee6bc7730f` authenticated and spawned on `50524`, then reported Block after 26 seconds. The separate diagnostic `a2c28e8d43a2` rendered terrain and then logged the first outgoing rejection (`123`, `fall`, extra-data bits `0xdbf44120`, entity `minecraft:creeper`) at 13:24:25 China time. The pinned 2168 registry identifies that shared ID as `minecraft:air`. That is consistent with a block ID or a default sentinel, not proof that the whole event uses one encoding. Next compare native `fall` across distinct landing surfaces and check the corresponding `step`/block sound policies before projecting any extra-data field.
 
-| Verification | Receipt below `.tmp/artifacts/p2168-next/` |
+| Verification | Receipt below `local verification records` |
 |---|---|
 | 200 LevelEvent native cases (100/version), 1,200 exact SDK round trips, 24,044 policy cases | `block-particles-native-20261119/sdk-verification.json`, `block-particles-native-20261119/policy/check.log` |
 | ActorEvent shared enum controls (245/version), plus actual Shake on both versions and 1,536 policy cases | `actor-events-native-20261119/`, `world-effects-actor-native-20261119/` |
@@ -475,7 +475,7 @@ The isolated runs stopped normally and restored the secondary files. The primary
 
 现有 `magicstar_tests` 编译成功，但执行到协议注册表测试时报 `975 must be enabled`。用未修改的 `fbf7370` 源码在忽略目录重编，复现同一错误。未改动项目测试，也未调整 975 注册策略。
 
-| 验证 | 复现入口或收据（位于 `.tmp/artifacts/p2168-next/`） |
+| 验证 | 复现入口或收据（位于 `local verification records`） |
 |---|---|
 | 当前目录及解锁名单的 89 项回放 | `recipe-final-20261118/verify.py`、`recipe-final-20261118/receipt.json` |
 | 聊天 1,327 个包体、32,768 个入站分派组合，两套 SDK 各 244 次完整读取并逐字节写回 | `player-chat-final-20261118/check.py`、`player-chat-final-20261118/receipt.json` |
@@ -494,7 +494,7 @@ Snapshot: 2026-11-17. This inventories the full SDK packet denominator and curre
 
 Both native versions produced identical writer bytes for all 77 paired fixtures. The 57 non-CommandOutput fixtures per version matched their expected typed fields and both exact native rewrites; both fixed SDK readers consumed and re-encoded all 77 original bodies from each capture. ContainerOpen/Close are still excluded: the ordinary sample is compatible, but source types 37 and 38 are absent on the target. CommandOutput is also excluded: 15 cases are stable after accounting for the dataset fixture's string-versus-object expectation, while five dedicated-server-origin samples fail native reads on both versions. See ignored `gameplay-family-native/` for captures, SDK comparisons, updated coverage and the product startup receipt. The rebuilt canary passed isolated startup and normal restoration on 50524/50525. Real client login, terrain, movement, and mixed-client behavior are still open.
 
-Machine report: `.tmp/artifacts/p2168-next/systematic-protocol-coverage/coverage.json` (ignored, regenerate locally). It contains every row, ID/name/file SHA-256, pool directions, presence/ID changes, Marshal token fingerprints, IO calls, selected protocol dependencies, route evidence, source pins and limits. Tracked files contain no copied third-party packet implementations.
+Machine report: `local verification records` (ignored, regenerate locally). It contains every row, ID/name/file SHA-256, pool directions, presence/ID changes, Marshal token fingerprints, IO calls, selected protocol dependencies, route evidence, source pins and limits. Tracked files contain no copied third-party packet implementations.
 
 The fully read `minecraft/protocol/info.go` declarations verify source **2225 / 1.26.60**, SDK `v1.63.1-0.20261110114853-312cf3a12c0e`, and target **2168 / 1.26.40**, SDK `v1.57.2-0.20260805192436-b36ddade9b46`. The report pins info/id/pool hashes independently of directory names.
 
@@ -542,8 +542,7 @@ All **164 equal direct Marshal token streams** are marked `needs_transitive_revi
 Reproduce with Python standard library only; SDK paths can point to another locally installed version (including 26.50). Diffing is version-independent. Current product route recognition specifically declares 2225 → 2168; other protocol pairs receive `not_applicable` routes rather than borrowed coverage.
 
 ```powershell
-python -B tools/audit_protocol_coverage.py --source-sdk '<go-mod-cache>/github.com/sandertv/gophertunnel@v1.63.1-0.20261110114853-312cf3a12c0e' --target-sdk '<go-mod-cache>/github.com/sandertv/gophertunnel@v1.57.2-0.20260805192436-b36ddade9b46' --repo . --output-json .tmp/artifacts/p2168-next/systematic-protocol-coverage/coverage.json
-python -B .tmp/artifacts/p2168-next/systematic-protocol-coverage/verify_audit.py
+python -B tools/audit_protocol_coverage.py --source-sdk './protocol-inputs/gophertunnel-2225' --target-sdk './protocol-inputs/gophertunnel-2168' --repo . --output-json local verification records
 ```
 
 The first command fully reads protocol/version declarations and embeds their hashes; unsupported constant expressions, pool registration shapes, missing entry points and pool/ID mismatches fail the audit. Ignored fixtures verify iota/explicit constants/holes, comments and quoted/raw strings, token boundary ambiguity, unknown route rejection, full denominator and representative exact routes. No packages were downloaded. No server or client was started.

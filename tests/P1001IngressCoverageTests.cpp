@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P1001Ingress.h"
+#include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 
 #include <stdexcept>
 #include <string>
@@ -87,7 +87,7 @@ void checkUnrouted() {
                 ClassifyP1001Ingress(129) == Route::ChunkControl &&
                 ClassifyP1001Ingress(175) == Route::ChunkControl,
             "keep specialized login and terrain controls");
-    for (const auto id : {18U, 32U, 39U, 46U, 74U, 90U, 93U, 94U, 315U, 322U, 332U, 343U, 777U}) {
+    for (const auto id : {18U, 32U, 39U, 46U, 74U, 90U, 93U, 94U, 315U, 332U, 343U, 777U}) {
         require(ClassifyP1001Ingress(id) == Route::Discard, "unverified requests cannot fall through");
     }
     for (unsigned id = 353; id <= 360; ++id) {
@@ -100,6 +100,14 @@ void checkUnrouted() {
     require(P1001InputNamesPlayer(31, "\x0c"sv, 12) && !P1001InputNamesPlayer(31, "\x0d"sv, 12) &&
                 P1001InputNamesPlayer(44, "\x01\x0c"sv, 12) &&
                 !P1001InputNamesPlayer(44, "\x01"sv, 12), "equipment and animation bind the actual player");
+    const auto report = std::string(18, '\x80') + '\x08' + std::string(50, '\0');
+    auto newerReport = report;
+    newerReport[18] = '\x10';
+    require(ClassifyP1001Ingress(322) == Route::Gameplay &&
+                ValidateP1001GameplayRequest(322, {}, report, 12) &&
+                !ValidateP1001GameplayRequest(322, {}, newerReport, 12) &&
+                !ValidateP1001GameplayRequest(322, {}, std::string_view(report).substr(0, report.size() - 1), 12),
+            "1001 prediction sync preserves the 130-bit range and shared 12-float body");
 }
 
 } // namespace

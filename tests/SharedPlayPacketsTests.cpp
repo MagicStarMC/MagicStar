@@ -1,15 +1,16 @@
 #include "fixtures/ChestMinecartAddActor.h"
 #include "fixtures/GrindstoneRequest.h"
-#include "MagicStar/PacketAdapters/P2168Actor.h"
-#include "MagicStar/PacketAdapters/P2168Ingress.h"
-#include "MagicStar/PacketAdapters/P2168InventoryEgress.h"
-#include "MagicStar/PacketAdapters/P2168ItemRegistry.h"
-#include "MagicStar/PacketAdapters/P2193Ingress.h"
-#include "MagicStar/PacketAdapters/P2193SharedPlay.h"
-#include "MagicStar/PacketAdapters/P2193WorldContent.h"
-#include "MagicStar/PacketAdapters/P2193WorldEgress.h"
-#include "MagicStar/PacketAdapters/P2168Map.h"
-#include "MagicStar/PacketAdapters/P2225LegacyLevelEvent.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Actor.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Ingress.h"
+#include "MagicStar/PacketAdapters/P2168/P2168InventoryEgress.h"
+#include "MagicStar/PacketAdapters/P2168/P2168ItemRegistry.h"
+#include "MagicStar/PacketAdapters/P2193/P2193Ingress.h"
+#include "MagicStar/PacketAdapters/P2193/P2193SharedPlay.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldContent.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Map.h"
+#include "MagicStar/PacketAdapters/P2225/P2225LegacyLevelEvent.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -79,7 +80,7 @@ void checkLegacyMinecartProjection() {
     detail::P2225ActorEnvelope view;
     require(detail::ReadP2225AddActor(source, view) == Status::Converted &&
                 view.actor_type == "minecraft:chest_minecart" && !view.passenger_present && source.back() == '\0',
-            "ARCH182 captured a complete chest minecart with an empty passenger optional");
+            "native capture contains a complete chest minecart with an empty passenger optional");
 
     std::string p2168;
     const auto p2193 = PrepareP2193WorldPayload(DescribeP2193WorldPacket(13), std::string(source), {});
@@ -102,14 +103,15 @@ void checkLegacyMinecartProjection() {
     const auto update = PrepareP2193WorldPayload(dataRoute, actorData, {.minecart = &chest});
     std::string output = "unchanged";
     require(update.disposition == Disposition::Forward && update.bytes == actorData &&
-                ConvertP2225ActorDataToP2193(actorData, output) == Status::Unsupported &&
                 ConvertP2225ActorDataToP2193(actorData, output, &wrongRuntime) == Status::Unsupported &&
                 ConvertP2225ActorDataToP2193(actorData, output, &wrongType) == Status::Unsupported &&
-                ConvertP2225ActorDataToP2168(actorData, output) == Status::Unsupported &&
                 ConvertP2225ActorDataToP2168(actorData, output, &wrongRuntime) == Status::Unsupported &&
                 ConvertP2225ActorDataToP2168(actorData, output, &wrongType) == Status::Unsupported &&
                 output == "unchanged",
-            "both ActorData projections require the matching published runtime and a supported type");
+            "a supplied display binding must still match the published runtime and actor type");
+    require(ConvertP2225ActorDataToP2193(actorData, output) == Status::Converted && output != actorData &&
+                ConvertP2225ActorDataToP2168(actorData, p2168) == Status::Converted && p2168 == output,
+            "both projections preserve an unbound metadata update without the ambiguous display tile");
 
     const auto typeLengthOffset = prefix.offset();
     (void)prefix.var32();
@@ -145,15 +147,32 @@ void checkLegacyMinecartProjection() {
             "the fixture contains a display value and the replacement block is outside the strict table");
     auto unmapped = std::string(source);
     unmapped.replace(display->value_offset, display->end - display->value_offset, 1, '\x01');
-    require(ConvertP2225AddActorToP2193(otherActor, output) == Status::Unsupported &&
+    output = "unchanged";
+    require(
                 ConvertP2225AddActorToP2193(unknownActor, output) == Status::Unsupported &&
-                ConvertP2225AddActorToP2193(unmapped, output) == Status::Unsupported &&
+                PrepareP2193WorldPayload(DescribeP2193WorldPacket(13), unknownActor, {}).disposition ==
+                    Disposition::Skip &&
                 ConvertP2225AddActorToP2193(source.substr(0, 433), output) == Status::Malformed &&
-                ConvertP2225AddActorToP2168(otherActor, output) == Status::Unsupported &&
                 ConvertP2225AddActorToP2168(unknownActor, output) == Status::Unsupported &&
-                ConvertP2225AddActorToP2168(unmapped, output) == Status::Unsupported &&
                 output == "unchanged",
-            "other and unknown actor types, unmapped blocks and incomplete bodies stay closed");
+            "unknown actor types and incomplete bodies stay closed");
+    for (const auto& actor : {otherActor, unmapped}) {
+        require(ConvertP2225AddActorToP2193(actor, output) == Status::Converted &&
+                    ConvertP2225AddActorToP2168(actor, p2168) == Status::Converted && p2168 == output &&
+                    output.size() < actor.size() - 1 &&
+                    convertP2225AddActorToP1001(actor, output) == Status::Converted && output.size() < p2168.size(),
+                "an ambiguous or unmapped display field cannot hide an otherwise supported actor");
+    }
+
+    using namespace std::string_view_literals;
+    constexpr auto metadata = "\1\3\4\4\4\1x\x90\1\0\0\1\27\2\2\1\0\0\0"sv;
+    require(convertP2225ActorDataToP1001(metadata, output) == Status::Converted &&
+                output == "\1\1\4\4\1x\0\0\0"sv &&
+                ConvertP2225ActorDataToP2168(metadata, output) == Status::Converted &&
+                output == "\1\1\4\4\4\1x\0\0\0"sv &&
+                ConvertP2225ActorDataToP2193(metadata, output) == Status::Converted &&
+                output == "\1\1\4\4\4\1x\0\0\0"sv,
+            "unknown keys and unmapped visual states are removed while preserving target metadata selectors");
 
     auto zeroBlock = std::string(source);
     zeroBlock.replace(display->value_offset, display->end - display->value_offset, 1, '\0');

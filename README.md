@@ -2,20 +2,30 @@
 
 <img src="assets/magicstar-icon.png" alt="MagicStar 图标" width="128" height="128">
 
-MagicStar 是面向 LeviLamina 的 Minecraft 基岩版专用服务器插件，负责按连接选择协议和转换受支持的包。玩家认证、权限和玩法判定仍由 BDS 处理。
+MagicStar 是面向 LeviLamina 的 Windows 基岩版服务端插件，让 Minecraft 基岩版 1.26.00 至 1.26.60 的受支持客户端连接同一个服务端端口。插件按连接选择协议并转换包，BDS 继续负责 Xbox 在线认证、权限和游戏状态。
 
-| 客户端协议 | 支持范围 |
+| 客户端版本 | 协议 |
 | --- | --- |
-| `2225`（1.26.60 系列） | 默认包启用，走 BDS 原生路径。 |
-| `2168`（1.26.40）、`2193`（1.26.50）、`1001`（1.26.30） | 隔离实验路径，默认关闭。部分构建已通过单客户端实测；不承诺所有玩法或混服场景。 |
-| `2259` | 部分包有离线转换实现；没有可用的 MagicStar 原生后端。 |
+| 1.26.0（26.00） | `924` |
+| 1.26.10 | `944` |
+| 1.26.20 / 1.26.21 | `975` |
+| 1.26.30 | `1001` |
+| 1.26.40 | `2168` |
+| 1.26.50 / 1.26.51 | `2193` |
+| 1.26.60 | `2225`（BDS 原生） |
 
 ## 安装
 
-使用 Windows x64、**BDS `1.26.60.6`、LeviLamina `26.60.9`、运行时数据 `26.60.6-server.17`**。以 [构建与维护文档](docs/build.md) 生成默认包，或者使用随对应版本发布的 Windows x64 ZIP。停服后，把包里的 `MagicStar/` 放进服务器的 `mods/`，确认 `mods/MagicStar/manifest.json` 和 `mods/MagicStar/MagicStar.dll` 在同一目录，随后正常启动服务端。
+本版要求 Windows x64、**BDS `1.26.60.6`、LeviLamina `26.60.9` 和运行时数据 `26.60.6-server.17`**。停服后用 lip v0.40 或更新版本安装，再正常启动服务器。
 
-保留 BDS 的在线认证与原有传输配置。MagicStar 在加载时核对实际镜像、加载器版本和协议；若启动日志提示目标不匹配，请检查这三项及运行时数据版本。升级前备份世界和服务端配置。
+```sh
+lip install github.com/MagicStarMC/MagicStar
+```
 
-报告问题时，请提供服务器、加载器和客户端的版本、安装的是默认包还是实验包、最短复现步骤，以及必要的脱敏日志。请勿上传白名单、玩家标识、令牌、完整世界或原始登录包。
+也可以从 [GitHub Releases](https://github.com/MagicStarMC/MagicStar/releases) 下载 `MagicStar-server-windows-x64.zip`，把解压后的 `MagicStar/` 放进服务器的 `mods/`。从源码构建见[构建与维护文档](docs/build.md)。
 
-第三方代码与数据来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+保留原有 BDS 在线认证与传输配置。插件启动时核对镜像和 ABI，六个旧协议都随正式版提供，各自通过校验后自动开启。请在启动日志中确认目标协议为 `stage=ready`，升级前备份世界和服务端配置。
+
+本版面向原版世界和受支持的包。自定义注册表、教育版、编辑器世界、预览协议及部分相机、UI 和事件功能不在支持范围内。旧客户端无法表示的内容可能只做显示替代，或省略相应通知。各包族的验证证据和剩余边界见[玩法兼容审计](docs/legacy-gameplay-audit.md)。报告问题请附服务端和客户端版本、最短复现步骤和脱敏日志。
+
+MagicStar 采用 [MIT 许可证](LICENSE)。第三方依赖及数据来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

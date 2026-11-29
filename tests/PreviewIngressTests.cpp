@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/PreviewInventoryInput.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewInventoryInput.h"
 
 #include <stdexcept>
 #include <string>

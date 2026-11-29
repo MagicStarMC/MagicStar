@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/AdapterContract.h"
+#include "MagicStar/PacketAdapters/Common/AdapterContract.h"
 
 #include <array>
 #include <stdexcept>

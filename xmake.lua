@@ -35,7 +35,7 @@ option_end()
 option("latest_p1001_login_canary")
     set_default(false)
     set_showmenu(true)
-    set_description("Build the isolated latest-backend p1001 Login path")
+    set_description("Legacy option for build scripts; the pinned 2225 backend always includes legacy adapters")
 option_end()
 
 add_requires("levilamina " .. backend.levilamina_version, {configs = {target_type = "server"}})
@@ -100,10 +100,7 @@ target("MagicStar")
         "src/MagicStar/ProtocolRegistry.cpp"
     )
     add_includedirs("src")
-    add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE")
-    if has_config("latest_p1001_login_canary") then
-        add_defines("MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
-    end
+    add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
 
     if is_plat("windows") then
         add_shflags("/PDBALTPATH:MagicStar.pdb", {force = true})

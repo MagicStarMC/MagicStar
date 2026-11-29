@@ -1,26 +1,27 @@
 #include "MagicStar/MagicStar.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#include "MagicStar/Native/ItemRegistryAccess.h"
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
-#include "MagicStar/PacketAdapters/P1001ServerNotifications.h"
-#include "MagicStar/PacketAdapters/P2225ActorData.h"
-#include "MagicStar/PacketAdapters/P2225AddActor.h"
-#include "MagicStar/PacketAdapters/P2225AddItemActor.h"
-#include "MagicStar/PacketAdapters/P2225Animate.h"
-#include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
-#include "MagicStar/PacketAdapters/P2225CameraPresets.h"
-#include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
-#include "MagicStar/PacketAdapters/P2225CraftingData.h"
-#include "MagicStar/PacketAdapters/P2225CreativeContent.h"
-#include "MagicStar/PacketAdapters/P2225Inventory.h"
-#include "MagicStar/PacketAdapters/P2225PlayerList.h"
-#include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
-#include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P2225Sound.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
+#include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockUpdates.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CameraPresets.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CraftingData.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CreativeContent.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Inventory.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerList.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Sound.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -69,7 +70,10 @@ void native::SendP1001Packet(
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            const auto status = packet_adapters::PrepareP1001Notification(wireId, stream.mBuffer, target);
+            const auto status = packet_adapters::PrepareP1001Notification(
+                wireId, stream.mBuffer, target, [](std::int16_t item) -> std::optional<std::int16_t> {
+                    return native::ResolveNumericItem(item, 0) ? std::optional{item} : std::nullopt;
+                });
             if (!current()) return;
             if (status == Status::Converted || status == Status::Preserved) {
                 packet_adapters::P1001BodyPacket validated(packet, status == Status::Converted

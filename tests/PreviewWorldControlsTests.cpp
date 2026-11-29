@@ -1,5 +1,5 @@
-#include "MagicStar/PacketAdapters/PreviewBlockPassenger.h"
-#include "MagicStar/PacketAdapters/PreviewConnectionControls.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewBlockPassenger.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewConnectionControls.h"
 
 #include <stdexcept>
 #include <string>

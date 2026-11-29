@@ -88,7 +88,7 @@ RequestDisposition MagicStar::processRequest(
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   if (IsLatestLoginProtocolReady(protocol)) {
-    if ((protocol == 2193 || protocol == 975 || protocol == 944) && header.senderSubId != SubClientId::PrimaryClient) {
+    if ((protocol == 2193 || protocol == 975 || Is924Or944(protocol)) && header.senderSubId != SubClientId::PrimaryClient) {
       return RequestDisposition::NativeVersionReject;
     }
     try {
@@ -252,7 +252,7 @@ bool MagicStar::processLatestLogin(
           mHookLifecycle.load(std::memory_order_acquire) ==
               NativeHookLifecycle::Active &&
           IsLatestLoginProtocolReady(captured.protocol) && header &&
-          ((captured.protocol != 2193 && captured.protocol != 975 && captured.protocol != 944) || header->senderSubId == SubClientId::PrimaryClient) &&
+          ((captured.protocol != 2193 && captured.protocol != 975 && !Is924Or944(captured.protocol)) || header->senderSubId == SubClientId::PrimaryClient) &&
           header->clientNetworkVersion == ProtocolRegistry::kCanonicalProtocol &&
           mSessions.markLoginForwarded(
               identity.ownerKey, identity.connectionToken, captured.protocol)) {

@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/CaptureManifest.h"
+#include "MagicStar/PacketAdapters/Common/CaptureManifest.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <array>

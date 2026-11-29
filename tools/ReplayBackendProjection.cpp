@@ -1,7 +1,7 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewBackendProjection.h"
-#include "MagicStar/PacketAdapters/P2225ItemRegistry.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewBackendProjection.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ItemRegistry.h"
 
 #include <algorithm>
 #include <array>

@@ -4,17 +4,17 @@
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/LoadedBlockAccess.h"
 #include "MagicStar/Native/P975ItemAccess.h"
-#include "MagicStar/PacketAdapters/P1001Ingress.h"
-#include "MagicStar/PacketAdapters/P975Actor.h"
-#include "MagicStar/PacketAdapters/P975BlockActor.h"
-#include "MagicStar/PacketAdapters/P975NativeBootstrap.h"
-#include "MagicStar/PacketAdapters/P975PacketRoutes.h"
-#include "MagicStar/PacketAdapters/P975PlayerAuthInput.h"
-#include "MagicStar/PacketAdapters/P975PlayerPresentation.h"
-#include "MagicStar/PacketAdapters/P975ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P975Sound.h"
-#include "MagicStar/PacketAdapters/P975World.h"
-#include "MagicStar/PacketAdapters/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
+#include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
+#include "MagicStar/PacketAdapters/P975/P975PlayerAuthInput.h"
+#include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
+#include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P975/P975Sound.h"
+#include "MagicStar/PacketAdapters/P975/P975World.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
 
 namespace magicstar {
 
@@ -88,6 +88,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP975Ingress(
         break;
     case 129: case 135: case 175:
         accepted = ConvertP975ChunkControlToP2225(frame, converted) == P2225ChunkConversionStatus::Converted;
+        break;
+    case 27:
+        preserve = true;
+        accepted = ValidateLegacyOptionalRequest(id, body, runtime);
         break;
     case 30: {
         static native::LegacyPacketObservation transactionRejection;

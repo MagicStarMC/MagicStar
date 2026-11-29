@@ -15,9 +15,15 @@ namespace magicstar {
 
 enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
 
+[[nodiscard]] constexpr bool Is924Or944(int protocol) { return protocol == 924 || protocol == 944; }
+
+[[nodiscard]] constexpr bool UsesLegacyWorldIdentity(int protocol) {
+    return protocol == 2168 || protocol == 975 || Is924Or944(protocol);
+}
+
 [[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
     return protocol == 2168 ||
-           ((protocol == 944 || protocol == 975 || protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
+           ((Is924Or944(protocol) || protocol == 975 || protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
 }
 
 template<class Peer>

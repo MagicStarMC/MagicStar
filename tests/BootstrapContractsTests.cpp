@@ -1,5 +1,5 @@
-#include "MagicStar/PacketAdapters/BootstrapContracts.h"
-#include "MagicStar/PacketAdapters/TargetIdentityEvidence.h"
+#include "MagicStar/PacketAdapters/Common/BootstrapContracts.h"
+#include "MagicStar/PacketAdapters/Common/TargetIdentityEvidence.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <array>

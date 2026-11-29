@@ -3,8 +3,8 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#    include "MagicStar/PacketAdapters/LoginFrame.h"
+#    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #    include "ll/api/mod/NativeMod.h"
 #endif
 
@@ -107,7 +107,7 @@ NetworkPeer::DataStatus native::receiveIngress(
       return Status::BrokenData;
     }
     if (status != Status::HasData) {
-      if (status == Status::BrokenData && (captured.protocol == 2168 || captured.protocol == 975 || captured.protocol == 944)) {
+      if (status == Status::BrokenData && (captured.protocol == 2168 || captured.protocol == 975 || Is924Or944(captured.protocol))) {
         plugin.RejectLatestIngressSelection(captured);
       }
       return status;
@@ -195,7 +195,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       return PrepareP2168Ingress(record, captured, std::move(retained), frame,
                                  std::move(lock), observation);
     }
-    if (record.protocol == 975 || record.protocol == 944) {
+    if (record.protocol == 975 || Is924Or944(record.protocol)) {
       P2168IngressSelection snapshot;
       snapshot.connection = captured;
       snapshot.connection.disposition = LatestStartGameDisposition::Convert;
@@ -206,7 +206,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       snapshot.authenticated_player = record.authenticated_player;
       snapshot.simulation_thread = mLatestLevelThread;
       lock.unlock();
-      return snapshot.connection.protocol == 944 ? PrepareP944Ingress(snapshot, frame) : PrepareP975Ingress(snapshot, frame);
+      return Is924Or944(snapshot.connection.protocol) ? PrepareP944Ingress(snapshot, frame) : PrepareP975Ingress(snapshot, frame);
     }
     if (record.protocol == 1001) {
       return PrepareP1001Ingress(record, captured, retained, frame, header, offset, std::move(lock));

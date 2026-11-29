@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/PreviewStartup.h"
-#include "MagicStar/PacketAdapters/P2168StartGame.h"
-#include "MagicStar/PacketAdapters/P2193InitialWorld.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewStartup.h"
+#include "MagicStar/PacketAdapters/P2168/P2168StartGame.h"
+#include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
 
 #include <stdexcept>
 #include <string>

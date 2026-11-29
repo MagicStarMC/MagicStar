@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/P2225Actor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Actor.h"
 
 #include <algorithm>
 #include <cstdint>

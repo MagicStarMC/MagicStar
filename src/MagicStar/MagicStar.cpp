@@ -1,14 +1,14 @@
 #include "MagicStar/MagicStar.h"
-#include "MagicStar/Native/IsolatedCanary.h"
+#include "MagicStar/Native/DiagnosticEnvironment.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
+#    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #endif
 #include "MagicStar/Native/BackendAbiValidator.h"
 #include "MagicStar/Native/HookControlOperation.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
-#include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/Common/PacketWire.h"
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/player/PlayerConnectEvent.h"
@@ -30,12 +30,12 @@
 #    include "MagicStar/Common/PacketCursor.h"
 #    include "MagicStar/Native/P2225CompatibilityChecks.h"
 #    include "MagicStar/Native/PacketBodyDigest.h"
-#    include "MagicStar/PacketAdapters/P2168Inventory.h"
-#    include "MagicStar/PacketAdapters/P2168LegacyTelemetry.h"
-#    include "MagicStar/PacketAdapters/P2168PositionTracking.h"
-#    include "MagicStar/PacketAdapters/P2193DataDrivenUi.h"
-#    include "MagicStar/PacketAdapters/P2193PackControls.h"
-#    include "MagicStar/PacketAdapters/P2225StartGameReader.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168Inventory.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168LegacyTelemetry.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168PositionTracking.h"
+#    include "MagicStar/PacketAdapters/P2193/P2193DataDrivenUi.h"
+#    include "MagicStar/PacketAdapters/P2193/P2193PackControls.h"
+#    include "MagicStar/PacketAdapters/P2225/P2225StartGameReader.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "mc/deps/core/string/HashedString.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -57,18 +57,18 @@
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/ConnectionProtocolRoutes.h"
 #    include "MagicStar/MovementPositionProbe.h"
-#    include "MagicStar/PacketAdapters/BlockStateNetworkHash.h"
-#    include "MagicStar/PacketAdapters/P1001ChunkDelivery.h"
-#    include "MagicStar/PacketAdapters/P1001InboundAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001LoginFrame.h"
-#    include "MagicStar/PacketAdapters/P1001InventoryAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001InventorySlotView.h"
-#    include "MagicStar/PacketAdapters/P1001SoundAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001TransactionAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001GraphicsAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001AttributeLayerAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001StartGameAdapter.h"
-#    include "MagicStar/PacketAdapters/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/Common/BlockStateNetworkHash.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001InboundAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001LoginFrame.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001InventoryAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001InventorySlotView.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001SoundAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001TransactionAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001GraphicsAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001AttributeLayerAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001StartGameAdapter.h"
+#    include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #    include "mc/deps/identity/edu_common/MessToken.h"
 #    include "mc/network/packet/LoginPacket.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
@@ -190,9 +190,6 @@ using native::Sha256Lowercase;
 static_assert(static_cast<int>(MinecraftPacketIds::ItemRegistryPacket) == 162,
               "MagicStar requires the pinned item registry wire ID");
 
-bool IsolatedLatestLoginRequested(char const* variable) {
-    return native::IsolatedCanaryRequested(variable);
-}
 bool TakeInventoryObservationBudget(ll::mod::NativeMod& mod) {
     static std::atomic<std::uint64_t> batches{0};
     constexpr std::uint64_t limit = 512;
@@ -201,39 +198,6 @@ bool TakeInventoryObservationBudget(ll::mod::NativeMod& mod) {
     return batch < limit;
 }
 
-bool latestStartGameEnvironmentEnabled() {
-#    if defined(_WIN32)
-    std::array<char, 9> value{};
-    auto length = GetEnvironmentVariableA("MAGICSTAR_LATEST_P1001_START_GAME", value.data(), static_cast<DWORD>(value.size()));
-    return length == 8 && std::string_view(value.data(), length) == "isolated" &&
-           IsolatedLatestLoginRequested("MAGICSTAR_LATEST_P1001_LOGIN");
-#    else
-    return false;
-#    endif
-}
-bool P2168BootstrapEnvironmentEnabled() {
-#if defined(_WIN32)
-  std::array<char, 9> value{};
-  auto length =
-      GetEnvironmentVariableA("MAGICSTAR_LATEST_P2168_BOOTSTRAP", value.data(),
-                              static_cast<DWORD>(value.size()));
-  return length == 8 && std::string_view(value.data(), length) == "isolated" &&
-         latestStartGameEnvironmentEnabled();
-#else
-  return false;
-#endif
-}
-bool latestMovementProbeEnvironmentEnabled() {
-#    if defined(_WIN32)
-    std::array<char, 9> value{};
-    auto length = GetEnvironmentVariableA(
-        "MAGICSTAR_LATEST_P1001_MOVEMENT_PROBE", value.data(), static_cast<DWORD>(value.size())
-    );
-    return length == 8 && std::string_view(value.data(), length) == "isolated";
-#    else
-    return false;
-#    endif
-}
 #endif
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -374,7 +338,7 @@ void MagicStar::bindIngress(
         std::uint64_t sequence;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         std::shared_ptr<const NetworkIdentifier> disconnect_source;
-        if (protocol == 2168 || protocol == 975 || protocol == 944) {
+        if (protocol == 2168 || protocol == 975 || Is924Or944(protocol)) {
             disconnect_source = snapshotOutboundIdentifier(source);
             if (!disconnect_source) return;
         }
@@ -460,6 +424,7 @@ void MagicStar::revokeAdmissionsLocked() noexcept {
     mP2168BootstrapReady.store(false, std::memory_order_release);
     mP975BootstrapReady.store(false, std::memory_order_release);
     mP944BootstrapReady.store(false, std::memory_order_release);
+    mP924BootstrapReady.store(false, std::memory_order_release);
 #endif
 }
 
@@ -515,7 +480,7 @@ bool MagicStar::IsLatestLoginProtocolReady(int protocol) const {
   if (protocol == 2193) {
     return mP2193LoginReady.load(std::memory_order_acquire);
   }
-  return (protocol == 2168 || protocol == 975 || protocol == 944) && IsLatestWorldProtocolReady(protocol);
+  return UsesLegacyWorldIdentity(protocol) && IsLatestWorldProtocolReady(protocol);
 }
 
 bool MagicStar::IsLatestWorldProtocolReady(int protocol) const {
@@ -527,6 +492,8 @@ bool MagicStar::IsLatestWorldProtocolReady(int protocol) const {
       return mP975BootstrapReady.load(std::memory_order_acquire);
     case 944:
       return mP944BootstrapReady.load(std::memory_order_acquire);
+    case 924:
+      return mP924BootstrapReady.load(std::memory_order_acquire);
     case 2168:
       // This publication includes the shared hooks and the separate 2168
       // contract; a 1001-specific codec failure must not change its meaning.
@@ -744,7 +711,7 @@ MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
 MagicStar::IngressRecord* MagicStar::FindLegacyWorldRecord(
     SessionIdentity const& identity, LatestConnectionSelection const& expected) {
   if (expected.disposition != LatestStartGameDisposition::Convert ||
-      (expected.protocol != 2168 && expected.protocol != 975 && expected.protocol != 944) ||
+      !UsesLegacyWorldIdentity(expected.protocol) ||
       identity != expected.connection_identity ||
       mHookLifecycle.load(std::memory_order_acquire) !=
           NativeHookLifecycle::Active ||
@@ -756,17 +723,17 @@ MagicStar::IngressRecord* MagicStar::FindLegacyWorldRecord(
 }
 
 bool MagicStar::MixedBlockObservationEnabled() const noexcept {
-  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_MIXED_BLOCK_OBSERVATION");
+  static const bool enabled = native::DiagnosticRequested("MAGICSTAR_MIXED_BLOCK_OBSERVATION");
   return enabled;
 }
 
 bool MagicStar::InventoryObservationEnabled() const noexcept {
-  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_OBSERVATION");
+  static const bool enabled = native::DiagnosticRequested("MAGICSTAR_INVENTORY_OBSERVATION");
   return enabled;
 }
 
 bool MagicStar::InventoryRequestBodyObservationEnabled() const noexcept {
-  static const bool enabled = IsolatedLatestLoginRequested("MAGICSTAR_INVENTORY_REQUEST_BODIES");
+  static const bool enabled = native::DiagnosticRequested("MAGICSTAR_INVENTORY_REQUEST_BODIES");
   return enabled;
 }
 
@@ -1027,7 +994,7 @@ void MagicStar::rejectLatestStartGame(
     if (!expected.peer) { return; }
     try {
         auto identity = sessionIdentity(source);
-        if (expected.protocol == 2168 || expected.protocol == 975 || expected.protocol == 944) {
+        if (expected.protocol == 2168 || expected.protocol == 975 || Is924Or944(expected.protocol)) {
             if (identity.ownerKey == expected.connection_identity.ownerKey &&
                 identity.connectionToken == expected.connection_identity.connectionToken) {
                 RejectLatestIngressSelection(expected);
@@ -3492,6 +3459,7 @@ bool MagicStar::installHooks() {
         mP2168BootstrapReady.store(false, std::memory_order_release);
         mP975BootstrapReady.store(false, std::memory_order_release);
         mP944BootstrapReady.store(false, std::memory_order_release);
+        mP924BootstrapReady.store(false, std::memory_order_release);
         mLatestMovementProbeEnabled.store(false, std::memory_order_release);
         mLatestMovementProbe.clear();
         mLatestPositionTick.store(0, std::memory_order_relaxed);
@@ -3503,50 +3471,33 @@ bool MagicStar::installHooks() {
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    const bool latest_login_requested = IsolatedLatestLoginRequested("MAGICSTAR_LATEST_P1001_LOGIN");
-    const bool p2193_login_requested = IsolatedLatestLoginRequested("MAGICSTAR_LATEST_P2193_LOGIN");
-    const bool latest_world_requested = latestStartGameEnvironmentEnabled();
-    const bool p2168_bootstrap_requested = P2168BootstrapEnvironmentEnabled();
-    const bool p975_bootstrap_requested = IsolatedLatestLoginRequested("MAGICSTAR_LATEST_P975_BOOTSTRAP");
-    const bool p944_bootstrap_requested = IsolatedLatestLoginRequested("MAGICSTAR_LATEST_P944_BOOTSTRAP");
     bool latest_world_verified = false;
     bool p2168_bootstrap_verified = false;
+    bool p2193_bootstrap_verified = false;
     bool p975_bootstrap_verified = false;
     bool p944_bootstrap_verified = false;
+    bool p924_bootstrap_verified = false;
 #endif
     try {
         if (!mNativeHooks.installCore(logger)) return false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        if (latest_login_requested || p2193_login_requested || p975_bootstrap_requested || p944_bootstrap_requested) {
-            if (!mNativeHooks.installLegacyLogin(logger)) return false;
-            if (latest_world_requested) {
-                // This non-admitting diagnostic must never gate the established1001 route.
-                std::array<char, 9> codecProbe{};
-                auto codecProbeLength = GetEnvironmentVariableA(
-                    "MAGICSTAR_P2168_START_GAME_CODEC", codecProbe.data(), static_cast<DWORD>(codecProbe.size()));
-                if (codecProbeLength == 8 && std::string_view(codecProbe.data(), codecProbeLength) == "isolated") {
-                    (void)native::probeP2225ToP2168StartGame(getSelf());
-                }
-                auto initialWorldProbeLength = GetEnvironmentVariableA(
-                    "MAGICSTAR_P2168_INITIAL_WORLD_CODEC", codecProbe.data(), static_cast<DWORD>(codecProbe.size()));
-                if (initialWorldProbeLength == 8
-                    && std::string_view(codecProbe.data(), initialWorldProbeLength) == "isolated") {
-                    (void)native::probeP2225ToP2168InitialWorld(getSelf());
-                }
-                latest_world_verified = native::validateP2225ToP1001Startup(getSelf());
-                if (p2168_bootstrap_requested) {
-                  p2168_bootstrap_verified = native::validateP2225ToP2168Bootstrap(getSelf());
-                }
-            }
-            if (p975_bootstrap_requested) p975_bootstrap_verified = native::validateP2225ToP975Bootstrap(getSelf());
-            if (p944_bootstrap_requested) p944_bootstrap_verified = native::validateP2225ToP944Bootstrap(getSelf());
-            if (latest_world_requested || p2193_login_requested || p975_bootstrap_verified || p944_bootstrap_verified) {
-                if (!latest_world_verified && !p2168_bootstrap_verified && !p2193_login_requested && !p975_bootstrap_verified && !p944_bootstrap_verified) {
-                    logger.error("MagicStar latest_start_game stage=install_rejected");
-                    return false;
-                }
-                if (!mNativeHooks.installLegacyWorld(logger)) return false;
-            }
+        if (native::DiagnosticRequested("MAGICSTAR_P2168_START_GAME_CODEC")) {
+            (void)native::probeP2225ToP2168StartGame(getSelf());
+        }
+        if (native::DiagnosticRequested("MAGICSTAR_P2168_INITIAL_WORLD_CODEC")) {
+            (void)native::probeP2225ToP2168InitialWorld(getSelf());
+        }
+        if (native::validateP2225BlockRegistry(getSelf())) {
+            latest_world_verified = native::validateP2225ToP1001Startup(getSelf());
+            p2168_bootstrap_verified = native::validateP2225ToP2168Bootstrap(getSelf());
+            p2193_bootstrap_verified = native::validateP2225ToP2193Startup(getSelf());
+        }
+        p975_bootstrap_verified = native::validateP2225ToP975Bootstrap(getSelf());
+        p944_bootstrap_verified = native::validateP2225ToP944Bootstrap(getSelf());
+        p924_bootstrap_verified = native::validateP2225ToP924Bootstrap(getSelf());
+        if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified ||
+            p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified) {
+            if (!mNativeHooks.installLegacyLogin(logger) || !mNativeHooks.installLegacyWorld(logger)) return false;
         }
 #endif
     } catch (...) {
@@ -3559,10 +3510,9 @@ bool MagicStar::installHooks() {
         std::scoped_lock lock(mIngressMutex);
         if (isStopping()) return false;
         const bool shared_hooks_ready = mNativeHooks.legacyWorldInstalled();
-        mLatestLoginReady.store(
-            latest_login_requested && (!latest_world_requested || latest_world_verified),
-            std::memory_order_release);
-        mP2193LoginReady.store(shared_hooks_ready && p2193_login_requested,
+        mLatestLoginReady.store(shared_hooks_ready && latest_world_verified,
+                                std::memory_order_release);
+        mP2193LoginReady.store(shared_hooks_ready && p2193_bootstrap_verified,
                               std::memory_order_release);
         mLatestStartGameReady.store(shared_hooks_ready && latest_world_verified,
                                    std::memory_order_release);
@@ -3570,20 +3520,19 @@ bool MagicStar::installHooks() {
                                   std::memory_order_release);
         mP975BootstrapReady.store(shared_hooks_ready && p975_bootstrap_verified, std::memory_order_release);
         mP944BootstrapReady.store(shared_hooks_ready && p944_bootstrap_verified, std::memory_order_release);
+        mP924BootstrapReady.store(shared_hooks_ready && p924_bootstrap_verified, std::memory_order_release);
     }
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    logger.info("MagicStar latest_login stage={}", mLatestLoginReady.load(std::memory_order_acquire) ? "ready" : "unavailable");
-    logger.info("MagicStar latest_start_game stage={}", IsLatestWorldProtocolReady(1001) ? "ready" : "unavailable");
-    logger.info("MagicStar p2193_login stage={}", IsLatestLoginProtocolReady(2193) ? "ready" : "environment_disabled");
-    logger.info("MagicStar p975_bootstrap stage={}", IsLatestWorldProtocolReady(975) ? "ready" :
-                (p975_bootstrap_requested ? "contract_unavailable" : "environment_disabled"));
-    logger.info("MagicStar p944_bootstrap stage={}", IsLatestWorldProtocolReady(944) ? "ready" :
-                (p944_bootstrap_requested ? "contract_unavailable" : "environment_disabled"));
+    logger.info("MagicStar latest_login stage={}", IsLatestLoginProtocolReady(1001) ? "ready" : "contract_unavailable");
+    logger.info("MagicStar latest_start_game stage={}", IsLatestWorldProtocolReady(1001) ? "ready" : "contract_unavailable");
+    logger.info("MagicStar p2193_login stage={}", IsLatestLoginProtocolReady(2193) ? "ready" : "contract_unavailable");
+    logger.info("MagicStar p975_bootstrap stage={}", IsLatestWorldProtocolReady(975) ? "ready" : "contract_unavailable");
+    logger.info("MagicStar p944_bootstrap stage={}", IsLatestWorldProtocolReady(944) ? "ready" : "contract_unavailable");
+    logger.info("MagicStar p924_bootstrap stage={}", IsLatestWorldProtocolReady(924) ? "ready" : "contract_unavailable");
     logger.info("MagicStar p2168_bootstrap stage={}",
-                IsLatestWorldProtocolReady(2168) ? "ready" :
-                (p2168_bootstrap_requested ? "contract_unavailable" : "environment_disabled"));
-    bool const movementProbeRequested = latestMovementProbeEnvironmentEnabled();
+                IsLatestWorldProtocolReady(2168) ? "ready" : "contract_unavailable");
+    bool const movementProbeRequested = native::DiagnosticRequested("MAGICSTAR_LATEST_P1001_MOVEMENT_PROBE");
     bool movementProbeReady = movementProbeRequested && mLatestLoginReady.load(std::memory_order_acquire)
         && mLatestStartGameReady.load(std::memory_order_acquire);
     if (movementProbeReady) {
@@ -4090,7 +4039,7 @@ bool MagicStar::enable() {
         (void)activated;
     }
 
-    logger.info("MagicStar enabled: canonical p{}, cross-version adapters pending, Ping untouched", kCanonicalProtocol);
+    logger.info("MagicStar enabled: canonical p{}", kCanonicalProtocol);
     return true;
 }
 

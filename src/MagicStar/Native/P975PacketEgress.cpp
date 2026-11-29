@@ -7,27 +7,28 @@
 #include "MagicStar/Native/P975ItemAccess.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2168OptionalBootstrap.h"
-#include "MagicStar/PacketAdapters/P975Actor.h"
-#include "MagicStar/PacketAdapters/P975AvailableCommands.h"
-#include "MagicStar/PacketAdapters/P975Biome.h"
-#include "MagicStar/PacketAdapters/P975BlockActor.h"
-#include "MagicStar/PacketAdapters/P975Camera.h"
-#include "MagicStar/PacketAdapters/P975Catalogs.h"
-#include "MagicStar/PacketAdapters/P975Environment.h"
-#include "MagicStar/PacketAdapters/P975Gameplay.h"
-#include "MagicStar/PacketAdapters/P975InitialWorld.h"
-#include "MagicStar/PacketAdapters/P975ItemRegistry.h"
-#include "MagicStar/PacketAdapters/P975ItemStack.h"
-#include "MagicStar/PacketAdapters/P975LevelEvent.h"
-#include "MagicStar/PacketAdapters/P975NativeBootstrap.h"
-#include "MagicStar/PacketAdapters/P975PacketRoutes.h"
-#include "MagicStar/PacketAdapters/P975PlayerPresentation.h"
-#include "MagicStar/PacketAdapters/P975ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P975Sound.h"
-#include "MagicStar/PacketAdapters/P975StartGame.h"
-#include "MagicStar/PacketAdapters/P975World.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2168/P2168OptionalBootstrap.h"
+#include "MagicStar/PacketAdapters/P2193/P2193GearContent.h"
+#include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975AvailableCommands.h"
+#include "MagicStar/PacketAdapters/P975/P975Biome.h"
+#include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
+#include "MagicStar/PacketAdapters/P975/P975Camera.h"
+#include "MagicStar/PacketAdapters/P975/P975Catalogs.h"
+#include "MagicStar/PacketAdapters/P975/P975Environment.h"
+#include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
+#include "MagicStar/PacketAdapters/P975/P975InitialWorld.h"
+#include "MagicStar/PacketAdapters/P975/P975ItemRegistry.h"
+#include "MagicStar/PacketAdapters/P975/P975ItemStack.h"
+#include "MagicStar/PacketAdapters/P975/P975LevelEvent.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
+#include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
+#include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P975/P975Sound.h"
+#include "MagicStar/PacketAdapters/P975/P975StartGame.h"
+#include "MagicStar/PacketAdapters/P975/P975World.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/deps/core/utility/BinaryStream.h"
@@ -87,6 +88,14 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::PlayerEquipment: return binding && ConvertP2225InventoryToP975(P975InventoryPacket::MobEquipment, body, target, items) == Inventory::Converted;
     case Id::MobArmorEquipment: return binding && ConvertP2225InventoryToP975(P975InventoryPacket::ArmourEquipment, body, target, items) == Inventory::Converted;
     case Id::CreativeContent: return binding && ConvertP2225CreativeContentToP975(body, *binding, target) == Inventory::Converted;
+    case Id::CompletedUsingItem:
+        return ProjectCompletedItemUse(body, target, [&](auto item) {
+            return binding ? binding->TargetId(item) : std::nullopt;
+        });
+    case Id::ActorEvent:
+        return ProjectActorEvent(body, target, ActorEventPosition::Optional, [&](auto item) {
+            return binding ? binding->TargetId(item) : std::nullopt;
+        }, p975_gameplay::actorEvent);
     case Id::ItemStackResponse: return ConvertP2225ItemStackResponseBodyToP975(body, target) == Inventory::Converted;
     case Id::CameraPresets: return ConvertP2225CameraPresetsToP975(body, target) == CameraPresetsStatus::Converted;
     case Id::CameraSpline: return ConvertP2225CameraSplineToP975(body, target) == CameraPresetsStatus::Converted;
@@ -191,6 +200,14 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         };
         const auto body = std::string_view(stream.mBuffer);
         std::string target;
+        if (id == Id::UpdateEquip || id == Id::UpdateTrade) {
+            const auto& binding = selected.p975_item_binding;
+            if (binding && (id == Id::UpdateEquip ? ValidateLegacyUpdateEquip(body, *binding) :
+                ValidateLegacyUpdateTrade<ProjectP2225BlockNetworkIdToP975>(body, *binding))) {
+                if (current()) origin(source, packet, subId);
+            } else omit();
+            return;
+        }
         if (id == Id::StartGame) {
             const auto& start = static_cast<StartGamePacket const&>(packet);
             if (!ConvertStartGame(body, start, target)) { reject(); return; }

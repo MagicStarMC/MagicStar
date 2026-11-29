@@ -3,7 +3,7 @@
 
 namespace magicstar::tests::fixtures {
 
-// Captured AddActor body (2225 -> 2193), with the packet header removed.
+// AddActor (2225 -> 2193), with the packet header removed.
 // SHA-256: 59760e83e123d2b38f2595141af5ff8ef725f1bd1b95adcd5a64c4508db958e9
 inline constexpr char kChestMinecartAddActorBody[] =
     "\xfd\xff\xff\xff\x3f\x02\x18\x6d\x69\x6e\x65\x63\x72\x61\x66\x74"

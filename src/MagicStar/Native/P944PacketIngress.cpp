@@ -4,19 +4,20 @@
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/LoadedBlockAccess.h"
 #include "MagicStar/Native/P944ItemAccess.h"
-#include "MagicStar/PacketAdapters/P1001Ingress.h"
-#include "MagicStar/PacketAdapters/P975Actor.h"
-#include "MagicStar/PacketAdapters/P975BlockActor.h"
-#include "MagicStar/PacketAdapters/P975NativeBootstrap.h"
-#include "MagicStar/PacketAdapters/P975PacketRoutes.h"
-#include "MagicStar/PacketAdapters/P944Input.h"
-#include "MagicStar/PacketAdapters/P975PlayerPresentation.h"
-#include "MagicStar/PacketAdapters/P975ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P975Sound.h"
-#include "MagicStar/PacketAdapters/P944ChunkDelivery.h"
-#include "MagicStar/PacketAdapters/P975ChunkDelivery.h"
-#include "MagicStar/PacketAdapters/P2225Animate.h"
-#include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
+#include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
+#include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
+#include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
+#include "MagicStar/PacketAdapters/P944/P944Input.h"
+#include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
+#include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P975/P975Sound.h"
+#include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P975/P975ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
 
 namespace magicstar {
 
@@ -25,6 +26,9 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     using namespace packet_adapters;
     using Status = NetworkPeer::DataStatus;
     const auto& selected = snapshot.connection;
+    const auto target = selected.protocol == 924 ? Legacy924Or944::P924 : Legacy924Or944::P944;
+    const bool is924 = target == Legacy924Or944::P924;
+    const auto project = is924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944;
     const auto reject = [&] {
         RejectLatestIngressSelection(selected);
         return Status::BrokenData;
@@ -36,26 +40,27 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     if (id == 1 || id == 193) return reject();
     const auto discard = [&] {
         static native::LegacyPacketObservation observation;
-        observation.note(getSelf(), 944, id, "request_discarded");
+        observation.note(getSelf(), selected.protocol, id, "request_discarded");
         return Status::NoData;
     };
     const auto route = ClassifyP975ClientPacket(id);
-    if (*header != id || route == P975ClientRoute::Discard) return discard();
+    if (*header != id || route == P975ClientRoute::Discard || (is924 && IsP944OnlyPacket(id))) return discard();
 
     const auto runtime = snapshot.player_runtime_id.value_or(0);
     const auto current = [&] {
         const auto* record = FindLegacyWorldRecord(selected.connection_identity, selected);
-        if (!record || record->p944_inventory.binding() != selected.p944_item_binding) return false;
+        if (!record || record->p944_inventory.binding() != selected.p944_item_binding ||
+            (selected.p944_item_binding && selected.p944_item_binding->target() != target)) return false;
         const auto& identity = record->identity;
         if (route == P975ClientRoute::Bootstrap) {
             const auto session = mSessions.lookup(identity.ownerKey);
-            return session && session->protocol == 944 && session->connectionToken == identity.connectionToken &&
+            return session && session->protocol == selected.protocol && session->connectionToken == identity.connectionToken &&
                 (session->state == SessionState::LoginForwarded || session->state == SessionState::Authenticated);
         }
         return runtime != 0 && record->startGameForwarded && record->startGameRuntimeId == runtime &&
             snapshot.authenticated_player && snapshot.authenticated_player->runtime_id == runtime &&
             record->authenticated_player == snapshot.authenticated_player &&
-            mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, 944);
+            mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol);
     };
     {
         std::scoped_lock lock(mIngressMutex);
@@ -94,17 +99,22 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     case 175:
         accepted = ConvertP944SubChunkRequestToP2225(frame, converted) == P2225ChunkConversionStatus::Converted;
         break;
+    case 27:
+        bodyOnly = true;
+        accepted = ConvertEarlyActorJumpRequest(body, converted, runtime);
+        break;
     case 30: {
         static native::LegacyPacketObservation transactionRejection;
         if (!binding) {
-            transactionRejection.note(getSelf(), 944, id, "transaction_binding_missing");
+            transactionRejection.note(getSelf(), selected.protocol, id, "transaction_binding_missing");
             break;
         }
         bodyOnly = true;
-        const auto status = ConvertP944TransactionBodyToP2225(body, converted, transaction);
+        const auto status = is924 ? ConvertP944TransactionBodyToP2225<Legacy924Or944::P924>(body, converted, transaction)
+                                  : ConvertP944TransactionBodyToP2225(body, converted, transaction);
         accepted = status == P975InventoryStatus::Converted;
         if (!accepted) {
-            transactionRejection.note(getSelf(), 944, id,
+            transactionRejection.note(getSelf(), selected.protocol, id,
                 status == P975InventoryStatus::Malformed ? "transaction_malformed" :
                 status == P975InventoryStatus::TooLarge ? "transaction_too_large" : "transaction_unsupported");
         }
@@ -113,7 +123,14 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     case 31:
         bodyOnly = true;
         accepted = binding && P1001InputNamesPlayer(id, body, runtime) &&
-            ConvertP944EquipmentBodyToP2225(body, converted, itemAccess) == P975InventoryStatus::Converted;
+            (is924 ? ConvertP944EquipmentBodyToP2225<Legacy924Or944::P924>(body, converted, itemAccess)
+                   : ConvertP944EquipmentBodyToP2225(body, converted, itemAccess)) == P975InventoryStatus::Converted;
+        break;
+    case 36:
+        bodyOnly = is924;
+        preserve = !is924;
+        accepted = is924 ? ConvertP924PlayerActionToP2225(body, converted, runtime)
+                         : ValidateP975PlayerRequest(id, body, runtime);
         break;
     case 19:
         accepted = P1001InputNamesPlayer(id, body, runtime) &&
@@ -129,7 +146,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         break;
     case 56:
         bodyOnly = true;
-        accepted = ConvertP975BlockActorDataToP2225(body, converted) == P975BlockActorStatus::kConverted;
+        accepted = is924 ? ConvertP924BlockActorToP2225(body, converted)
+                         : ConvertP975BlockActorDataToP2225(body, converted) == P975BlockActorStatus::kConverted;
         break;
     case 93:
         bodyOnly = true;
@@ -138,7 +156,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         break;
     case 147:
         accepted = binding && convertP1001ItemStackRequestFrameToP2225(frame, converted, nullptr,
-            stackItem, ProjectP2225BlockToP944) == ItemStackRequestConversionStatus::Converted;
+            stackItem, project, is924 ? 63 : 66) == ItemStackRequestConversionStatus::Converted;
         break;
     case 123:
         // Only 975 writes the absent FireAtPosition marker. Convert through
@@ -148,12 +166,13 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
             withAbsentPosition.push_back('\0');
             std::size_t soundOffset = offset;
             const auto sound = wire::readVarUInt<std::uint32_t>(frame, soundOffset);
-            accepted = sound && *sound < 599 && ConvertP975LevelSoundEventFrameToP2225(
+            accepted = sound && *sound < (is924 ? 597U : 599U) && ConvertP975LevelSoundEventFrameToP2225(
                 withAbsentPosition, converted) == SoundConversionStatus::Converted;
         }
         break;
     case 144:
-        accepted = binding && ConvertP944PlayerAuthInputFrameToP2225(frame, converted, {transaction, stackItem}) == PlayerAuthInputConversionStatus::Converted;
+        accepted = binding && (is924 ? ConvertP944PlayerAuthInputFrameToP2225<Legacy924Or944::P924>(frame, converted, {transaction, stackItem})
+                                    : ConvertP944PlayerAuthInputFrameToP2225(frame, converted, {transaction, stackItem})) == PlayerAuthInputConversionStatus::Converted;
         break;
     case 323: case 340:
         preserve = true;

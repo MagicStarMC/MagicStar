@@ -1,6 +1,6 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewInventoryPublication.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewInventoryPublication.h"
 
 #include <cstddef>
 #include <iostream>

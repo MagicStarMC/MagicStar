@@ -3,32 +3,33 @@
 #if defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/ItemRegistryAccess.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
-#include "MagicStar/PacketAdapters/P1001AnvilDamage.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P1001InventoryTransaction.h"
-#include "MagicStar/PacketAdapters/P1001ItemStackRequest.h"
-#include "MagicStar/PacketAdapters/P2225ActorData.h"
-#include "MagicStar/PacketAdapters/P2225AddActor.h"
-#include "MagicStar/PacketAdapters/P2225AddItemActor.h"
-#include "MagicStar/PacketAdapters/P2225Animate.h"
-#include "MagicStar/PacketAdapters/P2225BlockProjection.h"
-#include "MagicStar/PacketAdapters/P2225BlockUpdates.h"
-#include "MagicStar/PacketAdapters/P2225CameraPresets.h"
-#include "MagicStar/PacketAdapters/P2225ChunkDelivery.h"
-#include "MagicStar/PacketAdapters/P2225CraftingData.h"
-#include "MagicStar/PacketAdapters/P2225CreativeContent.h"
-#include "MagicStar/PacketAdapters/P2225InitialWorldToP2168.h"
-#include "MagicStar/PacketAdapters/P2225Inventory.h"
-#include "MagicStar/PacketAdapters/P2225PlayerAuthInput.h"
-#include "MagicStar/PacketAdapters/P2225PlayerList.h"
-#include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
-#include "MagicStar/PacketAdapters/P2225ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P2225Sound.h"
-#include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
-#include "MagicStar/PacketAdapters/P2225StartGameToP2168.h"
-#include "MagicStar/PacketAdapters/PacketWire.h"
-#include "MagicStar/PacketAdapters/P2168ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P2168StartGame.h"
+#include "MagicStar/PacketAdapters/P1001/P1001AnvilDamage.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
+#include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockProjection.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockUpdates.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CameraPresets.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CraftingData.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CreativeContent.h"
+#include "MagicStar/PacketAdapters/P2225/P2225InitialWorldToP2168.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Inventory.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerAuthInput.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerList.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Sound.h"
+#include "MagicStar/PacketAdapters/P2225/P2225StartGameToP1001.h"
+#include "MagicStar/PacketAdapters/P2225/P2225StartGameToP2168.h"
+#include "MagicStar/PacketAdapters/Common/PacketWire.h"
+#include "MagicStar/PacketAdapters/P2168/P2168ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P2168/P2168StartGame.h"
+#include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
 
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
@@ -80,7 +81,7 @@ namespace magicstar::native {
 
 bool validateP2225ToP2168Bootstrap(ll::mod::NativeMod& mod) {
   using ResourceStatus = packet_adapters::ResourcePackConversionStatus;
-  const char* phase = "source_registry";
+  const char* phase = "world";
   auto rejected = [&] {
     mod.getLogger().warn(
         "MagicStar p2168_bootstrap stage=native_contracts_rejected phase={}",
@@ -88,7 +89,6 @@ bool validateP2225ToP2168Bootstrap(ll::mod::NativeMod& mod) {
     return false;
   };
   try {
-    if (!validateP2225BlockRegistry(mod)) return rejected();
     auto level = ll::service::getLevel();
     if (!level) return rejected();
     const auto directory = mod.getDataDir() / "p2168-bootstrap-abi";
@@ -249,6 +249,42 @@ bool validateP2225ToP2168Bootstrap(ll::mod::NativeMod& mod) {
   } catch (...) {
     return rejected();
   }
+}
+
+bool validateP2225ToP2193Startup(ll::mod::NativeMod& mod) {
+    try {
+        auto level = ll::service::getLevel();
+        if (!level || level->getLevelData().getBaseGameVersion().mSemVersion->asString() != "*") {
+            return false;
+        }
+        auto source = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
+        auto roundtrip = MinecraftPackets::createPacket(MinecraftPacketIds::StartGame);
+        if (!source || !roundtrip || source->getId() != MinecraftPacketIds::StartGame ||
+            roundtrip->getId() != MinecraftPacketIds::StartGame) return false;
+        auto& startGame = static_cast<StartGamePacket&>(*source);
+        auto& version = startGame.mSettings->mBaseGameVersion.get();
+        version.mSemVersion->mValidVersion = true;
+        version.mSemVersion->mAnyVersion = true;
+        version.mNeverCompatible = false;
+        startGame.mBlockNetworkIdsAreHashes = true;
+        startGame.mServerEnabledClientSideGeneration = false;
+        BinaryStream body;
+        source->write(body);
+        ReadOnlyBinaryStream input(std::string_view(body.mBuffer), false);
+        if (!roundtrip->_read(input) || input.mHasOverflowed || input.mReadPointer != body.mBuffer.size()) {
+            return false;
+        }
+        BinaryStream reencoded;
+        roundtrip->write(reencoded);
+        std::string projected;
+        if (reencoded.mBuffer != body.mBuffer ||
+            packet_adapters::ConvertP2225StartGameToP2193(body.mBuffer, projected) !=
+                packet_adapters::StartGameConversionStatus::Converted) return false;
+        mod.getLogger().info("MagicStar p2193_start_game stage=native_factory_verified");
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 namespace {
@@ -1741,7 +1777,7 @@ bool probeP2225ToP2168InitialWorld(ll::mod::NativeMod& mod) {
 bool validateP2225ToP1001Startup(ll::mod::NativeMod& mod) {
     if (!validateLatestResourcePacksAbi(mod) || !validateLatestPlayerAuthInputAbi(mod) || !validateLatestChunkAbi(mod)
         || !validateLatestInventoryAbi(mod) || !validateLatestPlayerMovementAbi(mod) || !validateLatestPlayerListAbi(mod)
-        || !validateLatestInventoryTransactionAbi(mod) || !validateP2225BlockRegistry(mod)) { return false; }
+        || !validateLatestInventoryTransactionAbi(mod)) { return false; }
     try {
         // Latest ingress forwards LoadingScreenEnd unchanged; verify the native codec.
         for (auto body : {std::string_view("\x04\x00", 2),

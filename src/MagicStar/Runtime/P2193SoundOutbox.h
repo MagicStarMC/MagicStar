@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/P2193Sound.h"
+#include "MagicStar/PacketAdapters/P2193/P2193Sound.h"
 
 #include <cstddef>
 #include <cstdint>

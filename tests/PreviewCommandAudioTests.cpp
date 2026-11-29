@@ -1,5 +1,5 @@
-#include "MagicStar/PacketAdapters/PreviewCommandEditors.h"
-#include "MagicStar/PacketAdapters/PreviewTransferAudio.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewCommandEditors.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewTransferAudio.h"
 
 #include <stdexcept>
 #include <string>

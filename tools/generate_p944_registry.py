@@ -129,14 +129,14 @@ def pinned_public(path):
     return payload
 
 
-def target_blocks(path):
-    with gzip.GzipFile(fileobj=io.BytesIO(pinned_public(path))) as stream:
+def decode_palette(payload, state_count, name_count):
+    with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
         payload = stream.read(blocks.MAX_BYTES + 1)
     items.require(len(payload) <= blocks.MAX_BYTES, "expanded palette budget")
     root = PaletteReader(payload).root()
     items.require(set(root) == {"blocks"} and root["blocks"][0] == 9, "palette root")
     child, rows = root["blocks"][1]
-    items.require(child == 10 and len(rows) == 15846, "palette row count")
+    items.require(child == 10 and len(rows) == state_count, "palette row count")
     states = []
     for row in rows:
         items.require(row["name"][0] == 8 and row["states"][0] == 10
@@ -151,8 +151,12 @@ def target_blocks(path):
                       "public assigned ID differs from canonical hash")
         states.append(blocks.BlockState(name, properties, 18168865, assigned, raw_hash))
     items.require(len({s.assigned_id for s in states}) == len(states)
-                  and len({s.name for s in states}) == 1322, "target identity counts")
+                  and len({s.name for s in states}) == name_count, "target identity counts")
     return states
+
+
+def target_blocks(path):
+    return decode_palette(pinned_public(path), 15846, 1322)
 
 
 def item_facts(public, native):

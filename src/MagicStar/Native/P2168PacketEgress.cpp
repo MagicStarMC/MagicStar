@@ -2,42 +2,43 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/LegacyPacketObservation.h"
-#include "MagicStar/PacketAdapters/LegacyOptionalPackets.h"
+#include "MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/LegacyLocatorBar.h"
 #include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2225ActorData.h"
-#include "MagicStar/PacketAdapters/P2225AddActor.h"
-#include "MagicStar/PacketAdapters/P2225AddItemActor.h"
-#include "MagicStar/PacketAdapters/P2225Animate.h"
-#include "MagicStar/PacketAdapters/P2225CameraPresets.h"
-#include "MagicStar/PacketAdapters/P2225PlayerList.h"
-#include "MagicStar/PacketAdapters/P2225PlayerMovement.h"
-#include "MagicStar/PacketAdapters/BootstrapControl.h"
-#include "MagicStar/PacketAdapters/P2168Actor.h"
-#include "MagicStar/PacketAdapters/P2168AttributeLayer.h"
-#include "MagicStar/PacketAdapters/P2168AvailableCommands.h"
-#include "MagicStar/PacketAdapters/P2168BlockActorData.h"
-#include "MagicStar/PacketAdapters/P2168BossEvent.h"
-#include "MagicStar/PacketAdapters/P2168CreativeContent.h"
-#include "MagicStar/PacketAdapters/P2168InventoryEgress.h"
-#include "MagicStar/PacketAdapters/P2168LegacyTelemetry.h"
-#include "MagicStar/PacketAdapters/P2168LevelEvent.h"
-#include "MagicStar/PacketAdapters/P2168Map.h"
-#include "MagicStar/PacketAdapters/P2168NativeBootstrap.h"
-#include "MagicStar/PacketAdapters/P2168OptionalBootstrap.h"
-#include "MagicStar/PacketAdapters/P2168PlayerSkin.h"
-#include "MagicStar/PacketAdapters/P2168PositionTracking.h"
-#include "MagicStar/PacketAdapters/P2168PrimitiveShapes.h"
-#include "MagicStar/PacketAdapters/P2168ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P2168Sound.h"
-#include "MagicStar/PacketAdapters/P2168TerrainEgress.h"
-#include "MagicStar/PacketAdapters/P2168UpdateEquip.h"
-#include "MagicStar/PacketAdapters/P2168UpdateTrade.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CameraPresets.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerList.h"
+#include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
+#include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Actor.h"
+#include "MagicStar/PacketAdapters/P2168/P2168AttributeLayer.h"
+#include "MagicStar/PacketAdapters/P2168/P2168AvailableCommands.h"
+#include "MagicStar/PacketAdapters/P2168/P2168BlockActorData.h"
+#include "MagicStar/PacketAdapters/P2168/P2168BossEvent.h"
+#include "MagicStar/PacketAdapters/P2168/P2168CreativeContent.h"
+#include "MagicStar/PacketAdapters/P2168/P2168InventoryEgress.h"
+#include "MagicStar/PacketAdapters/P2168/P2168LegacyTelemetry.h"
+#include "MagicStar/PacketAdapters/P2168/P2168LevelEvent.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Map.h"
+#include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P2168/P2168OptionalBootstrap.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PlayerSkin.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PositionTracking.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PrimitiveShapes.h"
+#include "MagicStar/PacketAdapters/P2168/P2168ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P2168/P2168Sound.h"
+#include "MagicStar/PacketAdapters/P2168/P2168TerrainEgress.h"
+#include "MagicStar/PacketAdapters/P2168/P2168UpdateEquip.h"
+#include "MagicStar/PacketAdapters/P2168/P2168UpdateTrade.h"
+#include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -167,8 +168,7 @@ void native::SendP2168Packet(
                     static_cast<std::uint8_t>(event.mEventId), event.mData,
                     selected.item_binding.get());
           if (eventDisposition != EventDisposition::Forward) {
-            if (eventDisposition == EventDisposition::OmitWhenSpawned && skipUnadapted()) return;
-            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            if (primary && plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
             return;
           }
         }
@@ -183,6 +183,11 @@ void native::SendP2168Packet(
             static_cast<const PlayerActionPacket&>(packet).mAction !=
                 PlayerActionType::ChangeDimensionAck) {
           return;
+        }
+        if (id == MinecraftPacketIds::MobEffect) {
+          BinaryStream body;
+          packet.write(body);
+          if (!packet_adapters::ValidateP975NativeGameplayBody(28, body.mBuffer)) return;
         }
         if (id == MinecraftPacketIds::SetLastHurtBy) {
           const auto& hurt = static_cast<const SetLastHurtByPacket&>(packet);
@@ -218,8 +223,7 @@ void native::SendP2168Packet(
           if (!selected.item_binding ||
               !packet_adapters::IsP2168CompletedItemUse(
                   use.mItemId, use.mItemUseMethod, *selected.item_binding)) {
-            if (selected.item_binding && skipUnadapted()) return;
-            plugin.rejectLatestStartGame(source, recipientSubId, selected);
+            observeOmission();
             return;
           }
         }

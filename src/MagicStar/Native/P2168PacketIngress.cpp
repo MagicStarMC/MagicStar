@@ -4,7 +4,7 @@
 #    include "MagicStar/Native/ItemRegistryAccess.h"
 #    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "MagicStar/Native/LoadedBlockAccess.h"
-#    include "MagicStar/PacketAdapters/P2168Ingress.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168Ingress.h"
 #    include "ll/api/mod/NativeMod.h"
 
 #    include <utility>

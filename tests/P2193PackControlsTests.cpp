@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P2193PackControls.h"
+#include "MagicStar/PacketAdapters/P2193/P2193PackControls.h"
 
 #include <cstdint>
 #include <stdexcept>

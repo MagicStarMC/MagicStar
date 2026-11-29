@@ -5,33 +5,39 @@ materials identified here retain their respective licenses.
 
 ## Libraries used by the Windows server plugin
 
-- **LeviLamina 26.60.9** (Copyright 2024 LeviMC). MagicStar uses the LeviLamina
-  SDK and dynamically links to `LeviLamina.dll`, which is installed separately.
-  LeviLamina's open-source portions are licensed under LGPLv3; see the
-  [upstream license statement and source](https://github.com/LiteLDev/LeviLamina/tree/v26.60.9)
+- **LeviLamina 26.60.9** (Copyright 2024 LeviMC). MagicStar uses its SDK and
+  dynamically links to `LeviLamina.dll`, which is installed separately. Its
+  open-source portions are licensed under LGPLv3. See the
+  [upstream source and license statement](https://github.com/LiteLDev/LeviLamina/tree/v26.60.9)
   and the included [GPLv3](licenses/COPYING) and [LGPLv3](licenses/COPYING.LESSER)
-  texts. Closed-source portions are subject to the separate
+  texts. Closed-source portions use the separate
   [LeviMC EULA](https://github.com/LiteLDev/LeviLamina/blob/v26.60.9/EULA.en.md).
-  MagicStar's license does not restrict replacing the library with an
-  interface-compatible modified version or reverse engineering to debug such
-  modifications. A replacement must satisfy MagicStar's loader version and ABI
-  checks.
-- **fmt 11.2.0** is statically linked. Its [MIT license and compiled-object
-  exception](licenses/fmt-MIT.txt) are included as published by upstream.
+  MagicStar's license permits replacing the library with an interface-compatible
+  version and reverse engineering to debug such modifications. A replacement
+  must satisfy the normal loader version and ABI checks.
+- **fmt 11.2.0** is statically linked. The [MIT license and compiled-object
+  exception](licenses/fmt-MIT.txt) are included.
 - **SymbolProvider 1.3.0** is statically linked. The
   [implementation file's notice](https://github.com/LiteLDev/SymbolProvider/blob/6c93ec45c8455992ee726d92df60316c8e731c44/src/SymbolProvider.cpp#L1-L12)
   places that file in the public domain without warranty and identifies its
   mingw-w64 and Microsoft `delayhlp.cpp` origins and BDSLiteLoader modifications.
-  This refers to the implementation file; it is not a repository-wide license.
 
-## Bedrock 944 data provenance
+## Bedrock 924 and 944 data provenance
 
 `P944RegistryData.h` and `P944ActorDirectory.h` use the block palette, item names,
 component metadata, and entity directory from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/tree/96e312da22655aa7081dac943d450cafbf199d63)
 commit `96e312da22655aa7081dac943d450cafbf199d63`. The generator verifies the inputs
 and cross-checks registry identities against native 2225 data. The pinned data
-tree has no standalone license or notice file; do not assume the separate
-CloudburstMC/Protocol project's Apache-2.0 license covers this data copy.
+tree predates the [Apache-2.0 license addition](https://github.com/CloudburstMC/Data/commit/34eff39b12308897574aa0f83c3a6a6f7db67610)
+in CloudburstMC/Data and has no standalone license or notice file.
+
+`P924RegistryData.h` records the block and item differences verified against
+[CloudburstMC/Data for 924](https://github.com/CloudburstMC/Data/tree/ad9bc6df5942fa61d0dacd88d24cca471fac8a79)
+commit `ad9bc6df5942fa61d0dacd88d24cca471fac8a79`. Its entity directory is byte
+identical to the pinned 944 directory and is reused. This data revision also has
+no standalone license or notice file. CloudburstMC/Protocol and gophertunnel are
+separate references for serializer facts; no source from those codecs is copied
+into the plugin or linked by it.
 
 ## Modern command catalogue protocol facts
 
@@ -58,7 +64,8 @@ CameraAimAssistCommandDefinition: Target Mode is uint8 Enum-as-Value. Both fixed
 SDKs incorrectly use Int32 for this nested field; temporary oracles explicitly correct
 only that scalar and preserve the original failed fixtures. Actual native typed writer
 and populated packet read/write checks confirm the one-byte representation. No module
-cache or upstream implementation source is modified/copied.
+cache or upstream implementation source is modified/copied. Details and limits are in
+`docs/p2168-compatibility.md`.
 
 ## p2168 StartGame protocol facts
 
@@ -69,7 +76,8 @@ and `312cf3a12c0e` (protocol2225): `minecraft/protocol/packet/start_game.go`,
 No upstream implementation code is copied. Native self-check constants are synthetic
 packet bytes produced by the two fixed SDK writers. They contain no captured player data.
 Reference and native codec agreement does not establish target registries, login, world
-or GUI compatibility.
+or GUI compatibility. Pins, hashes, rejection policy and evidence are documented in
+`docs/p2168-compatibility.md`.
 
 ## Candidate block-state projection data
 
@@ -81,8 +89,8 @@ https://creativecommons.org/publicdomain/zero/1.0/
 The generator pins both raw input hashes, independently calculates typed state hashes, and preserves
 missing target names as unavailable. The target data reports build1.26.30.31/protocol1001;1198 actual
 1.26.30.5 state-ID observations corroborate a subset, not complete exact-build equivalence. The table
-and lookup are used only by the isolated latest1001 canary for selected terrain/update/item fields.
-Production admission stays unchanged. No upstream implementation code is copied.
+and lookup provide selected terrain, update, and item fields for protocol 1001.
+No upstream implementation code is copied.
 
 The block-update adapter independently follows fixed gophertunnel1001 commit6353c49b and Mojang2225
 commit0879ab5c4c70be1bd520e32a8c49ea4a155616d6: UpdateBlockPacketPayload,
@@ -91,29 +99,25 @@ BlockPos JSON. It preserves positions, flags and sync identities while projectin
 The existing inventory ItemInstance uses the same unsigned block-ID field; zero stays a non-block sentinel.
 Native populated guards and reference agreement do not prove signed client world/rendering compatibility.
 
-`P2193BlockProjectionData.h` is derived from CloudburstMC/Data's `block_palette.nbt`
-at [protocol 2225](https://github.com/CloudburstMC/Data/tree/8754b101680c9235fbf18e6c6072d5e35c5805ff)
-and [protocol 2193](https://github.com/CloudburstMC/Data/tree/659ce1e2eee3a67045693f4fd5515c6ccf571953).
-Attribution: CloudburstMC/Data contributors. The generator converts typed states
-and network IDs into C++ projection tables, omits identity rows, and adds
-explicit terrain-only replacements. The upstream palettes are licensed under
-[Apache-2.0](licenses/CloudburstMC-Data-APACHE-2.0.txt); neither pinned revision
-contains a separate upstream `NOTICE` file.
-
-Assigned IDs and state identities were checked against native BDS and
-AllayMC/BedrockData's `block_states.json` for
-[1.26.60.6](https://github.com/AllayMC/BedrockData/tree/915f9fc8185af45955c1f8aa9d30abfe52d99384)
-and [1.26.50.5](https://github.com/AllayMC/BedrockData/tree/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f),
-published under [CC0-1.0](https://github.com/AllayMC/BedrockData/blob/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f/LICENSE).
-The table does not contain Cloudburst or Allay implementation code.
+`P2193BlockProjectionData.h` contains generated network-ID facts from the same native BDS source
+registry. The comparison uses the CloudburstMC/Data `block_palette.nbt` revisions for
+[2225](https://github.com/CloudburstMC/Data/tree/8754b101680c9235fbf18e6c6072d5e35c5805ff)
+and [2193](https://github.com/CloudburstMC/Data/tree/659ce1e2eee3a67045693f4fd5515c6ccf571953).
+Attribution: CloudburstMC/Data contributors. The generator turns typed states
+and network IDs into C++ projection tables, omits identity rows, and supplies
+terrain-only substitutes. These revisions use [Apache-2.0](licenses/CloudburstMC-Data-APACHE-2.0.txt)
+and contain no separate upstream `NOTICE` file. Assigned IDs and state identities
+were checked against native BDS and the [AllayMC/BedrockData](https://github.com/AllayMC/BedrockData)
+block-state catalogues ([CC0-1.0](https://github.com/AllayMC/BedrockData/blob/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f/LICENSE)).
+The tables do not incorporate upstream implementation code.
 
 ## JSPrismarine item and entity registry data
 
-`P2193ItemRegistryData.h` uses network IDs and item order from JSPrismarine's
-[`@jsprismarine/bedrock-data` package](https://github.com/JSPrismarine/JSPrismarine/tree/52e602487e73841c698e18fa129be7aa402db74c/packages/bedrock-data)
-captures for protocols 2225 and 2193. The published entity capture was also used
-to corroborate the 2193 entity catalogue. Copyright (c) 2026 JSPrismarine
-Contributors. The package offers MIT or MPL-2.0; MagicStar uses the
+`P2193ItemRegistryData.h` uses item order and network IDs from
+[`@jsprismarine/bedrock-data`](https://github.com/JSPrismarine/JSPrismarine/tree/52e602487e73841c698e18fa129be7aa402db74c/packages/bedrock-data)
+captures for protocols 2225 and 2193. The published entity capture also
+corroborates the 2193 entity catalogue. Copyright (c) 2026 JSPrismarine
+Contributors. The package offers MIT or MPL-2.0. MagicStar uses the
 [MIT terms](licenses/JSPrismarine-MIT.txt) for this material.
 
 ## Player-list and skin protocol references
@@ -125,8 +129,7 @@ names. PocketMine BedrockProtocol commit `8eb5a390a8d913ee54b97ac71f42899ecbb5c4
 (LGPL-3.0-or-later), `src/PlayerListPacket.php` and `src/ProtocolInfo.php`, independently confirms
 protocol1001 roster colour encoding. pmmp/Color commit `469b29b63e463767a3e90efb4f3d3defc3c3da2e`
 defines the referenced ARGB integer layout. No Java/PHP implementation source is copied or linked.
-Go ARGB naming alone is not
-used to reverse roster colour bytes. Native authentication and skin trust remain authoritative;
+Go ARGB naming alone is not used to reverse roster colour bytes. Native authentication and skin trust remain authoritative;
 serializer guards do not prove real skin rendering or signed player initialization.
 
 ## Sandertv/gophertunnel
@@ -206,7 +209,7 @@ original module cache are retained. Generated source hashes and the local replac
 build artifacts; tracked dependency files remain unchanged. The upstream MIT notice below covers this derivative.
 
 Modern-auth protocol context was also checked against MiNET documentation at commit
-`3fe6c52cc1edfb1b70faeab7240299930d86bef9`. No MiNET implementation or CPAL code
+`3fe6c52cc1edfb1b70faeab7240299930d86bef9`, `docs/bedrock-authentication.md`. No MiNET implementation or CPAL code
 is copied. Native BDS acceptance remains an observed runtime requirement, not a conclusion from those documents.
 
 MagicStar's value-free p1001 bootstrap reference packet catalog and independent reference body codec use
@@ -252,13 +255,13 @@ protocol metadata, packet ID/name, and packet schema information from:
 - Diagnostics schema paths: `minecraft/protocol/packet/server_bound_diagnostics.go`, `minecraft/protocol/memory_category.go`
 - License: MIT
 
-The first three schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
+The first three listed schema files and the ID 8 `resource_pack_client_response.go` file are byte-identical at
 the two pinned commits. The ID 84 `resource_pack_chunk_request.go` file has an explicit signedness and
 IO-method difference: p975 uses a `uint32` chunk index with `io.Uint32`, while p1001 uses an `int32` chunk
 index with `io.Int32`. MagicStar's codec is an independent implementation based on the schema information;
 no gophertunnel implementation source code is copied. The upstream license text follows once below.
 
-For packet framing and plain batch envelope reference, `packet.go` is byte-identical at both pinned
+For the packet framing and plain batch envelope reference, `packet.go` is byte-identical at both pinned
 commits (Git blob `b2c986b9f4c0fdd6ccbec292398afb5f1c0dfb23`). `compression.go` and
 `network_settings.go` are also shared, with blobs `7d0641a021f1d42d1ca37875d887f006871b528f` and
 `98c27ef8fc08d39e094d144d824be10fb0e13519`. The encoder implementations are different: p975 blob
@@ -386,7 +389,7 @@ primitive EAS encodings conflict with native measurements and are not used for o
 The adapter preserves native strings/colour bytes and adds neutral noise defaults; client effects remain unverified.
 
 The authcheck owned SDK copy also corrects the pinned `protocol/attribute_layer.go` primitive marshaler to match
-the measured native operation strings and four int32 colour components. Existing upstream fields remain for
+H22's measured native operation strings and four int32 colour components. Existing upstream fields remain for
 source compatibility; only this client copy's wire fields are used. Local concrete packet controls gate diagnostic
 world commands before authorization. No upstream cache or native authentication code is changed, and no renderer
 or full-world acceptance follows from these codec controls.
@@ -405,7 +408,8 @@ The coordinator keeps credentials out of receipts and leaves BDS online authenti
 The isolated p2168 selected packet identity metadata uses gophertunnel commit
 `b36ddade9b46092f7520c4bc5d0cf0ae00c69e31`, protocol2168/version1.26.40. Its info/ID paths and concrete packet
 source paths pin thirteen reference-only rows; no packet bodies are copied, no complete coverage is inferred,
-and runtime admission remains unchanged. The same upstream MIT attribution applies.
+and runtime admission remains unchanged. Source hashes and proof boundaries are recorded in
+the development evidence ledger. The same upstream MIT attribution applies.
 
 MIT License
 

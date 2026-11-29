@@ -1,6 +1,6 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewBoundedCollections.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewBoundedCollections.h"
 
 #include <cstdint>
 #include <iostream>
