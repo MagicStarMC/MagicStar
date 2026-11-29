@@ -87,7 +87,8 @@ NetworkPeer::DataStatus native::receiveIngress(
     return status;
   }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-  auto captured = plugin.CaptureLatestIngressSelection(&peer);
+  bool observeFirstFrame;
+  auto captured = plugin.CaptureLatestIngressSelection(&peer, observeFirstFrame);
   const bool legacyInventory = captured.protocol == 2168 || captured.protocol == 2193;
   const bool observeInventory = legacyInventory && plugin.InventoryObservationEnabled();
   const bool observeBodies = plugin.InventoryRequestBodyObservationEnabled();
@@ -112,7 +113,7 @@ NetworkPeer::DataStatus native::receiveIngress(
       }
       return status;
     }
-    plugin.observeIngress(&peer, outData, captured);
+    if (observeFirstFrame) plugin.observeIngress(&peer, outData, captured);
     std::optional<packet_adapters::InventoryRequestObservation> inventory;
     if (observeInventory) inventory.emplace();
     std::string sourceBody;

@@ -75,6 +75,8 @@ class NativeMod;
 
 namespace magicstar {
 
+class TranslationCache;
+
 namespace native {
 struct BroadcastTerrainReuse;
 struct PacketSend;
@@ -174,6 +176,7 @@ using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
 
 struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     LatestStartGameDisposition disposition = LatestStartGameDisposition::PassOriginal;
+    bool observeJoinSends = false;
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
     P975InventoryState::BindingPtr p975_item_binding;
     P944InventoryState::BindingPtr p944_item_binding;
@@ -308,7 +311,7 @@ public:
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
     bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
-        BatchedNetworkPeer const*);
+        BatchedNetworkPeer const*, bool& observeFirstFrame);
     void RejectLatestIngressSelection(
         LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection SelectLatestConnection(NetworkIdentifier const&);
@@ -330,7 +333,7 @@ public:
     void SendP2168Recipes(
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
-    void observeLatestJoinSend(NetworkIdentifier const&, LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
+    void observeLatestJoinSend(LatestConnectionSelection const&, MinecraftPacketIds) noexcept;
     [[nodiscard]] bool MixedBlockObservationEnabled() const noexcept;
     [[nodiscard]] bool InventoryObservationEnabled() const noexcept;
     [[nodiscard]] std::optional<LatestConnectionSelection> CaptureNativeInventoryFeedback(
@@ -472,6 +475,9 @@ private:
     IngressLedger mIngressConnections;
     std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    void configureTranslationCache();
+    bool IsCurrentLegacyWorldSelection(NetworkIdentifier const&, LatestConnectionSelection const&);
+    std::unique_ptr<TranslationCache> mTranslationCache;
     void PublishLatestPlayerConnect(
         LatestConnectionSelection const&, std::optional<AuthenticatedPlayerIdentity>);
     bool armLatestLogin(SessionIdentity const& identity,

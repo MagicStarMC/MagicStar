@@ -5,6 +5,7 @@ local runtime_sources = {
     path.join(src, "MagicStar/ProtocolRegistry.cpp"),
     path.join(suites, "ProtocolRegistryTests.cpp"),
     path.join(suites, "SessionMapTests.cpp"),
+    path.join(suites, "TranslationCacheTests.cpp"),
     path.join(suites, "ConnectionProtocolRoutesTests.cpp"),
     path.join(suites, "HookLifecycleTests.cpp"),
     path.join(suites, "InventoryBootstrapTests.cpp"),

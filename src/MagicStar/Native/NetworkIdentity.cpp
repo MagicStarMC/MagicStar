@@ -2,6 +2,9 @@
 
 #include "mc/network/NetworkIdentifier.h"
 
+#include <charconv>
+#include <string_view>
+
 namespace magicstar::native {
 
 SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
@@ -22,6 +25,23 @@ SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
         "type:" + std::to_string(static_cast<int>(source.mType)) + ":" + serialized,
         endpoint,
     };
+}
+
+bool matchesSessionIdentity(NetworkIdentifier const& source, const SessionIdentity& expected) {
+    if (source.mType != NetworkIdentifier::Type::RakNet) return sessionIdentity(source) == expected;
+    const auto& guid = source.mGuid;
+    const auto sameNumber = [](std::string_view recorded, auto number) {
+        char text[32];
+        const auto converted = std::to_chars(text, text + sizeof(text), number);
+        return recorded == std::string_view(text, static_cast<std::size_t>(converted.ptr - text));
+    };
+    constexpr std::string_view prefix = "raknet:";
+    const std::string_view owner = expected.ownerKey;
+    if (!owner.starts_with(prefix) || !sameNumber(owner.substr(prefix.size()), guid.g)) return false;
+    const std::string_view token = expected.connectionToken;
+    const auto separator = token.rfind('#');
+    return separator != token.npos && sameNumber(token.substr(separator + 1), guid.systemIndex) &&
+           token.substr(0, separator) == source.getIPAndPort();
 }
 
 #if (defined(MAGICSTAR_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_P1001_LOGIN_CANARY_BUILD) \

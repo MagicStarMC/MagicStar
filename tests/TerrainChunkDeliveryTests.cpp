@@ -1,7 +1,11 @@
 #include "MagicStar/Native/MixedBlockSubmission.h"
+#include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P975/P975ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P2168/P2168TerrainEgress.h"
 #include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
 #include "MagicStar/PacketAdapters/P2225/P2225BlockUpdateConversion.h"
+#include "MagicStar/PacketAdapters/P2225/P2225SubChunkBody.h"
+#include "MagicStar/Runtime/TranslationCache.h"
 
 #include <optional>
 #include <stdexcept>
@@ -211,10 +215,141 @@ void checkPaletteTargetScratch() {
           "local palette storage cannot hide a missing mapping in the second layer");
 }
 
+void checkLegacySubChunkEnvelope() {
+  constexpr std::uint32_t air = 0xdbf44120U;
+  // A three-bit layer with three entries. The last packed word has six voxels
+  // followed by four unused slots, which may contain out-of-range indices.
+  auto payload = "\x09\x01\xfc\x07"s;
+  payload.append(409 * 4, '\0');
+  detail::AppendChunkFixed32(payload, 7U << 18);
+  payload.push_back('\x06');
+  for (auto id : {air, air, air}) appendPaletteId(payload, id);
+
+  const auto legacyEntry = [](std::string_view storage) {
+    auto source = subChunk(storage);
+    source[16] = static_cast<char>(-4);
+    return source;
+  };
+  const auto canonical = legacyEntry(payload);
+  const auto inspect = [](std::string_view body, std::string& out, std::uint32_t* reasons,
+                          P2225ChunkDiagnostics* diag) {
+    return detail::ConvertSubChunk<detail::P924ChunkTarget>(body, out, reasons, diag);
+  };
+  for (const auto convert : {+inspect, ConvertP2225SubChunkToP944, ConvertP2225SubChunkToP975,
+                             ConvertP2225SubChunkToP1001}) {
+    std::string output;
+    require(convert(canonical, output, nullptr, nullptr) == Status::Converted &&
+                validateUncachedSubChunkBody(output) == P1001ChunkDeliveryStatus::Uncached,
+            "preserve the legacy wire layout and unused padding");
+
+    auto wrongY = payload;
+    ++wrongY[2];
+    auto input = legacyEntry(wrongY);
+    const auto saved = input;
+    P2225ChunkDiagnostics diag;
+    require(convert(input, input, nullptr, &diag) == Status::Malformed && input == saved &&
+                diag.failure == P2225ChunkFailure::Malformed && diag.entryIndex == 0 &&
+                diag.rewrite.failure == NetworkSubChunkRewriteFailure::None,
+            "reject a legacy Y mismatch after projection without changing aliased output");
+    std::uint32_t reasons = 0;
+    input[0] = '\1';
+    require(convert(input, output, &reasons, &diag) == Status::Unsupported && reasons == 1 &&
+                diag.failure == P2225ChunkFailure::UnsupportedEnvelope,
+            "unsupported envelope must still take precedence over a Y mismatch");
+
+    auto badIndex = payload;
+    std::string word;
+    detail::AppendChunkFixed32(word, (7U << 15) | (7U << 18));
+    badIndex.replace(4 + 409 * 4, 4, word);
+    const auto invalid = legacyEntry(badIndex);
+    require(convert(invalid, output, nullptr, &diag) == Status::Malformed &&
+                diag.rewrite.inputBytes == 0,
+            "reject an invalid index in the last live voxel before projection");
+  }
+}
+
+void checkCachedTerrainProjection() {
+  const auto storage = uniformSubChunk(0xdbf44120U);
+  auto subchunk = subChunk(storage);
+  subchunk[16] = static_cast<char>(-4);
+  const auto level = levelChunk(1, storage + "\x01\x02\0"s);
+  TranslationCache cache(128 * 1024);
+  const auto project = [](TranslationCacheAccess access, auto convert) -> std::optional<std::string> {
+    if (const auto hit = access.find()) return *hit;
+    std::string translated;
+    if (convert(access.source, translated) != Status::Converted) return std::nullopt;
+    if (const auto retained = access.remember(translated)) return *retained;
+    return translated;
+  };
+  const auto check = [&](int protocol, std::uint32_t id, std::string_view source, auto convert) {
+    const TranslationCacheAccess direct{nullptr, protocol, id, source};
+    const TranslationCacheAccess cached{&cache, protocol, id, source};
+    const auto expected = project(direct, convert);
+    require(expected && !cached.find(), "new terrain packet must be converted before caching");
+    require(project(cached, convert) == expected, "cold cache changed terrain wire bytes");
+    require(cached.find() && project(cached, convert) == expected, "hot cache changed terrain wire bytes");
+
+    const auto truncated = source.substr(0, source.size() - 1);
+    const TranslationCacheAccess invalid{&cache, protocol, id, truncated};
+    require(!project(invalid, convert) && !invalid.find(), "truncated terrain bypassed conversion validation");
+  };
+  check(924, 58, level, ConvertP2225LevelChunkToP924);
+  check(944, 58, level, ConvertP2225LevelChunkToP944);
+  check(975, 58, level, ConvertP2225LevelChunkToP975);
+  check(924, 174, subchunk, ConvertP2225SubChunkToP924);
+  check(944, 174, subchunk, [](auto input, auto& output) { return ConvertP2225SubChunkToP944(input, output); });
+  check(975, 174, subchunk, [](auto input, auto& output) { return ConvertP2225SubChunkToP975(input, output); });
+}
+
+void checkSubChunkLookupBody() {
+  const auto terrain = uniformSubChunk(0xdbf44120U);
+  std::string rows(256, '\0');
+  for (std::size_t i = 0; i < rows.size(); ++i) rows[i] = static_cast<char>(i);
+  detail::P2225SubChunkStorage entry{{4, -3, 7}, terrain, {{{1, rows}, {4, {}}}}};
+  std::string source;
+  require(detail::WriteP2225SubChunkLookupBody(-2, {-33, -1, 42}, {&entry, 1}, source),
+          "uncached success with optional map must use the source grammar");
+  detail::ChunkCursor cursor(source);
+  const auto header = detail::ReadP2225SubChunkHeader(cursor);
+  const auto decoded = detail::ReadP2225SubChunkEntry(cursor);
+  require(!header.cached && header.dimension == -2 && header.count == 1 &&
+              header.center == "\xdf\xff\xff\xff\xff\xff\xff\xff\x2a\x00\x00\x00"s &&
+              decoded && cursor.Finished() && decoded->offsets == "\4\xfd\7"s &&
+              decoded->result == 1 && decoded->payload == terrain && !decoded->blob &&
+              decoded->maps[0].type == 1 && decoded->maps[0].rows &&
+              decoded->maps[1].type == 4 && !decoded->maps[1].rows,
+          "shortcut must preserve every native source field");
+  for (std::size_t r = 0; r < 16; ++r)
+    require((*decoded->maps[0].rows)[r] == std::string_view(rows).substr(r * 16, 16),
+            "height map row boundaries and signed bytes must match the cable");
+
+  TranslationCache cache(128 * 1024);
+  std::string target;
+  require(ConvertP2225SubChunkToP924(source, target) == Status::Converted,
+          "lookup source still needs an authoritative projection before admission");
+  require(TranslationCacheAccess{&cache, 924, 174, source}.remember(target) != nullptr,
+          "admit only the successful fixture");
+  auto changed = terrain;
+  changed[2] = '\0';
+  entry.terrain = changed;
+  std::string different;
+  require(detail::WriteP2225SubChunkLookupBody(-2, {-33, -1, 42}, {&entry, 1}, different) &&
+              !TranslationCacheAccess{&cache, 924, 174, different}.find() &&
+              ConvertP2225SubChunkToP924(different, target) == Status::Malformed,
+          "a same-length change in terrain must never hit a previously validated body");
+  entry.maps[0].rows.remove_suffix(1);
+  require(!detail::WriteP2225SubChunkLookupBody(-2, {-33, -1, 42}, {&entry, 1}, source) &&
+              TranslationCacheAccess{&cache, 924, 174, source}.find(),
+          "unknown shapes use the original writer without changing the lookup buffer");
+}
+
 }  // namespace
 
 void runTerrainChunkDeliveryTests() {
   checkPaletteTargetScratch();
+  checkLegacySubChunkEnvelope();
+  checkCachedTerrainProjection();
+  checkSubChunkLookupBody();
   checkMixedBlockSubmission();
   constexpr std::uint32_t source = 0x0012287bU;
   constexpr std::uint32_t other_source = 0x00b73913U;

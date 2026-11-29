@@ -114,22 +114,15 @@ bool MagicStar::IsNativeInventoryObservationCurrent(LatestConnectionSelection co
     }
 }
 
-void native::DispatchLatestSend(
+static void DispatchSelectedSend(
     MagicStar& plugin,
     NetworkIdentifier const& source,
     Packet const& packet,
     SubClientId recipientSubId,
-    LatestConnectionSelection const& captured,
-    PacketSend const& origin,
-    BroadcastTerrainReuse terrain
+    LatestConnectionSelection const& selected,
+    native::PacketSend const& origin,
+    native::BroadcastTerrainReuse terrain
 ) {
-    LatestConnectionSelection selected;
-    try {
-        // Earlier native sends can publish this recipient's item binding
-        // without changing the route collected for the broadcast.
-        selected = plugin.SelectLatestConnection(source);
-        if (!selected.matchesRoute(captured)) return;
-    } catch (...) { return; }
     auto id = packet.getId();
     auto disposition = selected.disposition;
     if (disposition == LatestStartGameDisposition::PassOriginal) {
@@ -211,7 +204,7 @@ void native::DispatchLatestSend(
         !plugin.IsLatestLoginCurrent(selected, LatestLoginState::Forwarded)) {
       return;
     }
-    plugin.observeLatestJoinSend(source, selected, id);
+    if (selected.observeJoinSends) plugin.observeLatestJoinSend(selected, id);
     if (selected.protocol == 2168) {
         native::SendP2168Packet(plugin, source, packet, recipientSubId, selected, id, origin, terrain);
         return;
@@ -231,6 +224,24 @@ void native::DispatchLatestSend(
     plugin.rejectLatestStartGame(source, recipientSubId, selected);
 }
 
+void native::DispatchLatestSend(
+    MagicStar& plugin,
+    NetworkIdentifier const& source,
+    Packet const& packet,
+    SubClientId recipientSubId,
+    LatestConnectionSelection const& captured,
+    PacketSend const& origin,
+    BroadcastTerrainReuse terrain
+) {
+    LatestConnectionSelection selected;
+    try {
+        // Earlier sends may publish a new binding for the same broadcast generation.
+        selected = plugin.SelectLatestConnection(source);
+        if (!selected.matchesRoute(captured)) return;
+    } catch (...) { return; }
+    DispatchSelectedSend(plugin, source, packet, recipientSubId, selected, origin, terrain);
+}
+
 void native::sendSingle(
     NetworkSystem& network,
     NetworkIdentifier const& source,
@@ -246,7 +257,7 @@ void native::sendSingle(
     }
     LatestConnectionSelection selected;
     try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
-    DispatchLatestSend(plugin, source, packet, recipientSubId, selected,
+    DispatchSelectedSend(plugin, source, packet, recipientSubId, selected,
         PacketSend{network, sendOriginal}, {});
 }
 

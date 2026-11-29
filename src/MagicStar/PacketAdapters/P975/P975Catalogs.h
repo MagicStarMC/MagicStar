@@ -37,6 +37,12 @@ class P975RecipeCatalog {
     name_bytes_ = bytes;
     return true;
   }
+  [[nodiscard]] std::size_t retainedBytes() const {
+    std::size_t bytes = sizeof(*this);
+    // Allow for each tree node and its string allocation.
+    for (const auto& name : names_) bytes += 128 + name.capacity();
+    return bytes;
+  }
  private:
   std::set<std::string, std::less<>> names_;
   std::size_t name_bytes_ = 0;

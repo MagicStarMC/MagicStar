@@ -76,6 +76,7 @@ target("MagicStar")
         "src/MagicStar/Native/HookManager.cpp",
         "src/MagicStar/Native/InitialWorldPublication.cpp",
         "src/MagicStar/Native/ItemRegistryAccess.cpp",
+        "src/MagicStar/Native/LegacyTranslation.cpp",
         "src/MagicStar/Native/LoadedBlockAccess.cpp",
         "src/MagicStar/Native/LoginAdmission.cpp",
         "src/MagicStar/Native/NetworkIdentity.cpp",

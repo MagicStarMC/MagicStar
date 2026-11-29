@@ -3,6 +3,7 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
 #include "MagicStar/Native/LegacyPacketObservation.h"
+#include "MagicStar/Native/LegacyTranslation.h"
 #include "MagicStar/Native/P2225CompatibilityChecks.h"
 #include "MagicStar/Native/P975ItemAccess.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
@@ -74,7 +75,7 @@ bool ConvertStartGame(std::string_view body, StartGamePacket const& packet, std:
 }
 
 bool ConvertNotification(Id id, std::string_view body, std::string& target,
-                         P975InventoryState::BindingPtr const& binding, P975ItemResolvers const& items) {
+                         P975InventoryState::BindingPtr const& binding) {
     using Pack = ResourcePackConversionStatus;
     using Inventory = P975InventoryStatus;
     using Actor = P2225ActorDataConversionStatus;
@@ -85,8 +86,12 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::ResourcePackStack: return ConvertP2225ResourcePackStackToP975(body, target) == Pack::Converted;
     case Id::ResourcePackDataInfo: return ConvertP2225ResourcePackDataInfoToP975(body, target) == Pack::Converted;
     case Id::ResourcePackChunkData: return ConvertP2225ResourcePackChunkDataToP975(body, target) == Pack::Converted;
-    case Id::PlayerEquipment: return binding && ConvertP2225InventoryToP975(P975InventoryPacket::MobEquipment, body, target, items) == Inventory::Converted;
-    case Id::MobArmorEquipment: return binding && ConvertP2225InventoryToP975(P975InventoryPacket::ArmourEquipment, body, target, items) == Inventory::Converted;
+    case Id::PlayerEquipment:
+        return binding && ConvertP2225InventoryToP975(P975InventoryPacket::MobEquipment,
+            body, target, native::MakeP975ItemResolvers(binding)) == Inventory::Converted;
+    case Id::MobArmorEquipment:
+        return binding && ConvertP2225InventoryToP975(P975InventoryPacket::ArmourEquipment,
+            body, target, native::MakeP975ItemResolvers(binding)) == Inventory::Converted;
     case Id::CreativeContent: return binding && ConvertP2225CreativeContentToP975(body, *binding, target) == Inventory::Converted;
     case Id::CompletedUsingItem:
         return ProjectCompletedItemUse(body, target, [&](auto item) {
@@ -108,9 +113,9 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::TileEvent: return ConvertP2225BlockEventToP975(body, target) == P975LevelEventStatus::Converted;
     case Id::LevelEventGeneric: return ConvertP2225LevelEventGenericToP975(body, target) == P975LevelEventStatus::Converted;
     case Id::BlockActorData: return ConvertP2225BlockActorDataToP975(body, target) == P975BlockActorStatus::kConverted;
-    case Id::AddPlayer: return binding && ConvertP2225AddPlayerToP975(body, target, items) == Actor::Converted;
+    case Id::AddPlayer: return binding && ConvertP2225AddPlayerToP975(body, target, native::MakeP975ItemResolvers(binding)) == Actor::Converted;
     case Id::AddActor: return ConvertP2225AddActorToP975(body, target) == Actor::Converted;
-    case Id::AddItemActor: return binding && ConvertP2225AddItemActorToP975(body, target, items) == Actor::Converted;
+    case Id::AddItemActor: return binding && ConvertP2225AddItemActorToP975(body, target, native::MakeP975ItemResolvers(binding)) == Actor::Converted;
     case Id::SetActorData: return ConvertP2225ActorDataToP975(body, target) == Actor::Converted;
     case Id::Animate: return ConvertP2225AnimateToP975(body, target) == AnimateConversionStatus::Converted;
     case Id::UpdateAbilitiesPacket: return ConvertP2225UpdateAbilitiesToP975(body, target) == Actor::Converted;
@@ -183,22 +188,36 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
     static native::LegacyPacketObservation observation;
     const auto omit = [&] { observation.note(getSelf(), 975, wireId, "notification_omitted"); };
     const auto reject = [&] { rejectLatestStartGame(source, subId, selected); };
-    const auto current = [&] { return IsLatestConnectionCurrent(source, selected); };
+    const auto current = [&] { return IsCurrentLegacyWorldSelection(source, selected); };
     const auto recordLocked = [&] { return FindLegacyWorldRecord(selected.connection_identity, selected); };
     if (subId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
         selected.disposition != LatestStartGameDisposition::Convert || !current()) return;
     if (OmitP975ServerPacket(wireId)) { omit(); return; }
 
     try {
-        BinaryStream stream;
-        packet.write(stream);
-        const auto send = [&](Packet const& original, std::string target) {
+        native::LegacyPacketBodyStream packetStream(id, mTranslationCache.get());
+        auto& stream = packetStream.stream();
+        const auto send = [&](Packet const& original, std::string target, TranslationCacheAccess::Body shared = {}) {
             if (!current()) return false;
-            const P1001BodyPacket converted(original, std::move(target));
-            origin(source, converted, subId);
+            if (shared) {
+                const P1001BodyPacket converted(std::move(shared), original);
+                origin(source, converted, subId);
+            } else {
+                const P1001BodyPacket converted(original, std::move(target));
+                origin(source, converted, subId);
+            }
             return true;
         };
+        if (id == Id::SubChunkPacket && mTranslationCache) {
+            if (auto shared = native::findNativeSubChunkTranslation(*mTranslationCache, selected.protocol, packet,
+                                                                   stream)) {
+                (void)send(packet, {}, std::move(shared));
+                return;
+            }
+        }
+        packet.write(stream);
         const auto body = std::string_view(stream.mBuffer);
+        const TranslationCacheAccess cache{mTranslationCache.get(), selected.protocol, wireId, body};
         std::string target;
         if (id == Id::UpdateEquip || id == Id::UpdateTrade) {
             const auto& binding = selected.p975_item_binding;
@@ -224,15 +243,20 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         }
         if (id == Id::ItemRegistryPacket) {
             P975PreparedItemRegistry prepared;
-            if (PrepareP975ItemRegistry(body, native::Sha256Lowercase, prepared) != P975ItemRegistryStatus::Converted) {
-                reject(); return;
+            auto shared = cache.find(&prepared.binding);
+            if (!shared) {
+                if (PrepareP975ItemRegistry(body, native::Sha256Lowercase, prepared) != P975ItemRegistryStatus::Converted) {
+                    reject(); return;
+                }
+                shared = cache.remember(prepared.body, prepared.binding,
+                    sizeof(P975ItemBinding) + 3 * prepared.binding->size() * sizeof(void*));
             }
             bool reserved = false;
             {
                 std::scoped_lock lock(mIngressMutex);
                 if (auto* record = recordLocked()) reserved = record->p975_inventory.beginRegistrySend();
             }
-            if (!reserved || !send(packet, std::move(prepared.body))) { reject(); return; }
+            if (!reserved || !send(packet, std::move(prepared.body), std::move(shared))) { reject(); return; }
             const auto items = native::MakeP975ItemResolvers(prepared.binding);
             for (;;) {
                 P975InventoryState::RegistrySendStep step = P975InventoryState::Rejected{};
@@ -282,15 +306,25 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
             if (route != RecipeRoute::Ready) { reject(); return; }
             while (pending) {
                 P975RecipeState::Catalog published;
-                P975InventoryStatus status;
+                TranslationCacheAccess::Body shared;
+                auto status = P975InventoryStatus::Converted;
                 if (pending->getId() == Id::CraftingData) {
-                    auto next = catalog ? std::make_shared<P975RecipeCatalog>(*catalog) : std::make_shared<P975RecipeCatalog>();
-                    status = ConvertP2225CraftingDataToP975(pending->body(), *binding, target, nullptr, next.get());
-                    published = std::move(next);
+                    // Only the first directory is independent of this connection's recipe history.
+                    const TranslationCacheAccess recipes{catalog ? nullptr : mTranslationCache.get(),
+                        selected.protocol, static_cast<std::uint32_t>(Id::CraftingData), pending->body()};
+                    shared = recipes.find(&published);
+                    if (!shared) {
+                        auto next = catalog ? std::make_shared<P975RecipeCatalog>(*catalog) : std::make_shared<P975RecipeCatalog>();
+                        status = ConvertP2225CraftingDataToP975(pending->body(), *binding, target, nullptr, next.get());
+                        published = std::move(next);
+                        if (status == P975InventoryStatus::Converted && recipes.cache)
+                            shared = recipes.remember(target, published, published->retainedBytes());
+                    }
                 } else {
                     status = ConvertP2225RecipeUnlocksToP975(pending->body(), *catalog, target);
                 }
-                if (status != P975InventoryStatus::Converted || !send(*pending, std::move(target))) { reject(); return; }
+                if (status != P975InventoryStatus::Converted ||
+                    !send(*pending, std::move(target), std::move(shared))) { reject(); return; }
                 pending.reset();
                 std::scoped_lock lock(mIngressMutex);
                 auto* record = recordLocked();
@@ -307,9 +341,15 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         }
         if (id == Id::AvailableCommands) {
             using Status = P975AvailableCommandsConversionStatus;
+            if (auto shared = cache.find()) {
+                (void)send(packet, {}, std::move(shared));
+                return;
+            }
             const auto status = ConvertP2225AvailableCommandsToP975(body, target);
-            if (status == Status::Converted) (void)send(packet, std::move(target));
-            else observation.note(getSelf(), 975, wireId,
+            if (status == Status::Converted) {
+                auto shared = cache.remember(target);
+                (void)send(packet, std::move(target), std::move(shared));
+            } else observation.note(getSelf(), 975, wireId,
                 status == Status::CapacityExceeded ? "commands_too_large" : "commands_invalid_body");
             return;
         }
@@ -326,14 +366,16 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         }};
         if (ValidateP975NativeBootstrapBody(wireId, body, identifiers) || ValidateP975NativeGameplayBody(wireId, body)) {
             if (current()) origin(source, packet, subId);
-        } else if (ConvertNotification(id, body, target, selected.p975_item_binding,
-                                       native::MakeP975ItemResolvers(selected.p975_item_binding))) {
-            (void)send(packet, std::move(target));
-        } else if (EssentialP975Notification(id)) {
-            reject();
-        } else {
-            omit();
+            return;
         }
+        const bool reuse = cache.cache && native::CacheLegacyNotification(id, !!selected.p975_item_binding);
+        if (auto shared = reuse ? cache.find() : nullptr) {
+            (void)send(packet, {}, std::move(shared));
+        } else if (ConvertNotification(id, body, target, selected.p975_item_binding)) {
+            auto converted = reuse ? cache.remember(target) : nullptr;
+            (void)send(packet, std::move(target), std::move(converted));
+        } else if (EssentialP975Notification(id)) reject();
+        else omit();
     } catch (...) { reject(); }
 }
 
