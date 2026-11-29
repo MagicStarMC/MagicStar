@@ -329,7 +329,7 @@ def product_routes(repo: Path) -> dict:
         raise ValueError("2168 ingress handler is not wired into prepareLatestIngressFrame")
     ingress, ingress_line = cpp_function(ingress_source, "PrepareP2168IngressFrame")
     if "PrepareP2168IngressPayload" in ingress:
-        ingress_path = repo / "src/MagicStar/PacketAdapters/P2168Ingress.h"
+        ingress_path = repo / "src/MagicStar/PacketAdapters/P2168/P2168Ingress.h"
         ingress, ingress_line = cpp_function(ingress_path.read_text(encoding="utf-8"),
                                              "PrepareP2168IngressPayload")
     ingress_file = str(ingress_path.relative_to(repo).as_posix())
@@ -352,7 +352,7 @@ def product_routes(repo: Path) -> dict:
         raise ValueError("2168 egress handler is not wired into DispatchLatestSend")
     target, target_line = cpp_function(egress_owner_text, "SendP2168Packet")
     target_offset = sum(map(len, egress_owner_text.splitlines(keepends=True)[:target_line - 1]))
-    native_path = repo / "src/MagicStar/PacketAdapters/P2168NativeBootstrap.h"
+    native_path = repo / "src/MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
     native_text = native_path.read_text(encoding="utf-8")
     native, native_line = cpp_function(native_text, "IsP2168NativeBootstrapPacket")
     native_ids = [int(value) for value in re.findall(r'\bcase\s+(\d+)\s*:', native)]
@@ -398,7 +398,7 @@ def product_routes(repo: Path) -> dict:
     if f"if ( id == MinecraftPacketIds :: {capture} ) {{ return ; }}" in target:
         routes["PlayerVideoCapture"] = {"status": "optional_omission", "kind": "retail_capture_unavailable",
                                        "evidence": source_line(egress_owner_text, f"id == MinecraftPacketIds::{capture}", egress_owner_file, target_offset)}
-    optional_file = "src/MagicStar/PacketAdapters/LegacyOptionalPackets.h"
+    optional_file = "src/MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
     optional_text = (repo / optional_file).read_text(encoding="utf-8")
     source_only_egress, _ = cpp_function(optional_text, "IsLegacySourceOnlyNotification")
     if "IsLegacySourceOnlyNotification ( wireId )" not in target:
@@ -433,7 +433,7 @@ def product_routes(repo: Path) -> dict:
             if label == "RecordStarted" and "PrepareP2168SoundEgress" in target:
                 # Include the remainder of the grouped cases after the subclient guard.
                 wiring = target.split("case MinecraftPacketIds :: RecordStarted :", 1)[1].split("case MinecraftPacketIds ::", 1)[0]
-                sound_file = "src/MagicStar/PacketAdapters/P2168Sound.h"
+                sound_file = "src/MagicStar/PacketAdapters/P2168/P2168Sound.h"
                 sound_bytes = (repo / sound_file).read_bytes()
                 sound_text = sound_bytes.decode("utf-8")
                 sound, _ = cpp_function(sound_text, "PrepareP2168SoundEgress")
@@ -458,7 +458,7 @@ def product_routes(repo: Path) -> dict:
     if "Disconnect" in routes and operation in dispatch:
         routes["Disconnect"] = {"status": "handled", "kind": "projected_terminal_reason",
                                 "evidence": source_line(egress_text, operation, egress_file, dispatch_start)}
-    chunk_file = "src/MagicStar/PacketAdapters/P2225ChunkConversion.h"
+    chunk_file = "src/MagicStar/PacketAdapters/P2225/P2225ChunkConversion.h"
     chunk_path = repo / chunk_file
     chunk_text = chunk_path.read_text(encoding="utf-8")
     cache, _ = cpp_function(chunk_text, "ConvertChunkControl")
@@ -516,7 +516,7 @@ def product_routes(repo: Path) -> dict:
         }
     return {"s2c_by_name": routes, "s2c_trusted_native_ids": native_ids, "c2s_by_id": ingress_policies,
             "c2s_declared_ids": ingress_cases, "ingress_evidence": ingress_evidence,
-            "native_evidence": f"src/MagicStar/PacketAdapters/P2168NativeBootstrap.h:{native_line}",
+            "native_evidence": f"src/MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h:{native_line}",
             "source_sha256": {plugin_file: sha(plugin_path.read_bytes()),
                               login_admission_file: sha(login_admission_path.read_bytes()),
                               bootstrap_file: sha(bootstrap_path.read_bytes()),

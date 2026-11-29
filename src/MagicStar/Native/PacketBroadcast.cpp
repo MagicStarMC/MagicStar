@@ -6,7 +6,7 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001ServerNotifications.h"
+#include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/network/ClientNetworkSystem.h"
 #include "mc/network/LoopbackPacketSender.h"
@@ -120,6 +120,7 @@ void native::sendBroadcast(
     // generation. Keep the original-send checks for this whole broadcast.
     const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168) ||
                                     plugin.IsLatestLoginProtocolReady(975) || plugin.IsLatestLoginProtocolReady(944) ||
+                                    plugin.IsLatestLoginProtocolReady(924) ||
                                     plugin.IsLatestLoginProtocolReady(1001);
     try {
         targets.reserve(recipients.size());

@@ -1,7 +1,7 @@
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#include "MagicStar/PacketAdapters/BlockStateNetworkHash.h"
+#include "MagicStar/PacketAdapters/Common/BlockStateNetworkHash.h"
 #include "mc/deps/nbt/ByteTag.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"

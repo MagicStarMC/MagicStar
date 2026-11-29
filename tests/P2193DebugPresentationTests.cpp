@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/P2193DebugPresentation.h"
+#include "MagicStar/PacketAdapters/P2193/P2193DebugPresentation.h"
 
-#include "MagicStar/PacketAdapters/PacketWire.h"
+#include "MagicStar/PacketAdapters/Common/PacketWire.h"
 
 #include <cstddef>
 #include <cstdint>

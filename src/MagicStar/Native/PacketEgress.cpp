@@ -5,13 +5,15 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2168NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
+#include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkSystem.h"
+#include "mc/network/packet/DisconnectPacket.h"
 #include "mc/network/packet/InventoryContentPacket.h"
 #include "mc/network/packet/InventorySlotPacket.h"
 #include "mc/network/packet/PlayStatusPacket.h"
@@ -157,7 +159,7 @@ void native::DispatchLatestSend(
         return;
     }
     if (!selected.peer) { return; }
-    if ((selected.protocol == 975 || selected.protocol == 944) && (recipientSubId != SubClientId::PrimaryClient ||
+    if ((selected.protocol == 975 || Is924Or944(selected.protocol)) && (recipientSubId != SubClientId::PrimaryClient ||
                                    packet.mSenderSubId != SubClientId::PrimaryClient)) return;
     if (id == MinecraftPacketIds::NetworkSettings) {
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
@@ -185,6 +187,11 @@ void native::DispatchLatestSend(
           }
         }
         if (plugin.IsLatestConnectionCurrent(source, selected)) {
+          if (selected.protocol == 924 && id == MinecraftPacketIds::Disconnect) {
+            const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
+            plugin.getSelf().getLogger().info("MagicStar p924_disconnect sequence={} reason={}",
+                                             selected.sequence, static_cast<int>(reason));
+          }
           const Packet& control = projected ? static_cast<const Packet&>(*projected) : packet;
           origin(source, control, recipientSubId);
           if (selected.protocol == 2168 && recipientSubId == SubClientId::PrimaryClient &&
@@ -217,7 +224,7 @@ void native::DispatchLatestSend(
         plugin.SendP975Packet(source, packet, recipientSubId, selected, origin);
         return;
     }
-    if (selected.protocol == 944) {
+    if (Is924Or944(selected.protocol)) {
         plugin.SendP944Packet(source, packet, recipientSubId, selected, origin);
         return;
     }

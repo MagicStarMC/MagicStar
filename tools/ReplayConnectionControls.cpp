@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/PreviewConnectionControls.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewConnectionControls.h"
 
 namespace {
 

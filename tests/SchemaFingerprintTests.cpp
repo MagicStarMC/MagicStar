@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/SchemaFingerprint.h"
+#include "MagicStar/PacketAdapters/Common/SchemaFingerprint.h"
 
 #include <algorithm>
 #include <array>

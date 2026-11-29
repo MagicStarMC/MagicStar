@@ -1,15 +1,15 @@
-#include "MagicStar/PacketAdapters/P975Actor.h"
-#include "MagicStar/PacketAdapters/P975AvailableCommands.h"
-#include "MagicStar/PacketAdapters/P975BlockActor.h"
-#include "MagicStar/PacketAdapters/P975Gameplay.h"
-#include "MagicStar/PacketAdapters/P975InventoryTransaction.h"
-#include "MagicStar/PacketAdapters/P975BlockProjection.h"
-#include "MagicStar/PacketAdapters/P975InitialWorld.h"
-#include "MagicStar/PacketAdapters/P975LevelEvent.h"
-#include "MagicStar/PacketAdapters/P975PacketRoutes.h"
-#include "MagicStar/PacketAdapters/P975PlayerPresentation.h"
-#include "MagicStar/PacketAdapters/P975ResourcePacks.h"
-#include "MagicStar/PacketAdapters/P975StartGame.h"
+#include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975AvailableCommands.h"
+#include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
+#include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
+#include "MagicStar/PacketAdapters/P975/P975InventoryTransaction.h"
+#include "MagicStar/PacketAdapters/P975/P975BlockProjection.h"
+#include "MagicStar/PacketAdapters/P975/P975InitialWorld.h"
+#include "MagicStar/PacketAdapters/P975/P975LevelEvent.h"
+#include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
+#include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
+#include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P975/P975StartGame.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "fixtures/ChestMinecartAddActor.h"
@@ -139,6 +139,7 @@ void runP975CodecTests() {
                 "2225-only packet reached the 975 route");
     }
     require(ClassifyP975ClientPacket(8) == P975ClientRoute::Bootstrap &&
+            ClassifyP975ClientPacket(27) == P975ClientRoute::World &&
             ClassifyP975ClientPacket(147) == P975ClientRoute::World &&
             ClassifyP975ClientPacket(307) == P975ClientRoute::World &&
             ClassifyP975ClientPacket(322) == P975ClientRoute::Discard && OmitP975ServerPacket(320),
@@ -149,6 +150,12 @@ void runP975CodecTests() {
         }, P975GameplayStatus::Converted, body, body);
     };
     preserved(96, fixture("62"));
+    for (const auto effect : {"3c", "40", "4a"}) preserved(28, fixture(std::string("0101") + effect + "0201020100"));
+    require(!ValidateP975NativeGameplayBody(28, fixture("01014c0201020100")),
+            "the 2225-only freezing effect has no matching 975 effect");
+    preserved(36, fixture("2a1c040106021e0a02"));
+    require(!ValidateP975NativeGameplayBody(36, fixture("2a00040106021e0a02")),
+            "the server notification is restricted to dimension acknowledgements");
     require(!ValidateP975NativeGameplayBody(96, fixture("b402")), "975 accepted the 2225-only Cushion type");
     preserved(114, fixture("016501017601"));
     preserved(161, fixture("01") + std::string(32, '\0') + fixture("010000803f018001"));
@@ -222,6 +229,10 @@ void runP975CodecTests() {
     displaced[0] = '\0';
     require(ConvertP975BlockActorDataToP2225(displaced, output) == P975BlockActorStatus::kMalformed && output == "sentinel",
             "975 sign accepted inconsistent coordinates");
+    const auto chest = fixture("0201040a0008026964054368657374030178020301790103017a040107706169727861630100");
+    checkProjection(ConvertP2225BlockActorDataToP975, P975BlockActorStatus::kConverted, chest, chest);
+    require(ConvertP975BlockActorDataToP2225(chest, output) == P975BlockActorStatus::kUnsupported && output == "sentinel",
+            "a server chest update must not open the client block entity edit route");
 
     const auto skin = fixture(
         "04030201efbeadde0c0b0a090807060504736b696e09646973636172646564027b7d010000000100000004010203040100000001000000010000000405060708"

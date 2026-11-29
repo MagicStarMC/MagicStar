@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/CatalogBoundSchemaFingerprint.h"
+#include "MagicStar/PacketAdapters/Common/CatalogBoundSchemaFingerprint.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <algorithm>

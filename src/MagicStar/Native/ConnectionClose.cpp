@@ -130,7 +130,7 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   if (record.pending_start_game) record.pending_start_game->cancelled = true;
   // Before admission, RequestNetworkSettings still owns the native version
   // rejection. Only schedule a disconnect once MagicStar has taken the route.
-  if ((record.protocol == 2168 || record.protocol == 975 || record.protocol == 944) && record.loginState != LatestLoginState::None) {
+  if ((record.protocol == 2168 || record.protocol == 975 || Is924Or944(record.protocol)) && record.loginState != LatestLoginState::None) {
     if (!p2168Route) {
       const auto session = mSessions.lookup(record.identity.ownerKey);
       p2168Route = session && session->protocol == record.protocol &&

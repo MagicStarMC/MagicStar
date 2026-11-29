@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P2193GearContent.h"
+#include "MagicStar/PacketAdapters/P2193/P2193GearContent.h"
 
 #include <array>
 #include <optional>

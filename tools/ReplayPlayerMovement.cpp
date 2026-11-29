@@ -1,6 +1,6 @@
 #include "ReplayPlayerIngress.h"
 
-#include "MagicStar/PacketAdapters/PreviewPlayerMovement.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewPlayerMovement.h"
 
 #include <iostream>
 #include <stdexcept>

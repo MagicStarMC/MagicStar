@@ -4,16 +4,16 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
-#include "MagicStar/Native/IsolatedCanary.h"
+#include "MagicStar/Native/DiagnosticEnvironment.h"
 #include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/InventoryFeedbackObservation.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2225StartGameToP1001.h"
-#include "MagicStar/PacketAdapters/P2168StartGame.h"
-#include "MagicStar/PacketAdapters/P2193WorldEgress.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2225/P2225StartGameToP1001.h"
+#include "MagicStar/PacketAdapters/P2168/P2168StartGame.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -37,7 +37,7 @@ namespace {
 bool ShouldObserveP2193AddActorRejection(packet_adapters::P2193WorldRoute route) noexcept {
   if (route.wireId != static_cast<std::uint32_t>(MinecraftPacketIds::AddActor) ||
       route.payload != packet_adapters::P2193WorldPayload::AddActor) return false;
-  static const bool enabled = native::IsolatedCanaryRequested("MAGICSTAR_P2193_ACTOR_REJECTION");
+  static const bool enabled = native::DiagnosticRequested("MAGICSTAR_P2193_ACTOR_REJECTION");
   return enabled;
 }
 

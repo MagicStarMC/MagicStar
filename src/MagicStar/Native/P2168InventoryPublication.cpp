@@ -5,9 +5,9 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001BodyPacket.h"
-#include "MagicStar/PacketAdapters/P2168InventoryEgress.h"
-#include "MagicStar/PacketAdapters/P2168ItemRegistry.h"
+#include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P2168/P2168InventoryEgress.h"
+#include "MagicStar/PacketAdapters/P2168/P2168ItemRegistry.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 

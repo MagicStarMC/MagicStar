@@ -1,7 +1,7 @@
 #include "MagicStar/Native/MixedBlockSubmission.h"
-#include "MagicStar/PacketAdapters/P2168TerrainEgress.h"
-#include "MagicStar/PacketAdapters/P2193InitialWorld.h"
-#include "MagicStar/PacketAdapters/P2225BlockUpdateConversion.h"
+#include "MagicStar/PacketAdapters/P2168/P2168TerrainEgress.h"
+#include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockUpdateConversion.h"
 
 #include <optional>
 #include <stdexcept>

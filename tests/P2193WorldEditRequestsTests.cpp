@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/P2168PlayerRequests.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PlayerRequests.h"
 
 #include <cstdint>
 #include <stdexcept>

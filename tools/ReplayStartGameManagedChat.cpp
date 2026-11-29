@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/PreviewStartup.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewStartup.h"
 
 #include <cstddef>
 #include <fstream>

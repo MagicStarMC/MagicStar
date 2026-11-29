@@ -5,13 +5,13 @@
   "version": "0.1.0",
   "info": {
     "name": "MagicStar",
-    "description": "Single-port Bedrock protocol capture foundation for LeviLamina.",
+    "description": "Single-port Minecraft Bedrock 1.26.00–1.26.60 protocol compatibility for LeviLamina servers.",
     "tags": [
       "platform:levilamina",
       "type:mod",
       "protocol:2225"
     ],
-    "avatar_url": ""
+    "avatar_url": "https://raw.githubusercontent.com/MagicStarMC/MagicStar/main/assets/magicstar-icon.png"
   },
   "variants": [
     {

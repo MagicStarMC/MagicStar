@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/ReferenceBootstrapCodec.h"
-#include "MagicStar/PacketAdapters/ReferencePacketFraming.h"
-#include "MagicStar/PacketAdapters/TargetIdentityEvidence.h"
+#include "MagicStar/PacketAdapters/Common/ReferenceBootstrapCodec.h"
+#include "MagicStar/PacketAdapters/Common/ReferencePacketFraming.h"
+#include "MagicStar/PacketAdapters/Common/TargetIdentityEvidence.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <algorithm>

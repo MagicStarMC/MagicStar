@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MagicStar/PacketAdapters/P2193WorldEgress.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
 #include "MagicStar/Runtime/MinecartIdentities.h"
 
 #include <cstdint>

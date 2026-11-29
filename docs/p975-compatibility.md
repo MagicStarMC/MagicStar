@@ -1,6 +1,6 @@
 # 26.20 / protocol975 适配记录
 
-集成分支为 `codex/merge-26.40-26.50`，适配器来源为历史 `codex/26.20` 的 `4f8038a` 和已评审的增量。当前后端为 BDS `1.26.60.6`、LeviLamina `26.60.9`、原生协议 `2225`。975 默认关闭，只能通过隔离实验开关启用。
+当前后端为 BDS `1.26.60.6`、LeviLamina `26.60.9`、原生协议 `2225`。标准构建在源调色板、StartGame 和公共 Hook 校验通过后自动开启 975。
 
 集成版通过 SDK 无关测试和 Windows x64 默认、canary Release 构建。2026-11-28 的 26.21.1 实测完成了登录和进世界，但实体不可见，随后进行离线修复和复验。新版仍待客户端复测。
 
@@ -24,6 +24,8 @@
 | 仅 2225 使用的包 | 显式丢弃入站 `353–360`，显式省略下行 `353–360`。 |
 
 ## 26.20 生存玩法复查
+
+本节记录实体显示修复后的首次审计。后续六版共用修复及仍未覆盖的变体见[原版玩法审计](legacy-gameplay-audit.md)。
 
 复查使用留存实机日志中的包号、固定的 975/2225 序列化器与 SDK。日志没有包体，不能仅凭省略记录推断具体变体。下面的修复和边界均以离线结果为准。
 
@@ -62,7 +64,7 @@ gophertunnel975 `v1.56.0`、2225 `v1.63.1-0.20261110114853-312cf3a12c0e`。
 
 ```powershell
 python -B tools/generate_p975_block_projection.py --native <2225-MSBR> --target <975-public-nbt> --target-native <975-MSBR> --output <projection-header>
-python -B tools/generate_p975_item_registry.py --source-facts src/MagicStar/PacketAdapters/P2168ItemRegistryData.h --target-body <975-registry-body> --target-json <975-registry-json> --output src/MagicStar/PacketAdapters/P975ItemRegistryData.h --check
+python -B tools/generate_p975_item_registry.py --source-facts src/MagicStar/PacketAdapters/P2168/Data/P2168ItemRegistryData.h --target-body <975-registry-body> --target-json <975-registry-json> --output src/MagicStar/PacketAdapters/P975/Data/P975ItemRegistryData.h --check
 ```
 
 ## 历史验证结果（2026-11-21）
@@ -73,31 +75,15 @@ python -B tools/generate_p975_item_registry.py --source-facts src/MagicStar/Pack
 - 从实际MagicStar.cpp提取方法执行27个场景、2683条断言：stale token/generation/peer、认证玩家、重入512包/8MiB限额、配方发送throw不发布、重绑及975 queued disconnect。
 - 新DLL在独占LL2225实例通过 `native_contracts_verified states=23960`、`p975_bootstrap stage=ready`，核对实际加载路径/哈希、list零玩家、stop退出0及端口释放。原服务50520/50521和原fixture保持不变。
 
-证据保存在当前工作树ignored的 `.tmp/p975/`：`final-suite/summary.json`、
-`runtime-extraction/receipt.json`、`native-palette-verification.json`、
-`startup-verified/evidence-20261121-213005-780698/receipt.json`。
-最后一份canary DLL SHA256为 `0f2180cd0a51e2a58e2492c878d85190ccf84e72b45d2620cbf6698421f6289e`。
-临时探针及独立原生快照仅用于本地离线核对，不作为产品源码提交。
+早期复验使用独立原生调色板快照、路由回放和空服启动记录。
 
 生物群系非空builder和环境常量使用按Cloudburst源码独立编写的decoder验证，**没有执行Java codec或真实客户端**。
 Go975的非空生物群系布局仍旧；Cloudburst975生物群系writer也缺少其reader所需presence字段，转换采用reader定义。
 
-## 隔离构建开关
+## 启动准入
 
-```powershell
-xmake f -y -m release --latest_p1001_login_canary=y
-xmake build MagicStar
-```
-
-共享的历史构建开关名称不代表把975送入1001 reader。
-运行必须使用符合现有路径检查的独占实例 `<isolated-runtime-root>/bedrock_server_mod.exe`，并设置：
-
-```text
-MAGICSTAR_LATEST_P975_BOOTSTRAP=isolated
-```
-
-自检或必需hook不符时不准入975。默认构建、缺少开关或不匹配的实例路径保持关闭。
-历史 RakNet 空服启动只验证了当时的加载和 Hook 安装。当前 26.60.9 集成结果以离线编解码和构建为限。
+标准构建通过 975 自检与公共 Hook 检查后记录 `p975_bootstrap stage=ready`。
+空服启动验证加载和 Hook 安装。游戏内行为仍需客户端验证。
 
 ## 剩余验收与已知限制
 

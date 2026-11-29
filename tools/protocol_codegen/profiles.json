@@ -1,0 +1,24 @@
+{
+  "pins": {
+    "2168": {"commit": "80f5254176d199507f83a22495cb54eeb4352cd5", "manifest_sha256": "2280f4860f0ff367fbb1c3509b63f2665274b3c80412417dfed1967e6551a616"},
+    "2225": {"commit": "0879ab5c4c70be1bd520e32a8c49ea4a155616d6", "manifest_sha256": "fc655aafb9df2ccaf3c52b12edaaf59c69178df84e9cfec11d028ac82328fa65"}
+  },
+  "reviewed": {
+    "2168": ["PlayStatusPacket", "SetTimePacket", "MovePlayerPacket", "NetworkSettingsPacket", "RequestNetworkSettingsPacket"],
+    "2225": ["PlayStatusPacket", "SetTimePacket", "MovePlayerPacket", "NetworkSettingsPacket", "RequestNetworkSettingsPacket"]
+  },
+  "overrides": {
+    "2168": {
+      "enum_values": {
+        "PlayStatus.json": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        "PacketCompressionAlgorithm.json": [0, 1, 65535],
+        "MovePlayerPacketPayload.json/Position Mode": [0, 1, 2, 3]
+      },
+      "presence": {"MovePlayerPacketPayload.json/Teleport Data": "bool8"}
+    },
+    "2225": {
+      "presence": {"MovePlayerPacketPayload.json/Teleport Data": "bool8"}
+    }
+  },
+  "protocol_fields": {"RequestNetworkSettingsPacket": ["ClientNetworkVersion"]}
+}

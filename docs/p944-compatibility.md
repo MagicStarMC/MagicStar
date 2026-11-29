@@ -1,6 +1,6 @@
 # Bedrock 26.10 / protocol 944
 
-Stage 1 targets BDS `1.26.60.6`, LeviLamina `26.60.9`, and native protocol `2225`. The default build rejects 944. The separate canary route requires `MAGICSTAR_LATEST_P944_BOOTSTRAP=isolated`, the existing isolated runtime path, successful native palette and StartGame checks, and the shared legacy hooks. The server still owns login authentication, player identity, permissions, crafting, and inventory state. Vanilla play is the scope of the canary.
+The adapter targets BDS `1.26.60.6`, LeviLamina `26.60.9`, and native protocol `2225`. The standard build admits 944 after the native palette, StartGame, and shared hook checks pass. BDS owns login authentication, player identity, permissions, crafting, and inventory state. Compatibility targets vanilla worlds.
 
 | Family | Routed in stage 1 |
 | --- | --- |

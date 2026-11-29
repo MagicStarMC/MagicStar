@@ -2,7 +2,7 @@
 
 当前 26.60.9 后端上的 1001 路由和验证边界见 [1001 包覆盖记录](p1001-packet-coverage.md)。下文为历史移植记录。
 
-更新日期：2026-11-17。本文是后续版本移植的入口；具体证据见 `feature.md`、`process.md` 和 `.codex/process-feature/`。不能把编译通过、原生读包通过或界面打开，直接记成玩法验收。
+更新日期：2026-11-17。本文是后续版本移植的入口；具体证据见 `private engineering notes`、`private engineering notes` 和 `local verification records`。不能把编译通过、原生读包通过或界面打开，直接记成玩法验收。
 
 ## 当前版本与目标
 
@@ -62,10 +62,10 @@
 
 - 实际缺陷：旧出站库存交易只接受variant0/1，吃苹果时服务器回传30（79字节）被拒绝，造成断线。补齐native use2、actor3、release4的出站字段转换；移除新增hand，转换held-item netID与方块投影；未知/截断/尾字节仍原子拒绝。不是仅补入站release就算完成。
 - 固定公开来源为gophertunnel `6353c49baf32` / `312cf3a12c0e` 与原生SDK26.60.6。独立临时检查：物品/声音2179，新增出站6519，攻击11689，放置4490，方块边界47921，动画1800，创造请求71914，均通过。项目测试源码未改。
-- 50522原生fixture覆盖use、actor、release双向往返与auto13；声音86/348/352原生读写通过。实际玩法证据在`.tmp/artifacts/usage-live-result8.log`、`usage-enchant-final1.log`、`usage-anvil-final1.log`及两个`usage-acceptance-*`日志目录。早期失败来自探针未持续处于支撑平台、未应用response槽位更新、错误工作站槽号等，保留为探针失败，不包装为产品验收。
+- 50522原生fixture覆盖use、actor、release双向往返与auto13；声音86/348/352原生读写通过。实际玩法证据在`local verification records`、`usage-enchant-final1.log`、`usage-anvil-final1.log`及两个`usage-acceptance-*`日志目录。早期失败来自探针未持续处于支撑平台、未应用response槽位更新、错误工作站槽号等，保留为探针失败，不包装为产品验收。
 - 50520部署canary SHA-256：`83518BD18FF4531BAC5BEC6DD06FB5684447559304AB8549EBA52F0BDE5D784F`。默认关闭canary构建：`340A9C5634E6E247F55FAF222F75A14DA9D796F63BDEA7CB851FC515972252AD`。两模式构建打包均通过，最终构建开关/tests均关闭；测试服单独使用固定canary。
-- 21:57:32（Asia/Shanghai）测试服PID6632绑定50520/50521，新的原生校验与login/startgame ready通过。用户OP/allow-cheats保留，Windows通知已提交。部署回滚DLL/三份配置备份与收据在`.tmp/artifacts/usage-deploy-20261116-215617/`、`usage-delivery.json`；次级50522已正常停服，三份配置与DLL字节恢复。
-- 补充原生审计：`.tmp/artifacts/usage-items-result1.log`覆盖牛奶、药水、雪球、鸡蛋、弓、弩、水桶倒水/取水的实际状态；`usage-enchant-final2.log`和`final3.log`确认经验30→29，尚未证实保存后附魔NBT。
+- 21:57:32（Asia/Shanghai）测试服PID6632绑定50520/50521，新的原生校验与login/startgame ready通过。用户OP/allow-cheats保留，Windows通知已提交。部署回滚DLL/三份配置备份与收据在`local verification records`、`usage-delivery.json`；次级50522已正常停服，三份配置与DLL字节恢复。
+- 补充原生审计：`local verification records`覆盖牛奶、药水、雪球、鸡蛋、弓、弩、水桶倒水/取水的实际状态；`usage-enchant-final2.log`和`final3.log`确认经验30→29，尚未证实保存后附魔NBT。
 - 目标仍进行中：用户接手客户端测试；铁砧改名/修复、最终附魔NBT和各项GUI结果不能记作完成。下一版本保持同一DLL按连接选择，先完成本批实际验收。
 
 ## 2026-11-16 铁砧断线跟进
@@ -74,7 +74,7 @@
 - 新增`P1001AnvilDamage.h`：完整验证18字节上限、包头及三个有符号坐标的规范varint，移除旧Damage字节，保留坐标和子客户端头。没有改原生铁砧、经验或物品规则。
 - 固定两端Go SDK独立生成320组样本，18104项临时检查通过；原生三组读写通过。旧Damage255有时会与下一varint合并，导致旧包仍能完整解码但坐标错误；不能把所有旧包“必须解码失败”当作正确校验条件。
 - canary与默认构建/打包通过；当前50520 SHA-256为`AFF625223865BFC8E4687C647A7A01D0BE5B9BBA1843264CC11D5234A315B271`，默认构建为`F8EDA578158F6283582BA80A74F65DBDAD95C1D371506B6AA31CA5AC1EA7910F`，最终构建开关/tests关闭。PID20732绑定50520/50521，原生校验与登录/世界准备就绪，用户OP保留，Windows通知已提交。
-- 收据`.tmp/artifacts/anvil-delivery.json`，日志`anvil-damage-before.log`、`anvil-damage-after.log`及`anvil-gui-acceptance-20261116-222837/`；回滚备份`anvil-deploy-20261116-222837/`。次级服正常停止并恢复配置/DLL；断线残留测试方块已在区域加载后清理。
+- 收据`local verification records`，日志`anvil-damage-before.log`、`anvil-damage-after.log`及`anvil-gui-acceptance-20261116-222837/`；回滚备份`anvil-deploy-20261116-222837/`。次级服正常停止并恢复配置/DLL；断线残留测试方块已在区域加载后清理。
 
 ## 本批声音兼容政策
 

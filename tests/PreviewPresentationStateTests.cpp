@@ -1,6 +1,6 @@
-#include "MagicStar/PacketAdapters/PreviewBoundedCollections.h"
-#include "MagicStar/PacketAdapters/PreviewChatAttributes.h"
-#include "MagicStar/PacketAdapters/PreviewDataStore.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewBoundedCollections.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewChatAttributes.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewDataStore.h"
 
 #include <cstdint>
 #include <stdexcept>

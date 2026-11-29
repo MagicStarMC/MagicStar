@@ -1,0 +1,36 @@
+{
+  "PlayStatusPacket": {
+    "pairs": [
+      {"origin": "Retained native 2225 probe control, packet 2 LoginSuccess", "2168": "00000000", "2225": "00000000"},
+      {"origin": "Retained native 2225 probe control, packet 2 PlayerSpawn", "2168": "00000003", "2225": "00000003"}
+    ],
+    "invalid": {"2168": ["0000000a"], "2225": ["ffffffff"]}
+  },
+  "SetTimePacket": {
+    "pairs": [
+      {"origin": "Independent synthetic ZigZag of 6000", "2168": "e05d", "2225": "e05d"},
+      {"origin": "Independent synthetic int32 lower bound", "2168": "ffffffff0f", "2225": "ffffffff0f"}
+    ],
+    "invalid": {"2168": ["8000", "8080808010"], "2225": ["8000", "8080808010"]}
+  },
+  "MovePlayerPacket": {
+    "pairs": [
+      {"origin": "Independent synthetic fixed floats and 64-bit varints; teleport absent", "2168": "ac020000a03f000080c2000028420000484100003443000010c100010000ac02", "2225": "ac020000a03f000080c2000028420000484100003443000010c100010000ac02"},
+      {"origin": "Independent synthetic fixed floats and 64-bit varints; teleport present", "2168": "ac020000a03f000080c2000028420000484100003443000010c102010101020000003f000000ac02", "2225": "ac020000a03f000080c2000028420000484100003443000010c102010101020000003f000000ac02"}
+    ],
+    "invalid": {"2168": ["ac020000a03f000080c2000028420000484100003443000010c100010002ac02"], "2225": ["ffffffffffffffffffff02"]}
+  },
+  "NetworkSettingsPacket": {
+    "pairs": [
+      {"origin": "Retained stock BDS 2225 response, arch072-stock-stable/runs/af232bccc948/network-settings-2225.bin", "2168": "01000000000000000000", "2225": "01000000000000000000"},
+      {"origin": "Retained typed native 2225 NetworkSettings, None and negative zero, arch065-network-settings", "2168": "ffffffff01ff00000080", "2225": "ffffffff01ff00000080"}
+    ],
+    "invalid": {"2168": ["01000200000000000000", "01000000020000000000"], "2225": ["0100000000000000807f"]}
+  },
+  "RequestNetworkSettingsPacket": {
+    "pairs": [
+      {"origin": "Independent fixed-width BE32 bodies, matching retained negotiation requests", "2168": "00000878", "2225": "000008b1"}
+    ],
+    "invalid": {"2168": ["000008b1"], "2225": ["00000878"]}
+  }
+}

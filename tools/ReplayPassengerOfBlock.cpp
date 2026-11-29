@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "MagicStar/PacketAdapters/PreviewBlockPassenger.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewBlockPassenger.h"
 
 namespace {
 

@@ -1,4 +1,4 @@
-#include "MagicStar/PacketAdapters/FixtureEnvelope.h"
+#include "MagicStar/PacketAdapters/Common/FixtureEnvelope.h"
 
 #include <array>
 #include <cstdint>
