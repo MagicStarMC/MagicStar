@@ -3,6 +3,7 @@
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
 #include "MagicStar/Native/LegacyPacketObservation.h"
+#include "MagicStar/Native/LegacyTranslation.h"
 #include "MagicStar/Native/P2225CompatibilityChecks.h"
 #include "MagicStar/PacketAdapters/P944/P944Inventory.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
@@ -201,7 +202,7 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
     static native::LegacyPacketObservation observation;
     const auto omit = [&] { observation.note(getSelf(), selected.protocol, wireId, "notification_omitted"); };
     const auto reject = [&] { rejectLatestStartGame(source, subId, selected); };
-    const auto current = [&] { return IsLatestConnectionCurrent(source, selected); };
+    const auto current = [&] { return IsCurrentLegacyWorldSelection(source, selected); };
     const auto recordLocked = [&] { return FindLegacyWorldRecord(selected.connection_identity, selected); };
     if (subId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
         selected.disposition != LatestStartGameDisposition::Convert || !current()) return;
@@ -210,15 +211,29 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
     if (OmitP975ServerPacket(wireId) || (is924 && (IsP944OnlyPacket(wireId) || wireId == 337))) { omit(); return; }
 
     try {
-        BinaryStream stream;
-        packet.write(stream);
-        const auto send = [&](Packet const& original, std::string target) {
+        native::LegacyPacketBodyStream packetStream(id, mTranslationCache.get());
+        auto& stream = packetStream.stream();
+        const auto send = [&](Packet const& original, std::string target, TranslationCacheAccess::Body shared = {}) {
             if (!current()) return false;
-            const P1001BodyPacket converted(original, std::move(target));
-            origin(source, converted, subId);
+            if (shared) {
+                const P1001BodyPacket converted(std::move(shared), original);
+                origin(source, converted, subId);
+            } else {
+                const P1001BodyPacket converted(original, std::move(target));
+                origin(source, converted, subId);
+            }
             return true;
         };
+        if (id == Id::SubChunkPacket && mTranslationCache) {
+            if (auto shared = native::findNativeSubChunkTranslation(*mTranslationCache, selected.protocol, packet,
+                                                                   stream)) {
+                (void)send(packet, {}, std::move(shared));
+                return;
+            }
+        }
+        packet.write(stream);
         const auto body = std::string_view(stream.mBuffer);
+        const TranslationCacheAccess cache{mTranslationCache.get(), selected.protocol, wireId, body};
         std::string target;
         if (id == Id::UpdateEquip || id == Id::UpdateTrade) {
             const auto& binding = selected.p944_item_binding;
@@ -246,15 +261,20 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         }
         if (id == Id::ItemRegistryPacket) {
             P944PreparedItemRegistry prepared;
-            if (PrepareP944ItemRegistry(body, native::Sha256Lowercase, prepared, protocol) != P944RegistryStatus::Converted) {
-                reject(); return;
+            auto shared = cache.find(&prepared.binding);
+            if (!shared) {
+                if (PrepareP944ItemRegistry(body, native::Sha256Lowercase, prepared, protocol) != P944RegistryStatus::Converted) {
+                    reject(); return;
+                }
+                shared = cache.remember(prepared.body, prepared.binding,
+                    sizeof(P944ItemBinding) + 2 * prepared.binding->size() * sizeof(void*));
             }
             bool reserved = false;
             {
                 std::scoped_lock lock(mIngressMutex);
                 if (auto* record = recordLocked()) reserved = record->p944_inventory.beginRegistrySend();
             }
-            if (!reserved || !send(packet, std::move(prepared.body))) { reject(); return; }
+            if (!reserved || !send(packet, std::move(prepared.body), std::move(shared))) { reject(); return; }
             for (;;) {
                 P944InventoryState::RegistrySendStep step = P944InventoryState::Rejected{};
                 {
@@ -303,16 +323,25 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
             if (route != RecipeRoute::Ready) { reject(); return; }
             while (pending) {
                 P975RecipeState::Catalog published;
-                P944InventoryStatus status;
+                TranslationCacheAccess::Body shared;
+                auto status = P944InventoryStatus::Converted;
                 if (pending->getId() == Id::CraftingData) {
-                    auto next = catalog ? std::make_shared<P975RecipeCatalog>(*catalog) : std::make_shared<P975RecipeCatalog>();
-                    status = is924 ? ConvertP2225CraftingCatalog<ProjectP2225BlockToP924>(pending->body(), *binding, target, nullptr, next.get())
-                                   : ConvertP2225CraftingCatalog<ProjectP2225BlockToP944>(pending->body(), *binding, target, nullptr, next.get());
-                    published = std::move(next);
+                    const TranslationCacheAccess recipes{catalog ? nullptr : mTranslationCache.get(),
+                        selected.protocol, static_cast<std::uint32_t>(Id::CraftingData), pending->body()};
+                    shared = recipes.find(&published);
+                    if (!shared) {
+                        auto next = catalog ? std::make_shared<P975RecipeCatalog>(*catalog) : std::make_shared<P975RecipeCatalog>();
+                        status = is924 ? ConvertP2225CraftingCatalog<ProjectP2225BlockToP924>(pending->body(), *binding, target, nullptr, next.get())
+                                       : ConvertP2225CraftingCatalog<ProjectP2225BlockToP944>(pending->body(), *binding, target, nullptr, next.get());
+                        published = std::move(next);
+                        if (status == P944InventoryStatus::Converted && recipes.cache)
+                            shared = recipes.remember(target, published, published->retainedBytes());
+                    }
                 } else {
                     status = ConvertP2225RecipeUnlocksToP975(pending->body(), *catalog, target);
                 }
-                if (status != P944InventoryStatus::Converted || !send(*pending, std::move(target))) { reject(); return; }
+                if (status != P944InventoryStatus::Converted ||
+                    !send(*pending, std::move(target), std::move(shared))) { reject(); return; }
                 pending.reset();
                 std::scoped_lock lock(mIngressMutex);
                 auto* record = recordLocked();
@@ -343,13 +372,16 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         } else if (wireId != 119 && wireId != 27 && wireId != 300 &&
             (ValidateP975NativeBootstrapBody(wireId, body, identifiers) || ValidateP975NativeGameplayBody(wireId, body))) {
             if (current()) origin(source, packet, subId);
-        } else if (is924 ? ConvertNotification<Legacy924Or944::P924>(id, body, target, selected.p944_item_binding)
-                         : ConvertNotification<Legacy924Or944::P944>(id, body, target, selected.p944_item_binding)) {
-            (void)send(packet, std::move(target));
-        } else if (EssentialP944Notification(id)) {
-            reject();
         } else {
-            omit();
+            const bool reuse = cache.cache && native::CacheLegacyNotification(id, !!selected.p944_item_binding);
+            if (auto shared = reuse ? cache.find() : nullptr) {
+                (void)send(packet, {}, std::move(shared));
+            } else if (is924 ? ConvertNotification<Legacy924Or944::P924>(id, body, target, selected.p944_item_binding)
+                             : ConvertNotification<Legacy924Or944::P944>(id, body, target, selected.p944_item_binding)) {
+                auto converted = reuse ? cache.remember(target) : nullptr;
+                (void)send(packet, std::move(target), std::move(converted));
+            } else if (EssentialP944Notification(id)) reject();
+            else omit();
         }
     } catch (...) { reject(); }
 }

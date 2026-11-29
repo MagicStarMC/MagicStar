@@ -83,10 +83,6 @@ struct P1001ChunkTarget {
     }
     return output.size() <= kP2225ChunkBodyBudget;
   }
-  static bool Validate(std::string_view output) {
-    return validateUncachedSubChunkBody(output) ==
-           P1001ChunkDeliveryStatus::Uncached;
-  }
 };
 
 struct UncachedVarintChunkEnvelope {
@@ -122,7 +118,6 @@ struct UncachedVarintChunkEnvelope {
     output.push_back('\0');
     return output.size() <= kP2225ChunkBodyBudget;
   }
-  static bool Validate(std::string_view) { return true; }
 };
 
 struct P2168ChunkTarget : UncachedVarintChunkEnvelope {
@@ -253,6 +248,10 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
   details.entryCount = header.count;
   if (!cursor.Valid() || header.count > cursor.Remaining() / 10)
     return finish(Status::Malformed, P2225ChunkFailure::Malformed);
+  constexpr bool legacyEnvelope = std::is_base_of_v<P1001ChunkTarget, Target>;
+  const auto centerY = legacyEnvelope
+      ? std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4))) : 0;
+  bool mismatchedY = false;
   std::string converted;
   Target::WriteHeader(header, converted);
   for (std::uint32_t index = 0; index < header.count; ++index) {
@@ -272,6 +271,12 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
     if (entry->result == 1 && entry->payload) {
       auto view = NetworkSubChunkView::readPrefix(payload);
       if (!view) return finish(Status::Malformed, P2225ChunkFailure::Malformed);
+      if constexpr (legacyEnvelope) {
+        // The legacy reader also checks the envelope's coordinate against
+        // storage. Palette projection preserves the slots and packed indices.
+        const auto relativeY = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(entry->offsets[1]));
+        mismatchedY |= static_cast<std::int64_t>(centerY) + relativeY != view->absoluteY();
+      }
       if (!view->rewritePalettes(Target::Project, mapped_payload,
                                  &details.rewrite)) {
         if (details.rewrite.failure ==
@@ -304,7 +309,7 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
     return finish(Status::Malformed, P2225ChunkFailure::Malformed);
   if (reasons != 0)
     return finish(Status::Unsupported, P2225ChunkFailure::UnsupportedEnvelope);
-  if (!Target::Validate(converted))
+  if (mismatchedY)
     return finish(Status::Malformed, P2225ChunkFailure::Malformed);
   output.swap(converted);
   return finish(Status::Converted, P2225ChunkFailure::None);

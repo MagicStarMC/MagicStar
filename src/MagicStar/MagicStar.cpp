@@ -36,6 +36,8 @@
 #    include "MagicStar/PacketAdapters/P2193/P2193DataDrivenUi.h"
 #    include "MagicStar/PacketAdapters/P2193/P2193PackControls.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225StartGameReader.h"
+#    include "MagicStar/Runtime/TranslationCache.h"
+#    include "MagicStar/Native/LegacyTranslation.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "mc/deps/core/string/HashedString.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -50,7 +52,9 @@
 #    include "mc/world/actor/player/Player.h"
 #    include "mc/world/level/Level.h"
 #    include "mc/world/level/block/definition/ServerBlockProperty.h"
+#    include "nlohmann/json.hpp"
 #    include <bit>
+#    include <fstream>
 #    include <thread>
 #endif
 
@@ -291,6 +295,35 @@ bool MagicStar::load() {
     return true;
 }
 
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+void MagicStar::configureTranslationCache() {
+    constexpr int defaultMiB = 24;
+    constexpr int maxMiB = 48;
+    int budgetMiB = defaultMiB;
+    auto& logger = getSelf().getLogger();
+    try {
+        const auto configPath = getSelf().getConfigDir() / "config.json";
+        if (std::filesystem::exists(configPath)) {
+            std::ifstream stream(configPath, std::ios::binary);
+            const auto config = nlohmann::json::parse(stream, nullptr, false);
+            if (!config.is_object()) throw std::invalid_argument("expected an object");
+            if (const auto budget = config.find("translationCacheMiB"); budget != config.end()) {
+                if (!budget->is_number_integer() || *budget < 1 || *budget > maxMiB)
+                    throw std::invalid_argument("invalid cache budget");
+                budgetMiB = budget->get<int>();
+            }
+            if (!config.value("translationCache", true)) budgetMiB = 0;
+        }
+        if (budgetMiB) mTranslationCache = std::make_unique<TranslationCache>(std::size_t{1U << 20} * budgetMiB);
+    } catch (...) {
+        budgetMiB = 0;
+        mTranslationCache.reset();
+        logger.warn("MagicStar translation cache configuration unavailable or invalid; using direct conversion");
+    }
+    logger.info("MagicStar translation_cache enabled={} budget_mib={}", budgetMiB != 0, budgetMiB);
+}
+#endif
+
 void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     (void)mSessions.purgeExpired();
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
@@ -302,8 +335,8 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     {
         std::scoped_lock lock(mIngressMutex);
         mLatestLevelThread = std::this_thread::get_id();
-        // A retired peer can be the last witness keeping a deferred close ambiguous.
-        if (!mP2168Disconnects.empty()) PurgeExpiredIngressLocked();
+        // Retire idle peers without sweeping the ledger for every inbound packet.
+        PurgeExpiredIngressLocked();
         disconnects.swap(mP2168Disconnects);
     }
     for (auto& request : disconnects) DisconnectP2168Peer(std::move(request));
@@ -387,9 +420,8 @@ void MagicStar::observeIngress(BatchedNetworkPeer const* peer,
           NativeHookLifecycle::Active) {
         return;
       }
-      PurgeExpiredIngressLocked();
       auto* record = mIngressConnections.findPeer(peer);
-      if (!record) return;
+      if (!record || record->firstFrameObserved) return;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
       if (captured.peer) {
         if (!IngressLedger::matches(peer, *record, captured)) return;
@@ -398,7 +430,7 @@ void MagicStar::observeIngress(BatchedNetworkPeer const* peer,
       }
 #endif
       const auto retained = IngressLedger::retain(peer, *record);
-      if (!retained || record->firstFrameObserved) return;
+      if (!retained) return;
       record->firstFrameObserved = true;
       sequence = record->sequence;
       protocol = record->protocol;
@@ -466,6 +498,7 @@ void MagicStar::clearRuntimeState() {
     clearRespawnBindings();
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    mTranslationCache.reset();
     mLatestMovementProbeEnabled.store(false, std::memory_order_release);
     mLatestMovementProbe.clear();
 #endif
@@ -613,10 +646,11 @@ bool MagicStar::SetP2193CommandCatalog(
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
-    BatchedNetworkPeer const* peer) {
+    BatchedNetworkPeer const* peer, bool& observeFirstFrame) {
   std::scoped_lock lock(mIngressMutex);
   LatestConnectionSelection captured;
   const auto* record = mIngressConnections.findPeer(peer);
+  observeFirstFrame = !record || !record->firstFrameObserved;
   if (!record || !OwnsLatestIngress(record->protocol, record->loginState)) return captured;
   auto retained = IngressLedger::retain(peer, *record);
   if (!retained) return captured;
@@ -650,6 +684,8 @@ bool MagicStar::BlocksInactiveLegacyIngress(BatchedNetworkPeer const* peer) noex
            IngressLedger::retain(peer, *record);
   } catch (...) { return true; }
 }
+
+static constexpr unsigned kJoinSendObservationLimit = 64;
 
 LatestConnectionSelection MagicStar::SelectLatestConnection(
     NetworkIdentifier const& source) {
@@ -689,6 +725,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
       mHookLifecycle.load(std::memory_order_acquire) ==
           NativeHookLifecycle::Active) {
     selected.disposition = LatestStartGameDisposition::Convert;
+    selected.observeJoinSends = match->joinSendObservations < kJoinSendObservationLimit;
   } else if (match->loginState == LatestLoginState::AwaitingLogin &&
              mHookLifecycle.load(std::memory_order_acquire) ==
                  NativeHookLifecycle::Active &&
@@ -700,6 +737,12 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
 
 bool MagicStar::IsLatestConnectionCurrent(NetworkIdentifier const& source, LatestConnectionSelection const& expected) {
     return SelectLatestConnection(source).matchesRoute(expected);
+}
+
+bool MagicStar::IsCurrentLegacyWorldSelection(NetworkIdentifier const& source, LatestConnectionSelection const& expected) {
+    if (!native::matchesSessionIdentity(source, expected.connection_identity)) return false;
+    std::scoped_lock lock(mIngressMutex);
+    return FindLegacyWorldRecord(expected.connection_identity, expected) != nullptr;
 }
 
 MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
@@ -872,25 +915,20 @@ bool MagicStar::SkipP2168UnadaptedEgress(
   return true;
 }
 
-void MagicStar::observeLatestJoinSend(NetworkIdentifier const& source,
-                                      LatestConnectionSelection const& selected,
+void MagicStar::observeLatestJoinSend(LatestConnectionSelection const& selected,
                                       MinecraftPacketIds id) noexcept {
   try {
-    if (selected.disposition != LatestStartGameDisposition::Convert ||
-        !IsLatestConnectionCurrent(source, selected)) {
-      return;
-    }
-    auto identity = sessionIdentity(source);
+    if (!selected.observeJoinSends) return;
     std::uint64_t sequence;
     unsigned ordinal;
     {
       std::scoped_lock lock(mIngressMutex);
-      auto* record = mIngressConnections.findExact(selected);
+      auto* record = mIngressConnections.findUnique(selected);
       if (!record || record->loginState != LatestLoginState::Forwarded ||
-          record->identity != identity ||
+          isStopping() ||
           mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
           !IsLatestWorldProtocolReady(record->protocol) ||
-          record->joinSendObservations >= 64) return;
+          record->joinSendObservations >= kJoinSendObservationLimit) return;
       sequence = record->sequence;
       ordinal = ++record->joinSendObservations;
     }
@@ -3956,6 +3994,13 @@ bool MagicStar::enable() {
     };
 
     try {
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+        configureTranslationCache();
+        if (mTranslationCache) {
+            logger.info("MagicStar subchunk_lookup stage={}", native::verifyNativeSubChunkLookup()
+                ? "verified" : "native_writer");
+        }
+#endif
         auto& eventBus = ll::event::EventBus::getInstance();
         auto stopping = eventBus.emplaceListener<ll::event::ServerStoppingEvent>(
             [this, registration](ll::event::ServerStoppingEvent&) { stopRuntimeAdmission(registration); }

@@ -5,6 +5,7 @@ namespace magicstar::tests {
 void runAdapterContractTests();
 void runProtocolRegistryTests();
 void runSessionMapTests();
+void runTranslationCacheTests();
 void runFixtureEnvelopeTests();
 void runBootstrapContractsTests();
 void runCaptureManifestTests();
@@ -57,6 +58,7 @@ int main() {
 #if !defined(MAGICSTAR_PROTOCOL_TESTS_ONLY)
         magicstar::tests::runProtocolRegistryTests();
         magicstar::tests::runSessionMapTests();
+        magicstar::tests::runTranslationCacheTests();
         magicstar::tests::runConnectionProtocolRoutesTests();
         magicstar::tests::runHookLifecycleTests();
         magicstar::tests::runInventoryBootstrapTests();

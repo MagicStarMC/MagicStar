@@ -2,6 +2,7 @@
 
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <span>
@@ -69,12 +70,15 @@ public:
             layer.palette = payload.substr(paletteStart, offset - paletteStart);
             // Every masked index fits when the palette fills the bit width.
             if (bits != 0 && layer.paletteSize < (1U << bits)) {
-                std::size_t position = 0;
+                unsigned remaining = 4096;
                 auto mask = (1U << bits) - 1U;
                 for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {
                     auto word = wire::little32(layer.words.substr(wordOffset, 4));
-                    for (unsigned slot = 0; slot < perWord && position < 4096; ++slot, ++position) {
-                        if (((word >> (slot * bits)) & mask) >= layer.paletteSize) { return std::nullopt; }
+                    auto slots = std::min(perWord, remaining);
+                    remaining -= slots;
+                    // Trailing zero indices fit every palette; padding after the last voxel is opaque.
+                    for (; word != 0 && slots != 0; word >>= bits, --slots) {
+                        if ((word & mask) >= layer.paletteSize) { return std::nullopt; }
                     }
                 }
             }

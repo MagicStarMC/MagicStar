@@ -334,7 +334,14 @@ def product_routes(repo: Path) -> dict:
                                              "PrepareP2168IngressPayload")
     ingress_file = str(ingress_path.relative_to(repo).as_posix())
     ingress_evidence = f"{ingress_file}:{ingress_line}"
-    dispatch, dispatch_line = cpp_function(egress_text, "DispatchLatestSend")
+    broadcast_dispatch, _ = cpp_function(egress_text, "DispatchLatestSend")
+    single_dispatch, _ = cpp_function(egress_text, "native::sendSingle")
+    if ("DispatchSelectedSend ( plugin , source , packet , recipientSubId , selected , origin , terrain )"
+            not in broadcast_dispatch or
+            "DispatchSelectedSend ( plugin , source , packet , recipientSubId , selected ,"
+            not in single_dispatch):
+        raise ValueError("single or broadcast egress no longer reaches the common packet dispatch")
+    dispatch, dispatch_line = cpp_function(egress_text, "DispatchSelectedSend")
     dispatch_start = sum(map(len, egress_text.splitlines(keepends=True)[:dispatch_line - 1]))
     dispatch_wiring = " ".join(dispatch.split())
     route_call = ("if ( selected . protocol == 2168 ) {{ {}SendP2168Packet ( plugin , source , packet , "
@@ -349,7 +356,7 @@ def product_routes(repo: Path) -> dict:
         egress_owner_text = egress_owner_bytes.decode("utf-8")
         egress_owner_sources[egress_owner_file] = sha(egress_owner_bytes)
     elif not any(route_call.format("", argument) in dispatch_wiring for argument in reuse_arguments):
-        raise ValueError("2168 egress handler is not wired into DispatchLatestSend")
+        raise ValueError("2168 egress handler is not wired into DispatchSelectedSend")
     target, target_line = cpp_function(egress_owner_text, "SendP2168Packet")
     target_offset = sum(map(len, egress_owner_text.splitlines(keepends=True)[:target_line - 1]))
     native_path = repo / "src/MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
