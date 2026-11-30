@@ -1,0 +1,2188 @@
+{
+  "cloudburst_protocol_commit": "7163a6aedaefbc1d188431ef90ebc703b1138340",
+  "protocols": {
+    "685": {
+      "minecraft": "1.21.0",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v575",
+      "packet_count": 201,
+      "declared_mapping_changes": [
+        "COMMAND_PARAMS",
+        "ENTITY_DATA",
+        "LEVEL_EVENTS",
+        "PARTICLE_TYPES",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "8703dd7678fcabaf7a5520f7ee83d10113264d0ce4e23c36de45219f06a0856a",
+      "gophertunnel": "v1.38.0"
+    },
+    "686": {
+      "minecraft": "1.21.2",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v575",
+      "packet_count": 202,
+      "declared_mapping_changes": [],
+      "gophertunnel_protocol_sha256": "5cdb375a7f1f9bbe15fa6d45f2b2ecb8f3cbf3b959b606f7a02d54d9fc610543",
+      "gophertunnel": "v1.39.0"
+    },
+    "712": {
+      "minecraft": "1.21.20",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v712",
+      "packet_count": 206,
+      "declared_mapping_changes": [
+        "CONTAINER_SLOT_TYPES",
+        "ITEM_STACK_REQUEST_TYPES",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "a1cc65482da17a9ad16d8b2127fbdd1b5cdd35664c9e949f00c83c8dc796f5d0",
+      "gophertunnel": "v1.40.0"
+    },
+    "729": {
+      "minecraft": "1.21.30",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v729",
+      "packet_count": 208,
+      "declared_mapping_changes": [
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "830e7ffb5e7ebac26d529d35cbe83ab5b5578771976f77d55de38879553ff740",
+      "gophertunnel": "v1.41.0"
+    },
+    "748": {
+      "minecraft": "1.21.40",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v729",
+      "packet_count": 210,
+      "declared_mapping_changes": [],
+      "gophertunnel_protocol_sha256": "30f7808ccdde299ae65798c9d46f2a9144f55b80f39f2101521fd92a0ce39e41",
+      "gophertunnel": "v1.42.0"
+    },
+    "766": {
+      "minecraft": "1.21.50",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v766",
+      "packet_count": 211,
+      "declared_mapping_changes": [
+        "LEVEL_EVENTS",
+        "PARTICLE_TYPES",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "3664155cc9dd944fb93a0950c18a0506c73c27d997ef26cb9bfbfe201413d8c3",
+      "gophertunnel": "v1.43.0"
+    },
+    "776": {
+      "minecraft": "1.21.60",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 213,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_FLAGS",
+        "PLAYER_ABILITIES"
+      ],
+      "gophertunnel_protocol_sha256": "2b465b5759f12d8c0e48510496ec9e73bdfbaa3509494f0d9427f2ad278780b4",
+      "gophertunnel": "v1.44.0"
+    },
+    "786": {
+      "minecraft": "1.21.70",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 214,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_FLAGS"
+      ],
+      "gophertunnel_protocol_sha256": "607087b1ce9af25beb71b45683abc87d71c72c434cb3664a9b17ff4bffb82d17",
+      "gophertunnel": "v1.45.0"
+    },
+    "800": {
+      "minecraft": "1.21.80",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 213,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_FLAGS",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "e3e61126d70b20503ff082c542f013bf8f2684928b8134a88c8ad3e4bd48762a",
+      "gophertunnel": "v1.46.0"
+    },
+    "818": {
+      "minecraft": "1.21.90",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 213,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_FLAGS",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "9c053ecb5d835ecc5deddac6b0e2a0a884cdf746a6d9d4cfed2b8245954a45c0",
+      "gophertunnel": "v1.47.0"
+    },
+    "819": {
+      "minecraft": "1.21.93",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 213,
+      "declared_mapping_changes": [
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "61aefffa0bd17343fb41dd97177d82f98e63859f953683310c16f37b449e06cc",
+      "gophertunnel": "v1.48.0"
+    },
+    "827": {
+      "minecraft": "1.21.100",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v776",
+      "packet_count": 213,
+      "declared_mapping_changes": [
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "eb7047f94fb4396282af46699f90d81fb0470c6ac1e0a4c303621c298413128c",
+      "gophertunnel": "v1.49.0"
+    },
+    "844": {
+      "minecraft": "1.21.111",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v844",
+      "packet_count": 214,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_FLAGS",
+        "LEVEL_EVENTS",
+        "PARTICLE_TYPES",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "650dbba743356f6fdcf93918401d1b70d4e885b56d813715f774e03fd9c32df7",
+      "gophertunnel": "v1.50.0"
+    },
+    "859": {
+      "minecraft": "1.21.120",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v844",
+      "packet_count": 215,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "ENTITY_EVENTS",
+        "ENTITY_FLAGS"
+      ],
+      "gophertunnel_protocol_sha256": "d2a3cd4542bd23903b64ed37966a33760beaaf44ba2cfe6897b5d238505df920",
+      "gophertunnel": "v1.51.0"
+    },
+    "860": {
+      "minecraft": "1.21.124",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v844",
+      "packet_count": 215,
+      "declared_mapping_changes": [],
+      "gophertunnel_protocol_sha256": "33db982fbd07a0d3da0b8bcba20e96744c0b06ab23bcd1298cb690556b0ab7f8",
+      "gophertunnel": "v1.51.1"
+    },
+    "898": {
+      "minecraft": "1.21.130",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v898",
+      "packet_count": 217,
+      "declared_mapping_changes": [
+        "ENTITY_EVENTS",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "4a103094815bec9278c75d56296081985301fa0718c7edd9b7f7e56d01d7244f",
+      "gophertunnel": "v1.53.0"
+    },
+    "924": {
+      "minecraft": "1.26.0",
+      "raknet": 11,
+      "helper": "BedrockCodecHelper_v924",
+      "packet_count": 224,
+      "declared_mapping_changes": [
+        "ENTITY_DATA",
+        "SOUND_EVENTS"
+      ],
+      "gophertunnel_protocol_sha256": "fc9a66832f404704181480df25b33acfe102b2293cabb1df831dcdd30990ee53",
+      "gophertunnel": "v1.54.0"
+    }
+  },
+  "adjacent_transitions": [
+    {
+      "older": 685,
+      "newer": 686,
+      "cloudburst": {
+        "added_in_newer": {
+          "310": {
+            "name": "ClientboundCloseFormPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundCloseFormSerializer_v686"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {},
+        "same_class_new_serializer": {}
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/client_bound_close_form.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "info.go",
+          "login/data.go",
+          "packet/id.go",
+          "packet/pool.go"
+        ]
+      }
+    },
+    {
+      "older": 686,
+      "newer": 712,
+      "cloudburst": {
+        "added_in_newer": {
+          "312": {
+            "name": "ServerboundLoadingScreenPacket",
+            "direction": "C2S",
+            "serializer": "ServerboundLoadingScreenSerializer_v712"
+          },
+          "313": {
+            "name": "JigsawStructureDataPacket",
+            "direction": "S2C",
+            "serializer": "JigsawStructureDataSerializer_v712"
+          },
+          "314": {
+            "name": "CurrentStructureFeaturePacket",
+            "direction": "S2C",
+            "serializer": "CurrentStructureFeatureSerializer_v712"
+          },
+          "315": {
+            "name": "ServerboundDiagnosticsPacket",
+            "direction": "C2S",
+            "serializer": "ServerboundDiagnosticsSerializer_v712"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "5": {
+            "older": {
+              "name": "DisconnectPacket",
+              "direction": "both",
+              "serializer": "DisconnectSerializer_v622"
+            },
+            "newer": {
+              "name": "DisconnectPacket",
+              "direction": "both",
+              "serializer": "DisconnectSerializer_v712"
+            }
+          },
+          "6": {
+            "older": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v622"
+            },
+            "newer": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v712"
+            }
+          },
+          "32": {
+            "older": {
+              "name": "MobArmorEquipmentPacket",
+              "direction": "both",
+              "serializer": "MobArmorEquipmentSerializer_v291"
+            },
+            "newer": {
+              "name": "MobArmorEquipmentPacket",
+              "direction": "both",
+              "serializer": "MobArmorEquipmentSerializer_v712"
+            }
+          },
+          "49": {
+            "older": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v407"
+            },
+            "newer": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v712"
+            }
+          },
+          "50": {
+            "older": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v407"
+            },
+            "newer": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v712"
+            }
+          },
+          "61": {
+            "older": {
+              "name": "ChangeDimensionPacket",
+              "direction": "S2C",
+              "serializer": "ChangeDimensionSerializer_v291"
+            },
+            "newer": {
+              "name": "ChangeDimensionPacket",
+              "direction": "S2C",
+              "serializer": "ChangeDimensionSerializer_v712"
+            }
+          },
+          "87": {
+            "older": {
+              "name": "StopSoundPacket",
+              "direction": "S2C",
+              "serializer": "StopSoundSerializer_v291"
+            },
+            "newer": {
+              "name": "StopSoundPacket",
+              "direction": "S2C",
+              "serializer": "StopSoundSerializer_v712"
+            }
+          },
+          "88": {
+            "older": {
+              "name": "SetTitlePacket",
+              "direction": "S2C",
+              "serializer": "SetTitleSerializer_v448"
+            },
+            "newer": {
+              "name": "SetTitlePacket",
+              "direction": "S2C",
+              "serializer": "SetTitleSerializer_v712"
+            }
+          },
+          "144": {
+            "older": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v662"
+            },
+            "newer": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v712"
+            }
+          },
+          "149": {
+            "older": {
+              "name": "PlayerArmorDamagePacket",
+              "direction": "S2C",
+              "serializer": "PlayerArmorDamageSerializer_v407"
+            },
+            "newer": {
+              "name": "PlayerArmorDamagePacket",
+              "direction": "S2C",
+              "serializer": "PlayerArmorDamageSerializer_v712"
+            }
+          },
+          "161": {
+            "older": {
+              "name": "CorrectPlayerMovePredictionPacket",
+              "direction": "S2C",
+              "serializer": "CorrectPlayerMovePredictionSerializer_v671"
+            },
+            "newer": {
+              "name": "CorrectPlayerMovePredictionPacket",
+              "direction": "S2C",
+              "serializer": "CorrectPlayerMovePredictionSerializer_v712"
+            }
+          },
+          "190": {
+            "older": {
+              "name": "EditorNetworkPacket",
+              "direction": "both",
+              "serializer": "EditorNetworkSerializer_v534"
+            },
+            "newer": {
+              "name": "EditorNetworkPacket",
+              "direction": "both",
+              "serializer": "EditorNetworkSerializer_v712"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v618"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v712"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_618"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v712"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "24": {
+            "name": "LevelSoundEvent1Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent1Serializer_v291"
+          },
+          "120": {
+            "name": "LevelSoundEvent2Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent2Serializer_v313"
+          },
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v332"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/current_structure_feature.go",
+          "packet/jigsaw_structure_data.go",
+          "packet/server_bound_diagnostics.go",
+          "packet/server_bound_loading_screen.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "ability.go",
+          "block.go",
+          "camera.go",
+          "command.go",
+          "container.go",
+          "entity_link.go",
+          "entity_metadata.go",
+          "entity_properties.go",
+          "info.go",
+          "inventory.go",
+          "item_stack.go",
+          "login/data.go",
+          "packet/camera_instruction.go",
+          "packet/change_dimension.go",
+          "packet/compressed_biome_definition_list.go",
+          "packet/compression.go",
+          "packet/correct_player_move_prediction.go",
+          "packet/disconnect.go",
+          "packet/editor_network.go",
+          "packet/id.go",
+          "packet/inventory_content.go",
+          "packet/inventory_slot.go",
+          "packet/mob_armour_equipment.go",
+          "packet/player_armour_damage.go",
+          "packet/player_auth_input.go",
+          "packet/pool.go",
+          "packet/set_title.go",
+          "packet/stop_sound.go",
+          "packet/structure_template_data_request.go",
+          "packet/structure_template_data_response.go",
+          "reader.go",
+          "resource_pack.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 712,
+      "newer": 729,
+      "cloudburst": {
+        "added_in_newer": {
+          "316": {
+            "name": "CameraAimAssistPacket",
+            "direction": "S2C",
+            "serializer": "CameraAimAssistSerializer_v729"
+          },
+          "317": {
+            "name": "ContainerRegistryCleanupPacket",
+            "direction": "S2C",
+            "serializer": "ContainerRegistryCleanupSerializer_v729"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "6": {
+            "older": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v712"
+            },
+            "newer": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v729"
+            }
+          },
+          "29": {
+            "older": {
+              "name": "UpdateAttributesPacket",
+              "direction": "S2C",
+              "serializer": "UpdateAttributesSerializer_v544"
+            },
+            "newer": {
+              "name": "UpdateAttributesPacket",
+              "direction": "S2C",
+              "serializer": "UpdateAttributesSerializer_v729"
+            }
+          },
+          "49": {
+            "older": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v712"
+            },
+            "newer": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v729"
+            }
+          },
+          "50": {
+            "older": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v712"
+            },
+            "newer": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v729"
+            }
+          },
+          "85": {
+            "older": {
+              "name": "TransferPacket",
+              "direction": "S2C",
+              "serializer": "TransferSerializer_v291"
+            },
+            "newer": {
+              "name": "TransferPacket",
+              "direction": "S2C",
+              "serializer": "TransferSerializer_v729"
+            }
+          },
+          "138": {
+            "older": {
+              "name": "EmotePacket",
+              "direction": "both",
+              "serializer": "EmoteSerializer_v589"
+            },
+            "newer": {
+              "name": "EmotePacket",
+              "direction": "both",
+              "serializer": "EmoteSerializer_v729"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v712"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v729"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "24": {
+            "name": "LevelSoundEvent1Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent1Serializer_v291"
+          },
+          "120": {
+            "name": "LevelSoundEvent2Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent2Serializer_v313"
+          },
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v332"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/camera_aim_assist.go",
+          "packet/container_registry_cleanup.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "attribute.go",
+          "camera.go",
+          "container.go",
+          "events.go",
+          "info.go",
+          "item_stack.go",
+          "packet/compression.go",
+          "packet/emote.go",
+          "packet/event.go",
+          "packet/id.go",
+          "packet/inventory_content.go",
+          "packet/inventory_slot.go",
+          "packet/level_sound_event.go",
+          "packet/player_auth_input.go",
+          "packet/pool.go",
+          "packet/resource_packs_info.go",
+          "packet/server_bound_diagnostics.go",
+          "packet/transfer.go",
+          "resource_pack.go",
+          "trim.go"
+        ]
+      }
+    },
+    {
+      "older": 729,
+      "newer": 748,
+      "cloudburst": {
+        "added_in_newer": {
+          "318": {
+            "name": "MovementEffectPacket",
+            "direction": "S2C",
+            "serializer": "MovementEffectSerializer_v748"
+          },
+          "319": {
+            "name": "SetMovementAuthorityPacket",
+            "direction": "S2C",
+            "serializer": "SetMovementAuthoritySerializer_v748"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "6": {
+            "older": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v729"
+            },
+            "newer": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v748"
+            }
+          },
+          "28": {
+            "older": {
+              "name": "MobEffectPacket",
+              "direction": "S2C",
+              "serializer": "MobEffectSerializer_v662"
+            },
+            "newer": {
+              "name": "MobEffectPacket",
+              "direction": "S2C",
+              "serializer": "MobEffectSerializer_v748"
+            }
+          },
+          "49": {
+            "older": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v729"
+            },
+            "newer": {
+              "name": "InventoryContentPacket",
+              "direction": "S2C",
+              "serializer": "InventoryContentSerializer_v748"
+            }
+          },
+          "50": {
+            "older": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v729"
+            },
+            "newer": {
+              "name": "InventorySlotPacket",
+              "direction": "S2C",
+              "serializer": "InventorySlotSerializer_v748"
+            }
+          },
+          "52": {
+            "older": {
+              "name": "CraftingDataPacket",
+              "direction": "S2C",
+              "serializer": "CraftingDataSerializer_v685"
+            },
+            "newer": {
+              "name": "CraftingDataPacket",
+              "direction": "S2C",
+              "serializer": "CraftingDataSerializer_v748"
+            }
+          },
+          "144": {
+            "older": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v712"
+            },
+            "newer": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v748"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v729"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v748"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v712"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v748"
+            }
+          }
+        },
+        "same_class_new_serializer": {}
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/movement_effect.go",
+          "packet/set_movement_authority.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "camera.go",
+          "info.go",
+          "item_stack.go",
+          "login/data.go",
+          "packet/client_cheat_ability.go",
+          "packet/filter_text.go",
+          "packet/id.go",
+          "packet/inventory_content.go",
+          "packet/inventory_slot.go",
+          "packet/mob_effect.go",
+          "packet/photo_info_request.go",
+          "packet/player_auth_input.go",
+          "packet/pool.go",
+          "packet/resource_packs_info.go",
+          "player.go",
+          "resource_pack.go"
+        ]
+      }
+    },
+    {
+      "older": 748,
+      "newer": 766,
+      "cloudburst": {
+        "added_in_newer": {
+          "320": {
+            "name": "CameraAimAssistPresetsPacket",
+            "direction": "S2C",
+            "serializer": "CameraAimAssistPresetsSerializer_v766"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "6": {
+            "older": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v748"
+            },
+            "newer": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v766"
+            }
+          },
+          "144": {
+            "older": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v748"
+            },
+            "newer": {
+              "name": "PlayerAuthInputPacket",
+              "direction": "C2S",
+              "serializer": "PlayerAuthInputSerializer_v766"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v748"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v766"
+            }
+          },
+          "316": {
+            "older": {
+              "name": "CameraAimAssistPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistSerializer_v729"
+            },
+            "newer": {
+              "name": "CameraAimAssistPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistSerializer_v766"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "24": {
+            "name": "LevelSoundEvent1Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent1Serializer_v291"
+          },
+          "25": {
+            "name": "LevelEventPacket",
+            "direction": "S2C",
+            "serializer": "LevelEventSerializer_v291"
+          },
+          "120": {
+            "name": "LevelSoundEvent2Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent2Serializer_v313"
+          },
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v332"
+          },
+          "124": {
+            "name": "LevelEventGenericPacket",
+            "direction": "S2C",
+            "serializer": "LevelEventGenericSerializer_v361"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "bitset.go",
+          "packet/camera_aim_assist_presets.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "camera.go",
+          "info.go",
+          "io.go",
+          "item_stack.go",
+          "os.go",
+          "packet/camera_aim_assist.go",
+          "packet/camera_instruction.go",
+          "packet/disconnect.go",
+          "packet/id.go",
+          "packet/level_event.go",
+          "packet/player_armour_damage.go",
+          "packet/player_auth_input.go",
+          "packet/pool.go",
+          "packet/resource_packs_info.go",
+          "packet/set_title.go",
+          "packet/text.go",
+          "reader.go",
+          "resource_pack.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 766,
+      "newer": 776,
+      "cloudburst": {
+        "added_in_newer": {
+          "321": {
+            "name": "CameraAimAssistInstructionPacket",
+            "direction": "C2S",
+            "serializer": "CameraAimAssistInstructionSerializer_v776"
+          },
+          "322": {
+            "name": "MovementPredictionSyncPacket",
+            "direction": "C2S",
+            "serializer": "MovementPredictionSyncSerializer_v776"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "11": {
+            "older": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v685"
+            },
+            "newer": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v776"
+            }
+          },
+          "74": {
+            "older": {
+              "name": "BossEventPacket",
+              "direction": "both",
+              "serializer": "BossEventSerializer_v486"
+            },
+            "newer": {
+              "name": "BossEventPacket",
+              "direction": "both",
+              "serializer": "BossEventSerializer_v776"
+            }
+          },
+          "78": {
+            "older": {
+              "name": "CommandBlockUpdatePacket",
+              "direction": "C2S",
+              "serializer": "CommandBlockUpdateSerializer_v361"
+            },
+            "newer": {
+              "name": "CommandBlockUpdatePacket",
+              "direction": "C2S",
+              "serializer": "CommandBlockUpdateSerializer_v776"
+            }
+          },
+          "90": {
+            "older": {
+              "name": "StructureBlockUpdatePacket",
+              "direction": "C2S",
+              "serializer": "StructureBlockUpdateSerializer_v554"
+            },
+            "newer": {
+              "name": "StructureBlockUpdatePacket",
+              "direction": "C2S",
+              "serializer": "StructureBlockUpdateSerializer_v776"
+            }
+          },
+          "145": {
+            "older": {
+              "name": "CreativeContentPacket",
+              "direction": "S2C",
+              "serializer": "CreativeContentSerializer_v407"
+            },
+            "newer": {
+              "name": "CreativeContentPacket",
+              "direction": "S2C",
+              "serializer": "CreativeContentSerializer_v776"
+            }
+          },
+          "162": {
+            "older": {
+              "name": "ItemComponentPacket",
+              "direction": "S2C",
+              "serializer": "ItemComponentSerializer_v419"
+            },
+            "newer": {
+              "name": "ItemComponentPacket",
+              "direction": "S2C",
+              "serializer": "ItemComponentSerializer_v776"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v766"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v776"
+            }
+          },
+          "320": {
+            "older": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v766"
+            },
+            "newer": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v776"
+            }
+          }
+        },
+        "same_class_new_serializer": {}
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/client_camera_aim_assist.go",
+          "packet/client_movement_prediction_sync.go",
+          "packet/item_registry.go",
+          "packet/passenger_jump.go"
+        ],
+        "removed_in_newer": [
+          "packet/item_component.go",
+          "packet/passenger_jump_packet.go"
+        ],
+        "changed": [
+          "ability.go",
+          "bitset.go",
+          "camera.go",
+          "creative.go",
+          "info.go",
+          "io.go",
+          "item.go",
+          "login/request.go",
+          "packet/boss_event.go",
+          "packet/camera_aim_assist_presets.go",
+          "packet/command_block_update.go",
+          "packet/creative_content.go",
+          "packet/id.go",
+          "packet/pool.go",
+          "packet/resource_packs_info.go",
+          "packet/start_game.go",
+          "packet/structure_block_update.go",
+          "reader.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 776,
+      "newer": 786,
+      "cloudburst": {
+        "added_in_newer": {
+          "323": {
+            "name": "UpdateClientOptionsPacket",
+            "direction": "C2S",
+            "serializer": "UpdateClientOptionsSerializer_v786"
+          },
+          "324": {
+            "name": "PlayerVideoCapturePacket",
+            "direction": "S2C",
+            "serializer": "PlayerVideoCaptureSerializer_v786"
+          },
+          "325": {
+            "name": "PlayerUpdateEntityOverridesPacket",
+            "direction": "S2C",
+            "serializer": "PlayerUpdateEntityOverridesSerializer_v786"
+          }
+        },
+        "removed_in_newer": {
+          "24": {
+            "name": "LevelSoundEvent1Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent1Serializer_v291"
+          },
+          "120": {
+            "name": "LevelSoundEvent2Packet",
+            "direction": "both",
+            "serializer": "LevelSoundEvent2Serializer_v313"
+          }
+        },
+        "changed": {
+          "123": {
+            "older": {
+              "name": "LevelSoundEventPacket",
+              "direction": "both",
+              "serializer": "LevelSoundEventSerializer_v332"
+            },
+            "newer": {
+              "name": "LevelSoundEventPacket",
+              "direction": "both",
+              "serializer": "LevelSoundEventSerializer_v786"
+            }
+          },
+          "308": {
+            "older": {
+              "name": "SetHudPacket",
+              "direction": "S2C",
+              "serializer": "SetHudSerializer_v649"
+            },
+            "newer": {
+              "name": "SetHudPacket",
+              "direction": "S2C",
+              "serializer": "SetHudSerializer_v786"
+            }
+          },
+          "322": {
+            "older": {
+              "name": "MovementPredictionSyncPacket",
+              "direction": "C2S",
+              "serializer": "MovementPredictionSyncSerializer_v776"
+            },
+            "newer": {
+              "name": "MovementPredictionSyncPacket",
+              "direction": "C2S",
+              "serializer": "MovementPredictionSyncSerializer_v786"
+            }
+          }
+        },
+        "same_class_new_serializer": {}
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/player_update_entity_overrides.go",
+          "packet/player_video_capture.go",
+          "packet/update_client_options.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "info.go",
+          "login/data.go",
+          "packet/client_movement_prediction_sync.go",
+          "packet/id.go",
+          "packet/level_sound_event.go",
+          "packet/pool.go",
+          "packet/set_hud.go"
+        ]
+      }
+    },
+    {
+      "older": 786,
+      "newer": 800,
+      "cloudburst": {
+        "added_in_newer": {
+          "326": {
+            "name": "PlayerLocationPacket",
+            "direction": "both",
+            "serializer": "PlayerLocationSerializer_v800"
+          },
+          "327": {
+            "name": "ClientboundControlSchemeSetPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundControlSchemeSetSerializer_v800"
+          }
+        },
+        "removed_in_newer": {
+          "20": {
+            "name": "RiderJumpPacket",
+            "direction": "C2S",
+            "serializer": "RiderJumpSerializer_v291"
+          },
+          "57": {
+            "name": "PlayerInputPacket",
+            "direction": "C2S",
+            "serializer": "PlayerInputSerializer_v291"
+          },
+          "301": {
+            "name": "CompressedBiomeDefinitionListPacket",
+            "direction": "S2C",
+            "serializer": "CompressedBiomeDefinitionListSerializer_v582"
+          }
+        },
+        "changed": {
+          "63": {
+            "older": {
+              "name": "PlayerListPacket",
+              "direction": "S2C",
+              "serializer": "PlayerListSerializer_v649"
+            },
+            "newer": {
+              "name": "PlayerListPacket",
+              "direction": "S2C",
+              "serializer": "PlayerListSerializer_v800"
+            }
+          },
+          "122": {
+            "older": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v313"
+            },
+            "newer": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v800"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v776"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v800"
+            }
+          },
+          "320": {
+            "older": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v776"
+            },
+            "newer": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v800"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "biome.go",
+          "packet/client_bound_control_scheme_set.go",
+          "packet/player_location.go"
+        ],
+        "removed_in_newer": [
+          "packet/compressed_biome_definition_list.go",
+          "packet/passenger_jump.go",
+          "packet/player_input.go",
+          "packet/tick_sync.go"
+        ],
+        "changed": [
+          "camera.go",
+          "entity_metadata.go",
+          "info.go",
+          "packet/animate.go",
+          "packet/biome_definition_list.go",
+          "packet/camera_aim_assist_presets.go",
+          "packet/client_movement_prediction_sync.go",
+          "packet/id.go",
+          "packet/pool.go",
+          "packet/start_game.go",
+          "player.go"
+        ]
+      }
+    },
+    {
+      "older": 800,
+      "newer": 818,
+      "cloudburst": {
+        "added_in_newer": {
+          "328": {
+            "name": "DebugDrawerPacket",
+            "direction": "S2C",
+            "serializer": "DebugDrawerSerializer_v818"
+          }
+        },
+        "removed_in_newer": {
+          "319": {
+            "name": "SetMovementAuthorityPacket",
+            "direction": "S2C",
+            "serializer": "SetMovementAuthoritySerializer_v748"
+          }
+        },
+        "changed": {
+          "1": {
+            "older": {
+              "name": "LoginPacket",
+              "direction": "C2S",
+              "serializer": "LoginSerializer_v291"
+            },
+            "newer": {
+              "name": "LoginPacket",
+              "direction": "C2S",
+              "serializer": "LoginSerializer_v818"
+            }
+          },
+          "6": {
+            "older": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v766"
+            },
+            "newer": {
+              "name": "ResourcePacksInfoPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePacksInfoSerializer_v818"
+            }
+          },
+          "11": {
+            "older": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v776"
+            },
+            "newer": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v818"
+            }
+          },
+          "94": {
+            "older": {
+              "name": "SubClientLoginPacket",
+              "direction": "C2S",
+              "serializer": "SubClientLoginSerializer_v291"
+            },
+            "newer": {
+              "name": "SubClientLoginPacket",
+              "direction": "C2S",
+              "serializer": "SubClientLoginSerializer_v818"
+            }
+          },
+          "174": {
+            "older": {
+              "name": "SubChunkPacket",
+              "direction": "S2C",
+              "serializer": "SubChunkSerializer_v486"
+            },
+            "newer": {
+              "name": "SubChunkPacket",
+              "direction": "S2C",
+              "serializer": "SubChunkSerializer_v818"
+            }
+          },
+          "198": {
+            "older": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v800"
+            },
+            "newer": {
+              "name": "CameraPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraPresetsSerializer_v818"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v748"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v818"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/server_script_debug_drawer.go"
+        ],
+        "removed_in_newer": [
+          "packet/set_movement_authority.go"
+        ],
+        "changed": [
+          "camera.go",
+          "entity_metadata.go",
+          "info.go",
+          "io.go",
+          "login/request.go",
+          "packet/id.go",
+          "packet/level_sound_event.go",
+          "packet/pool.go",
+          "packet/resource_packs_info.go",
+          "packet/start_game.go",
+          "player.go",
+          "reader.go",
+          "sub_chunk.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 818,
+      "newer": 819,
+      "cloudburst": {
+        "added_in_newer": {},
+        "removed_in_newer": {},
+        "changed": {},
+        "same_class_new_serializer": {
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [],
+        "removed_in_newer": [],
+        "changed": [
+          "entity_metadata.go",
+          "info.go",
+          "io.go",
+          "login/data.go",
+          "login/request.go",
+          "packet/client_movement_prediction_sync.go",
+          "packet/compression.go",
+          "packet/decoder.go",
+          "packet/player_location.go",
+          "packet/server_script_debug_drawer.go",
+          "packet/set_hud.go",
+          "player.go",
+          "reader.go",
+          "sub_chunk.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 819,
+      "newer": 827,
+      "cloudburst": {
+        "added_in_newer": {},
+        "removed_in_newer": {},
+        "changed": {
+          "11": {
+            "older": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v818"
+            },
+            "newer": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v827"
+            }
+          },
+          "122": {
+            "older": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v800"
+            },
+            "newer": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v827"
+            }
+          },
+          "161": {
+            "older": {
+              "name": "CorrectPlayerMovePredictionPacket",
+              "direction": "S2C",
+              "serializer": "CorrectPlayerMovePredictionSerializer_v712"
+            },
+            "newer": {
+              "name": "CorrectPlayerMovePredictionPacket",
+              "direction": "S2C",
+              "serializer": "CorrectPlayerMovePredictionSerializer_v827"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v818"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v827"
+            }
+          },
+          "316": {
+            "older": {
+              "name": "CameraAimAssistPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistSerializer_v766"
+            },
+            "newer": {
+              "name": "CameraAimAssistPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistSerializer_v827"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [],
+        "removed_in_newer": [],
+        "changed": [
+          "biome.go",
+          "camera.go",
+          "info.go",
+          "packet/camera_aim_assist.go",
+          "packet/camera_instruction.go",
+          "packet/correct_player_move_prediction.go",
+          "packet/level_sound_event.go",
+          "packet/set_player_inventory_options.go",
+          "packet/start_game.go"
+        ]
+      }
+    },
+    {
+      "older": 827,
+      "newer": 844,
+      "cloudburst": {
+        "added_in_newer": {
+          "329": {
+            "name": "ServerboundPackSettingChangePacket",
+            "direction": "C2S",
+            "serializer": "ServerboundPackSettingChangeSerializer_v844"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "122": {
+            "older": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v827"
+            },
+            "newer": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v844"
+            }
+          },
+          "149": {
+            "older": {
+              "name": "PlayerArmorDamagePacket",
+              "direction": "S2C",
+              "serializer": "PlayerArmorDamageSerializer_v712"
+            },
+            "newer": {
+              "name": "PlayerArmorDamagePacket",
+              "direction": "S2C",
+              "serializer": "PlayerArmorDamageSerializer_v844"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "25": {
+            "name": "LevelEventPacket",
+            "direction": "S2C",
+            "serializer": "LevelEventSerializer_v291"
+          },
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          },
+          "124": {
+            "name": "LevelEventGenericPacket",
+            "direction": "S2C",
+            "serializer": "LevelEventGenericSerializer_v361"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "packet/server_bound_pack_setting_change.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "biome.go",
+          "entity_metadata.go",
+          "info.go",
+          "inventory.go",
+          "io.go",
+          "packet/id.go",
+          "packet/level_sound_event.go",
+          "packet/player_armour_damage.go",
+          "packet/pool.go",
+          "packet/start_game.go",
+          "player.go",
+          "reader.go",
+          "resource_pack.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 844,
+      "newer": 859,
+      "cloudburst": {
+        "added_in_newer": {
+          "331": {
+            "name": "GraphicsParameterOverridePacket",
+            "direction": "S2C",
+            "serializer": "GraphicsParameterOverrideSerializer_v859"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "44": {
+            "older": {
+              "name": "AnimatePacket",
+              "direction": "both",
+              "serializer": "AnimateSerializer_v291"
+            },
+            "newer": {
+              "name": "AnimatePacket",
+              "direction": "both",
+              "serializer": "AnimateSerializer_v859"
+            }
+          },
+          "91": {
+            "older": {
+              "name": "ShowStoreOfferPacket",
+              "direction": "S2C",
+              "serializer": "ShowStoreOfferSerializer_v630"
+            },
+            "newer": {
+              "name": "ShowStoreOfferPacket",
+              "direction": "S2C",
+              "serializer": "ShowStoreOfferSerializer_v859"
+            }
+          },
+          "122": {
+            "older": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v844"
+            },
+            "newer": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v859"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v827"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v859"
+            }
+          },
+          "328": {
+            "older": {
+              "name": "DebugDrawerPacket",
+              "direction": "S2C",
+              "serializer": "DebugDrawerSerializer_v818"
+            },
+            "newer": {
+              "name": "DebugDrawerPacket",
+              "direction": "S2C",
+              "serializer": "DebugDrawerSerializer_v859"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "27": {
+            "name": "EntityEventPacket",
+            "direction": "both",
+            "serializer": "EntityEventSerializer_v291"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "graphics.go",
+          "packet/debug_drawer.go",
+          "packet/graphics_override_parameter.go"
+        ],
+        "removed_in_newer": [
+          "packet/server_script_debug_drawer.go"
+        ],
+        "changed": [
+          "biome.go",
+          "camera.go",
+          "events.go",
+          "info.go",
+          "login/data.go",
+          "packet/actor_event.go",
+          "packet/add_volume_entity.go",
+          "packet/agent_action.go",
+          "packet/animate.go",
+          "packet/camera_instruction.go",
+          "packet/change_dimension.go",
+          "packet/change_mob_property.go",
+          "packet/command_block_update.go",
+          "packet/compression.go",
+          "packet/disconnect.go",
+          "packet/id.go",
+          "packet/lesson_progress.go",
+          "packet/on_screen_texture_animation.go",
+          "packet/player_armour_damage.go",
+          "packet/player_auth_input.go",
+          "packet/player_update_entity_overrides.go",
+          "packet/pool.go",
+          "packet/remove_volume_entity.go",
+          "packet/request_chunk_radius.go",
+          "packet/request_permissions.go",
+          "packet/show_store_offer.go",
+          "packet/simple_event.go",
+          "packet/start_game.go",
+          "packet/update_sub_chunk_blocks.go",
+          "player.go",
+          "reader.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 859,
+      "newer": 860,
+      "cloudburst": {
+        "added_in_newer": {},
+        "removed_in_newer": {},
+        "changed": {},
+        "same_class_new_serializer": {}
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "shape.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "info.go",
+          "io.go",
+          "packet/debug_drawer.go",
+          "reader.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 860,
+      "newer": 898,
+      "cloudburst": {
+        "added_in_newer": {
+          "330": {
+            "name": "ClientboundDataStorePacket",
+            "direction": "S2C",
+            "serializer": "ClientboundDataStoreSerializer_v898"
+          },
+          "332": {
+            "name": "ServerboundDataStorePacket",
+            "direction": "C2S",
+            "serializer": "ServerboundDataStoreSerializer_v898"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "7": {
+            "older": {
+              "name": "ResourcePackStackPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePackStackSerializer_v671"
+            },
+            "newer": {
+              "name": "ResourcePackStackPacket",
+              "direction": "S2C",
+              "serializer": "ResourcePackStackSerializer_v898"
+            }
+          },
+          "9": {
+            "older": {
+              "name": "TextPacket",
+              "direction": "both",
+              "serializer": "TextSerializer_v685"
+            },
+            "newer": {
+              "name": "TextPacket",
+              "direction": "both",
+              "serializer": "TextSerializer_v898"
+            }
+          },
+          "11": {
+            "older": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v827"
+            },
+            "newer": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v898"
+            }
+          },
+          "28": {
+            "older": {
+              "name": "MobEffectPacket",
+              "direction": "S2C",
+              "serializer": "MobEffectSerializer_v748"
+            },
+            "newer": {
+              "name": "MobEffectPacket",
+              "direction": "S2C",
+              "serializer": "MobEffectSerializer_v898"
+            }
+          },
+          "33": {
+            "older": {
+              "name": "InteractPacket",
+              "direction": "C2S",
+              "serializer": "InteractSerializer_v388"
+            },
+            "newer": {
+              "name": "InteractPacket",
+              "direction": "C2S",
+              "serializer": "InteractSerializer_v898"
+            }
+          },
+          "44": {
+            "older": {
+              "name": "AnimatePacket",
+              "direction": "both",
+              "serializer": "AnimateSerializer_v859"
+            },
+            "newer": {
+              "name": "AnimatePacket",
+              "direction": "both",
+              "serializer": "AnimateSerializer_v898"
+            }
+          },
+          "65": {
+            "older": {
+              "name": "EventPacket",
+              "direction": "S2C",
+              "serializer": "EventSerializer_v685"
+            },
+            "newer": {
+              "name": "EventPacket",
+              "direction": "S2C",
+              "serializer": "EventSerializer_v898"
+            }
+          },
+          "76": {
+            "older": {
+              "name": "AvailableCommandsPacket",
+              "direction": "S2C",
+              "serializer": "AvailableCommandsSerializer_v594"
+            },
+            "newer": {
+              "name": "AvailableCommandsPacket",
+              "direction": "S2C",
+              "serializer": "AvailableCommandsSerializer_v898"
+            }
+          },
+          "77": {
+            "older": {
+              "name": "CommandRequestPacket",
+              "direction": "C2S",
+              "serializer": "CommandRequestSerializer_v567"
+            },
+            "newer": {
+              "name": "CommandRequestPacket",
+              "direction": "C2S",
+              "serializer": "CommandRequestSerializer_v898"
+            }
+          },
+          "79": {
+            "older": {
+              "name": "CommandOutputPacket",
+              "direction": "S2C",
+              "serializer": "CommandOutputSerializer_v291"
+            },
+            "newer": {
+              "name": "CommandOutputPacket",
+              "direction": "S2C",
+              "serializer": "CommandOutputSerializer_v898"
+            }
+          },
+          "320": {
+            "older": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v800"
+            },
+            "newer": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v898"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "27": {
+            "name": "EntityEventPacket",
+            "direction": "both",
+            "serializer": "EntityEventSerializer_v291"
+          },
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [],
+        "removed_in_newer": [],
+        "changed": [
+          "camera.go",
+          "command.go",
+          "entity_metadata.go",
+          "events.go",
+          "graphics.go",
+          "info.go",
+          "io.go",
+          "login/data.go",
+          "login/request.go",
+          "packet/actor_event.go",
+          "packet/adventure_settings.go",
+          "packet/animate.go",
+          "packet/client_bound_debug_renderer.go",
+          "packet/command_output.go",
+          "packet/command_request.go",
+          "packet/decoder.go",
+          "packet/encoder.go",
+          "packet/event.go",
+          "packet/id.go",
+          "packet/interact.go",
+          "packet/level_sound_event.go",
+          "packet/mob_effect.go",
+          "packet/pool.go",
+          "packet/resource_pack_stack.go",
+          "packet/simple_event.go",
+          "packet/start_game.go",
+          "packet/text.go",
+          "reader.go",
+          "writer.go"
+        ]
+      }
+    },
+    {
+      "older": 898,
+      "newer": 924,
+      "cloudburst": {
+        "added_in_newer": {
+          "333": {
+            "name": "ClientboundDataDrivenUIShowScreenPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundDataDrivenUIShowScreenSerializer_v924"
+          },
+          "334": {
+            "name": "ClientboundDataDrivenUICloseScreenPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundDataDrivenUICloseScreenSerializer_v924"
+          },
+          "335": {
+            "name": "ClientboundDataDrivenUIReloadPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundDataDrivenUIReloadSerializer_v924"
+          },
+          "336": {
+            "name": "ClientboundTextureShiftPacket",
+            "direction": "S2C",
+            "serializer": "ClientboundTextureShiftSerializer_v924"
+          },
+          "337": {
+            "name": "VoxelShapesPacket",
+            "direction": "S2C",
+            "serializer": "VoxelShapesSerializer_v924"
+          },
+          "338": {
+            "name": "CameraSplinePacket",
+            "direction": "S2C",
+            "serializer": "CameraSplineSerializer_v924"
+          },
+          "339": {
+            "name": "CameraAimAssistActorPriorityPacket",
+            "direction": "S2C",
+            "serializer": "CameraAimAssistActorPrioritySerializer_v924"
+          }
+        },
+        "removed_in_newer": {},
+        "changed": {
+          "9": {
+            "older": {
+              "name": "TextPacket",
+              "direction": "both",
+              "serializer": "TextSerializer_v898"
+            },
+            "newer": {
+              "name": "TextPacket",
+              "direction": "both",
+              "serializer": "TextSerializer_v924"
+            }
+          },
+          "11": {
+            "older": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v898"
+            },
+            "newer": {
+              "name": "StartGamePacket",
+              "direction": "S2C",
+              "serializer": "StartGameSerializer_v924"
+            }
+          },
+          "97": {
+            "older": {
+              "name": "BookEditPacket",
+              "direction": "C2S",
+              "serializer": "BookEditSerializer_v291"
+            },
+            "newer": {
+              "name": "BookEditPacket",
+              "direction": "C2S",
+              "serializer": "BookEditSerializer_v924"
+            }
+          },
+          "122": {
+            "older": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v859"
+            },
+            "newer": {
+              "name": "BiomeDefinitionListPacket",
+              "direction": "S2C",
+              "serializer": "BiomeDefinitionListSerializer_v924"
+            }
+          },
+          "300": {
+            "older": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v859"
+            },
+            "newer": {
+              "name": "CameraInstructionPacket",
+              "direction": "S2C",
+              "serializer": "CameraInstructionSerializer_v924"
+            }
+          },
+          "315": {
+            "older": {
+              "name": "ServerboundDiagnosticsPacket",
+              "direction": "C2S",
+              "serializer": "ServerboundDiagnosticsSerializer_v712"
+            },
+            "newer": {
+              "name": "ServerboundDiagnosticsPacket",
+              "direction": "C2S",
+              "serializer": "ServerboundDiagnosticsSerializer_v924"
+            }
+          },
+          "320": {
+            "older": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v898"
+            },
+            "newer": {
+              "name": "CameraAimAssistPresetsPacket",
+              "direction": "S2C",
+              "serializer": "CameraAimAssistPresetsSerializer_v924"
+            }
+          },
+          "328": {
+            "older": {
+              "name": "DebugDrawerPacket",
+              "direction": "S2C",
+              "serializer": "DebugDrawerSerializer_v859"
+            },
+            "newer": {
+              "name": "DebugDrawerPacket",
+              "direction": "S2C",
+              "serializer": "DebugDrawerSerializer_v924"
+            }
+          },
+          "330": {
+            "older": {
+              "name": "ClientboundDataStorePacket",
+              "direction": "S2C",
+              "serializer": "ClientboundDataStoreSerializer_v898"
+            },
+            "newer": {
+              "name": "ClientboundDataStorePacket",
+              "direction": "S2C",
+              "serializer": "ClientboundDataStoreSerializer_v924"
+            }
+          },
+          "331": {
+            "older": {
+              "name": "GraphicsParameterOverridePacket",
+              "direction": "S2C",
+              "serializer": "GraphicsParameterOverrideSerializer_v859"
+            },
+            "newer": {
+              "name": "GraphicsParameterOverridePacket",
+              "direction": "S2C",
+              "serializer": "GraphicsParameterOverrideSerializer_v924"
+            }
+          },
+          "332": {
+            "older": {
+              "name": "ServerboundDataStorePacket",
+              "direction": "C2S",
+              "serializer": "ServerboundDataStoreSerializer_v898"
+            },
+            "newer": {
+              "name": "ServerboundDataStorePacket",
+              "direction": "C2S",
+              "serializer": "ServerboundDataStoreSerializer_v924"
+            }
+          }
+        },
+        "same_class_new_serializer": {
+          "123": {
+            "name": "LevelSoundEventPacket",
+            "direction": "both",
+            "serializer": "LevelSoundEventSerializer_v786"
+          }
+        }
+      },
+      "gophertunnel": {
+        "added_in_newer": [
+          "memory_category.go",
+          "packet/camera_aim_assist_actor_priority.go",
+          "packet/camera_spline.go",
+          "packet/clientbound_data_driven_ui_close_all_screens.go",
+          "packet/clientbound_data_driven_ui_reload.go",
+          "packet/clientbound_data_driven_ui_show_screen.go",
+          "packet/clientbound_texture_shift.go",
+          "packet/voxel_shapes.go",
+          "server_join_information.go",
+          "voxel.go"
+        ],
+        "removed_in_newer": [],
+        "changed": [
+          "biome.go",
+          "camera.go",
+          "entity_metadata.go",
+          "graphics.go",
+          "info.go",
+          "io.go",
+          "login/data.go",
+          "packet/book_edit.go",
+          "packet/graphics_override_parameter.go",
+          "packet/id.go",
+          "packet/level_sound_event.go",
+          "packet/pool.go",
+          "packet/server_bound_diagnostics.go",
+          "packet/set_player_inventory_options.go",
+          "packet/start_game.go",
+          "packet/text.go",
+          "reader.go",
+          "shape.go",
+          "writer.go"
+        ]
+      }
+    }
+  ]
+}

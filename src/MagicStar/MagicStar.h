@@ -31,6 +31,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#    include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
 #    include "MagicStar/PacketAdapters/P2168/P2168Item.h"
 #    include "MagicStar/PacketAdapters/P2193/P2193Item.h"
 #    include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
@@ -311,7 +312,7 @@ public:
     bool BlocksInactiveLegacyIngress(NetworkIdentifier const&) noexcept;
     bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
-        BatchedNetworkPeer const*, bool& observeFirstFrame);
+        BatchedNetworkPeer const*, bool& observeFirstFrame, std::string_view& pendingLoadingEnd);
     void RejectLatestIngressSelection(
         LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection SelectLatestConnection(NetworkIdentifier const&);
@@ -444,6 +445,7 @@ private:
         P975InventoryState p975_inventory;
         P975RecipeState p975_recipes;
         P944InventoryState p944_inventory;
+        packet_adapters::P121InitialLoading p121_initial_loading;
         P975RecipeState p944_recipes;
         P2168RecipeState p2168_recipes;
         MinecartIdentities p2168_minecarts;
@@ -583,6 +585,7 @@ private:
     std::atomic_bool mP975BootstrapReady{false};
     std::atomic_bool mP944BootstrapReady{false};
     std::atomic_bool mP924BootstrapReady{false};
+    std::atomic_uint mP121BootstrapReady{0};
     std::atomic_bool mP2168BootstrapReady{false};
     std::atomic_bool mLatestStartGameReady{false};
     MovementPositionProbe mLatestMovementProbe;

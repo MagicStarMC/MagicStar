@@ -152,7 +152,7 @@ static void DispatchSelectedSend(
         return;
     }
     if (!selected.peer) { return; }
-    if ((selected.protocol == 975 || Is924Or944(selected.protocol)) && (recipientSubId != SubClientId::PrimaryClient ||
+    if ((selected.protocol == 975 || UsesP944ItemBinding(selected.protocol)) && (recipientSubId != SubClientId::PrimaryClient ||
                                    packet.mSenderSubId != SubClientId::PrimaryClient)) return;
     if (id == MinecraftPacketIds::NetworkSettings) {
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
@@ -217,7 +217,7 @@ static void DispatchSelectedSend(
         plugin.SendP975Packet(source, packet, recipientSubId, selected, origin);
         return;
     }
-    if (Is924Or944(selected.protocol)) {
+    if (UsesP944ItemBinding(selected.protocol)) {
         plugin.SendP944Packet(source, packet, recipientSubId, selected, origin);
         return;
     }

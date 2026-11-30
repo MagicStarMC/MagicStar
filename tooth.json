@@ -2,10 +2,10 @@
   "format_version": 3,
   "format_uuid": "bb4be0b4-9fd8-4fb4-9aa9-54d5f974f001",
   "tooth": "github.com/MagicStarMC/MagicStar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "info": {
     "name": "MagicStar",
-    "description": "Single-port Minecraft Bedrock 1.26.00–1.26.60 protocol compatibility for LeviLamina servers.",
+    "description": "Single-port Minecraft Bedrock 1.21 and 1.26 protocol compatibility for LeviLamina servers. See the release notes for login support.",
     "tags": [
       "platform:levilamina",
       "type:mod",

@@ -80,11 +80,11 @@ inline P975CatalogReference P975CatalogId(std::int32_t id, const Binding& bindin
   return found != sorted.end() && (*found)->source_id == id && id != 0
       ? P975CatalogReference::KnownUnavailable : P975CatalogReference::Unknown;
 }
-template <auto ProjectBlock, typename Binding>
-inline P975CatalogReference P975CatalogItem(const P2225ItemView& item, const Binding& binding) {
+template <typename Binding, typename Projector>
+inline P975CatalogReference P975CatalogItem(const P2225ItemView& item, const Binding& binding, Projector project) {
   auto status = item.item_id == 0 ? P975CatalogReference::Representable : P975CatalogId(item.item_id, binding);
   const auto block = std::bit_cast<std::uint32_t>(item.block_network_id);
-  if (block && !ProjectBlock(block)) {
+  if (block && !project(block)) {
     if (!FindP975BlockProjectionRow(block)) return P975CatalogReference::Unknown;
     if (status != P975CatalogReference::Unknown) status = P975CatalogReference::KnownUnavailable;
   }
@@ -102,13 +102,14 @@ inline const P975ItemRegistryFact* P975CatalogRecipeName(std::string_view name, 
   return P975CatalogName(name.substr(0, separator));
 }
 // v1.56.0 Writer.Item: signed ID, short air, count, metadata, signed block, opaque user data.
-template <auto ProjectBlock, typename Binding>
-inline void P975CatalogWriteItem(P2225InventoryWriter& writer, const P2225ItemView& item, const Binding& binding) {
+template <typename Binding, typename Projector>
+inline void P975CatalogWriteItem(P2225InventoryWriter& writer, const P2225ItemView& item, const Binding& binding,
+                                Projector project) {
   P975Signed32(writer, item.item_id == 0 ? 0 : binding.TargetId(item.item_id).value_or(0));
   if (item.item_id == 0) return;
   writer.append(item.count_and_metadata_bytes);
   const auto block = std::bit_cast<std::uint32_t>(item.block_network_id);
-  P975Signed32(writer, std::bit_cast<std::int32_t>(block == 0 ? 0 : ProjectBlock(block).value_or(0)));
+  P975Signed32(writer, std::bit_cast<std::int32_t>(block == 0 ? 0 : project(block).value_or(0)));
   writer.append(item.user_data_bytes);
 }
 inline void P975CatalogAppend(P2225InventoryWriter& from, P2225InventoryWriter& destination, bool& too_large) {
@@ -117,32 +118,38 @@ inline void P975CatalogAppend(P2225InventoryWriter& from, P2225InventoryWriter& 
   if (from.finish(empty, false, bytes) != P2225InventoryConversionStatus::Converted) too_large = true;
   else destination.append(bytes);
 }
-template <auto ProjectBlock, typename Binding>
+enum class CreativeCatalogLayout { Grouped, Flat };
+template <typename Binding, typename Projector, CreativeCatalogLayout layout>
 class P975CreativeWriter {
  public:
-  explicit P975CreativeWriter(const Binding& binding) : binding_(binding) {}
-  void BeginGroups(std::uint32_t count, std::string_view bytes) { groups_ = count; output.append(bytes); }
+  P975CreativeWriter(const Binding& binding, Projector project) : binding_(binding), project_(project) {}
+  void BeginGroups(std::uint32_t count, std::string_view bytes) {
+    groups_ = count;
+    if constexpr (layout == CreativeCatalogLayout::Grouped) output.append(bytes);
+  }
   void BeginEntries(std::uint32_t, std::string_view) {}
   void Group(const P2225CreativeGroupView& group) {
-    if (group.category > 6) unsupported = true;
-    output.append(group.category_bytes);
-    output.append(std::string_view("\0\0\0", 3));
-    output.append(group.name_bytes);
-    const auto status = P975CatalogItem<ProjectBlock>(group.icon, binding_);
-    if (status == P975CatalogReference::Unknown) unsupported = true;
-    if (status != P975CatalogReference::Representable) {
-      output.zero();
-      ++diagnostics.filtered_group_icons;
-    } else P975CatalogWriteItem<ProjectBlock>(output, group.icon, binding_);
+    if constexpr (layout == CreativeCatalogLayout::Grouped) {
+      if (group.category > 6) unsupported = true;
+      output.append(group.category_bytes);
+      output.append(std::string_view("\0\0\0", 3));
+      output.append(group.name_bytes);
+      const auto status = P975CatalogItem(group.icon, binding_, project_);
+      if (status == P975CatalogReference::Unknown) unsupported = true;
+      if (status != P975CatalogReference::Representable) {
+        output.zero();
+        ++diagnostics.filtered_group_icons;
+      } else P975CatalogWriteItem(output, group.icon, binding_, project_);
+    }
   }
   void Entry(const P2225CreativeEntryView& entry) {
     if (entry.group_index >= groups_) unsupported = true;
-    const auto status = P975CatalogItem<ProjectBlock>(entry.item, binding_);
+    const auto status = P975CatalogItem(entry.item, binding_, project_);
     if (status == P975CatalogReference::Unknown) unsupported = true;
     if (status != P975CatalogReference::Representable) { ++diagnostics.filtered_entries; return; }
     entries.append(entry.creative_network_id_bytes);
-    P975CatalogWriteItem<ProjectBlock>(entries, entry.item, binding_);
-    entries.append(entry.group_index_bytes);
+    P975CatalogWriteItem(entries, entry.item, binding_, project_);
+    if constexpr (layout == CreativeCatalogLayout::Grouped) entries.append(entry.group_index_bytes);
     ++retained_entries;
   }
   P975CatalogDiagnostics diagnostics;
@@ -151,13 +158,14 @@ class P975CreativeWriter {
   std::uint32_t retained_entries = 0;
  private:
   const Binding& binding_;
+  Projector project_;
   std::uint32_t groups_ = 0;
 };
-template <auto ProjectBlock, typename Binding>
+template <typename Binding, typename Projector>
 class P975CraftingWriter {
  public:
-  explicit P975CraftingWriter(const Binding& binding, P975RecipeCatalog* additions)
-      : binding_(binding), additions_(additions) {}
+  P975CraftingWriter(const Binding& binding, Projector project, P975RecipeCatalog* additions)
+      : binding_(binding), project_(project), additions_(additions) {}
   void BeginFamily(std::uint32_t, std::uint32_t count, std::string_view) { diagnostics.source_recipes += count; }
   void BeginRecipe(std::uint32_t tag) {
     recipe_ = {}; unavailable_ = false; absent_unlock_ = false; name_ = {};
@@ -194,8 +202,8 @@ class P975CraftingWriter {
     Raw(ingredient.count_bytes);
   }
   void Item(const P2225ItemView& item) {
-    auto status = P975CatalogItem<ProjectBlock>(item, binding_); Observe(status);
-    if (status == P975CatalogReference::Representable) P975CatalogWriteItem<ProjectBlock>(recipe_, item, binding_);
+    auto status = P975CatalogItem(item, binding_, project_); Observe(status);
+    if (status == P975CatalogReference::Representable) P975CatalogWriteItem(recipe_, item, binding_, project_);
   }
   void UnlockHeader(const P2225CraftingUnlockView& unlock) {
     if (!unlock.present) absent_unlock_ = true;
@@ -274,6 +282,7 @@ class P975CraftingWriter {
     reducer_ = {}; reducer_pending_ = false;
   }
   const Binding& binding_;
+  Projector project_;
   P975RecipeCatalog* additions_;
   std::string_view name_;
   P2225InventoryWriter recipe_, tuples_, reducer_, reducers_;
@@ -281,17 +290,15 @@ class P975CraftingWriter {
   unsigned tail_fields_ = 0;
   std::uint32_t retained_tuples_ = 0, retained_reducers_ = 0;
 };
-}  // namespace detail
-
-template <auto ProjectBlock, typename Binding>
-[[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeCatalog(
-    std::string_view body, const Binding& binding, std::string& output,
-    P975CatalogDiagnostics* diagnostics = nullptr) {
+template <CreativeCatalogLayout layout, typename Binding, typename Projector>
+[[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeCatalogWithLayout(
+    std::string_view body, const Binding& binding, std::string& output, Projector project,
+    P975CatalogDiagnostics* diagnostics) {
   using Status = P2225InventoryConversionStatus;
   if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
-  detail::P2225InventoryCursor cursor(body);
-  detail::P975CreativeWriter<ProjectBlock, Binding> visitor(binding);
-  if (!detail::ReadP2225CreativeContent(cursor, visitor)) return Status::Malformed;
+  P2225InventoryCursor cursor(body);
+  P975CreativeWriter<Binding, Projector, layout> visitor(binding, project);
+  if (!ReadP2225CreativeContent(cursor, visitor)) return Status::Malformed;
   if (visitor.unsupported) return Status::Unsupported;
   std::string entries;
   auto status = visitor.entries.finish(cursor, false, entries);
@@ -301,15 +308,33 @@ template <auto ProjectBlock, typename Binding>
   if (status == Status::Converted && diagnostics) *diagnostics = visitor.diagnostics;
   return status;
 }
-template <auto ProjectBlock, typename Binding>
+}  // namespace detail
+
+template <typename Binding, typename Projector>
+[[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeCatalog(
+    std::string_view body, const Binding& binding, std::string& output, Projector project,
+    P975CatalogDiagnostics* diagnostics = nullptr) {
+  return detail::ConvertP2225CreativeCatalogWithLayout<detail::CreativeCatalogLayout::Grouped>(
+      body, binding, output, project, diagnostics);
+}
+
+template <typename Binding, typename Projector>
+[[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeCatalogToEarlyP121(
+    std::string_view body, const Binding& binding, std::string& output, Projector project,
+    P975CatalogDiagnostics* diagnostics = nullptr) {
+  return detail::ConvertP2225CreativeCatalogWithLayout<detail::CreativeCatalogLayout::Flat>(
+      body, binding, output, project, diagnostics);
+}
+
+template <typename Binding, typename Projector>
 [[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CraftingCatalog(
-    std::string_view body, const Binding& binding, std::string& output,
+    std::string_view body, const Binding& binding, std::string& output, Projector project,
     P975CatalogDiagnostics* diagnostics = nullptr, P975RecipeCatalog* catalog = nullptr) {
   using Status = P2225InventoryConversionStatus;
   if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   detail::P2225InventoryCursor cursor(body);
   P975RecipeCatalog additions;
-  detail::P975CraftingWriter<ProjectBlock, Binding> visitor(binding, catalog ? &additions : nullptr);
+  detail::P975CraftingWriter visitor(binding, project, catalog ? &additions : nullptr);
   const auto read = ReadP2225CraftingData(cursor, visitor);
   if (read == P2225CraftingReadStatus::Malformed) return Status::Malformed;
   if (read != P2225CraftingReadStatus::Complete || visitor.unsupported) return Status::Unsupported;
@@ -332,13 +357,13 @@ template <auto ProjectBlock, typename Binding>
 [[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeContentToP975(
     std::string_view body, const P975ItemBinding& binding, std::string& output,
     P975CatalogDiagnostics* diagnostics = nullptr) {
-  return ConvertP2225CreativeCatalog<ProjectP2225BlockNetworkIdToP975>(body, binding, output, diagnostics);
+    return ConvertP2225CreativeCatalog(body, binding, output, ProjectP2225BlockNetworkIdToP975, diagnostics);
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CraftingDataToP975(
     std::string_view body, const P975ItemBinding& binding, std::string& output,
     P975CatalogDiagnostics* diagnostics = nullptr, P975RecipeCatalog* catalog = nullptr) {
-  return ConvertP2225CraftingCatalog<ProjectP2225BlockNetworkIdToP975>(body, binding, output, diagnostics, catalog);
+    return ConvertP2225CraftingCatalog(body, binding, output, ProjectP2225BlockNetworkIdToP975, diagnostics, catalog);
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225RecipeUnlocksToP975(

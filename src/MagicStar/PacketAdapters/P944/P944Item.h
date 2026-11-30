@@ -30,8 +30,7 @@ inline void AppendP944Signed(std::string& bytes, std::int32_t value) {
   const auto name = binding->FindName(item.item_id);
   if (!name || *name == "minecraft:air") return std::nullopt;
   if (item.block_network_id == 0) return 0U;
-  return binding->target() == Legacy924Or944::P924 ? ProjectP2225BlockToP924(item.block_network_id)
-                                                 : ProjectP2225BlockToP944(item.block_network_id);
+  return SelectLegacyBlockProjector(binding->protocol())(item.block_network_id);
 }
 
 [[nodiscard]] inline std::optional<std::string> WriteP944ItemInstance(

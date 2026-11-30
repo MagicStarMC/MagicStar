@@ -2,9 +2,22 @@
 gradle.projectsEvaluated {
     def codecProject = gradle.rootProject.project(':bedrock-codec')
     codecProject.tasks.register('magicstarPacketInventory') {
-        dependsOn codecProject.sourceSets.main.runtimeClasspath
+        def prebuiltClasspath = gradle.rootProject.findProperty('magicstarClasspath')
+        if (prebuiltClasspath == null) {
+            dependsOn codecProject.sourceSets.main.runtimeClasspath
+        }
         doLast {
-            def urls = codecProject.sourceSets.main.runtimeClasspath.files.collect { it.toURI().toURL() }
+            def protocolProperty = gradle.rootProject.findProperty('magicstarProtocols')
+            def protocols = protocolProperty == null
+                ? [2168, 2193, 2225]
+                : protocolProperty.toString().split(',').collect { it.toInteger() }
+            if (protocols != protocols.unique(false).sort()) {
+                throw new GradleException('magicstarProtocols must be unique and in ascending order')
+            }
+            def classpath = prebuiltClasspath == null
+                ? codecProject.sourceSets.main.runtimeClasspath.files
+                : new File(prebuiltClasspath.toString()).getText('UTF-8').trim().split(File.pathSeparator).collect { new File(it) }
+            def urls = classpath.collect { it.toURI().toURL() }
             // Keep the upstream registry and its service providers on the same classpath.
             def thread = Thread.currentThread()
             def previousLoader = thread.contextClassLoader
@@ -12,20 +25,33 @@ gradle.projectsEvaluated {
                 try {
                     thread.contextClassLoader = loader
                     println 'protocol\tid\tpacket\trecipient\tserializer'
-                    for (int protocol : [2168, 2193, 2225]) {
+                    def previousCodec = null
+                    for (int protocol : protocols) {
                         def registry = loader.loadClass("org.cloudburstmc.protocol.bedrock.codec.v${protocol}.Bedrock_v${protocol}")
                         def codec = registry.getField('CODEC').get(null)
                         if (codec.getProtocolVersion() != protocol) {
                             throw new GradleException("Unexpected Cloudburst protocol ${codec.getProtocolVersion()}")
                         }
+                        if (protocolProperty != null) {
+                            println(['#codec', protocol, codec.getMinecraftVersion(), codec.getRaknetProtocolVersion(),
+                                     codec.createHelper().getClass().simpleName].join('\t'))
+                        }
                         // The packet ID occupies the low ten bits of the Bedrock game packet header.
                         for (int id = 0; id < 1024; ++id) {
                             def definition = codec.getPacketDefinition(id)
                             if (definition != null) {
-                                def packet = definition.getFactory().get().getClass().simpleName
-                                println([protocol, id, packet, definition.getRecipient(), definition.getSerializer().getClass().name].join('\t'))
+                                def serializer = definition.getSerializer()
+                                if (protocolProperty != null && previousCodec != null) {
+                                    def previous = previousCodec.getPacketDefinition(id)?.getSerializer()
+                                    if (previous != null && previous.getClass() == serializer.getClass() && !previous.is(serializer)) {
+                                        println(['#serializer_replaced', protocol, id].join('\t'))
+                                    }
+                                }
+                                println([protocol, id, definition.getFactory().get().getClass().simpleName,
+                                         definition.getRecipient(), serializer.getClass().name].join('\t'))
                             }
                         }
+                        previousCodec = codec
                     }
                 } finally {
                     thread.contextClassLoader = previousLoader

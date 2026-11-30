@@ -3,6 +3,7 @@
 
 #include <array>
 
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2225/P2225BlockUpdates.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 
@@ -27,6 +28,29 @@ struct P924ChunkTarget : P944ChunkTarget {
   static void AppendBlockY(std::string& output, std::int32_t y) { AppendP924BlockY(output, y); }
 };
 
+struct SingleHeightMapChunkTarget : P924ChunkTarget {
+  static bool WriteEntry(const P2225SubChunkEntryView& view, std::string_view payload, std::string& output) {
+    if (!AppendChunkBytes(output, view.offsets)) return false;
+    output.push_back(static_cast<char>(view.result));
+    wire::appendVarUInt32(output, static_cast<std::uint32_t>(payload.size()));
+    if (!AppendChunkBytes(output, payload)) return false;
+    const auto& map = view.maps.front();
+    // Type 4 has no meaning in the single-map format. An absent map is valid.
+    output.push_back(static_cast<char>(map.type == 4 ? 0 : map.type));
+    if (map.rows)
+      for (auto row : *map.rows)
+        if (!AppendChunkBytes(output, row)) return false;
+    return output.size() <= kP2225ChunkBodyBudget;
+  }
+};
+
+inline auto LegacyTerrainProjector(int protocol) {
+  const auto* delta = protocol <= 827 ? FindP121RegistryDelta(protocol) : nullptr;
+  return [delta](std::uint32_t id) {
+    return delta ? ProjectP2225TerrainToP121(id, *delta) : ProjectP2225TerrainToP924(id);
+  };
+}
+
 }  // namespace detail
 
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225LevelChunkToP924(
@@ -42,6 +66,30 @@ struct P924ChunkTarget : P944ChunkTarget {
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225BlockUpdateToP924(
     std::uint32_t packet_id, std::string_view body, std::string& output) {
   return detail::ConvertBlockUpdate<detail::P924ChunkTarget>(packet_id, body, output);
+}
+
+[[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225BlockUpdateToP121(
+    int protocol, std::uint32_t packet_id, std::string_view body, std::string& output) {
+  if (!P121ReadinessBit(protocol)) return P2225ChunkConversionStatus::Unsupported;
+  if (protocol <= 844)
+    return detail::ConvertBlockUpdate<detail::P924ChunkTarget, detail::SignedSubChunkUpdateCenter>(
+        packet_id, body, output, detail::LegacyTerrainProjector(protocol));
+  return ConvertP2225BlockUpdateToP924(packet_id, body, output);
+}
+
+[[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225LevelChunkToP121(
+    int protocol, std::string_view body, std::string& output) {
+  if (!P121ReadinessBit(protocol)) return P2225ChunkConversionStatus::Unsupported;
+  return detail::ConvertLevelChunk<detail::P924ChunkTarget>(body, output, detail::LegacyTerrainProjector(protocol));
+}
+
+[[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225SubChunkToP121(
+    int protocol, std::string_view body, std::string& output) {
+  if (!P121ReadinessBit(protocol)) return P2225ChunkConversionStatus::Unsupported;
+  const auto project = detail::LegacyTerrainProjector(protocol);
+  if (protocol < 818)
+    return detail::ConvertSubChunk<detail::SingleHeightMapChunkTarget>(body, output, nullptr, nullptr, project);
+  return detail::ConvertSubChunk<detail::P924ChunkTarget>(body, output, nullptr, nullptr, project);
 }
 
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225LevelChunkToP944(

@@ -106,16 +106,17 @@ inline void WriteP975Item(const P2225ItemInstanceNewView& item,
   Encoding::block(writer, block.value_or(0));
   writer.append(item.user_data_bytes);
 }
-template <auto ProjectBlock = ProjectP2225BlockNetworkIdToP975>
 inline void WriteP2225ItemFromP975(const P2225ItemInstanceNewView& item,
                                   P2225InventoryWriter& writer,
-                                  const P975ItemResolvers& resolve) {
+                                  const P975ItemResolvers& resolve,
+                                  decltype(&ProjectP2225BlockNetworkIdToP975) projectBlock =
+                                      ProjectP2225BlockNetworkIdToP975) {
   auto native = item.item_id == 0 ? std::optional<P975NativeItem>{P975NativeItem{}}
       : resolve.native_item ? resolve.native_item(item.item_id, item.metadata) : std::nullopt;
   if (!native || (item.item_id != 0 && native->item_id == 0)) writer.unsupported();
   std::uint32_t block = 0;
   if (item.block_network_id != 0) {
-    auto projected = native ? ProjectBlock(native->block_network_id) : std::nullopt;
+    auto projected = native ? projectBlock(native->block_network_id) : std::nullopt;
     if (!projected || *projected != item.block_network_id) writer.unsupported();
     else block = native->block_network_id;
   }

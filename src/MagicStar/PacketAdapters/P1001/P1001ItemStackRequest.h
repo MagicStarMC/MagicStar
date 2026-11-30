@@ -27,6 +27,8 @@ using P1001StackRequestItemIdentity = ItemIdentity;
 using P1001StackRequestItemResolver = std::function<std::optional<P1001StackRequestItemIdentity>(std::int16_t, std::uint32_t)>;
 using StackRequestBlockProjector = std::optional<std::uint32_t>(*)(std::uint32_t);
 
+enum class LegacyStackRequestLayout { Modern, P748, P729, P712, P685 };
+
 namespace detail {
 struct P1001StackRequestCursor {
     std::string_view bytes;
@@ -36,9 +38,11 @@ struct P1001StackRequestCursor {
     std::string converted;
     StackRequestBlockProjector projectBlock;
     std::uint8_t maxContainer;
+    LegacyStackRequestLayout layout;
 
-    P1001StackRequestCursor(std::string_view body, StackRequestBlockProjector projector, std::uint8_t maximum)
-        : bytes(body), projectBlock(projector), maxContainer(maximum) {}
+    P1001StackRequestCursor(std::string_view body, StackRequestBlockProjector projector, std::uint8_t maximum,
+                            LegacyStackRequestLayout stackLayout = LegacyStackRequestLayout::Modern)
+        : bytes(body), projectBlock(projector), maxContainer(maximum), layout(stackLayout) {}
 
     std::string_view take(std::size_t count) {
         if (!valid || count > bytes.size() - offset) { valid = false; return {}; }
@@ -88,12 +92,24 @@ struct P1001StackRequestCursor {
         copy(size);
     }
     void slot() {
-        auto start = offset;
         auto container = byte();
         if (container > maxContainer) { valid = false; }
-        if (boolean()) { (void)take(4); }
-        (void)take(1);
-        converted.append(bytes.substr(start, offset - start));
+        converted.push_back(static_cast<char>(container));
+        if (layout == LegacyStackRequestLayout::P685) {
+            converted.push_back('\0');
+        } else if (layout == LegacyStackRequestLayout::P712) {
+            const auto dynamicId = take(4);
+            // 712 reserves the full field even for a regular inventory; only dynamic slots use its ID.
+            const bool dynamic = container == 63;
+            if (!dynamic && valid && wire::little32(dynamicId) != 0) { valid = false; }
+            converted.push_back(dynamic ? '\1' : '\0');
+            if (dynamic) { converted.append(dynamicId); }
+        } else {
+            const auto dynamic = boolean();
+            converted.push_back(static_cast<char>(dynamic));
+            if (dynamic) { copy(4); }
+        }
+        copy(1);
         signedVarToFixed32();
     }
     bool recipeIngredient(const P1001StackRequestItemResolver& resolveItem) {
@@ -236,11 +252,15 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
         case 10: (void)cursor.copyVar32(); (void)cursor.copyVar32(); break;
         case 11:
             (void)cursor.copyVar32(); (void)cursor.copyVar32(); cursor.signedVarToFixed32(); break;
-        case 12: case 14: (void)cursor.copyVar32(); cursor.copy(1); break;
+        case 12: case 14:
+            (void)cursor.copyVar32();
+            if (cursor.layout == LegacyStackRequestLayout::P685) { cursor.converted.push_back('\1'); }
+            else { cursor.copy(1); }
+            break;
         case 13: {
             (void)cursor.copyVar32();
             auto crafts = cursor.byte();
-            auto duplicateCrafts = cursor.byte();
+            auto duplicateCrafts = cursor.layout == LegacyStackRequestLayout::P685 ? crafts : cursor.byte();
             if (crafts == 0 || crafts != duplicateCrafts) { rejectAction(id); }
             cursor.converted.push_back(static_cast<char>(crafts));
             auto ingredients = cursor.count(512);
@@ -252,14 +272,25 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
             }
             break;
         }
-        case 15: (void)cursor.copyVar32(); cursor.copy(4); break;
+        case 15:
+            (void)cursor.copyVar32();
+            if ((cursor.layout == LegacyStackRequestLayout::P712 || cursor.layout == LegacyStackRequestLayout::P729)
+                && cursor.byte() != 1) { rejectAction(id); }
+            cursor.copy(4);
+            break;
         case 16: {
             auto recipe = cursor.var32();
             cursor.fixed32(recipe);
-            cursor.copy(1); (void)cursor.copyVar32();
+            if (cursor.layout == LegacyStackRequestLayout::P685) { cursor.converted.push_back('\1'); }
+            else { cursor.copy(1); }
+            (void)cursor.copyVar32();
             break;
         }
-        case 17: cursor.string(); cursor.copy(1); break;
+        case 17:
+            cursor.string();
+            if (cursor.layout == LegacyStackRequestLayout::Modern) { cursor.copy(1); }
+            else { cursor.converted.push_back('\1'); }
+            break;
         case 19: {
             auto items = cursor.count(512);
             if (items == 0) { rejectAction(id); }
@@ -286,10 +317,11 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
     std::string_view bytes, std::size_t& consumed, std::string& output,
     const P1001StackRequestItemResolver& resolveItem = {},
     StackRequestBlockProjector projectBlock = projectP2225BlockNetworkIdToP1001,
-    std::uint8_t maxContainer = 66
+    std::uint8_t maxContainer = 66,
+    LegacyStackRequestLayout layout = LegacyStackRequestLayout::Modern
 ) {
     using Status = ItemStackRequestConversionStatus;
-    detail::P1001StackRequestCursor cursor(bytes, projectBlock, maxContainer);
+    detail::P1001StackRequestCursor cursor(bytes, projectBlock, maxContainer, layout);
     P1001ItemStackRequestDiagnostics counts;
     auto status = detail::copyP1001StackRequest(cursor, counts, resolveItem);
     if (status != Status::Converted) { return status; }
@@ -307,13 +339,14 @@ inline ItemStackRequestConversionStatus copyP1001StackRequest(
     std::string_view body, std::string& output, P1001ItemStackRequestDiagnostics* diagnostics = nullptr,
     const P1001StackRequestItemResolver& resolveItem = {},
     StackRequestBlockProjector projectBlock = projectP2225BlockNetworkIdToP1001,
-    std::uint8_t maxContainer = 66
+    std::uint8_t maxContainer = 66,
+    LegacyStackRequestLayout layout = LegacyStackRequestLayout::Modern
 ) {
     using Status = ItemStackRequestConversionStatus;
     P1001ItemStackRequestDiagnostics counts;
     if (diagnostics) { *diagnostics = counts; }
     if (body.size() > kItemStackRequestBodyBudget) { return Status::TooLarge; }
-    detail::P1001StackRequestCursor cursor{body, projectBlock, maxContainer};
+    detail::P1001StackRequestCursor cursor{body, projectBlock, maxContainer, layout};
     auto finish = [&](Status status) {
         if (diagnostics) { *diagnostics = counts; }
         return status;

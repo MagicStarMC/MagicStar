@@ -1,0 +1,324 @@
+#pragma once
+
+#include <array>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "MagicStar/Common/PacketCursor.h"
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
+#include "MagicStar/PacketAdapters/P2225/P2225TextReader.h"
+
+namespace magicstar::packet_adapters {
+namespace detail {
+
+inline void AppendP121String(std::string& body, std::string_view value) {
+    wire::appendVarUInt32(body, static_cast<std::uint32_t>(value.size()));
+    body.append(value);
+}
+
+inline auto P121TextNames(unsigned category) -> std::span<const std::string_view> {
+    static constexpr std::array<std::string_view, 6> plain{
+        "raw", "tip", "systemMessage", "textObjectWhisper", "textObjectAnnouncement", "textObject"};
+    static constexpr std::array<std::string_view, 3> authored{"chat", "whisper", "announcement"};
+    static constexpr std::array<std::string_view, 3> translated{"translate", "popup", "jukeboxPopup"};
+    switch (category) {
+        case 0: return plain;
+        case 1: return authored;
+        case 2: return translated;
+        default: return {};
+    }
+}
+
+} // namespace detail
+
+[[nodiscard]] inline bool ConvertP2225TextToP121(int protocol, std::string_view body, std::string& output) {
+    if (!P121ReadinessBit(protocol) || body.size() > 512U * 1024U ||
+        !detail::ReadText(body, detail::TextLayout::Fixed2225)) return false;
+    detail::PacketCursor cursor(body);
+    const auto translated = cursor.boolean();
+    const auto category = cursor.byte();
+    const auto type = cursor.byte();
+    std::string converted;
+    if (protocol == 898) {
+        converted.append(body.substr(0, 2));
+        for (const auto name : detail::P121TextNames(category)) detail::AppendP121String(converted, name);
+        converted.append(body.substr(2));
+    } else {
+        converted.push_back(static_cast<char>(type));
+        converted.push_back(static_cast<char>(translated));
+        const auto fields = cursor.offset();
+        if (category == 1) cursor.string();
+        cursor.string();
+        if (category == 2) {
+            const auto count = cursor.var32();
+            for (std::uint32_t i = 0; i < count; ++i) cursor.string();
+        }
+        cursor.string(); cursor.string();
+        converted.append(body.substr(fields, cursor.offset() - fields));
+        detail::AppendP121String(converted, cursor.boolean() ? cursor.readString() : std::string_view{});
+    }
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP121TextToP2225(int protocol, std::string_view body, std::string& output) {
+    if (!P121ReadinessBit(protocol) || body.size() > 512U * 1024U) return false;
+    detail::PacketCursor cursor(body);
+    std::string converted;
+    if (protocol == 898) {
+        cursor.boolean();
+        const auto category = cursor.byte();
+        if (category != 1) return false; // Clients can send chat, not system messages.
+        for (const auto name : detail::P121TextNames(category))
+            if (cursor.readString() != name) return false;
+        converted.append(body.substr(0, 2));
+        converted.append(body.substr(cursor.offset()));
+    } else {
+        if (cursor.byte() != 1) return false;
+        converted.push_back(static_cast<char>(cursor.boolean()));
+        if (!cursor.valid()) return false;
+        converted.append("\1\1", 2);
+        const auto fields = cursor.offset();
+        cursor.string(); cursor.string(); cursor.string(); cursor.string();
+        const auto filter = cursor.offset();
+        const auto filtered = cursor.readString();
+        if (!cursor.finished()) return false;
+        converted.append(body.substr(fields, filter - fields));
+        converted.push_back(static_cast<char>(!filtered.empty()));
+        if (!filtered.empty()) detail::AppendP121String(converted, filtered);
+    }
+    const auto parsed = detail::ReadText(converted, detail::TextLayout::Fixed2225);
+    if (!parsed || parsed->type != 1) return false;
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP121InteractToP2225(
+    std::string_view body, std::string& output, std::uint64_t playerRuntime) {
+    detail::PacketCursor cursor(body);
+    const auto action = cursor.byte();
+    const auto actor = cursor.var64();
+    const auto position = cursor.offset();
+    const bool hasPosition = action == 3 || action == 4;
+    if (hasPosition) for (unsigned i = 0; i < 3; ++i) cursor.finiteFloat();
+    if (!cursor.finished() || action < 3 || action > 6 ||
+        (action == 6 && actor != 0 && actor != playerRuntime)) return false;
+    std::string converted(body);
+    converted.insert(position, 1, static_cast<char>(hasPosition));
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP121CommandRequestToP2225(std::string_view body, std::string& output) {
+    if (body.size() > 1024U * 1024U) return false;
+    detail::PacketCursor cursor(body);
+    const auto command = cursor.readString();
+    if (command.empty() || cursor.var32() != 0) return false;
+    const auto origin = cursor.offset();
+    cursor.skip(16);
+    cursor.string();
+    const auto endOrigin = cursor.offset();
+    const auto internal = cursor.boolean();
+    const auto version = cursor.signed32();
+    if (!cursor.finished() || internal || version < 0) return false;
+    std::string converted;
+    detail::AppendP121String(converted, command);
+    detail::AppendP121String(converted, "player");
+    converted.append(body.substr(origin, endOrigin - origin));
+    converted.append(9, '\0'); // No actor ID for the old player origin; the request is not internal.
+    detail::AppendP121String(converted, "latest"); // The directory describes native command semantics.
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225CommandOutputToP121(std::string_view body, std::string& output) {
+    if (body.size() > 1024U * 1024U || !detail::ValidatePlayerCommandOutput(body)) return false;
+    detail::PacketCursor cursor(body);
+    cursor.string();
+    const auto origin = cursor.offset();
+    cursor.skip(16);
+    cursor.string();
+    const auto endOrigin = cursor.offset();
+    cursor.skip(8);
+    const auto type = cursor.readString();
+    constexpr std::array<std::string_view, 5> types{"none", "lastoutput", "silent", "alloutput", "dataset"};
+    unsigned oldType = 0;
+    while (oldType < types.size() && types[oldType] != type) ++oldType;
+    if (oldType == types.size()) return false;
+    const auto success = cursor.little32();
+    const auto count = cursor.var32();
+    std::string converted(1, '\0'); // Player origin.
+    converted.append(body.substr(origin, endOrigin - origin));
+    converted.push_back(static_cast<char>(oldType));
+    wire::appendVarUInt32(converted, success);
+    wire::appendVarUInt32(converted, count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto message = cursor.readString();
+        converted.push_back(static_cast<char>(cursor.boolean()));
+        detail::AppendP121String(converted, message);
+        const auto start = cursor.offset();
+        const auto parameters = cursor.var32();
+        for (std::uint32_t j = 0; j < parameters; ++j) cursor.string();
+        converted.append(body.substr(start, cursor.offset() - start));
+    }
+    const auto dataset = cursor.boolean() ? cursor.readString() : std::string_view{};
+    if (oldType == 4) detail::AppendP121String(converted, dataset);
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP121AnimateToP2225(
+    int protocol, std::string_view body, std::string& output, std::uint64_t playerRuntime) {
+    detail::PacketCursor cursor(body);
+    const auto action = cursor.signed32();
+    const auto runtimeStart = cursor.offset();
+    const auto runtime = cursor.var64();
+    const auto data = cursor.offset();
+    if (protocol >= 859) cursor.finiteFloat();
+    if (!cursor.finished() || runtime != playerRuntime || runtime == 0 ||
+        (action != 1 && action != 3)) return false;
+    std::string converted(1, static_cast<char>(action));
+    converted.append(body.substr(runtimeStart, data - runtimeStart));
+    if (protocol >= 859) converted.append(body.substr(data, 4));
+    else converted.append(4, '\0');
+    converted.append(2, '\0');
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225AnimateToP121(int protocol, std::string_view body, std::string& output) {
+    std::string envelope;
+    if (convertP2225AnimateToP1001(body, envelope) != AnimateConversionStatus::Converted) return false;
+    detail::PacketCursor cursor(envelope);
+    const auto action = cursor.byte();
+    cursor.var64();
+    std::string converted;
+    wire::appendVarUInt32(converted, 2U * action);
+    converted.append(envelope, 1, cursor.offset() - 1 + (protocol >= 859 ? 4 : 0));
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225MobEffectToP121(int protocol, std::string_view body, std::string& output) {
+    if (!ValidateP975NativeGameplayBody(28, body)) return false;
+    if (protocol >= 748) {
+        std::string(body.substr(0, body.size() - 1)).swap(output);
+        return true;
+    }
+    detail::PacketCursor cursor(body);
+    cursor.var64(); cursor.byte(); cursor.vars(2); cursor.boolean(); cursor.var32();
+    std::string projected(body.substr(0, cursor.offset()));
+    const auto tick = cursor.var64();
+    for (unsigned shift = 0; shift < 64; shift += 8)
+        projected.push_back(static_cast<char>(tick >> shift));
+    output.swap(projected);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225ChangeDimensionToP686(std::string_view body, std::string& output) {
+    if (!ValidateP975NativeGameplayBody(61, body)) return false;
+    detail::PacketCursor cursor(body);
+    cursor.var32(); cursor.skip(13); // Position and respawn precede the optional loading-screen ID.
+    std::string(body.substr(0, cursor.offset())).swap(output);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225GameRulesToEarlyP121(std::string_view body, std::string& output) {
+    if (!ValidateP975NativeBootstrapBody(72, body)) return false;
+    detail::PacketCursor cursor(body);
+    const auto count = cursor.var32();
+    std::string converted;
+    wire::appendVarUInt32(converted, count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto rule = cursor.offset();
+        cursor.string(); cursor.boolean();
+        const auto type = cursor.var32();
+        if (type == 2) {
+            converted.append(body.substr(rule, cursor.offset() - rule));
+            wire::appendVarUInt32(converted, cursor.little32());
+        } else {
+            cursor.skip(type == 1 ? 1 : 4);
+            converted.append(body.substr(rule, cursor.offset() - rule));
+        }
+    }
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225MoveCorrectionToEarlyP121(
+    std::string_view body, std::string& output, int protocol = 776) {
+    if (!ValidateP975NativeGameplayBody(161, body)) return false;
+    detail::PacketCursor cursor(body);
+    const bool vehicle = cursor.byte() == 1;
+    if (vehicle && protocol >= 712) { std::string(body).swap(output); return true; }
+    cursor.skip(8 * sizeof(float));
+    const auto vectorsEnd = vehicle ? cursor.offset() : 1 + 6 * sizeof(float);
+    if (cursor.boolean()) cursor.skip(sizeof(float));
+    std::string converted(body.substr(0, vectorsEnd));
+    converted.append(body.substr(cursor.offset()));
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertEarlyP121InventoryOptionsToP2225(std::string_view body, std::string& output) {
+    if (body.size() != 5) return false;
+    constexpr std::array<unsigned, 5> bounds{6, 3, 1, 3, 3};
+    std::string converted(body);
+    for (std::size_t i = 0; i < bounds.size(); ++i) {
+        const auto value = static_cast<std::uint8_t>(body[i]);
+        if (value > bounds[i]) return false;
+        if (i != 2) converted[i] = static_cast<char>(value * 2);
+    }
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225InventoryOptionsToEarlyP121(std::string_view body, std::string& output) {
+    if (!ValidateP2168InventoryOptions(body)) return false;
+    std::string converted(body);
+    for (const auto i : {0U, 1U, 3U, 4U}) converted[i] /= 2;
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] inline bool ConvertP2225SetHudToP776(std::string_view body, std::string& output) {
+    detail::PacketCursor cursor(body);
+    const auto count = cursor.count(cursor.var32(), 1);
+    if (count > 64) return false;
+    std::string elements;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto element = cursor.signed32();
+        if (element < 0) return false;
+        if (element <= 10) elements.push_back(static_cast<char>(element));
+    }
+    const auto visibility = cursor.signed32();
+    if (!cursor.finished() || visibility < 0 || visibility > 1) return false;
+    std::string converted;
+    wire::appendVarUInt32(converted, static_cast<std::uint32_t>(elements.size()));
+    converted.append(elements);
+    converted.push_back(static_cast<char>(visibility));
+    output.swap(converted);
+    return true;
+}
+
+[[nodiscard]] constexpr bool IsUnavailableEarlyP121Packet(int protocol, std::uint32_t id) {
+    if (!P121ReadinessBit(protocol) || protocol > 819) return false;
+    if (id >= 329) return true;
+    if (id == 328) return protocol < 818;
+    if (id == 326 || id == 327) return protocol < 800;
+    if (id >= 323 && id <= 325) return protocol < 786;
+    if (id == 321 || id == 322) return protocol < 776;
+    if (id == 320) return protocol < 766;
+    if (id == 318 || id == 319) return protocol < 748 || (id == 319 && protocol >= 818);
+    if (id == 316 || id == 317) return protocol < 729;
+    if (id >= 312 && id <= 315) return protocol < 712;
+    if (id == 310) return protocol < 686;
+    return (id == 20 || id == 57) ? protocol >= 800 : (id == 24 || id == 120) && protocol >= 786;
+}
+
+} // namespace magicstar::packet_adapters

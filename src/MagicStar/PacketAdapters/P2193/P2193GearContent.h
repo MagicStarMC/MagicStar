@@ -15,8 +15,8 @@
 namespace magicstar::packet_adapters {
 namespace detail {
 
-template <auto ProjectBlock>
-[[nodiscard]] inline bool ValidateLegacyTradeBlock(NetworkNbtValueView block_field, std::string_view item_name) {
+[[nodiscard]] inline bool ValidateLegacyTradeBlock(NetworkNbtValueView block_field, std::string_view item_name,
+                                                    auto projectBlock) {
     const auto block = ReadP2225TradeBlock(block_field);
     if (!block || block->version != kP2225TradeBlockVersion) return false;
     const auto block_name = block->name;
@@ -30,11 +30,10 @@ template <auto ProjectBlock>
     // A different hash means the target has a different state compound. The
     // ID projection alone cannot justify retaining that compound in item NBT.
     return hashes && matchesP2225BlockProjectionSource(hashes->network_id, hashes->nbt_hash) &&
-           ProjectBlock(hashes->network_id) == hashes->network_id;
+           projectBlock(hashes->network_id) == hashes->network_id;
 }
 
-template <auto ProjectBlock, typename Binding>
-[[nodiscard]] inline bool ValidateLegacyTradeItem(NetworkNbtValueView item_field, const Binding& binding) {
+[[nodiscard]] inline bool ValidateLegacyTradeItem(NetworkNbtValueView item_field, const auto& binding, auto projectBlock) {
     const auto item = ReadP2225TradeItem(item_field);
     if (!item || !binding.ContainsName(item->name)) return false;
     const auto item_name = item->name;
@@ -43,17 +42,16 @@ template <auto ProjectBlock, typename Binding>
     if ((item_name == "minecraft:arrow" && (metadata == 48 || metadata == 49)) ||
         ((item_name == "minecraft:potion" || item_name == "minecraft:splash_potion" ||
           item_name == "minecraft:lingering_potion") && (metadata == 47 || metadata == 48))) return false;
-    return item->block.type == 0 || ValidateLegacyTradeBlock<ProjectBlock>(item->block, item_name);
+    return item->block.type == 0 || ValidateLegacyTradeBlock(item->block, item_name, projectBlock);
 }
 
-template <auto ProjectBlock, typename Binding>
-[[nodiscard]] inline bool ValidateLegacyTradeRecipe(NetworkNbtValueView recipe, const Binding& binding) {
+[[nodiscard]] inline bool ValidateLegacyTradeRecipe(NetworkNbtValueView recipe, const auto& binding, auto projectBlock) {
     const auto slots = ReadP2225TradeRecipe(recipe);
     if (!slots) return false;
     const auto& [buy_a, buy_b, sell] = *slots;
-    return ValidateLegacyTradeItem<ProjectBlock>(buy_a, binding) &&
-           (buy_b.type == 0 || ValidateLegacyTradeItem<ProjectBlock>(buy_b, binding)) &&
-           ValidateLegacyTradeItem<ProjectBlock>(sell, binding);
+    return ValidateLegacyTradeItem(buy_a, binding, projectBlock) &&
+           (buy_b.type == 0 || ValidateLegacyTradeItem(buy_b, binding, projectBlock)) &&
+           ValidateLegacyTradeItem(sell, binding, projectBlock);
 }
 
 template <typename Binding>
@@ -81,8 +79,7 @@ template <typename Binding>
 
 } // namespace detail
 
-template <auto ProjectBlock, typename Binding>
-[[nodiscard]] inline bool ValidateLegacyUpdateTrade(std::string_view body, const Binding& binding) {
+[[nodiscard]] inline bool ValidateLegacyUpdateTrade(std::string_view body, const auto& binding, auto projectBlock) {
     if (body.size() > detail::kP2225UpdateTradeBudget ||
         body.size() < 2 || body[1] != detail::kP2225TradeWindowType) return false;
     const auto root = detail::ReadP2225TradeRoot(body);
@@ -92,12 +89,12 @@ template <auto ProjectBlock, typename Binding>
     // Keep every offer, stack tag, network ID and price byte-exact. Removing an
     // offer would change the authoritative server recipe table seen by the UI.
     return detail::VisitNetworkNbtList(*recipes, [&](auto recipe) {
-        return detail::ValidateLegacyTradeRecipe<ProjectBlock>(recipe, binding);
+        return detail::ValidateLegacyTradeRecipe(recipe, binding, projectBlock);
     });
 }
 
 [[nodiscard]] inline bool ValidateP2193UpdateTrade(std::string_view body, const P2193ItemBinding& binding) {
-    return ValidateLegacyUpdateTrade<ProjectP2225BlockNetworkIdToP2193>(body, binding);
+    return ValidateLegacyUpdateTrade(body, binding, ProjectP2225BlockNetworkIdToP2193);
 }
 
 template <typename Binding>

@@ -14,10 +14,23 @@ inline bool ProjectP944CommandSymbol(std::uint32_t source, std::uint32_t& target
     if (type >= 87) --target;
     return true;
 }
+
+inline std::optional<char> ProjectP121CommandPermission(std::string_view permission) {
+    constexpr std::string_view levels[] = {"any", "gamedirectors", "admin", "host", "owner", "internal"};
+    for (unsigned i = 0; i < std::size(levels); ++i)
+        if (levels[i] == permission) return static_cast<char>(i);
+    return std::nullopt;
+}
 } // namespace detail
 
 [[nodiscard]] inline P975AvailableCommandsConversionStatus ConvertP2225AvailableCommandsToP944(
     std::string_view body, std::string& output) {
     return ConvertLegacyAvailableCommands<detail::ProjectP944CommandSymbol>(body, output);
+}
+
+[[nodiscard]] inline P975AvailableCommandsConversionStatus ConvertP2225AvailableCommandsToP121(
+    int protocol, std::string_view body, std::string& output) {
+    return protocol == 898 ? ConvertP2225AvailableCommandsToP944(body, output) :
+        ConvertLegacyAvailableCommands<detail::ProjectP944CommandSymbol, detail::ProjectP121CommandPermission>(body, output);
 }
 } // namespace magicstar::packet_adapters

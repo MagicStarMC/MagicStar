@@ -31,10 +31,16 @@ inline bool P975KnownActor(std::string_view type) {
   return type != "minecraft:sulfur_cube" && type != "minecraft:cushion" &&
       std::binary_search(kP2193ActorTypes.begin(), kP2193ActorTypes.end(), type);
 }
-template <auto ProjectBlock = ProjectP2225BlockNetworkIdToP975>
+struct LegacyActorMetadata {
+  std::uint64_t secondFlagsMask = 0x7fff'ffff'ffff'ffffULL;
+  std::uint32_t maximumKey = 138;
+  enum class ShulkerFields { Current, Legacy };
+  ShulkerFields shulker = ShulkerFields::Current;
+};
+
 inline P2225ActorDataConversionStatus WriteLegacyActorEnvelope(
     std::string_view body, const P2225ActorEnvelope& view, std::string& output,
-    auto&& writeItem, std::uint64_t secondFlagsMask = 0x7fff'ffff'ffff'ffffULL) {
+    auto&& writeItem, auto projectBlock, LegacyActorMetadata layout = {}) {
   using Status = P2225ActorDataConversionStatus;
   P2225InventoryWriter writer;
   if (view.item_end) {
@@ -47,7 +53,7 @@ inline P2225ActorDataConversionStatus WriteLegacyActorEnvelope(
   for (auto const& entry : view.metadata) {
     // 139+ has conflicting meanings in 975. Leave those entries out of the
     // target list without losing the spawn, properties or other metadata.
-    if (entry.key > 138 ||
+    if (entry.key > layout.maximumKey ||
         ((entry.key == 0 || entry.key == 92) && entry.type != 7) ||
         (entry.key == 23 && entry.type != 2) ||
         (entry.key == 63 && (entry.type != 2 || entry.integer < 0 || entry.integer > 100)))
@@ -60,22 +66,37 @@ inline P2225ActorDataConversionStatus WriteLegacyActorEnvelope(
         // Slot 16 also carries actor-specific values. A delta alone does not
         // identify the actor, so never guess that its value is a block ID.
         if (CanonicalP2225DisplayMinecartType(view.actor_type).empty()) continue;
-        block = ProjectBlock(std::bit_cast<std::uint32_t>(entry.integer));
+        block = projectBlock(std::bit_cast<std::uint32_t>(entry.integer));
         if (!block) continue;
       }
     } else if (entry.key == 23 && entry.integer != 0) {
-      block = ProjectBlock(std::bit_cast<std::uint32_t>(entry.integer));
+      block = projectBlock(std::bit_cast<std::uint32_t>(entry.integer));
       if (!block) continue;
     }
 
-    metadata.append(body.substr(entry.begin, entry.selector_offset - entry.begin));
     const auto value = body.substr(entry.value_offset, entry.end - entry.value_offset);
+    if (layout.shulker == LegacyActorMetadata::ShulkerFields::Legacy && (entry.key == 65 || entry.key == 66)) {
+      // Older clients use VarInt for the attach face and a byte for the attached flag.
+      if (entry.key == 65 && entry.type == 0 && static_cast<std::uint8_t>(value[0]) <= 5) {
+        metadata.var32(65);
+        metadata.var32(2);
+        P975Signed32(metadata, static_cast<std::uint8_t>(value[0]));
+      } else if (entry.key == 66 && entry.type == 1 && detail::PacketCursor(value).little16() <= 1) {
+        metadata.var32(66);
+        metadata.var32(0);
+        if (value[0]) metadata.one();
+        else metadata.zero();
+      } else continue;
+      ++retained;
+      continue;
+    }
+    metadata.append(body.substr(entry.begin, entry.selector_offset - entry.begin));
     if (block) {
       P975Signed32(metadata, std::bit_cast<std::int32_t>(*block));
     } else if (entry.key == 92) {
       // The shared second flag word ends at bit 62 in the pinned 975 schema.
       StartGameCursor flags(value);
-      const auto target = std::bit_cast<std::uint64_t>(flags.signed64()) & secondFlagsMask;
+      const auto target = std::bit_cast<std::uint64_t>(flags.signed64()) & layout.secondFlagsMask;
       std::string encoded;
       binary::appendVarUInt(encoded, static_cast<std::uint64_t>(target << 1));
       metadata.append(encoded);
@@ -104,7 +125,7 @@ inline P2225ActorDataConversionStatus WriteP975ActorEnvelope(
   if (view.item_end && !resolve) return P2225ActorDataConversionStatus::Unsupported;
   return WriteLegacyActorEnvelope(body, view, output, [&](const auto& item, auto& writer) {
     WriteP975Item<P975LegacyItemEncoding>(item, writer, *resolve);
-  });
+  }, ProjectP2225BlockNetworkIdToP975);
 }
 template <auto Read>
 inline P2225ActorDataConversionStatus ConvertP975ActorEnvelope(

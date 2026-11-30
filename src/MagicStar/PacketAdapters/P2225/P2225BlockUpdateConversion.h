@@ -11,9 +11,14 @@
 
 namespace magicstar::packet_adapters {
 namespace detail {
-template <typename Target>
+
+struct SignedSubChunkUpdateCenter {};
+
+template <typename Target, typename CenterCoordinates = Target,
+          typename Projector = decltype(&Target::Project)>
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertBlockUpdate(
-    std::uint32_t packet_id, std::string_view body, std::string& output) {
+    std::uint32_t packet_id, std::string_view body, std::string& output,
+    Projector project = Target::Project) {
   using Status = P2225ChunkConversionStatus;
   if (body.size() > kP2225ChunkBodyBudget) {
     return Status::TooLarge;
@@ -26,11 +31,11 @@ template <typename Target>
   std::size_t copied = 0;
   bool unavailable = false;
   bool too_large = false;
-  auto position = [&] {
+  auto position = [&]<typename Coordinates> {
     (void)cursor.Signed32();
     const auto yStart = cursor.Offset();
     const auto y = cursor.Signed32();
-    if constexpr (requires { Target::AppendBlockY(converted, y); }) {
+    if constexpr (requires { Coordinates::AppendBlockY(converted, y); }) {
       if (cursor.Valid() && !too_large) {
         const auto prefix = body.substr(copied, yStart - copied);
         if (prefix.size() > kP2225ChunkBodyBudget - converted.size()) {
@@ -38,7 +43,7 @@ template <typename Target>
           return;
         }
         converted.append(prefix);
-        Target::AppendBlockY(converted, y);
+        Coordinates::AppendBlockY(converted, y);
         too_large = converted.size() > kP2225ChunkBodyBudget;
         copied = cursor.Offset();
       }
@@ -46,7 +51,7 @@ template <typename Target>
     (void)cursor.Signed32();
   };
   auto block = [&] {
-    position();
+    position.template operator()<Target>();
     if (too_large) return;
     auto start = cursor.Offset();
     auto source = cursor.Var32();
@@ -59,7 +64,7 @@ template <typename Target>
       return;
     }
     converted.append(body.substr(copied, start - copied));
-    auto target = Target::Project(source);
+    auto target = project(source);
     if (!target) {
       unavailable = true;
     }
@@ -73,7 +78,7 @@ template <typename Target>
     copied = cursor.Offset();
   };
   if (packet_id == 172) {
-    position();
+    position.template operator()<CenterCoordinates>();
     if (too_large) return Status::TooLarge;
     for (unsigned layer = 0; layer < 2; ++layer) {
       auto count = cursor.Var32();

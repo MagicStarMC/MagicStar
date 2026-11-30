@@ -1,14 +1,20 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/PacketAdapters/P975/P975PlayerAuthInput.h"
 
 namespace magicstar::packet_adapters {
 namespace detail {
 template <Legacy924Or944 Target>
+inline constexpr auto kP944StrictBlockProjection =
+    Target == Legacy924Or944::P924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944;
+
+template <LegacyItemUseLayout Layout>
 inline P975InventoryStatus ConvertP944Transaction(
     std::string_view bytes, std::size_t& consumed, std::string& output,
-    const P975TransactionResolvers& resolve, std::optional<std::uint32_t> implicitVariant) {
+    const P975TransactionResolvers& resolve, std::optional<std::uint32_t> implicitVariant,
+    P944BlockProjector project) {
   using Status = P975InventoryStatus;
   if (bytes.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   P2225InventoryCursor cursor(bytes);
@@ -19,13 +25,11 @@ inline P975InventoryStatus ConvertP944Transaction(
   const auto variant = implicitVariant ? *implicitVariant : cursor.var32();
   if (!cursor.valid() || variant > 4) return Status::Malformed;
   if (!implicitVariant) writer.var32(variant);
-  constexpr auto project = Target == Legacy924Or944::P924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944;
-  constexpr auto layout = Target == Legacy924Or944::P924 ? LegacyItemUseLayout::P924 : LegacyItemUseLayout::WithCooldown;
-  status = ReadP975TransactionActions<project>(cursor, writer, resolve);
+  status = ReadP975TransactionActions(cursor, writer, resolve, project);
   if (status != Status::Converted) return status;
   if (variant >= 2) {
     P1001ActorInteraction actor;
-    status = ReadP975Use<project, project, layout>(cursor, writer, resolve, variant, actor);
+    status = ReadP975Use<Layout>(cursor, writer, resolve, variant, actor, project, project);
     if (status != Status::Converted) return status;
   }
   if (!cursor.valid() || (!implicitVariant && !cursor.finished())) return Status::Malformed;
@@ -33,33 +37,105 @@ inline P975InventoryStatus ConvertP944Transaction(
   if (status == Status::Converted) consumed = cursor.offset();
   return status;
 }
+
+template <Legacy924Or944 Target>
+inline constexpr auto kP944UseLayout = Target == Legacy924Or944::P924
+    ? LegacyItemUseLayout::P924 : LegacyItemUseLayout::WithCooldown;
+
+inline P975InventoryStatus ConvertP121Transaction(
+    int protocol, std::string_view bytes, std::size_t& consumed, std::string& output,
+    const P975TransactionResolvers& resolve, std::optional<std::uint32_t> implicitVariant,
+    P944BlockProjector project) {
+    if (protocol <= 686) {
+        if (implicitVariant)
+            return ConvertP944Transaction<LegacyItemUseLayout::BeforePredictionSignedPosition>(
+                bytes, consumed, output, resolve, implicitVariant, project);
+        return ConvertP944Transaction<LegacyItemUseLayout::BeforePrediction>(
+            bytes, consumed, output, resolve, implicitVariant, project);
+    }
+    // Standalone transactions use unsigned Y. The embedded transaction switched at 859.
+    if (implicitVariant && protocol < 859)
+        return ConvertP944Transaction<LegacyItemUseLayout::SignedPosition>(
+            bytes, consumed, output, resolve, implicitVariant, project);
+    return ConvertP944Transaction<LegacyItemUseLayout::P924>(
+        bytes, consumed, output, resolve, implicitVariant, project);
+}
+
+[[nodiscard]] constexpr LegacyStackRequestLayout P121StackRequestLayout(int protocol) {
+    if (protocol <= 686) return LegacyStackRequestLayout::P685;
+    if (protocol == 712) return LegacyStackRequestLayout::P712;
+    if (protocol == 729) return LegacyStackRequestLayout::P729;
+    if (protocol == 748) return LegacyStackRequestLayout::P748;
+    return LegacyStackRequestLayout::Modern;
+}
 } // namespace detail
 
 template <Legacy924Or944 Target = Legacy924Or944::P944>
 [[nodiscard]] inline P975InventoryStatus ConvertP944TransactionBodyToP2225(
-    std::string_view body, std::string& output, const P975TransactionResolvers& resolve) {
+    std::string_view body, std::string& output, const P975TransactionResolvers& resolve,
+    P944BlockProjector project = detail::kP944StrictBlockProjection<Target>) {
     std::size_t consumed = 0;
-    return detail::ConvertP944Transaction<Target>(body, consumed, output, resolve, std::nullopt);
+    return detail::ConvertP944Transaction<detail::kP944UseLayout<Target>>(
+        body, consumed, output, resolve, std::nullopt, project);
+}
+
+[[nodiscard]] inline P975InventoryStatus ConvertP121TransactionBodyToP2225(
+    int protocol, std::string_view body, std::string& output, const P975TransactionResolvers& resolve,
+    P944BlockProjector project) {
+    if (P121ReadinessBit(protocol) == 0) return P975InventoryStatus::Unsupported;
+    std::size_t consumed = 0;
+    return detail::ConvertP121Transaction(protocol, body, consumed, output, resolve, std::nullopt, project);
+}
+
+[[nodiscard]] inline ItemStackRequestConversionStatus ConvertP121ItemStackRequestBodyToP2225(
+    int protocol, std::string_view body, std::string& output, const P975StackRequestItemResolver& resolve,
+    P944BlockProjector project) {
+    if (P121ReadinessBit(protocol) == 0) return ItemStackRequestConversionStatus::Unsupported;
+    return convertP1001ItemStackRequestBodyToP2225(
+        body, output, nullptr, resolve, project, protocol <= 686 ? 62 : 63, detail::P121StackRequestLayout(protocol));
 }
 
 template <Legacy924Or944 Target = Legacy924Or944::P944>
 [[nodiscard]] inline PlayerAuthInputConversionStatus ConvertP944PlayerAuthInputFrameToP2225(
-    std::string_view frame, std::string& output, const P975PlayerAuthInputResolvers& resolve) {
+    std::string_view frame, std::string& output, const P975PlayerAuthInputResolvers& resolve,
+    P944BlockProjector project = detail::kP944StrictBlockProjection<Target>) {
     return convertLegacyPlayerAuthInputToP2225(frame, output,
         [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
-            return detail::ConvertP944Transaction<Target>(bytes, consumed, nested, resolve.transaction, 2);
+            return detail::ConvertP944Transaction<detail::kP944UseLayout<Target>>(
+                bytes, consumed, nested, resolve.transaction, 2, project);
         },
         [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
             return convertP1001SingleItemStackRequestPrefixToP2225(
-                bytes, consumed, nested, resolve.stack_request,
-                Target == Legacy924Or944::P924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944,
+                bytes, consumed, nested, resolve.stack_request, project,
                 Target == Legacy924Or944::P924 ? 63 : 66);
         });
 }
 
-template <Legacy924Or944 Target = Legacy924Or944::P944>
+[[nodiscard]] inline PlayerAuthInputConversionStatus ConvertP121PlayerAuthInputFrameToP2225(
+    int protocol, std::string_view frame, std::string& output, const P975PlayerAuthInputResolvers& resolve,
+    P944BlockProjector project) {
+    if (P121ReadinessBit(protocol) == 0) return PlayerAuthInputConversionStatus::Unsupported;
+    auto convert = [&]<LegacyPlayerAuthInputLayout Layout> {
+        return convertLegacyPlayerAuthInputToP2225<Layout>(frame, output,
+            [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
+                return detail::ConvertP121Transaction(protocol, bytes, consumed, nested, resolve.transaction, 2, project);
+            },
+            [&](std::string_view bytes, std::size_t& consumed, std::string& nested) {
+                return convertP1001SingleItemStackRequestPrefixToP2225(
+                    bytes, consumed, nested, resolve.stack_request, project, protocol <= 686 ? 62 : 63,
+                    detail::P121StackRequestLayout(protocol));
+            });
+    };
+    if (protocol <= 686) return convert.template operator()<LegacyPlayerAuthInputLayout::P685>();
+    if (protocol == 712) return convert.template operator()<LegacyPlayerAuthInputLayout::P712>();
+    if (protocol == 729) return convert.template operator()<LegacyPlayerAuthInputLayout::P729>();
+    if (protocol == 748) return convert.template operator()<LegacyPlayerAuthInputLayout::P748>();
+    return convert.template operator()<LegacyPlayerAuthInputLayout::Modern>();
+}
+
 [[nodiscard]] inline P975InventoryStatus ConvertP944EquipmentBodyToP2225(
-    std::string_view body, std::string& output, const P975ItemResolvers& resolve) {
+    std::string_view body, std::string& output, const P975ItemResolvers& resolve,
+    P944BlockProjector project = ProjectP2225BlockToP944) {
     using Status = P975InventoryStatus;
     if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
     std::size_t runtimeEnd = 0;
@@ -70,7 +146,7 @@ template <Legacy924Or944 Target = Legacy924Or944::P944>
     if (!detail::ReadP975LegacyItem(cursor, view)) return Status::Malformed;
     detail::P2225InventoryWriter writer;
     writer.append(body.substr(0, runtimeEnd));
-    detail::WriteP2225ItemFromP975<Target == Legacy924Or944::P924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944>(view, writer, resolve);
+    detail::WriteP2225ItemFromP975(view, writer, resolve, project);
     writer.append(cursor.take(3));
     return writer.finish(cursor, false, output);
 }

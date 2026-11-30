@@ -118,10 +118,14 @@ void native::sendBroadcast(
     bool split = plugin.IsLatestLoginProtocolReady(2193);
     // Readiness can be revoked during collection, after a recipient changed
     // generation. Keep the original-send checks for this whole broadcast.
-    const bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168) ||
+    bool revalidateOriginal = plugin.IsLatestLoginProtocolReady(2168) ||
                                     plugin.IsLatestLoginProtocolReady(975) || plugin.IsLatestLoginProtocolReady(944) ||
                                     plugin.IsLatestLoginProtocolReady(924) ||
                                     plugin.IsLatestLoginProtocolReady(1001);
+    for (const auto protocol : packet_adapters::kP121SupportedProtocols) {
+        if (revalidateOriginal) break;
+        revalidateOriginal = plugin.IsLatestLoginProtocolReady(protocol);
+    }
     try {
         targets.reserve(recipients.size());
         for (auto const& recipient : recipients) {

@@ -7,6 +7,7 @@
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
+#include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"
@@ -1774,13 +1775,9 @@ bool probeP2225ToP2168InitialWorld(ll::mod::NativeMod& mod) {
     } catch (...) { return rejected(); }
 }
 
-bool validateP2225ToP1001Startup(ll::mod::NativeMod& mod) {
-    if (!validateLatestResourcePacksAbi(mod) || !validateLatestPlayerAuthInputAbi(mod) || !validateLatestChunkAbi(mod)
-        || !validateLatestInventoryAbi(mod) || !validateLatestPlayerMovementAbi(mod) || !validateLatestPlayerListAbi(mod)
-        || !validateLatestInventoryTransactionAbi(mod)) { return false; }
+bool validateP2225LoadingEnd(ll::mod::NativeMod& mod) {
     try {
-        // Latest ingress forwards LoadingScreenEnd unchanged; verify the native codec.
-        for (auto body : {std::string_view("\x04\x00", 2),
+        for (auto body : {packet_adapters::kP2225InitialLoadingEndBody,
                           std::string_view("\x04\x01\x2c\x01\x00\x00", 6)}) {
             auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::ServerboundLoadingScreenPacket);
             if (!packet) { return false; }
@@ -1791,7 +1788,14 @@ bool validateP2225ToP1001Startup(ll::mod::NativeMod& mod) {
             if (encoded.mBuffer != body) { return false; }
         }
         mod.getLogger().info("MagicStar latest_loading_end stage=native_verified");
+        return true;
     } catch (...) { return false; }
+}
+
+bool validateP2225ToP1001Startup(ll::mod::NativeMod& mod) {
+    if (!validateLatestResourcePacksAbi(mod) || !validateLatestPlayerAuthInputAbi(mod) || !validateLatestChunkAbi(mod)
+        || !validateLatestInventoryAbi(mod) || !validateLatestPlayerMovementAbi(mod) || !validateLatestPlayerListAbi(mod)
+        || !validateLatestInventoryTransactionAbi(mod) || !validateP2225LoadingEnd(mod)) { return false; }
     try {
         auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
         if (!native) { return false; }
