@@ -39,6 +39,26 @@ no standalone license or notice file. CloudburstMC/Protocol and gophertunnel are
 separate references for serializer facts; no source from those codecs is copied
 into the plugin or linked by it.
 
+## Bedrock 1.21 protocol and registry facts
+
+`P121RegistryDelta.h` stores block-state hashes, item identities and component
+projections, and entity differences from the pinned 924 data. Its
+[generation report](tools/protocol_codegen/generated/wave1-registry.json)
+records the exact CloudburstMC/Data revisions and input hashes for all 16 stable
+1.21 protocols, including the 1.21.0 data shared by `685` and `686`. The pinned revisions
+predate the repository's Apache-2.0 license addition described above.
+Attribution: CloudburstMC/Data contributors.
+[pmmp/BedrockData](https://github.com/pmmp/BedrockData) is the CC0-1.0 reference
+for sound event IDs, legacy item component flags, and the cross-check of item assignments. Its exact revisions
+and input hashes are listed in the same report.
+
+The [adjacent packet report](tools/protocol_codegen/generated/stable-121-packet-diff.json)
+records CloudburstMC/Protocol registration facts and gophertunnel file
+fingerprints. The plugin independently implements the shared 1.21 codecs using
+those wire facts. The gophertunnel tags used for loopback validation are
+`v1.38.0` through `v1.50.0`, `v1.51.0`, `v1.51.1`, `v1.53.0` and `v1.54.0`; their
+implementation is not linked into or redistributed with the plugin.
+
 ## Modern command catalogue protocol facts
 
 `AvailableCommandsReader.h` and `P2168AvailableCommands.h` independently

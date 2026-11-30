@@ -32,13 +32,44 @@ inline bool ConvertP944InventoryItem(P2225InventoryCursor& cursor,
   return true;
 }
 
-inline bool CopyP944Container(P2225InventoryCursor& cursor,
-                               P2225InventoryWriter& writer, Legacy924Or944 target) {
-  const auto start = cursor.offset();
-  if (cursor.byte() > (target == Legacy924Or944::P924 ? 63 : 66)) writer.unsupported();
-  if (cursor.boolean()) cursor.take(4);
-  writer.append(cursor.since(start));
-  return cursor.valid();
+inline std::uint8_t P944ContainerLimit(Legacy924Or944 target, int protocol) {
+  if (protocol <= 686) return 62;
+  return protocol < 776 || target == Legacy924Or944::P924 ? 63 : 66;
+}
+
+inline void WriteP944InventoryContainer(P2225InventoryWriter& writer,
+                                        const P2225FullContainerNameView& container,
+                                        Legacy924Or944 target, int protocol,
+                                        std::optional<std::uint32_t> content_count) {
+  constexpr std::uint8_t dynamic_container = 63;
+  if (container.name > P944ContainerLimit(target, protocol)) writer.unsupported();
+  if (protocol <= 686) {
+    if (container.dynamic_id) writer.unsupported();
+    return;
+  }
+  if (protocol == 712) {
+    if (container.name == dynamic_container && container.dynamic_id.value_or(0) == 0)
+      writer.unsupported();
+    writer.var32(container.dynamic_id.value_or(0));
+    return;
+  }
+  writer.append(container.raw_bytes);
+  if (protocol == 729) {
+    const bool dynamic = container.name == dynamic_container || container.dynamic_id.has_value();
+    // The snapshot is the full container. A slot delta does not carry its capacity.
+    if (dynamic && (!container.dynamic_id || !content_count)) writer.unsupported();
+    writer.var32(dynamic ? content_count.value_or(0) : 0);
+  }
+}
+
+inline bool ConvertP944InventoryStorage(P2225InventoryCursor& cursor,
+                                         P2225InventoryWriter& writer,
+                                         const P944ItemBinding* binding, int protocol) {
+  P2225ItemInstanceNewView item;
+  if (!ReadP2225ItemInstanceNew(cursor, item)) return false;
+  if (protocol >= 748) WriteP944BoundInstance(writer, item, binding);
+  else if (item.item_id == 0 && !IsP944EmptyItem(item)) return false;
+  return true;
 }
 
 inline bool CopyP944RuntimeId(std::string_view body, P2225InventoryCursor& cursor,
@@ -108,8 +139,9 @@ class P944TransactionWriter {
     WriteP944Signed(writer_, use.slot);
     WriteP944BoundInstance(writer_, use.item, binding_);
     writer_.append(use.vector_bytes);
-    auto block = use.block == 0 ? std::optional<std::uint32_t>{0} : ProjectP2225BlockToP944(use.block);
-    if (target_ == Legacy924Or944::P924) block = P924BlockId(block);
+    const auto project = SelectLegacyBlockProjector(binding_ ? binding_->protocol() :
+        target_ == Legacy924Or944::P924 ? 924 : 944);
+    const auto block = use.block == 0 ? std::optional<std::uint32_t>{0} : project(use.block);
     if (!block) writer_.unsupported();
     writer_.var32(block.value_or(0));
     if (target_ == Legacy924Or944::P924) writer_.append(use.prediction_bytes.substr(0, 1));
@@ -154,7 +186,7 @@ class P944TransactionWriter {
 
 [[nodiscard]] inline P944InventoryStatus ConvertP2225InventoryContentToP944(
     std::string_view body, std::string& output, const P944ItemBinding* binding,
-    Legacy924Or944 target = Legacy924Or944::P944) {
+    Legacy924Or944 target = Legacy924Or944::P944, int protocol = 944) {
   using Status = P944InventoryStatus;
   if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   detail::P2225InventoryCursor cursor(body);
@@ -165,14 +197,16 @@ class P944TransactionWriter {
   writer.append(cursor.since(0));
   for (std::uint32_t index = 0; index < count; ++index)
     if (!detail::ConvertP944InventoryItem(cursor, writer, binding)) return Status::Malformed;
-  if (!detail::CopyP944Container(cursor, writer, target) ||
-      !detail::ConvertP944InventoryItem(cursor, writer, binding)) return Status::Malformed;
+  const auto container = detail::ReadP2225FullContainerName(cursor);
+  if (!container) return Status::Malformed;
+  detail::WriteP944InventoryContainer(writer, *container, target, protocol, count);
+  if (!detail::ConvertP944InventoryStorage(cursor, writer, binding, protocol)) return Status::Malformed;
   return writer.finish(cursor, false, output);
 }
 
 [[nodiscard]] inline P944InventoryStatus ConvertP2225InventorySlotToP944(
     std::string_view body, std::string& output, const P944ItemBinding* binding,
-    Legacy924Or944 target = Legacy924Or944::P944) {
+    Legacy924Or944 target = Legacy924Or944::P944, int protocol = 944) {
   using Status = P944InventoryStatus;
   if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   detail::P2225InventoryCursor cursor(body);
@@ -182,17 +216,19 @@ class P944TransactionWriter {
   writer.var32(cursor.var32());
   const auto has_container = cursor.boolean();
   if (has_container) {
-    if (!detail::CopyP944Container(cursor, writer, target)) return Status::Malformed;
-  } else if (window == 120) {
-    // The paired native offhand update uses an unqualified container in 944.
-    writer.zero();
-    writer.zero();
-  } else {
+    const auto container = detail::ReadP2225FullContainerName(cursor);
+    if (!container) return Status::Malformed;
+    detail::WriteP944InventoryContainer(writer, *container, target, protocol, std::nullopt);
+  } else if (protocol <= 712 || window == 120) {
+    // The paired native offhand update uses an unqualified container.
+    detail::WriteP944InventoryContainer(writer, {0, std::nullopt, {"\0\0", 2}},
+                                        target, protocol, std::nullopt);
+  } else if (cursor.valid()) {
     writer.unsupported();
   }
   if (cursor.boolean()) {
-    if (!detail::ConvertP944InventoryItem(cursor, writer, binding)) return Status::Malformed;
-  } else {
+    if (!detail::ConvertP944InventoryStorage(cursor, writer, binding, protocol)) return Status::Malformed;
+  } else if (protocol >= 748) {
     writer.zero();
   }
   if (!detail::ConvertP944InventoryItem(cursor, writer, binding)) return Status::Malformed;
@@ -201,7 +237,7 @@ class P944TransactionWriter {
 
 [[nodiscard]] inline P944InventoryStatus ConvertP2225EquipmentToP944(
     std::uint32_t packet_id, std::string_view body, std::string& output,
-    const P944ItemBinding* binding) {
+    const P944ItemBinding* binding, int protocol = 944) {
   using Status = P944InventoryStatus;
   if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   if (packet_id != 31 && packet_id != 32) return Status::Unsupported;
@@ -211,12 +247,74 @@ class P944TransactionWriter {
   for (unsigned index = 0; index < (packet_id == 31 ? 1U : 5U); ++index) {
     P2225ItemInstanceNewView item;
     if (!ReadP2225ItemInstanceNew(cursor, item)) return Status::Malformed;
-    const auto encoded = detail::WriteP944ItemInstance(item, binding);
-    if (encoded) writer.append(*encoded);
-    else writer.unsupported();
+    if (index == 4 && protocol <= 686) {
+      if (item.item_id == 0 && !detail::IsP944EmptyItem(item)) return Status::Malformed;
+      continue;
+    }
+    detail::WriteP944BoundInstance(writer, item, binding);
   }
   if (packet_id == 31) writer.append(cursor.take(3));
   return writer.finish(cursor, false, output);
+}
+
+[[nodiscard]] inline P944InventoryStatus ConvertP2225ItemStackResponseToEarlyP121(
+    int protocol, std::string_view body, std::string& output) {
+  using Status = P944InventoryStatus;
+  using Read = detail::P2225StackResponseRead;
+  if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
+  detail::P2225InventoryWriter writer;
+  struct Visitor {
+    detail::P2225InventoryWriter& writer;
+    int protocol;
+
+    static Read CheckStatus(std::uint8_t status) {
+      return status <= 67 ? Read::Valid : Read::Malformed;
+    }
+    Read CheckContainer(std::uint8_t container) const {
+      if (container > 70) return Read::Malformed;
+      return container <= detail::P944ContainerLimit(Legacy924Or944::P924, protocol)
+          ? Read::Valid : Read::Unsupported;
+    }
+    void BeginBatch(std::uint32_t count) const { writer.var32(count); }
+    void Response(std::string_view header, std::optional<std::uint32_t> container_count) const {
+      const auto count = container_count.value_or(0);
+      if (header.front() == '\0') {
+        writer.append(header);
+        writer.var32(count);
+      } else {
+        if (count != 0) writer.unsupported();
+        if (protocol <= 686) {
+          writer.one();
+          writer.append(header.substr(1));
+        } else writer.append(header);
+      }
+    }
+    void Container(const P2225FullContainerNameView& container, std::uint32_t slot_count) const {
+      // The pinned p712 gophertunnel uses a bare slot type for responses.
+      if (protocol <= 712 && container.dynamic_id) writer.unsupported();
+      writer.append(protocol <= 712 ? container.raw_bytes.substr(0, 1) : container.raw_bytes);
+      writer.var32(slot_count);
+    }
+    void Slot(const detail::P2225StackResponseSlotView& slot) const {
+      constexpr std::string_view empty_field("\0", 1);
+      if (slot.address_and_count_bytes[0] != slot.address_and_count_bytes[1]) writer.unsupported();
+      writer.append(slot.address_and_count_bytes);
+      writer.append(slot.stack_id_bytes.value_or(empty_field));
+      if (protocol < 766) {
+        writer.append(slot.filtered_name_bytes.value_or(slot.custom_name_bytes));
+      } else {
+        if (slot.filtered_name_bytes == empty_field && slot.custom_name_bytes != empty_field)
+          writer.unsupported();
+        writer.append(slot.custom_name_bytes);
+        writer.append(slot.filtered_name_bytes.value_or(empty_field));
+      }
+      writer.append(slot.durability_bytes);
+    }
+  };
+  const auto read = detail::ReadP2225StackResponse(body, Visitor{writer, protocol});
+  if (read == Read::Malformed) return Status::Malformed;
+  if (read == Read::Unsupported) return Status::Unsupported;
+  return writer.finish(output);
 }
 
 [[nodiscard]] inline P944InventoryStatus ConvertP2225InventoryTransactionToP944(

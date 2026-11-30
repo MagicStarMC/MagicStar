@@ -13,6 +13,8 @@ inline constexpr std::size_t kPlayerAuthInputFrameBudget = 1024 * 1024;
 enum class PlayerAuthInputConversionStatus { Converted, Malformed, Unsupported, TooLarge };
 enum class PlayerMovementInputStatus { Valid, Unsupported, Malformed };
 
+enum class LegacyPlayerAuthInputLayout { Modern, P748, P729, P712, P685 };
+
 struct P2225OrdinaryPlayerAuthInputLayout {
     std::array<bool, 66> flags{};
     std::uint32_t flagsCount = 0;
@@ -34,7 +36,7 @@ public:
         return true;
     }
     std::optional<std::uint32_t> var32() { return wire::readVarUInt<std::uint32_t>(mBytes, mOffset); }
-    bool var64() { return wire::readVarUInt<std::uint64_t>(mBytes, mOffset).has_value(); }
+    std::optional<std::uint64_t> var64() { return wire::readVarUInt<std::uint64_t>(mBytes, mOffset); }
     std::optional<bool> presence() {
         if (mOffset == mBytes.size()) { return std::nullopt; }
         auto value = static_cast<std::uint8_t>(mBytes[mOffset++]);
@@ -160,7 +162,8 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     return detail::inspectPlayerMovementInputFields(cursor, *layout);
 }
 
-template <typename InteractionPrefix, typename StackRequestPrefix>
+template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Modern,
+          typename InteractionPrefix, typename StackRequestPrefix>
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertLegacyPlayerAuthInputToP2225(
     std::string_view frame, std::string& output,
     InteractionPrefix interactionPrefix, StackRequestPrefix stackRequestPrefix
@@ -174,15 +177,28 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
     detail::PlayerAuthInputCursor cursor(body);
     if (!cursor.floats(8)) { return Status::Malformed; }
     auto flagsStart = cursor.offset();
-    auto bits = cursor.legacyFlags();
-    if (!bits) { return Status::Malformed; }
     std::array<bool, 65> flags{};
+    if constexpr (Layout == LegacyPlayerAuthInputLayout::Modern) {
+        auto bits = cursor.legacyFlags();
+        if (!bits) { return Status::Malformed; }
+        for (unsigned index = 0; index < flags.size(); ++index) {
+            flags[index] = index / 7 < bits->size()
+                && (static_cast<std::uint8_t>((*bits)[index / 7]) & (1U << (index % 7))) != 0;
+        }
+    } else {
+        constexpr unsigned flagLimit = Layout == LegacyPlayerAuthInputLayout::P748 ? 57
+            : Layout == LegacyPlayerAuthInputLayout::P729 ? 53 : 49;
+        const auto mask = cursor.var64();
+        if (!mask) { return Status::Malformed; }
+        if (*mask >> flagLimit) { return Status::Unsupported; }
+        // 766 inserted StartUsingItem before the four flags introduced in 748.
+        for (unsigned index = 0; index < flagLimit; ++index) {
+            flags[index + (index >= 53 ? 1 : 0)] = (*mask & (1ULL << index)) != 0;
+        }
+    }
     std::uint32_t flagCount = 0;
     std::size_t encodedFlagBytes = 0;
     for (unsigned index = 0; index < flags.size(); ++index) {
-        // Each wire byte carries seven bits, including the final bit 64.
-        flags[index] = index / 7 < bits->size()
-            && (static_cast<std::uint8_t>((*bits)[index / 7]) & (1U << (index % 7))) != 0;
         flagCount += flags[index] ? 1U : 0U;
         if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
     }
@@ -193,8 +209,16 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
     auto interactionModel = cursor.var32();
     auto interactionEnd = cursor.offset();
     if (!inputMode || *inputMode < 1 || *inputMode > 3 || !playMode || *playMode > 8
-        || !interactionModel || *interactionModel > 2 || !cursor.floats(2)
-        || !cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
+        || !interactionModel || *interactionModel > 2) { return Status::Malformed; }
+    constexpr bool hasInteractAngles = Layout == LegacyPlayerAuthInputLayout::Modern
+        || Layout == LegacyPlayerAuthInputLayout::P748;
+    if constexpr (hasInteractAngles) {
+        if (!cursor.floats(2)) { return Status::Malformed; }
+    } else if (*playMode == 4) {
+        // The old Reality gaze vector has no verified native interaction-angle mapping.
+        return cursor.floats(3) ? Status::Unsupported : Status::Malformed;
+    }
+    if (!cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
     auto deltaEnd = cursor.offset();
     std::string interaction;
     std::string stackRequest;
@@ -209,6 +233,21 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
         auto status = stackRequestPrefix(body.substr(cursor.offset()), consumed, stackRequest);
         if (status != ItemStackRequestConversionStatus::Converted) { return static_cast<Status>(status); }
         if (!cursor.advance(consumed)) { return Status::Malformed; }
+    }
+    std::string_view vehicleRotation;
+    std::string_view vehicleId;
+    auto readVehicle = [&] {
+        if (!flags[45]) { return true; }
+        const auto rotationStart = cursor.offset();
+        if (!cursor.floats(2)) { return false; }
+        const auto vehicleStart = cursor.offset();
+        if (!cursor.var64()) { return false; }
+        vehicleRotation = body.substr(rotationStart, vehicleStart - rotationStart);
+        vehicleId = body.substr(vehicleStart, cursor.offset() - vehicleStart);
+        return true;
+    };
+    if constexpr (Layout == LegacyPlayerAuthInputLayout::P685) {
+        if (!readVehicle()) { return Status::Malformed; }
     }
     std::string blockActions;
     if (flags[35]) {
@@ -231,18 +270,18 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
             blockActions.append(body.substr(start, cursor.offset() - start));
         }
     }
-    auto actionsEnd = cursor.offset();
-    auto vehicleRotationEnd = actionsEnd;
-    if (flags[45]) {
-        if (!cursor.floats(2)) { return Status::Malformed; }
-        vehicleRotationEnd = cursor.offset();
-        if (!cursor.var64()) { return Status::Malformed; }
+    if constexpr (Layout != LegacyPlayerAuthInputLayout::P685) {
+        if (!readVehicle()) { return Status::Malformed; }
     }
     auto tailStart = cursor.offset();
-    if (!cursor.floats(7) || !cursor.end()) { return Status::Malformed; }
-    // Count, interaction model and five presence bytes replace the old fields.
-    auto targetSize = frame.size() - bits->size() - (interactionEnd - interactionStart)
-        - (actionsEnd - deltaEnd) + interaction.size() + stackRequest.size() + blockActions.size() + encodedFlagBytes + 7;
+    constexpr unsigned tailFloats = Layout == LegacyPlayerAuthInputLayout::Modern ? 7
+        : Layout == LegacyPlayerAuthInputLayout::P748 ? 5 : 2;
+    if (!cursor.floats(tailFloats) || !cursor.end()) { return Status::Malformed; }
+    // Count, model and five presence bytes fit in seven bytes. Early layouts also lack camera fields.
+    const auto targetSize = headerSize + flagsStart + encodedFlagBytes + 7
+        + (interactionStart - modesStart) + (hasInteractAngles ? 0 : 8) + (deltaEnd - interactionEnd)
+        + interaction.size() + stackRequest.size() + blockActions.size()
+        + vehicleRotation.size() + vehicleId.size() + 28;
     if (targetSize > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     std::string converted(frame.substr(0, headerSize));
     converted.reserve(targetSize);
@@ -253,6 +292,7 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
     }
     converted.append(body.substr(modesStart, interactionStart - modesStart));
     wire::appendVarUInt32(converted, *interactionModel << 1);
+    if constexpr (!hasInteractAngles) { converted.append(body.substr(0, 8)); }
     converted.append(body.substr(interactionEnd, deltaEnd - interactionEnd));
     converted.push_back(flags[34] ? '\x01' : '\0');
     converted.append(interaction);
@@ -261,10 +301,12 @@ template <typename InteractionPrefix, typename StackRequestPrefix>
     converted.push_back(flags[35] ? '\x01' : '\0');
     converted.append(blockActions);
     converted.push_back(flags[45] ? '\x01' : '\0');
-    converted.append(body.substr(actionsEnd, vehicleRotationEnd - actionsEnd));
+    converted.append(vehicleRotation);
     converted.push_back(flags[45] ? '\x01' : '\0');
-    converted.append(body.substr(vehicleRotationEnd, tailStart - vehicleRotationEnd));
+    converted.append(vehicleId);
     converted.append(body.substr(tailStart));
+    if constexpr (tailFloats == 2) { converted.append(12, '\0'); }
+    if constexpr (tailFloats < 7) { converted.append(body.substr(20, 8)); }
     if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     output.swap(converted);
     return Status::Converted;

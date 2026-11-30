@@ -11,7 +11,7 @@ xmake build MagicStar
 
 默认构建将 `MagicStar.dll` 和 `manifest.json` 放在 `bin/MagicStar/`。发布 ZIP 只包含这两份文件，路径分别为 `MagicStar/MagicStar.dll` 和 `MagicStar/manifest.json`。
 
-标准构建包含六个旧协议适配器。它们在启动自检通过后启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
+标准构建包含六个 26.x 旧协议和 16 个 [1.21 协议](bedrock-1.21-protocol-plan.md)。它们在启动自检通过后自动启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
 
 后端版本固定在 [Lua 构建配置](../config/backend-profile.lua) 和 [镜像配置](../config/backend-image.json)。修改后执行 `xmake sync-backend-profile` 同步原生常量和 `tooth.json`，同时在 `lip.toml` 核对精确的 LeviLamina 依赖。镜像摘要、原生 ABI 和协议布局仍须单独验证。
 
@@ -23,10 +23,12 @@ xmake build MagicStar
 xmake f -P tests/pure -p windows -a x64 -m release
 xmake build -P tests/pure magicstar_tests
 xmake run -P tests/pure magicstar_tests
+python -B -m unittest discover -s tests -p 'test_*.py'
+python -B -m unittest discover -s tools/protocol_codegen -p 'test_*.py'
 ```
 
 离线测试验证包体、路由和状态规则。Release 构建验证编译和打包。原生启动、玩家登录和跨版本玩法兼容性需要另外留证。常规实机测试关注 MagicStar 负责的交互，例如旧版客户端能否打开界面、提交操作、看到正确产物或状态；原版合成规则和耗材计数只在排查同步、拒绝或回滚异常时核对。
 
 ## 代码布局
 
-`Common/` 放通用读写组件，`Runtime/` 管理会话和运行状态，`Native/` 对接 BDS SDK。`PacketAdapters/` 下的 `Common/` 放跨协议包体工具，`P<协议号>/` 放各版本编解码和投影，生成表归入相应版本的 `Data/`，预览适配放在 `Preview/`。C++ 文件名采用 PascalCase，入口保留惯例 `main.cpp`。
+`Common/` 放通用读写组件，`Runtime/` 管理会话和运行状态，`Native/` 对接 BDS SDK。`PacketAdapters/` 下的 `Common/` 放跨协议包体工具，`P<协议号>/` 放各版本编解码和投影，生成表归入相应版本的 `Data/`。`P121/` 是共享 1.21 适配层，和 924/944 共用路由；预览适配单独放在 `Preview/`。C++ 文件名采用 PascalCase，入口保留惯例 `main.cpp`。

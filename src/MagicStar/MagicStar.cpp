@@ -371,7 +371,7 @@ void MagicStar::bindIngress(
         std::uint64_t sequence;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         std::shared_ptr<const NetworkIdentifier> disconnect_source;
-        if (protocol == 2168 || protocol == 975 || Is924Or944(protocol)) {
+        if (UsesLegacyWorldIdentity(protocol)) {
             disconnect_source = snapshotOutboundIdentifier(source);
             if (!disconnect_source) return;
         }
@@ -457,6 +457,7 @@ void MagicStar::revokeAdmissionsLocked() noexcept {
     mP975BootstrapReady.store(false, std::memory_order_release);
     mP944BootstrapReady.store(false, std::memory_order_release);
     mP924BootstrapReady.store(false, std::memory_order_release);
+    mP121BootstrapReady.store(0, std::memory_order_release);
 #endif
 }
 
@@ -532,7 +533,8 @@ bool MagicStar::IsLatestWorldProtocolReady(int protocol) const {
       // contract; a 1001-specific codec failure must not change its meaning.
       return mP2168BootstrapReady.load(std::memory_order_acquire);
     default:
-      return false;
+      return (packet_adapters::P121ReadinessBit(protocol) &
+              mP121BootstrapReady.load(std::memory_order_acquire)) != 0;
   }
 }
 
@@ -646,10 +648,10 @@ bool MagicStar::SetP2193CommandCatalog(
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
-    BatchedNetworkPeer const* peer, bool& observeFirstFrame) {
+    BatchedNetworkPeer const* peer, bool& observeFirstFrame, std::string_view& pendingLoadingEnd) {
   std::scoped_lock lock(mIngressMutex);
   LatestConnectionSelection captured;
-  const auto* record = mIngressConnections.findPeer(peer);
+  auto* record = mIngressConnections.findPeer(peer);
   observeFirstFrame = !record || !record->firstFrameObserved;
   if (!record || !OwnsLatestIngress(record->protocol, record->loginState)) return captured;
   auto retained = IngressLedger::retain(peer, *record);
@@ -660,6 +662,15 @@ LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
   captured.connection_identity = record->identity;
   captured.peer = std::move(retained);
   captured.disposition = LatestStartGameDisposition::Reject;
+  if (packet_adapters::P121NeedsInitialLoadingEnd(record->protocol) && record->p121_initial_loading.pendingEnd() &&
+      record->loginState == LatestLoginState::Forwarded && record->startGameForwarded &&
+      record->authenticated_player && record->authenticated_player->runtime_id == record->startGameRuntimeId &&
+      mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
+      IsLatestWorldProtocolReady(record->protocol) &&
+      mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken, record->protocol)) {
+    pendingLoadingEnd = packet_adapters::kP2225InitialLoadingEndFrame;
+    record->p121_initial_loading.finish();
+  }
   return captured;
 }
 
@@ -1032,7 +1043,7 @@ void MagicStar::rejectLatestStartGame(
     if (!expected.peer) { return; }
     try {
         auto identity = sessionIdentity(source);
-        if (expected.protocol == 2168 || expected.protocol == 975 || Is924Or944(expected.protocol)) {
+        if (UsesLegacyWorldIdentity(expected.protocol)) {
             if (identity.ownerKey == expected.connection_identity.ownerKey &&
                 identity.connectionToken == expected.connection_identity.connectionToken) {
                 RejectLatestIngressSelection(expected);
@@ -3498,6 +3509,7 @@ bool MagicStar::installHooks() {
         mP975BootstrapReady.store(false, std::memory_order_release);
         mP944BootstrapReady.store(false, std::memory_order_release);
         mP924BootstrapReady.store(false, std::memory_order_release);
+        mP121BootstrapReady.store(0, std::memory_order_release);
         mLatestMovementProbeEnabled.store(false, std::memory_order_release);
         mLatestMovementProbe.clear();
         mLatestPositionTick.store(0, std::memory_order_relaxed);
@@ -3515,6 +3527,7 @@ bool MagicStar::installHooks() {
     bool p975_bootstrap_verified = false;
     bool p944_bootstrap_verified = false;
     bool p924_bootstrap_verified = false;
+    unsigned p121_bootstrap_verified = 0;
 #endif
     try {
         if (!mNativeHooks.installCore(logger)) return false;
@@ -3533,8 +3546,9 @@ bool MagicStar::installHooks() {
         p975_bootstrap_verified = native::validateP2225ToP975Bootstrap(getSelf());
         p944_bootstrap_verified = native::validateP2225ToP944Bootstrap(getSelf());
         p924_bootstrap_verified = native::validateP2225ToP924Bootstrap(getSelf());
+        p121_bootstrap_verified = native::validateP2225ToP121Bootstrap(getSelf());
         if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified ||
-            p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified) {
+            p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified || p121_bootstrap_verified) {
             if (!mNativeHooks.installLegacyLogin(logger) || !mNativeHooks.installLegacyWorld(logger)) return false;
         }
 #endif
@@ -3559,6 +3573,7 @@ bool MagicStar::installHooks() {
         mP975BootstrapReady.store(shared_hooks_ready && p975_bootstrap_verified, std::memory_order_release);
         mP944BootstrapReady.store(shared_hooks_ready && p944_bootstrap_verified, std::memory_order_release);
         mP924BootstrapReady.store(shared_hooks_ready && p924_bootstrap_verified, std::memory_order_release);
+        mP121BootstrapReady.store(shared_hooks_ready ? p121_bootstrap_verified : 0, std::memory_order_release);
     }
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -3568,6 +3583,10 @@ bool MagicStar::installHooks() {
     logger.info("MagicStar p975_bootstrap stage={}", IsLatestWorldProtocolReady(975) ? "ready" : "contract_unavailable");
     logger.info("MagicStar p944_bootstrap stage={}", IsLatestWorldProtocolReady(944) ? "ready" : "contract_unavailable");
     logger.info("MagicStar p924_bootstrap stage={}", IsLatestWorldProtocolReady(924) ? "ready" : "contract_unavailable");
+    for (const auto protocol : packet_adapters::kP121SupportedProtocols) {
+        logger.info("MagicStar p{}_bootstrap stage={}", protocol,
+                    IsLatestWorldProtocolReady(protocol) ? "ready" : "contract_unavailable");
+    }
     logger.info("MagicStar p2168_bootstrap stage={}",
                 IsLatestWorldProtocolReady(2168) ? "ready" : "contract_unavailable");
     bool const movementProbeRequested = native::DiagnosticRequested("MAGICSTAR_LATEST_P1001_MOVEMENT_PROBE");

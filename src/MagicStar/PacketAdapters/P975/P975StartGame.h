@@ -30,7 +30,7 @@ struct P975StartGameSourceMetadata {
 namespace detail {
 
 enum class P975DefinitionPolicy { Preserve, OmitObservedSourceOnly };
-enum class LegacyStartGameLayout { ThreeJoinOptionals, P924 };
+enum class LegacyStartGameLayout { ThreeJoinOptionals, P924, P685, P776, P818, P121OptionalExperiments, P859, P898 };
 
 struct P975StartGameSourceView {
   std::string_view body;
@@ -43,6 +43,8 @@ struct P975StartGameSourceView {
   std::size_t block_properties_size;
   std::size_t checksum_offset;
   std::size_t client_generation_offset;
+  std::size_t telemetry_offset;
+  std::uint8_t editor_migration;
 };
 
 struct P975StartGameReader : P2225StartGameSnapshotReader {
@@ -77,11 +79,13 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   P975StartGameReader reader{{snapshot, body}};
   const auto status = Visit2225StartGameThroughJoin(cursor, reader);
   if (status != Status::Converted) return status;
+  const auto telemetry_offset = cursor.offset();
   if (!VisitComplete2225StartGameTelemetry(cursor, reader) || snapshot.chat_restriction > 2)
     return Status::InvalidCanonicalBody;
   output = {body, std::move(snapshot.base_game_version), snapshot.checksum,
       static_cast<std::uint32_t>(snapshot.block_properties.size()), snapshot.hashes, snapshot.client_generation,
-      reader.blockOffset, reader.blockSize, reader.checksumOffset, reader.generationOffset};
+      reader.blockOffset, reader.blockSize, reader.checksumOffset, reader.generationOffset, telemetry_offset,
+      snapshot.editor_migration};
   return Status::Converted;
 }
 
@@ -89,8 +93,11 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     const P975StartGameSourceView& source,
     const P975StartGameTargetMetadata& target, std::string& output,
     P975DefinitionPolicy definitions = P975DefinitionPolicy::Preserve,
-    LegacyStartGameLayout layout = LegacyStartGameLayout::ThreeJoinOptionals) {
+    LegacyStartGameLayout layout = LegacyStartGameLayout::ThreeJoinOptionals,
+    std::string_view embedded_items = {}) {
   StartGameCursor cursor(source.body);
+  const bool p121 = layout != LegacyStartGameLayout::ThreeJoinOptionals &&
+      layout != LegacyStartGameLayout::P924;
   std::string converted;
   converted.reserve(source.body.size());
   std::size_t copied = 0;
@@ -116,7 +123,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   cursor.vars(3);
   cursor.booleans(1);
   cursor.vars(2); // Difficulty and spawn X.
-  if (layout == LegacyStartGameLayout::P924) {
+  if (layout == LegacyStartGameLayout::P924 || p121) {
     if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
     const auto y = cursor.signed32();
     if (!append_var(std::bit_cast<std::uint32_t>(y))) return StartGameConversionStatus::CapacityExceeded;
@@ -177,18 +184,66 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   cursor.booleans(1);
   cursor.string();
   cursor.string();
-  if (cursor.boolean()) cursor.booleans(1);
+  const auto force_experiments_offset = cursor.offset();
+  const bool has_force_experiments = cursor.boolean();
+  const bool force_experiments = has_force_experiments && cursor.boolean();
+  if (p121) unsupported = unsupported || source.editor_migration != 0;
+  if (layout == LegacyStartGameLayout::P859 || layout == LegacyStartGameLayout::P898) {
+    if (!copy_through(force_experiments_offset) || converted.size() == kStartGameBodyBudget)
+      return StartGameConversionStatus::CapacityExceeded;
+    converted.push_back(static_cast<char>(force_experiments));
+    copied = cursor.offset();
+  }
   cursor.skip(2);
   if (!copy_through(cursor.offset())) return StartGameConversionStatus::CapacityExceeded;
   auto editor_policy = cursor.signed32();
   auto anonymous_drops = cursor.boolean();
   unsupported = unsupported || editor_policy != 0 || anonymous_drops;
   copied = cursor.offset();
+  if (p121) {
+    StartGameCursor ids(source.body.substr(source.telemetry_offset));
+    const auto encoded_id = [&] {
+      const auto begin = ids.offset();
+      ids.string();
+      return source.body.substr(source.telemetry_offset + begin, ids.offset() - begin);
+    };
+    const auto server = encoded_id();
+    const auto scenario = encoded_id();
+    const auto world = encoded_id();
+    const auto owner = encoded_id();
+    // The reader validated the full tail. Older worlds place these strings
+    // before LevelId and send WorldId before ScenarioId.
+    for (auto id : {server, world, scenario}) {
+      if (id.size() > kStartGameBodyBudget - converted.size())
+        return StartGameConversionStatus::CapacityExceeded;
+      converted.append(id);
+    }
+    if (layout == LegacyStartGameLayout::P685 || layout == LegacyStartGameLayout::P776) {
+      cursor.string(); // Level ID
+      cursor.string(); // Display name
+      cursor.string(); // Template identity
+      cursor.boolean(); // Trial
+      if (!copy_through(cursor.offset()) || !append_var(4))
+        return StartGameConversionStatus::CapacityExceeded;
+      // The old movement type is signed VarInt 2, server authority with rewind.
+    } else {
+      if (owner.size() > kStartGameBodyBudget - converted.size())
+        return StartGameConversionStatus::CapacityExceeded;
+      converted.append(owner);
+    }
+  }
+  const auto after_block_properties = source.block_properties_offset + source.block_properties_size;
   if (definitions == P975DefinitionPolicy::OmitObservedSourceOnly) {
     if (!copy_through(source.block_properties_offset))
       return StartGameConversionStatus::CapacityExceeded;
     if (!append_var(0)) return StartGameConversionStatus::CapacityExceeded;
-    copied = source.block_properties_offset + source.block_properties_size;
+    copied = after_block_properties;
+  }
+  if (layout == LegacyStartGameLayout::P685) {
+    if (embedded_items.empty()) return StartGameConversionStatus::UnsupportedWorld;
+    if (!copy_through(after_block_properties) || embedded_items.size() > kStartGameBodyBudget - converted.size())
+      return StartGameConversionStatus::CapacityExceeded;
+    converted.append(embedded_items);
   }
   // The validated source offsets avoid reinterpreting its newer optional joins.
   if (!copy_through(source.checksum_offset)) return StartGameConversionStatus::CapacityExceeded;
@@ -200,6 +255,11 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   if (converted.size() == kStartGameBodyBudget) return StartGameConversionStatus::CapacityExceeded;
   converted.push_back(static_cast<char>(target.client_generation));
   copied = source.client_generation_offset + 1;
+  if (layout == LegacyStartGameLayout::P121OptionalExperiments || layout == LegacyStartGameLayout::P859) {
+    if (!copy_through(source.client_generation_offset + 2) || converted.size() == kStartGameBodyBudget)
+      return StartGameConversionStatus::CapacityExceeded;
+    converted.push_back('\0'); // The removed experimental death-system flag defaults to disabled.
+  }
   const auto join_offset = source.client_generation_offset + 3;
   StartGameCursor join(source.body.substr(join_offset));
   if (join.boolean()) {
@@ -208,7 +268,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     if (join.boolean()) unsupported = true;
     else {
       if (join.boolean()) {
-        if (layout == LegacyStartGameLayout::P924) unsupported = true;
+        if (layout == LegacyStartGameLayout::P924 || p121) unsupported = true;
         join.string(); join.string();
       }
       if (join.boolean()) unsupported = true;
@@ -221,7 +281,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     }
   }
   if (unsupported) return StartGameConversionStatus::UnsupportedWorld;
-  if (!copy_through(source.body.size())) return StartGameConversionStatus::CapacityExceeded;
+  if (!copy_through(p121 ? join_offset : source.body.size())) return StartGameConversionStatus::CapacityExceeded;
   output.swap(converted);
   return StartGameConversionStatus::Converted;
 }
@@ -242,7 +302,8 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     P975StartGameSourceMetadata& source_metadata,
     const P975StartGameTargetMetadata& target,
     P975DefinitionSha256 sha256 = nullptr,
-    detail::LegacyStartGameLayout layout = detail::LegacyStartGameLayout::ThreeJoinOptionals) {
+    detail::LegacyStartGameLayout layout = detail::LegacyStartGameLayout::ThreeJoinOptionals,
+    std::string_view embedded_items = {}) {
   detail::P975StartGameSourceView source{};
   auto status = detail::ReadP975StartGameSource(body, source);
   if (status != StartGameConversionStatus::Converted) return status;
@@ -265,7 +326,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   }
   P975StartGameSourceMetadata metadata{source.checksum, source.block_properties,
       source.hashes, source.client_generation, std::string(source.base_game_version)};
-  status = detail::WriteP975StartGame(source, target, output, definitions, layout);
+  status = detail::WriteP975StartGame(source, target, output, definitions, layout, embedded_items);
   if (status == StartGameConversionStatus::Converted) source_metadata = std::move(metadata);
   return status;
 }

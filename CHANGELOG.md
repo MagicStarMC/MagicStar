@@ -3,6 +3,24 @@
 All notable changes to MagicStar are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- Added all 16 stable Bedrock 1.21 protocols, from 1.21.0 (`685`) to 1.21.132 (`898`). Adapters start automatically after the usual BDS image, ABI and protocol checks. The backend remains BDS `1.26.60.6` and LeviLamina `26.60.9` on Windows x64.
+- Shared registry deltas and codecs cover terrain, movement, entity and item state, inventory and commands. The translation cache retains its shared 24 MiB default budget.
+
+### Fixed
+
+- Adapted early clients' ability layers, attribute bounds, effect ticks and rider links. Protocols `685` and `686` now complete initial loading after their own initialization and respawn acknowledgements, allowing normal movement.
+
+### Compatibility
+
+- Version-matched offline probes verified world entry, 32 nonempty subchunks, movement, inventory and a command on every 1.21 protocol during its integration wave.
+- Stock probes authenticated online and spawned on `898` and `924`. The six historical certificate-chain probes (`685`, `686`, `712`, `729`, `748`, `766`) did not log in on the pinned backend. Online login for the other 1.21 protocols was not verified. BDS still performs authentication; see the [1.21 validation record](docs/bedrock-1.21-protocol-plan.md) for the evidence and remaining limits.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added

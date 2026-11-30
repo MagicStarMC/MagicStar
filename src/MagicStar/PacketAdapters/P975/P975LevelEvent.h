@@ -118,9 +118,8 @@ enum class P975LevelEventStatus { Converted, Malformed, Unsupported, TooLarge };
     return Status::Converted;
 }
 
-template <auto ProjectBlock>
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225LevelEventForLegacy(
-    std::string_view body, std::string& output) {
+    std::string_view body, std::string& output, auto projectBlock) {
     using Status = P975LevelEventStatus;
     if (body.size() > 64U * 1024U) return Status::TooLarge;
     detail::P2225InventoryCursor cursor(body);
@@ -137,7 +136,7 @@ template <auto ProjectBlock>
     case 2001:
     case 2021: {
         // Particle appearance must use strict projection, never a terrain alias.
-        auto block = ProjectBlock(std::bit_cast<std::uint32_t>(extra));
+        auto block = projectBlock(std::bit_cast<std::uint32_t>(extra));
         if (!block) return Status::Unsupported;
         std::string converted(body.substr(0, data_start));
         wire::appendVarUInt32(converted, (*block << 1) ^ (0U - (*block >> 31)));
@@ -168,7 +167,7 @@ template <auto ProjectBlock>
 
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225LevelEventToP975(
     std::string_view body, std::string& output) {
-    return ConvertP2225LevelEventForLegacy<ProjectP2225BlockNetworkIdToP975>(body, output);
+    return ConvertP2225LevelEventForLegacy(body, output, ProjectP2225BlockNetworkIdToP975);
 }
 
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225BlockEventToP975(

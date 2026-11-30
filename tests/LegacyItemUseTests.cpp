@@ -70,19 +70,20 @@ void checkEarlyItemUse() {
         return std::nullopt;
     }};
     const P975PlayerAuthInputResolvers input{transaction, {}};
-    for (const auto protocol : {924U, 944U, 975U}) {
+    for (const auto protocol : {776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975}) {
+        const auto project = SelectLegacyBlockProjector(protocol);
         const auto standalone = [&](std::string_view body, std::string& output) {
-            if (protocol == 924)
-                return ConvertP944TransactionBodyToP2225<Legacy924Or944::P924>(body, output, transaction);
+            if (protocol <= 924)
+                return ConvertP944TransactionBodyToP2225<Legacy924Or944::P924>(body, output, transaction, project);
             if (protocol == 944) return ConvertP944TransactionBodyToP2225(body, output, transaction);
             return ConvertP975InventoryTransactionBodyToP2225(body, output, transaction);
         };
-        const auto sample = clickAir(protocol == 924, false);
+        const auto sample = clickAir(protocol <= 924, false);
         auto source = bytes({0, 2, 0}) + sample.early;
         const auto expected = bytes({0, 0, 2, 0}) + sample.native;
         std::string output;
         require(standalone(source, output) == P975InventoryStatus::Converted && output == expected && !worldReads,
-                "924/944/975 ClickAir must translate the held item and ignore world placeholders");
+                "early ClickAir must translate the held item and ignore world placeholders");
         source.replace(0, 1, bytes({5, 0}));
         require(standalone(source, output) == P975InventoryStatus::Converted &&
                     output == bytes({5}) + expected.substr(1),
@@ -91,7 +92,8 @@ void checkEarlyItemUse() {
         const auto frame = legacyInputPrefix() + bytes({5, 0}) + sample.early + std::string(28, '\0');
         const auto frameExpected = bytes({0x90, 1}) + nativeInputPrefix() + bytes({5, 0, 0}) +
             sample.native + std::string(32, '\0');
-        const auto status = protocol == 924 ? ConvertP944PlayerAuthInputFrameToP2225<Legacy924Or944::P924>(frame, output, input)
+        const auto status = protocol <= 924 ?
+                            ConvertP944PlayerAuthInputFrameToP2225<Legacy924Or944::P924>(frame, output, input, project)
                           : protocol == 944 ? ConvertP944PlayerAuthInputFrameToP2225(frame, output, input)
                                             : ConvertP975PlayerAuthInputFrameToP2225(frame, output, input);
         require(status == PlayerAuthInputConversionStatus::Converted && output == frameExpected && !worldReads,

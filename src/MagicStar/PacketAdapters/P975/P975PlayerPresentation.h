@@ -5,10 +5,13 @@
 
 namespace magicstar::packet_adapters {
 
+enum class LegacyPlayerListColour { Absent, Present };
+
 // Verified against gophertunnel v1.56.0 (975), not inferred from 1001:
 // fixed skin counts, packet-level list action/trust, little-endian list colour.
 [[nodiscard]] inline PlayerListConversionStatus ConvertP2225PlayerListToP975(
-    std::string_view body, std::vector<std::string>& output) {
+    std::string_view body, std::vector<std::string>& output,
+    LegacyPlayerListColour colour = LegacyPlayerListColour::Present) {
   using Status = PlayerListConversionStatus;
   if (body.size() > kP2225PlayerListBudget) return Status::TooLarge;
   detail::P2225RosterCursor cursor(body);
@@ -27,8 +30,10 @@ namespace magicstar::packet_adapters {
     if (!detail::ReadRosterEntry<detail::P1001SkinWriter>(
             cursor, entry, action, trusted, unsupported)) return Status::Malformed;
     auto bytes = entry.release();
-    if (action == 0 && bytes.size() >= 4)
-      std::reverse(bytes.end() - 4, bytes.end());
+    if (action == 0 && bytes.size() >= 4) {
+      if (colour == LegacyPlayerListColour::Present) std::reverse(bytes.end() - 4, bytes.end());
+      else bytes.resize(bytes.size() - 4);
+    }
     if (runs.empty() || runs.back().action != action)
       runs.push_back(Run{action, 0, {}, {}});
     auto& run = runs.back();

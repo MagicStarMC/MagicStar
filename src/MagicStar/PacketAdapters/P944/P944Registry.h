@@ -2,6 +2,8 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P944_REGISTRY_H_
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <memory>
 #include <optional>
 #include <string>
@@ -10,6 +12,7 @@
 
 #include "MagicStar/PacketAdapters/P944/Data/P944RegistryData.h"
 #include "MagicStar/PacketAdapters/P924/Data/P924RegistryData.h"
+#include "MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h"
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 #include "MagicStar/PacketAdapters/Common/BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ItemRegistry.h"
@@ -22,7 +25,7 @@ enum class Legacy924Or944 { P924, P944 };
 struct P944PreparedItemRegistry;
 [[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistry(
     std::string_view, P944RegistrySha256, P944PreparedItemRegistry&,
-    Legacy924Or944 = Legacy924Or944::P944);
+    Legacy924Or944 = Legacy924Or944::P944, int requestedProtocol = 0);
 
 [[nodiscard]] constexpr std::optional<std::uint32_t> P924BlockId(std::optional<std::uint32_t> projected) {
   return projected == detail::kBlockIntroducedIn944 ? std::nullopt : projected;
@@ -35,59 +38,95 @@ class P944ItemBinding {
 
   [[nodiscard]] std::optional<std::string_view> FindName(std::int32_t id) const {
     const auto* fact = FindSource(id);
-    return fact ? std::optional(fact->name) : std::nullopt;
+    return fact && ProjectId(*fact) ? std::optional(fact->name) : std::nullopt;
   }
 
   [[nodiscard]] bool ContainsName(std::string_view name) const {
-    if (target_ == Legacy924Or944::P924 && name == detail::kItemIntroducedIn944) return false;
-    const auto& facts = detail::kP944Items;
-    const auto found = std::lower_bound(facts.begin(), facts.end(), name,
-        [](const auto& fact, std::string_view key) { return fact.name < key; });
-    return found != facts.end() && found->name == name;
+    const auto* fact = FindFact(name);
+    return fact && ProjectId(*fact).has_value();
   }
 
   [[nodiscard]] std::optional<std::int16_t> TargetId(std::int32_t id) const {
     const auto* fact = FindSource(id);
-    if (!fact) return std::nullopt;
-    return target_ == Legacy924Or944::P924 ? fact->target_id : fact->source_id;
+    return fact ? ProjectId(*fact) : std::nullopt;
   }
 
   [[nodiscard]] const detail::P944ItemIdentity* FindIncoming(std::int16_t id) const {
-    if (target_ == Legacy924Or944::P944) return FindSource(id);
-    const auto found = std::lower_bound(targetIds_.begin(), targetIds_.end(), id,
-        [](auto fact, std::int16_t key) { return fact->target_id < key; });
-    return found != targetIds_.end() && (*found)->target_id == id ? *found : nullptr;
+    if (protocol_ == 944) return FindSource(id);
+    if (delta_) {
+      for (const auto& range : delta_->changedItemIds) {
+        const auto offset = static_cast<int>(id) - range.firstTargetId;
+        if (offset < 0 || offset > range.lastBaseId - range.firstBaseId) continue;
+        const auto* fact = FindById<&detail::P944ItemIdentity::target_id>(range.firstBaseId + offset);
+        if (fact && ProjectId(*fact) == id) return fact;
+      }
+    }
+    const auto* fact = FindById<&detail::P944ItemIdentity::target_id>(id);
+    return fact && ProjectId(*fact) == id ? fact : nullptr;
   }
 
-  [[nodiscard]] std::size_t size() const { return ids_.size(); }
-  [[nodiscard]] Legacy924Or944 target() const { return target_; }
+  [[nodiscard]] std::size_t size() const { return size_; }
+  [[nodiscard]] int protocol() const { return protocol_; }
+  [[nodiscard]] Legacy924Or944 target() const {
+    return protocol_ == 944 ? Legacy924Or944::P944 : Legacy924Or944::P924;
+  }
 
  private:
   friend P944RegistryStatus PrepareP944ItemRegistry(
-      std::string_view, P944RegistrySha256, P944PreparedItemRegistry&, Legacy924Or944);
+      std::string_view, P944RegistrySha256, P944PreparedItemRegistry&, Legacy924Or944, int);
 
-  [[nodiscard]] const detail::P944ItemIdentity* FindSource(std::int32_t id) const {
-    const auto found = std::lower_bound(ids_.begin(), ids_.end(), id,
-        [](auto fact, std::int32_t key) { return fact->source_id < key; });
-    return found != ids_.end() && (*found)->source_id == id ? *found : nullptr;
+  [[nodiscard]] static const detail::P944ItemIdentity* FindFact(std::string_view name) {
+    const auto& facts = detail::kP944Items;
+    const auto found = std::lower_bound(facts.begin(), facts.end(), name,
+        [](const auto& fact, std::string_view key) { return fact.name < key; });
+    return found != facts.end() && found->name == name ? &*found : nullptr;
   }
 
-  explicit P944ItemBinding(Legacy924Or944 target) : target_(target) {
-    ids_.reserve(detail::kP944Items.size());
-    for (const auto& fact : detail::kP944Items) {
-      if (target_ != Legacy924Or944::P924 || fact.name != detail::kItemIntroducedIn944) ids_.push_back(&fact);
-    }
-    std::sort(ids_.begin(), ids_.end(),
-        [](auto left, auto right) { return left->source_id < right->source_id; });
-    if (target_ == Legacy924Or944::P924) {
-      targetIds_ = ids_;
-      std::sort(targetIds_.begin(), targetIds_.end(),
-          [](auto left, auto right) { return left->target_id < right->target_id; });
-    }
+  template <auto Id>
+  [[nodiscard]] static const detail::P944ItemIdentity* FindById(std::int32_t id) {
+    // Keep two shared indexes for the source and the 924 reference. The 1.21
+    // variants need only an overlay pointer and do not expand indexes per client.
+    static const auto index = [] {
+      std::array<const detail::P944ItemIdentity*, detail::kP944Items.size()> rows{};
+      std::transform(detail::kP944Items.begin(), detail::kP944Items.end(), rows.begin(),
+          [](const auto& fact) { return &fact; });
+      std::sort(rows.begin(), rows.end(), [](auto left, auto right) { return left->*Id < right->*Id; });
+      return rows;
+    }();
+    const auto found = std::lower_bound(index.begin(), index.end(), id,
+        [](auto fact, std::int32_t key) { return fact->*Id < key; });
+    return found != index.end() && (*found)->*Id == id ? *found : nullptr;
   }
-  Legacy924Or944 target_;
-  std::vector<const detail::P944ItemIdentity*> ids_;
-  std::vector<const detail::P944ItemIdentity*> targetIds_;
+
+  [[nodiscard]] static const detail::P944ItemIdentity* FindSource(std::int32_t id) {
+    return FindById<&detail::P944ItemIdentity::source_id>(id);
+  }
+
+  [[nodiscard]] std::optional<std::int16_t> ProjectId(const detail::P944ItemIdentity& fact) const {
+    if (protocol_ == 944) return fact.source_id;
+    if (fact.name == detail::kItemIntroducedIn944) return std::nullopt;
+    if (!delta_) return fact.target_id;
+    const auto& removed = delta_->removedItems;
+    const auto gone = std::lower_bound(removed.begin(), removed.end(), fact.name,
+        [](const auto& row, std::string_view name) { return row.name < name; });
+    if (gone != removed.end() && gone->name == fact.name) return std::nullopt;
+    const auto& ranges = delta_->changedItemIds;
+    const auto changed = std::lower_bound(ranges.begin(), ranges.end(), fact.target_id,
+        [](const auto& range, std::int16_t id) { return range.lastBaseId < id; });
+    if (changed != ranges.end() && changed->firstBaseId <= fact.target_id) {
+      return static_cast<std::int16_t>(changed->firstTargetId + fact.target_id - changed->firstBaseId);
+    }
+    return fact.target_id;
+  }
+
+  explicit P944ItemBinding(int protocol, const detail::P121RegistryDelta* delta)
+      : protocol_(protocol), delta_(delta),
+        size_(std::count_if(detail::kP944Items.begin(), detail::kP944Items.end(),
+            [&](const auto& fact) { return ProjectId(fact).has_value(); })) {}
+
+  int protocol_;
+  const detail::P121RegistryDelta* delta_;
+  std::size_t size_;
 };
 
 struct P944PreparedItemRegistry {
@@ -124,12 +163,18 @@ struct P944ComponentField {
   return std::nullopt;
 }
 
-// Only the eight reviewed vanilla definitions use this projection. The caller
-// first pins the complete native registry; other server component schemas must
-// never be changed by matching an arbitrary tag name.
+// These edits apply to reviewed vanilla definitions. The caller first pins the
+// complete native registry, so custom item schemas never reach these rules.
 [[nodiscard]] inline bool ConvertP944ItemComponents(
-    std::string_view name, std::string_view body, std::string& output) {
-  if (name != "minecraft:apple" && !name.ends_with("_spear")) {
+    std::string_view name, std::string_view body, std::string& output, int protocol) {
+  const auto apple = name == "minecraft:apple";
+  const auto spear = name.ends_with("_spear");
+  const auto windCharge = name == "minecraft:wind_charge";
+  const auto removeHidden = protocol <= 827 &&
+      (apple || windCharge || name == "minecraft:breeze_rod" || name == "minecraft:bundle" ||
+       name.ends_with("_bundle") || name == "minecraft:trial_key" || name == "minecraft:ominous_trial_key");
+  const auto removeCooldownType = protocol <= 860 && windCharge;
+  if (!apple && !spear && !removeHidden && !removeCooldownType) {
     output.assign(body);
     return true;
   }
@@ -138,13 +183,6 @@ struct P944ComponentField {
   if (!ReadNetworkNbtCompoundView(cursor, body, root) || !cursor.finished()) return false;
   const auto components = FindP944ComponentField(root, "components");
   if (!components) return false;
-  const auto modifiers = FindP944ComponentField(components->value, "minecraft:use_modifiers");
-  if (!modifiers) return false;
-  const auto start_using = FindP944ComponentField(modifiers->value, "start_using");
-  if (!start_using || start_using->value.type != 8) return false;
-  StartGameCursor start_value(start_using->value.payload);
-  if (ReadNetworkNbtString(start_value, start_using->value.payload) != "always" ||
-      !start_value.finished()) return false;
 
   struct Patch { std::size_t offset; std::size_t size; std::string replacement; };
   std::vector<Patch> patches;
@@ -152,8 +190,46 @@ struct P944ComponentField {
     patches.push_back({static_cast<std::size_t>(encoded.data() - body.data()),
                        encoded.size(), std::move(replacement)});
   };
-  patch(start_using->encoded, {});
-  if (name.ends_with("_spear")) {
+  auto named_tag = [](std::string& destination, std::uint8_t type, std::string_view tag_name) {
+    destination.push_back(static_cast<char>(type));
+    wire::appendVarUInt32(destination, static_cast<std::uint32_t>(tag_name.size()));
+    destination.append(tag_name);
+  };
+  auto string_is = [](const auto& field, std::string_view expected) {
+    if (field.value.type != 8) return false;
+    StartGameCursor value(field.value.payload);
+    return ReadNetworkNbtString(value, field.value.payload) == expected && value.finished();
+  };
+  if (removeHidden) {
+    const auto properties = FindP944ComponentField(components->value, "item_properties");
+    if (!properties || properties->value.type != 10) return false;
+    if (const auto flag = FindP944ComponentField(properties->value, "hidden_in_commands")) {
+      if (flag->value.type != 1) return false;
+      patch(flag->encoded, {});
+    }
+  }
+  if (removeCooldownType) {
+    const auto cooldown = FindP944ComponentField(components->value, "minecraft:cooldown");
+    if (!cooldown || cooldown->value.type != 10) return false;
+    if (const auto type = FindP944ComponentField(cooldown->value, "type")) {
+      if (!string_is(*type, "use")) return false;
+      patch(type->encoded, {});
+    }
+  }
+  const auto modifiers = FindP944ComponentField(components->value, "minecraft:use_modifiers");
+  if (apple || spear) {
+    if (!modifiers) return false;
+    const auto start_using = FindP944ComponentField(modifiers->value, "start_using");
+    if (!start_using || !string_is(*start_using, "always")) return false;
+    patch(start_using->encoded, {});
+    if (apple && protocol <= 844) {
+      if (const auto emit = FindP944ComponentField(modifiers->value, "emit_vibrations")) {
+        if (emit->value.type != 1) return false;
+        patch(emit->encoded, {});
+      }
+    }
+  }
+  if (spear) {
     const auto repairable = FindP944ComponentField(components->value, "minecraft:repairable");
     if (!repairable) return false;
     const auto repairs = FindP944ComponentField(repairable->value, "repair_items");
@@ -162,20 +238,58 @@ struct P944ComponentField {
           const auto amount = FindP944ComponentField(repair, "repair_amount");
           if (!amount || amount->value.type != 8) return false;
           std::string replacement;
-          auto named_tag = [&](std::uint8_t type, std::string_view tag_name) {
-            replacement.push_back(static_cast<char>(type));
-            wire::appendVarUInt32(replacement, static_cast<std::uint32_t>(tag_name.size()));
-            replacement.append(tag_name);
-          };
-          named_tag(10, "repair_amount");
-          named_tag(8, "expression");
+          named_tag(replacement, 10, "repair_amount");
+          named_tag(replacement, 8, "expression");
           replacement.append(amount->value.payload);
-          named_tag(2, "version");
+          named_tag(replacement, 2, "version");
           replacement.append("\x0d\0\0", 3);  // LE short 13 and compound end.
           patch(amount->encoded, std::move(replacement));
           ++count;
           return true;
         }) || count != 2) return false;
+    if (protocol == 898) {
+      static constexpr std::pair<std::string_view, unsigned> knockbackDurations[] = {
+          {"minecraft:copper_spear", 100}, {"minecraft:diamond_spear", 80},
+          {"minecraft:golden_spear", 110}, {"minecraft:iron_spear", 90},
+          {"minecraft:netherite_spear", 70}, {"minecraft:stone_spear", 110},
+          {"minecraft:wooden_spear", 120}};
+      const auto duration = std::ranges::find_if(knockbackDurations, [name](const auto& row) {
+        return row.first == name;
+      });
+      if (std::ranges::end(knockbackDurations) == duration) return false;
+      const auto damage = FindP944ComponentField(components->value, "minecraft:damage");
+      const auto amount = damage ? FindP944ComponentField(damage->value, "value") : std::nullopt;
+      if (!amount || amount->value.type != 2 || amount->value.payload.size() != 2 ||
+          amount->value.payload[1] != 0 || static_cast<unsigned char>(amount->value.payload[0]) > 127) return false;
+      std::string damageByte;
+      named_tag(damageByte, 1, "value");
+      damageByte.push_back(amount->value.payload[0]);
+      patch(amount->encoded, std::move(damageByte));
+      const auto weapon = FindP944ComponentField(components->value, "minecraft:kinetic_weapon");
+      const auto kinetic = weapon ? FindP944ComponentField(weapon->value, "minecraft:kinetic_weapon") : std::nullopt;
+      const auto knockback = kinetic ? FindP944ComponentField(kinetic->value, "knockback_conditions") : std::nullopt;
+      const auto max = knockback ? FindP944ComponentField(knockback->value, "max_duration") : std::nullopt;
+      if (!max || max->value.type != 2) return false;
+      patch(max->value.payload, std::string{static_cast<char>(duration->second), '\0'});
+      if (name != "minecraft:wooden_spear") {
+        const auto sounds = FindP944ComponentField(components->value, "minecraft:swing_sounds");
+        if (!sounds) return false;
+        const auto replace_sound = [&](const auto& parent, std::string_view key, std::string_view suffix) {
+          const auto field = FindP944ComponentField(parent.value, key);
+          const auto original = std::string("item.") + std::string(name.substr(10)) + std::string(suffix);
+          if (!field || !string_is(*field, original)) return false;
+          const auto target = std::string("item.spear") + std::string(suffix);
+          std::string replacement;
+          wire::appendVarUInt32(replacement, static_cast<std::uint32_t>(target.size()));
+          replacement.append(target);
+          patch(field->value.payload, std::move(replacement));
+          return true;
+        };
+        if (!replace_sound(*sounds, "attack_hit", ".attack_hit") ||
+            !replace_sound(*sounds, "attack_miss", ".attack_miss") ||
+            !replace_sound(*modifiers, "start_sound", ".use")) return false;
+      }
+    }
   }
   std::sort(patches.begin(), patches.end(),
       [](const auto& left, const auto& right) { return left.offset > right.offset; });
@@ -189,7 +303,7 @@ struct P944ComponentField {
 
 [[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistry(
     std::string_view body, P944RegistrySha256 sha256, P944PreparedItemRegistry& output,
-    Legacy924Or944 target) {
+    Legacy924Or944 target, int requestedProtocol) {
   std::vector<detail::P2225ItemRegistryEntryView> entries;
   const auto status = detail::ReadP2225ItemRegistry(body, entries);
   if (status != P944RegistryStatus::Converted) return status;
@@ -198,19 +312,28 @@ struct P944ComponentField {
   if (!digest || *digest != detail::kP944NativeItemRegistrySha256)
     return P944RegistryStatus::Unsupported;
 
-  std::shared_ptr<const P944ItemBinding> binding(new P944ItemBinding(target));
+  const int layoutProtocol = target == Legacy924Or944::P924 ? 924 : 944;
+  const int targetProtocol = requestedProtocol != 0 ? requestedProtocol : layoutProtocol;
+  const auto* delta = detail::FindP121RegistryDelta(targetProtocol);
+  if (targetProtocol != layoutProtocol && !(layoutProtocol == 924 && delta))
+    return P944RegistryStatus::Unsupported;
+  std::shared_ptr<const P944ItemBinding> binding(new P944ItemBinding(targetProtocol, delta));
   std::string converted;
+  converted.reserve(body.size());
   wire::appendVarUInt32(converted, static_cast<std::uint32_t>(binding->size()));
+  std::bitset<65536> advertisedIds;
   std::size_t count = 0;
   for (const auto& entry : entries) {
-    const auto& facts = detail::kP944Items;
-    const auto fact = std::lower_bound(facts.begin(), facts.end(), entry.name,
-        [](const auto& candidate, std::string_view name) { return candidate.name < name; });
-    if (fact == facts.end() || fact->name != entry.name ||
-        (target == Legacy924Or944::P924 && entry.name == detail::kItemIntroducedIn944)) continue;
+    const auto* fact = binding->FindFact(entry.name);
+    if (!fact) continue;
+    const auto targetId = binding->ProjectId(*fact);
+    if (!targetId) continue;
     if (fact->source_id != entry.item_id) return P944RegistryStatus::Unsupported;
+    const auto bits = std::bit_cast<std::uint16_t>(*targetId);
+    if (bits == 0 || advertisedIds.test(bits)) return P944RegistryStatus::Unsupported;
+    advertisedIds.set(bits);
     std::string components;
-    if (!detail::ConvertP944ItemComponents(entry.name, entry.raw_nbt, components))
+    if (!detail::ConvertP944ItemComponents(entry.name, entry.raw_nbt, components, targetProtocol))
       return P944RegistryStatus::Unsupported;
     const auto prefix = entry.raw_entry.substr(0, entry.raw_entry.size() - entry.raw_nbt.size());
     if (prefix.size() + components.size() > kP2168ItemRegistryBodyBudget - converted.size())
@@ -218,7 +341,6 @@ struct P944ComponentField {
     if (target == Legacy924Or944::P924) {
       // The legacy registry encodes a fixed LE16 item ID after the name string.
       const auto idOffset = static_cast<std::size_t>(entry.name.data() - prefix.data()) + entry.name.size();
-      const auto bits = std::bit_cast<std::uint16_t>(fact->target_id);
       converted.append(prefix.substr(0, idOffset));
       converted.push_back(static_cast<char>(bits));
       converted.push_back(static_cast<char>(bits >> 8));
@@ -253,10 +375,61 @@ struct P944ComponentField {
   return P924BlockId(ProjectP2225BlockToP944(id));
 }
 
+[[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225BlockWithP121Delta(
+    std::uint32_t id, const detail::P121RegistryDelta& delta) {
+  const auto* row = FindBlockProjectionRow(detail::kP944BlockProjectionRows, id);
+  if (!row) return std::nullopt;
+  if (std::binary_search(delta.addedBlocks.begin(), delta.addedBlocks.end(), row->sourceHash))
+    return row->sourceHash;
+  if (row->target > std::numeric_limits<std::uint32_t>::max()) return std::nullopt;
+  const auto projected = P924BlockId(static_cast<std::uint32_t>(row->target));
+  return projected && !std::binary_search(delta.removedBlocks.begin(), delta.removedBlocks.end(), *projected)
+      ? projected : std::nullopt;
+}
+
+template <int Protocol>
+[[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225BlockToP121(std::uint32_t id) {
+  constexpr auto* delta = detail::FindP121RegistryDelta(Protocol);
+  static_assert(delta != nullptr);
+  return ProjectP2225BlockWithP121Delta(id, *delta);
+}
+
+using P944BlockProjector = decltype(&ProjectP2225BlockToP944);
+
+[[nodiscard]] constexpr P944BlockProjector SelectLegacyBlockProjector(int protocol) {
+  switch (protocol) {
+    case 944: return ProjectP2225BlockToP944;
+    case 685: case 686: return ProjectP2225BlockToP121<685>;
+    case 712: return ProjectP2225BlockToP121<712>;
+    case 729: return ProjectP2225BlockToP121<729>;
+    case 748: return ProjectP2225BlockToP121<748>;
+    case 766: return ProjectP2225BlockToP121<766>;
+    case 776: return ProjectP2225BlockToP121<776>;
+    case 786: return ProjectP2225BlockToP121<786>;
+    case 800: case 818: case 819: return ProjectP2225BlockToP121<800>;
+    case 827: return ProjectP2225BlockToP121<827>;
+    default: return ProjectP2225BlockToP924;
+  }
+}
+
 [[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225TerrainToP924(std::uint32_t id) {
   auto projected = ProjectP2225TerrainToP944(id);
   // An unavailable plant has no collision; limit the air substitution to display.
   return projected == detail::kBlockIntroducedIn944 ? ProjectP2225TerrainToP944(0xdbf44120U) : projected;
+}
+
+[[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225TerrainToP121(
+    std::uint32_t id, const detail::P121RegistryDelta& delta) {
+  if (auto exact = ProjectP2225BlockWithP121Delta(id, delta)) return exact;
+  const auto projected = ProjectP2225TerrainToP924(id);
+  if (!projected) return std::nullopt;
+  const auto hasState = [&](std::uint32_t hash) {
+    return !std::binary_search(delta.removedBlocks.begin(), delta.removedBlocks.end(), hash);
+  };
+  // Apply display aliases only after exact projection has failed.
+  constexpr std::uint32_t placeholder = 0x80310e21U;
+  if (hasState(*projected)) return projected;
+  return hasState(placeholder) ? std::optional(placeholder) : std::nullopt;
 }
 
 }  // namespace magicstar::packet_adapters

@@ -222,7 +222,7 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         if (id == Id::UpdateEquip || id == Id::UpdateTrade) {
             const auto& binding = selected.p975_item_binding;
             if (binding && (id == Id::UpdateEquip ? ValidateLegacyUpdateEquip(body, *binding) :
-                ValidateLegacyUpdateTrade<ProjectP2225BlockNetworkIdToP975>(body, *binding))) {
+                ValidateLegacyUpdateTrade(body, *binding, ProjectP2225BlockNetworkIdToP975))) {
                 if (current()) origin(source, packet, subId);
             } else omit();
             return;

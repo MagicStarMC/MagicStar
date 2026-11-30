@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include "MagicStar/PacketAdapters/Common/AvailableCommandsReader.h"
@@ -35,7 +36,7 @@ inline void P975CommandCount(std::string& bytes, std::uint32_t count) {
 }
 }  // namespace detail
 
-template <auto ProjectSymbol>
+template <auto ProjectSymbol, auto ProjectPermission = nullptr>
 [[nodiscard]] inline P975AvailableCommandsConversionStatus ConvertLegacyAvailableCommands(
     std::string_view body, std::string& output) {
   using Status = P975AvailableCommandsConversionStatus;
@@ -43,17 +44,48 @@ template <auto ProjectSymbol>
   if (validation == AvailableCommandsReadStatus::CapacityExceeded) return Status::CapacityExceeded;
   if (validation != AvailableCommandsReadStatus::Valid) return Status::InvalidBody;
   detail::StartGameCursor cursor(body);
+  const auto appendLittle = [](std::string& out, std::uint32_t value, unsigned width) {
+    for (unsigned i = 0; i < width; ++i) out.push_back(static_cast<char>(value >> (8 * i)));
+  };
   const auto strings = [&] {
     const auto count = cursor.var32();
     for (std::uint32_t i = 0; i < count; ++i) cursor.string();
+    return count;
   };
-  strings(); strings(); strings();
+  const auto enum_values = strings();
+  strings(); strings();
+  std::string legacy_tables;
+  if constexpr (ProjectPermission != nullptr) legacy_tables.append(body.substr(0, cursor.offset()));
   const auto enums = cursor.var32();
-  for (std::uint32_t i = 0; i < enums; ++i) { cursor.string(); cursor.skip(static_cast<std::size_t>(cursor.var32()) * 4); }
+  if constexpr (ProjectPermission != nullptr) detail::P975CommandCount(legacy_tables, enums);
+  for (std::uint32_t i = 0; i < enums; ++i) {
+    const auto start = cursor.offset();
+    cursor.string();
+    const auto count = cursor.var32();
+    if constexpr (ProjectPermission != nullptr) {
+      legacy_tables.append(body.substr(start, cursor.offset() - start));
+      const unsigned indexWidth = enum_values <= 0xff ? 1 : enum_values <= 0xffff ? 2 : 4;
+      for (std::uint32_t j = 0; j < count; ++j) appendLittle(legacy_tables, cursor.little32(), indexWidth);
+    } else {
+      cursor.skip(static_cast<std::size_t>(count) * 4);
+    }
+  }
   const auto chains = cursor.var32();
+  if constexpr (ProjectPermission != nullptr) detail::P975CommandCount(legacy_tables, chains);
   for (std::uint32_t i = 0; i < chains; ++i) {
-    cursor.string(); const auto values = cursor.var32();
-    for (std::uint32_t j = 0; j < values; ++j) { (void)cursor.var32(); (void)cursor.var32(); }
+    const auto start = cursor.offset();
+    cursor.string();
+    const auto values = cursor.var32();
+    if constexpr (ProjectPermission != nullptr) legacy_tables.append(body.substr(start, cursor.offset() - start));
+    for (std::uint32_t j = 0; j < values; ++j) {
+      const auto index = cursor.var32();
+      const auto type = cursor.var32();
+      if constexpr (ProjectPermission != nullptr) {
+        if (index > 0xffff || type > 0xffff) return Status::UnsupportedParameter;
+        appendLittle(legacy_tables, index, 2);
+        appendLittle(legacy_tables, type, 2);
+      }
+    }
   }
   const auto command_count_offset = cursor.offset();
   const auto commands = cursor.var32();
@@ -61,8 +93,14 @@ template <auto ProjectSymbol>
   std::uint32_t retained_count = 0;
   for (std::uint32_t i = 0; i < commands; ++i) {
     const auto command_start = cursor.offset();
-    cursor.string(); cursor.string(); cursor.skip(2); cursor.string(); cursor.skip(4);
-    cursor.skip(static_cast<std::size_t>(cursor.var32()) * 4);
+    cursor.string(); cursor.string(); cursor.skip(2);
+    const auto permission_offset = cursor.offset();
+    const auto permission = cursor.readString();
+    const auto after_permission = cursor.offset();
+    cursor.skip(4);
+    const auto chain_count = cursor.var32();
+    const auto chain_offsets = cursor.offset();
+    cursor.skip(static_cast<std::size_t>(chain_count) * 4);
     const auto overload_count_offset = cursor.offset();
     const auto overloads = cursor.var32();
     std::string retained_overloads;
@@ -90,14 +128,29 @@ template <auto ProjectSymbol>
     }
     // Enum tables are retained verbatim, so surviving aliases, constraints,
     // chained subcommands and parameters keep their original stable indices.
-    if (retained || !overloads) {
-      retained_commands.append(body.substr(command_start, overload_count_offset - command_start));
+    std::optional<char> legacy_permission;
+    if constexpr (ProjectPermission != nullptr) legacy_permission = ProjectPermission(permission);
+    if ((retained || !overloads) && (ProjectPermission == nullptr || legacy_permission)) {
+      if constexpr (ProjectPermission == nullptr) {
+        retained_commands.append(body.substr(command_start, overload_count_offset - command_start));
+      } else {
+        retained_commands.append(body.substr(command_start, permission_offset - command_start));
+        retained_commands.push_back(*legacy_permission);
+        retained_commands.append(body.substr(after_permission, chain_offsets - after_permission));
+        detail::StartGameCursor offsets(body.substr(chain_offsets, overload_count_offset - chain_offsets));
+        for (std::uint32_t j = 0; j < chain_count; ++j) {
+          const auto offset = offsets.little32();
+          if (offset > 0xffff) return Status::UnsupportedParameter;
+          appendLittle(retained_commands, offset, 2);
+        }
+      }
       detail::P975CommandCount(retained_commands, retained);
       retained_commands += retained_overloads;
       ++retained_count;
     }
   }
-  std::string candidate(body.substr(0, command_count_offset));
+  std::string candidate = ProjectPermission == nullptr ? std::string(body.substr(0, command_count_offset)) :
+                                                         std::move(legacy_tables);
   detail::P975CommandCount(candidate, retained_count);
   candidate += retained_commands;
   candidate.append(body.substr(cursor.offset()));

@@ -157,9 +157,9 @@ struct P2193ChunkTarget : UncachedVarintChunkEnvelope {
   }
 };
 
-template <typename Target>
+template <typename Projector>
 P2225ChunkConversionStatus WriteInlineLevelChunk(const P2225LevelChunkView& view,
-                                                 std::string& output) {
+                                                 std::string& output, Projector project) {
   using Status = P2225ChunkConversionStatus;
   if (view.limit) return Status::Unsupported;
   // Keep the mapped storages separate until the exact framed size is known.
@@ -171,7 +171,7 @@ P2225ChunkConversionStatus WriteInlineLevelChunk(const P2225LevelChunkView& view
     auto subchunk = NetworkSubChunkView::readPrefix(remaining);
     if (!subchunk) return Status::Malformed;
     auto& storage = storages.emplace_back();
-    if (!subchunk->rewritePalettePrefix(Target::Project, storage))
+    if (!subchunk->rewritePalettePrefix(project, storage))
       return Status::Unsupported;
     if (storage.size() > kP2225ChunkBodyBudget - mappedSize) return Status::TooLarge;
     mappedSize += storage.size();
@@ -196,9 +196,9 @@ P2225ChunkConversionStatus WriteInlineLevelChunk(const P2225LevelChunkView& view
   return Status::Converted;
 }
 
-template <typename Target>
+template <typename Target, typename Projector = decltype(&Target::Project)>
 P2225ChunkConversionStatus ConvertLevelChunk(std::string_view body,
-                                             std::string& output) {
+                                             std::string& output, Projector project = Target::Project) {
   using Status = P2225ChunkConversionStatus;
   if (body.size() > kP2225ChunkBodyBudget) return Status::TooLarge;
   auto view = ReadP2225LevelChunk(body);
@@ -218,7 +218,7 @@ P2225ChunkConversionStatus ConvertLevelChunk(std::string_view body,
   } else if constexpr (std::is_same_v<Target, P1001ChunkTarget>) {
     return Status::Unsupported;
   } else {
-    auto status = WriteInlineLevelChunk<Target>(*view, converted);
+    auto status = WriteInlineLevelChunk(*view, converted, project);
     if (status != Status::Converted) return status;
   }
   if (converted.size() > kP2225ChunkBodyBudget) return Status::TooLarge;
@@ -226,11 +226,12 @@ P2225ChunkConversionStatus ConvertLevelChunk(std::string_view body,
   return Status::Converted;
 }
 
-template <typename Target>
+template <typename Target, typename Projector = decltype(&Target::Project)>
 P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
                                            std::string& output,
                                            std::uint32_t* rejection_reasons,
-                                           P2225ChunkDiagnostics* diagnostics) {
+                                           P2225ChunkDiagnostics* diagnostics,
+                                           Projector project = Target::Project) {
   using Status = P2225ChunkConversionStatus;
   P2225ChunkDiagnostics details;
   std::uint32_t reasons = 0;
@@ -277,7 +278,7 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
         const auto relativeY = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(entry->offsets[1]));
         mismatchedY |= static_cast<std::int64_t>(centerY) + relativeY != view->absoluteY();
       }
-      if (!view->rewritePalettes(Target::Project, mapped_payload,
+      if (!view->rewritePalettes(project, mapped_payload,
                                  &details.rewrite)) {
         if (details.rewrite.failure ==
             NetworkSubChunkRewriteFailure::OutputBudget)

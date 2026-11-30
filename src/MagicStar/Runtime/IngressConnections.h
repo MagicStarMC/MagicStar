@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/Runtime/SessionIdentity.h"
 
 #include <array>
@@ -15,15 +16,18 @@ namespace magicstar {
 
 enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing };
 
-[[nodiscard]] constexpr bool Is924Or944(int protocol) { return protocol == 924 || protocol == 944; }
+[[nodiscard]] constexpr bool UsesP944ItemBinding(int protocol) {
+    return protocol == 924 || protocol == 944 || packet_adapters::P121ReadinessBit(protocol) != 0;
+}
 
 [[nodiscard]] constexpr bool UsesLegacyWorldIdentity(int protocol) {
-    return protocol == 2168 || protocol == 975 || Is924Or944(protocol);
+    return protocol == 2168 || protocol == 975 || UsesP944ItemBinding(protocol);
 }
 
 [[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
     return protocol == 2168 ||
-           ((Is924Or944(protocol) || protocol == 975 || protocol == 1001 || protocol == 2193) && state != LatestLoginState::None);
+           ((UsesP944ItemBinding(protocol) || protocol == 975 || protocol == 1001 || protocol == 2193) &&
+            state != LatestLoginState::None);
 }
 
 template<class Peer>

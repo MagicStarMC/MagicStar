@@ -10,10 +10,10 @@ struct P975TransactionResolvers {
   std::function<std::optional<std::uint32_t>(const std::array<std::int32_t, 3>&)> block;
 };
 namespace detail {
-template <auto ProjectItemBlock = ProjectP2225BlockNetworkIdToP975>
 inline P975InventoryStatus ReadP975TransactionActions(
     P2225InventoryCursor& cursor, P2225InventoryWriter& writer,
-    const P975TransactionResolvers& resolve) {
+    const P975TransactionResolvers& resolve, decltype(&ProjectP2225BlockNetworkIdToP975) projectItemBlock =
+        ProjectP2225BlockNetworkIdToP975) {
   using Status = P975InventoryStatus;
   auto count = cursor.var32();
   if (count > 512) return Status::TooLarge;
@@ -33,20 +33,20 @@ inline P975InventoryStatus ReadP975TransactionActions(
     for (unsigned item_index = 0; item_index < 2; ++item_index) {
       P2225ItemInstanceNewView item;
       if (!ReadP975LegacyItem(cursor, item)) return Status::Malformed;
-      WriteP2225ItemFromP975<ProjectItemBlock>(item, writer, resolve.item);
+      WriteP2225ItemFromP975(item, writer, resolve.item, projectItemBlock);
     }
   }
   return cursor.valid() ? Status::Converted : Status::Malformed;
 }
-enum class LegacyItemUseLayout { WithCooldown, P924 };
+enum class LegacyItemUseLayout { WithCooldown, P924, SignedPosition, BeforePrediction, BeforePredictionSignedPosition };
 
-template <auto ProjectItemBlock = ProjectP2225BlockNetworkIdToP975,
-          auto ProjectWorldBlock = ProjectP2225TerrainBlockToP975,
-          LegacyItemUseLayout Layout = LegacyItemUseLayout::WithCooldown>
+template <LegacyItemUseLayout Layout = LegacyItemUseLayout::WithCooldown>
 inline P975InventoryStatus ReadP975Use(
     P2225InventoryCursor& cursor, P2225InventoryWriter& writer,
     const P975TransactionResolvers& resolve, std::uint32_t variant,
-    P1001ActorInteraction& actor) {
+    P1001ActorInteraction& actor,
+    decltype(&ProjectP2225BlockNetworkIdToP975) projectItemBlock = ProjectP2225BlockNetworkIdToP975,
+    decltype(&ProjectP2225BlockNetworkIdToP975) projectWorldBlock = ProjectP2225TerrainBlockToP975) {
   using Status = P975InventoryStatus;
   if (variant == 3) {
     auto start = cursor.offset();
@@ -60,12 +60,15 @@ inline P975InventoryStatus ReadP975Use(
   }
   auto action = cursor.var32(); P975Signed32(writer, static_cast<std::int32_t>(action));
   std::array<std::int32_t, 3> position{};
+  constexpr bool hasPrediction = Layout != LegacyItemUseLayout::BeforePrediction
+      && Layout != LegacyItemUseLayout::BeforePredictionSignedPosition;
   if (variant == 2) {
-    auto trigger = cursor.var32();
+    auto trigger = hasPrediction ? cursor.var32() : 0;
     if (trigger > 2) writer.unsupported();
     char byte = static_cast<char>(trigger); writer.append(std::string_view(&byte, 1));
     position[0] = cursor.signed32();
-    if constexpr (Layout == LegacyItemUseLayout::P924) position[1] = std::bit_cast<std::int32_t>(cursor.var32());
+    if constexpr (Layout == LegacyItemUseLayout::P924 || Layout == LegacyItemUseLayout::BeforePrediction)
+      position[1] = std::bit_cast<std::int32_t>(cursor.var32());
     else position[1] = cursor.signed32();
     position[2] = cursor.signed32();
     for (auto coordinate : position) P975Signed32(writer, coordinate);
@@ -80,7 +83,7 @@ inline P975InventoryStatus ReadP975Use(
   if (variant != 4) writer.zero();
   P2225ItemInstanceNewView item;
   if (!ReadP975LegacyItem(cursor, item)) return Status::Malformed;
-  WriteP2225ItemFromP975<ProjectItemBlock>(item, writer, resolve.item);
+  WriteP2225ItemFromP975(item, writer, resolve.item, projectItemBlock);
   auto start = cursor.offset();
   for (unsigned index = 0; index < (variant == 4 ? 3U : 6U); ++index) {
     auto bytes = cursor.take(4);
@@ -94,12 +97,12 @@ inline P975InventoryStatus ReadP975Use(
     if (action == 1) native = 0;
     else {
       native = resolve.block ? resolve.block(position) : std::nullopt;
-      auto projected = native ? ProjectWorldBlock(*native) : std::nullopt;
+      auto projected = native ? projectWorldBlock(*native) : std::nullopt;
       if (!projected || *projected != block) { writer.unsupported(); native.reset(); }
     }
     writer.var32(native.value_or(0));
-    auto prediction = cursor.var32();
-    const auto cooldown = Layout == LegacyItemUseLayout::P924 ? 0 : cursor.byte();
+    auto prediction = hasPrediction ? cursor.var32() : 0;
+    const auto cooldown = Layout == LegacyItemUseLayout::WithCooldown ? cursor.byte() : 0;
     if (prediction > 1 || cooldown > 1) return Status::Malformed;
     prediction ? writer.one() : writer.zero();
     cooldown ? writer.one() : writer.zero();

@@ -88,7 +88,14 @@ NetworkPeer::DataStatus native::receiveIngress(
   }
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
   bool observeFirstFrame;
-  auto captured = plugin.CaptureLatestIngressSelection(&peer, observeFirstFrame);
+  std::string_view pendingLoadingEnd;
+  auto captured = plugin.CaptureLatestIngressSelection(&peer, observeFirstFrame, pendingLoadingEnd);
+  if (!pendingLoadingEnd.empty()) {
+    // Both original acknowledgements have already been returned to BDS by this receive hook.
+    outData.assign(pendingLoadingEnd);
+    if (timepointPtr) *timepointPtr = std::chrono::steady_clock::now();
+    return NetworkPeer::DataStatus::HasData;
+  }
   const bool legacyInventory = captured.protocol == 2168 || captured.protocol == 2193;
   const bool observeInventory = legacyInventory && plugin.InventoryObservationEnabled();
   const bool observeBodies = plugin.InventoryRequestBodyObservationEnabled();
@@ -108,7 +115,7 @@ NetworkPeer::DataStatus native::receiveIngress(
       return Status::BrokenData;
     }
     if (status != Status::HasData) {
-      if (status == Status::BrokenData && (captured.protocol == 2168 || captured.protocol == 975 || Is924Or944(captured.protocol))) {
+      if (status == Status::BrokenData && UsesLegacyWorldIdentity(captured.protocol)) {
         plugin.RejectLatestIngressSelection(captured);
       }
       return status;
@@ -196,7 +203,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       return PrepareP2168Ingress(record, captured, std::move(retained), frame,
                                  std::move(lock), observation);
     }
-    if (record.protocol == 975 || Is924Or944(record.protocol)) {
+    if (record.protocol == 975 || UsesP944ItemBinding(record.protocol)) {
       P2168IngressSelection snapshot;
       snapshot.connection = captured;
       snapshot.connection.disposition = LatestStartGameDisposition::Convert;
@@ -207,7 +214,8 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       snapshot.authenticated_player = record.authenticated_player;
       snapshot.simulation_thread = mLatestLevelThread;
       lock.unlock();
-      return Is924Or944(snapshot.connection.protocol) ? PrepareP944Ingress(snapshot, frame) : PrepareP975Ingress(snapshot, frame);
+      return UsesP944ItemBinding(snapshot.connection.protocol)
+          ? PrepareP944Ingress(snapshot, frame) : PrepareP975Ingress(snapshot, frame);
     }
     if (record.protocol == 1001) {
       return PrepareP1001Ingress(record, captured, retained, frame, header, offset, std::move(lock));
