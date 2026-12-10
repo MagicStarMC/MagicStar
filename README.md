@@ -1,8 +1,18 @@
-# MagicStar
+<p align="center">
+  <img src="assets/readme/magicstar-cover.jpg" alt="MagicStar：体素星体与汇入同一座服务器的连接路线" width="900">
+</p>
 
-<img src="assets/magicstar-icon.png" alt="MagicStar 图标" width="96" height="96">
+<h1 align="center">MagicStar</h1>
+<p align="center"><strong>不同版本，同一个基岩版服务器。</strong></p>
 
-MagicStar 是一个 Minecraft 基岩版跨版本插件。用 Windows 上的 LeviLamina 开服后，不同版本的玩家可以连同一个地址和端口。MagicStar 按客户端版本转换地形、物品、实体和动作等数据，账号验证、权限和世界状态仍由 BDS 管理。
+<p align="center">
+  <a href="#安装">安装</a> ·
+  <a href="#哪些客户端可以用">版本兼容</a> ·
+  <a href="docs/build.md">构建文档</a> ·
+  <a href="https://github.com/MagicStarMC/MagicStar/releases">发布下载</a>
+</p>
+
+MagicStar 是一个面向 Windows 基岩版专用服务器（BDS）的 LeviLamina 插件。玩家使用原来的服务器地址，不用为每个客户端版本另开一个端口。
 
 ## 安装
 
@@ -23,6 +33,14 @@ MagicStar 是一个 Minecraft 基岩版跨版本插件。用 Windows 上的 Levi
 | 1.20.x | 实验分支正在做地形适配，计划在实机进服验证后再发布。 |
 
 具体小版本和协议号见 [1.21 版本表](docs/bedrock-1.21-protocol-plan.md)。建议先在原版生存世界试用；自定义方块和物品、编辑器和教育版世界、预览版客户端暂不在支持范围内。细节见 [玩法兼容记录](docs/legacy-gameplay-audit.md)。
+
+## 一个端口，多个版本
+
+<p align="center">
+  <img src="assets/readme/magicstar-single-port.jpg" alt="多种客户端协议经过 MagicStar 汇入同一个 BDS 服务端" width="900">
+</p>
+
+MagicStar 为各版本客户端转换地形、物品、实体和动作等数据。账号验证、权限和世界状态继续由 BDS 管理。
 
 ## 从源码构建
 
