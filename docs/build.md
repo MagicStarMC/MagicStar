@@ -11,6 +11,15 @@ xmake build MagicStar
 
 默认构建将 `MagicStar.dll` 和 `manifest.json` 放在 `bin/MagicStar/`。发布 ZIP 只包含这两份文件，路径分别为 `MagicStar/MagicStar.dll` 和 `MagicStar/manifest.json`。
 
+打包后检查最终上传的文件：
+
+```powershell
+Compress-Archive -LiteralPath bin/MagicStar -DestinationPath MagicStar-server-windows-x64.zip
+python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/MagicStar/MagicStar.dll
+```
+
+检查需要 Python 3.11 或更新版本，会核对安装路径、清单版本和 DLL 架构，并确认包内 DLL 与刚构建的文件一致。只检查已下载的历史包时，可以指定 `--version 0.1.0`，省略没有的 `--dll`。
+
 标准构建包含六个 26.x 旧协议和 16 个 [1.21 协议](bedrock-1.21-protocol-plan.md)。它们在启动自检通过后自动启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
 
 后端版本固定在 [Lua 构建配置](../config/backend-profile.lua) 和 [镜像配置](../config/backend-image.json)。修改后执行 `xmake sync-backend-profile` 同步原生常量和 `tooth.json`，同时在 `lip.toml` 核对精确的 LeviLamina 依赖。镜像摘要、原生 ABI 和协议布局仍须单独验证。
