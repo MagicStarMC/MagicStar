@@ -1,66 +1,48 @@
 # MagicStar
 
-<img src="assets/magicstar-icon.png" alt="MagicStar 图标" width="128" height="128">
+<img src="assets/magicstar-icon.png" alt="MagicStar 图标" width="96" height="96">
 
-MagicStar 是面向 LeviLamina 的 Windows 基岩版服务端插件，让受支持的 Minecraft 基岩版客户端连接同一个服务端端口。插件按连接选择协议并转换包，BDS 继续负责 Xbox 在线认证、权限和游戏状态。
-
-| 客户端版本 | 协议 | 首次发布 |
-| --- | --- | --- |
-| 1.21.0–1.21.1 | `685` | `v0.2.0` |
-| 1.21.2–1.21.3 | `686` | `v0.2.0` |
-| 1.21.20–1.21.23 | `712` | `v0.2.0` |
-| 1.21.30–1.21.31 | `729` | `v0.2.0` |
-| 1.21.40–1.21.44 | `748` | `v0.2.0` |
-| 1.21.50–1.21.51 | `766` | `v0.2.0` |
-| 1.21.60–1.21.62 | `776` | `v0.2.0` |
-| 1.21.70–1.21.73 | `786` | `v0.2.0` |
-| 1.21.80–1.21.84 | `800` | `v0.2.0` |
-| 1.21.90–1.21.92 | `818` | `v0.2.0` |
-| 1.21.93–1.21.95 | `819` | `v0.2.0` |
-| 1.21.100–1.21.102 | `827` | `v0.2.0` |
-| 1.21.111–1.21.114 | `844` | `v0.2.0` |
-| 1.21.120–1.21.123 | `859` | `v0.2.0` |
-| 1.21.124 | `860` | `v0.2.0` |
-| 1.21.130–1.21.132 | `898` | `v0.2.0` |
-| 1.26.0（26.00） | `924` | `v0.1.0` |
-| 1.26.10 | `944` | `v0.1.0` |
-| 1.26.20 / 1.26.21 | `975` | `v0.1.0` |
-| 1.26.30 | `1001` | `v0.1.0` |
-| 1.26.40 | `2168` | `v0.1.0` |
-| 1.26.50 / 1.26.51 | `2193` | `v0.1.0` |
-| 1.26.60 | `2225`（BDS 原生） | `v0.1.0` |
-
-上表列的是已适配的游戏协议。16 个 1.21 协议均用对应版本的本机离线探针验证过进世界、地形、移动和基本交互。**在线登录单独验证**：`898` 和 `924` 的原版在线探针通过了 Xbox 鉴权并进世界；`685` 至 `766` 的历史证书链探针未完成登录，其余 1.21 协议未进行正式在线鉴权验证。详见 [1.21 协议与验证记录](docs/bedrock-1.21-protocol-plan.md)。
+MagicStar 是一个 Minecraft 基岩版跨版本插件。用 Windows 上的 LeviLamina 开服后，不同版本的玩家可以连同一个地址和端口。MagicStar 按客户端版本转换地形、物品、实体和动作等数据，账号验证、权限和世界状态仍由 BDS 管理。
 
 ## 安装
 
-本版要求 Windows x64、**BDS `1.26.60.6`、LeviLamina `26.60.9` 和运行时数据 `26.60.6-server.17`**。停服后用 lip v0.40 或更新版本安装，再正常启动服务器。
+需要 **Windows x64**、**BDS 1.26.60.6**、**LeviLamina 26.60.9** 和 **运行时数据 26.60.6-server.17**。升级前先停服并备份存档与配置。
 
-```sh
-lip install github.com/MagicStarMC/MagicStar
+- **用 lip 安装**（v0.40 或更新版）：`lip install github.com/MagicStarMC/MagicStar`
+- **手动安装**：从 [GitHub Releases](https://github.com/MagicStarMC/MagicStar/releases) 下载 `MagicStar-server-windows-x64.zip`，把解压后的 `MagicStar/` 放进服务器的 `mods/`。最终应有 `mods/MagicStar/MagicStar.dll` 和 `mods/MagicStar/manifest.json`。
+
+启动后，在日志中找目标协议的 `stage=ready`。适配器通过自检后会自动启用，玩家使用原来的服务器地址即可。保留现有的在线模式和传输配置。
+
+## 哪些客户端可以用
+
+| 客户端 | 进度 |
+| --- | --- |
+| 26.60 | BDS 原生版本。 |
+| 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 正式版已内置适配器。26.00 已验证 Xbox 在线登录并进世界。 |
+| 1.21.0 至 1.21.132 的 16 组稳定协议 | 离线验证覆盖进世界、地形、移动和基础交互。1.21.130 所用协议已验证在线进世界；较早版本的在线登录仍在验证。 |
+| 1.20.x | 实验分支正在做地形适配，计划在实机进服验证后再发布。 |
+
+具体小版本和协议号见 [1.21 版本表](docs/bedrock-1.21-protocol-plan.md)。建议先在原版生存世界试用；自定义方块和物品、编辑器和教育版世界、预览版客户端暂不在支持范围内。细节见 [玩法兼容记录](docs/legacy-gameplay-audit.md)。
+
+## 从源码构建
+
+准备 xmake 3.0+、LLVM（`clang-cl`）、Visual Studio C++ 工具与 Windows SDK。把源码放到纯英文、无空格的路径，在仓库根目录执行：
+
+```powershell
+xmake f -c -y -p windows -a x64 -m release
+xmake build MagicStar
 ```
 
-也可以从 [GitHub Releases](https://github.com/MagicStarMC/MagicStar/releases) 下载 `MagicStar-server-windows-x64.zip`，把解压后的 `MagicStar/` 放进服务器的 `mods/`。从源码构建见[构建与维护文档](docs/build.md)。
+产物在 `bin/MagicStar/`。SDK 版本、回归测试和发布打包见 [构建与维护](docs/build.md)。
 
-保留原有 BDS 在线认证与传输配置。插件启动时核对镜像和 ABI；各版本附带的适配器通过自检后自动开启。请在启动日志中确认目标协议为 `stage=ready`，升级前备份世界和服务端配置。
+## 代码从哪看
 
-本版面向原版世界和受支持的包。自定义注册表、教育版、编辑器世界、预览协议及部分相机、UI 和事件功能不在支持范围内。旧客户端无法表示的内容可能只做显示替代，或省略相应通知。各包族的验证证据和剩余边界见[玩法兼容审计](docs/legacy-gameplay-audit.md)。报告问题请附服务端和客户端版本、最短复现步骤和脱敏日志。
+- [Native](src/MagicStar/Native) 接入 BDS；[Runtime](src/MagicStar/Runtime) 保存连接、会话和转换缓存状态。
+- [PacketAdapters](src/MagicStar/PacketAdapters) 放各版本的包转换和注册表。处理某个版本的地形、背包或动作时，从这里找对应协议。
+- [config](config) 固定服务端版本和镜像；[tools](tools) 放兼容检查和数据生成工具；[tests](tests) 放离线测试。
 
-## 转换缓存
+转换缓存默认开启。需要调优时，在 `mods/MagicStar/config/config.json` 调整 `translationCache`（开关）和 `translationCacheMiB`（共用预算，默认 24 MiB，可设 1–48），然后重启。
 
-默认启用转换缓存，无需创建配置。它为 `924`、`944`、`975` 和全部 16 个 1.21 协议复用已验证的地形与部分登录包转换。缓存按目标协议隔离，各协议共用一份预算；在线认证、权限和连接校验照常执行。
+遇到问题，可以到 [Issues](https://github.com/MagicStarMC/MagicStar/issues) 附上客户端、BDS、LeviLamina 和 MagicStar 的版本，说明卡在连接、进世界还是某个具体操作，并附脱敏日志。
 
-常见的子区块回复可跳过原生序列化来查缓存。插件会在启动时与 BDS 原生输出对照，确认字节一致后才采用这条路径。未命中、遇到其他包结构或自检不通过时，仍走原生序列化和校验。
-
-要调整缓存，在 `mods/MagicStar/config/config.json` 设置以下字段，重启后生效：
-
-```json
-{
-  "translationCache": true,
-  "translationCacheMiB": 24
-}
-```
-
-`translationCacheMiB` 设定缓存条目预算，范围为 `1` 至 `48` MiB。这个预算不包含服务端内存、正常发送期间的临时缓冲，以及已淘汰但仍正在发送或由连接使用的对象。`translationCache: false` 切回直接转换和普通包体缓冲，客户端收到的协议字节不变。启动日志 `MagicStar translation_cache` 会显示实际状态和预算。
-
-MagicStar 采用 [MIT 许可证](LICENSE)。第三方依赖及数据来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
