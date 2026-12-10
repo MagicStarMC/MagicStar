@@ -13,6 +13,7 @@ PUBLIC_FILES = {
     '.gitignore', '.gitattributes', 'LICENSE', 'README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md',
     'manifest.json', 'lip.toml', 'tooth.json', 'xmake.lua', 'assets/magicstar-icon.png',
 }
+README_ART = {'assets/readme/magicstar-cover.jpg', 'assets/readme/magicstar-single-port.jpg'}
 PUBLIC_DIRECTORIES = {'config', 'docs', 'licenses', 'src', 'tests', 'tools'}
 PUBLIC_SUFFIXES = {'.cpp', '.go', '.gradle', '.h', '.hpp', '.json', '.lua', '.md', '.mod',
                    '.ps1', '.py', '.sum', '.toml', '.tsv', '.txt'}
@@ -35,7 +36,7 @@ def git(*args):
 
 def public_file(name):
     path = PurePosixPath(name)
-    return name in REQUIRED_CONTENTS or (
+    return name in REQUIRED_CONTENTS or name in README_ART or (
         len(path.parts) > 1
         and path.parts[0] in PUBLIC_DIRECTORIES
         and not any(part.startswith('.') or part in {'build', 'bin', '__pycache__'} for part in path.parts)
@@ -62,7 +63,7 @@ def archive(commit):
             raise ValueError('Archive contents differ from the reviewed path list')
         if missing := REQUIRED_CONTENTS - entries:
             raise ValueError(f'Missing public files: {", ".join(sorted(missing))}')
-        for name in sorted(entries - {'assets/magicstar-icon.png', '.gitignore', '.gitattributes'}):
+        for name in sorted(entries - README_ART - {'assets/magicstar-icon.png', '.gitignore', '.gitattributes'}):
             content = bundle.read(name)
             if LOCAL_REFERENCES.search(content) or CREDENTIAL_MARKERS.search(content):
                 raise ValueError(f'Review private references in {name}')
