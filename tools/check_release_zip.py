@@ -111,15 +111,22 @@ def main():
     parser.add_argument("zip", type=Path, help="Final Windows x64 server ZIP")
     parser.add_argument("--version", help="Expected version (defaults to matching lip.toml and tooth.json)")
     parser.add_argument("--dll", type=Path, help="Compare the ZIP DLL with the file from this build")
+    parser.add_argument("--json", action="store_true",
+                        help="Emit a success receipt with ZIP and DLL SHA-256 digests")
     args = parser.parse_args()
     try:
         version = args.version if args.version is not None else checkout_version()
         if not isinstance(version, str) or not VERSION.fullmatch(version):
             raise ValueError("Specify a release version such as 0.2.0 or 0.2.1-rc.1")
-        with ZipFile(args.zip) as bundle:
-            members = checked_members(bundle)
-            check_manifest(bundle, members[MANIFEST], version)
-            digest = checked_dll_digest(bundle, members[DLL])
+        with args.zip.open("rb") as archive:
+            with ZipFile(archive) as bundle:
+                members = checked_members(bundle)
+                check_manifest(bundle, members[MANIFEST], version)
+                digest = checked_dll_digest(bundle, members[DLL])
+            if args.json:
+                zip_size = archive.seek(0, 2)
+                archive.seek(0)
+                zip_digest = hashlib.file_digest(archive, "sha256").hexdigest()
         if args.dll is not None:
             with args.dll.open("rb") as built:
                 expected = hashlib.file_digest(built, "sha256").hexdigest()
@@ -127,6 +134,17 @@ def main():
                 raise ValueError(f"{DLL} differs from the build DLL: {args.dll}")
     except (BadZipFile, OSError, ValueError, zlib.error) as error:
         parser.exit(1, f"Release ZIP check failed: {error}\n")
+    if args.json:
+        receipt = {
+            "schema_version": 1,
+            "version": version,
+            "target": "windows-x64-server",
+            "zip": {"size_bytes": zip_size, "sha256": zip_digest},
+            "dll": {"size_bytes": members[DLL].file_size, "sha256": digest,
+                    "compared_to_build": args.dll is not None},
+        }
+        print(json.dumps(receipt, indent=2))
+        return
     print(f"MagicStar {version}: Windows x64 server ZIP OK")
     print(f"DLL SHA-256: {digest}")
 
