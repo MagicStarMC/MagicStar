@@ -28,6 +28,16 @@ python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/Mag
 
 只有检查通过才向标准输出写报告。报告包含版本、ZIP 和 DLL 的大小及 SHA-256，以及是否比对过构建产物，不写入本机路径。检查失败时返回非零退出码。
 
+### 安装自检
+
+如果插件没加载，或者启动时提示 BDS 版本不对，先从源码目录运行：
+
+```powershell
+python tools/check_server_setup.py "你的 BDS 目录"
+```
+
+工具只读文件，不启动服务器，也不修改配置。它检查官方 BDS 文件是否与当前项目固定的小版本一致、LeviLamina 是否是所需版本，以及运行时数据和 MagicStar 是否放在正确的位置。它不检查运行时数据的小版本，也不测试客户端是否能进服。
+
 标准构建包含六个 26.x 旧协议和 16 个 [1.21 协议](bedrock-1.21-protocol-plan.md)。它们在启动自检通过后自动启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
 
 后端版本固定在 [Lua 构建配置](../config/backend-profile.lua) 和 [镜像配置](../config/backend-image.json)。修改后执行 `xmake sync-backend-profile` 同步原生常量和 `tooth.json`，同时在 `lip.toml` 核对精确的 LeviLamina 依赖。镜像摘要、原生 ABI 和协议布局仍须单独验证。
