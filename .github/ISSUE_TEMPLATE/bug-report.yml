@@ -1,0 +1,51 @@
+name: 错误报告 · Bug report
+description: 报告连接、进服、显示或其他运行问题。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如果不同客户端的报错不同，请分开列出版本、平台和报错。
+        不要填写玩家名、账号、IP、令牌、本机路径或完整日志。
+  - type: input
+    id: client
+    attributes:
+      label: 客户端版本和平台
+      placeholder: 例如 1.21.94 · Windows
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: 服务端与插件版本
+      description: 请填完整小版本。不确定的项可以写「未知」。
+      placeholder: 例如 BDS 1.26.60.6 / LeviLamina 26.60.9 / MagicStar 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式
+      options:
+        - 同一台电脑
+        - 局域网
+        - 公网
+        - 不适用或不确定
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 怎么复现？发生了什么？
+      description: 写下操作步骤、卡住的阶段和完整报错。也可以说明同版本客户端能不能进。
+      placeholder: |
+        步骤：
+        预期：
+        实际：
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的日志（选填）
+      description: 贴 MagicStar 启动和出错时的几行即可。请先遮掉玩家名、IP、账号、令牌和本机路径。
+      render: text
