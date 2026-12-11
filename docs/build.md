@@ -20,6 +20,14 @@ python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/Mag
 
 检查需要 Python 3.11 或更新版本，会核对安装路径、清单版本和 DLL 架构，并确认包内 DLL 与刚构建的文件一致。只检查已下载的历史包时，可以指定 `--version 0.1.0`，省略没有的 `--dll`。
 
+需要把校验结果留给 CI 或随发布归档时，加上 `--json`：
+
+```powershell
+python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/MagicStar/MagicStar.dll --json > MagicStar-release-check.json
+```
+
+只有检查通过才向标准输出写报告。报告包含版本、ZIP 和 DLL 的大小及 SHA-256，以及是否比对过构建产物，不写入本机路径。检查失败时返回非零退出码。
+
 标准构建包含六个 26.x 旧协议和 16 个 [1.21 协议](bedrock-1.21-protocol-plan.md)。它们在启动自检通过后自动启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
 
 后端版本固定在 [Lua 构建配置](../config/backend-profile.lua) 和 [镜像配置](../config/backend-image.json)。修改后执行 `xmake sync-backend-profile` 同步原生常量和 `tooth.json`，同时在 `lip.toml` 核对精确的 LeviLamina 依赖。镜像摘要、原生 ABI 和协议布局仍须单独验证。
