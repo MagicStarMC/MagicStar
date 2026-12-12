@@ -13,6 +13,10 @@ enum class NetworkHook {
     LegacyLogin,
     SingleSend,
     Broadcast,
+    LoginReadFailure,
+    LoginReadLocation,
+    LoginPacketRead,
+    LoginDevicePlatform,
     Count
 };
 

@@ -7,7 +7,9 @@
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -166,13 +168,14 @@ static void DispatchSelectedSend(
     if (id == MinecraftPacketIds::PlayStatus || id == MinecraftPacketIds::Disconnect) {
         // Rejection emits these controls; routing them back into rejection would recurse.
         std::optional<packet_adapters::P1001BodyPacket> projected;
-        if (id == MinecraftPacketIds::Disconnect && selected.protocol == 2168) {
+        const bool p1219x = packet_adapters::IsP1219xProtocol(selected.protocol);
+        if (id == MinecraftPacketIds::Disconnect && (selected.protocol == 2168 || p1219x)) {
           try {
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            if (packet_adapters::ProjectP2225DisconnectReasonToP2168(
-                    stream.mBuffer, target)) {
+            if (p1219x ? packet_adapters::ProjectP2225DisconnectReasonToP1219x(stream.mBuffer, target)
+                       : packet_adapters::ProjectP2225DisconnectReasonToP2168(stream.mBuffer, target)) {
               projected.emplace(packet, std::move(target));
             }
           } catch (...) {
@@ -180,6 +183,14 @@ static void DispatchSelectedSend(
           }
         }
         if (plugin.IsLatestConnectionCurrent(source, selected)) {
+          if (p1219x && id == MinecraftPacketIds::Disconnect) {
+            const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
+            try {
+              plugin.getSelf().getLogger().info(
+                  "MagicStar latest_login stage=disconnect sequence={} protocol={} reason={}",
+                  selected.sequence, selected.protocol, static_cast<int>(reason));
+            } catch (...) {}
+          }
           if (selected.protocol == 924 && id == MinecraftPacketIds::Disconnect) {
             const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
             plugin.getSelf().getLogger().info("MagicStar p924_disconnect sequence={} reason={}",

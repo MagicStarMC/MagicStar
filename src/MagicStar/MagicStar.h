@@ -477,7 +477,7 @@ private:
     IngressLedger mIngressConnections;
     std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    void configureTranslationCache();
+    void configureTranslationCache(int budgetMiB);
     bool IsCurrentLegacyWorldSelection(NetworkIdentifier const&, LatestConnectionSelection const&);
     std::unique_ptr<TranslationCache> mTranslationCache;
     void PublishLatestPlayerConnect(

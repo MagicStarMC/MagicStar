@@ -19,4 +19,9 @@ inline bool DiagnosticRequested(const char* variable) noexcept {
 #endif
 }
 
+inline bool P1219xLoginObservationEnabled() noexcept {
+    static const bool enabled = DiagnosticRequested("MAGICSTAR_P1219X_LOGIN_OBSERVATION");
+    return enabled;
+}
+
 } // namespace magicstar::native

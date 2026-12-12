@@ -56,7 +56,7 @@ target("MagicStar")
     end)
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker", {
-        modVersion = "0.2.0",
+        modVersion = "0.2.1",
         modPlatform = "server"
     })
     add_packages("levilamina")

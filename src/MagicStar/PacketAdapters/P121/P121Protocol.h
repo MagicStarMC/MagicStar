@@ -63,4 +63,15 @@ inline constexpr std::array kP121SupportedProtocols{
     return protocol < 776 && P121ReadinessBit(protocol) != 0;
 }
 
+[[nodiscard]] constexpr bool IsP1219xProtocol(int protocol) noexcept {
+    return protocol == 818 || protocol == 819;
+}
+
+// Platform compatibility is independent of the login envelope and disconnect layout.
+inline constexpr unsigned kP121UwpProtocols = P121ReadinessBit(818) | P121ReadinessBit(819) | P121ReadinessBit(898);
+
+[[nodiscard]] constexpr bool SupportsP121Uwp(int protocol) noexcept {
+    return (kP121UwpProtocols & P121ReadinessBit(protocol)) != 0;
+}
+
 } // namespace magicstar::packet_adapters

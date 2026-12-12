@@ -3,6 +3,9 @@
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/Native/P121WindowsLogin.h"
+#    include "MagicStar/Native/P1219xLoginShape.h"
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -74,6 +77,9 @@ NetworkPeer::DataStatus native::receiveIngress(
     std::shared_ptr<std::chrono::steady_clock::time_point> const& timepointPtr,
     IngressReceiveOrigin const& origin
 ) {
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+  native::pendingWindowsLogin.clear();
+#endif
   auto& plugin = MagicStar::getInstance();
   auto callback = plugin.enterNativeCallback();
   if (!callback) {
@@ -184,10 +190,20 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           packet_adapters::SharedWriteLoginProtocolVersion(
               frame, prefix, ProtocolRegistry::kCanonicalProtocol);
           lock.unlock();
-          getSelf().getLogger().info(
-              "MagicStar latest_login stage=prepared sequence={} protocol={} "
-              "native_protocol={}",
-              captured.sequence, captured.protocol, ProtocolRegistry::kCanonicalProtocol);
+          native::pendingWindowsLogin.prepare(frame, prefix.protocol_offset, captured);
+          try {
+            getSelf().getLogger().info(
+                "MagicStar latest_login stage=prepared sequence={} protocol={} "
+                "native_protocol={}",
+                captured.sequence, captured.protocol, ProtocolRegistry::kCanonicalProtocol);
+            if (packet_adapters::IsP1219xProtocol(captured.protocol) &&
+                native::P1219xLoginObservationEnabled()) {
+              const auto observed = native::login_shape::observe(frame, prefix);
+              getSelf().getLogger().info(
+                  "MagicStar latest_login stage=outer_shape sequence={} protocol={} shape={} layout={}",
+                  captured.sequence, captured.protocol, observed.shape, observed.layout);
+            }
+          } catch (...) {} // A diagnostic failure cannot invalidate a prepared Login.
           return DataStatus::HasData;
         }
       }

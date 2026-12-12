@@ -38,6 +38,7 @@
 #    include "MagicStar/PacketAdapters/P2225/P2225StartGameReader.h"
 #    include "MagicStar/Runtime/TranslationCache.h"
 #    include "MagicStar/Native/LegacyTranslation.h"
+#    include "MagicStar/Native/RuntimeConfig.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "mc/deps/core/string/HashedString.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
@@ -52,9 +53,7 @@
 #    include "mc/world/actor/player/Player.h"
 #    include "mc/world/level/Level.h"
 #    include "mc/world/level/block/definition/ServerBlockProperty.h"
-#    include "nlohmann/json.hpp"
 #    include <bit>
-#    include <fstream>
 #    include <thread>
 #endif
 
@@ -296,31 +295,20 @@ bool MagicStar::load() {
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-void MagicStar::configureTranslationCache() {
-    constexpr int defaultMiB = 24;
-    constexpr int maxMiB = 48;
-    int budgetMiB = defaultMiB;
+void MagicStar::configureTranslationCache(int budgetMiB) {
     auto& logger = getSelf().getLogger();
+    mTranslationCache.reset();
     try {
-        const auto configPath = getSelf().getConfigDir() / "config.json";
-        if (std::filesystem::exists(configPath)) {
-            std::ifstream stream(configPath, std::ios::binary);
-            const auto config = nlohmann::json::parse(stream, nullptr, false);
-            if (!config.is_object()) throw std::invalid_argument("expected an object");
-            if (const auto budget = config.find("translationCacheMiB"); budget != config.end()) {
-                if (!budget->is_number_integer() || *budget < 1 || *budget > maxMiB)
-                    throw std::invalid_argument("invalid cache budget");
-                budgetMiB = budget->get<int>();
-            }
-            if (!config.value("translationCache", true)) budgetMiB = 0;
-        }
         if (budgetMiB) mTranslationCache = std::make_unique<TranslationCache>(std::size_t{1U << 20} * budgetMiB);
     } catch (...) {
         budgetMiB = 0;
-        mTranslationCache.reset();
-        logger.warn("MagicStar translation cache configuration unavailable or invalid; using direct conversion");
+        logger.warn("MagicStar could not allocate translation cache, using direct conversion");
     }
     logger.info("MagicStar translation_cache enabled={} budget_mib={}", budgetMiB != 0, budgetMiB);
+    if (mTranslationCache) {
+        logger.info("MagicStar subchunk_lookup stage={}", native::verifyNativeSubChunkLookup()
+            ? "verified" : "native_writer");
+    }
 }
 #endif
 
@@ -3521,6 +3509,11 @@ bool MagicStar::installHooks() {
 #endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    const auto settings = native::loadRuntimeConfig(getSelf().getConfigDir() / "config.json", logger);
+    const auto& policy = settings.compatibility;
+    logger.info("MagicStar compatibility configured_1.21={} configured_1.26={} exclusions={}",
+                policy.enable121, policy.enable126, policy.disabledProtocols.size());
+    configureTranslationCache(settings.cacheMiB);
     bool latest_world_verified = false;
     bool p2168_bootstrap_verified = false;
     bool p2193_bootstrap_verified = false;
@@ -3538,15 +3531,21 @@ bool MagicStar::installHooks() {
         if (native::DiagnosticRequested("MAGICSTAR_P2168_INITIAL_WORLD_CODEC")) {
             (void)native::probeP2225ToP2168InitialWorld(getSelf());
         }
-        if (native::validateP2225BlockRegistry(getSelf())) {
-            latest_world_verified = native::validateP2225ToP1001Startup(getSelf());
-            p2168_bootstrap_verified = native::validateP2225ToP2168Bootstrap(getSelf());
-            p2193_bootstrap_verified = native::validateP2225ToP2193Startup(getSelf());
+        if ((policy.allows(1001) || policy.allows(2168) || policy.allows(2193)) &&
+            native::validateP2225BlockRegistry(getSelf())) {
+            latest_world_verified = policy.allows(1001) && native::validateP2225ToP1001Startup(getSelf());
+            p2168_bootstrap_verified = policy.allows(2168) && native::validateP2225ToP2168Bootstrap(getSelf());
+            p2193_bootstrap_verified = policy.allows(2193) && native::validateP2225ToP2193Startup(getSelf());
         }
-        p975_bootstrap_verified = native::validateP2225ToP975Bootstrap(getSelf());
-        p944_bootstrap_verified = native::validateP2225ToP944Bootstrap(getSelf());
-        p924_bootstrap_verified = native::validateP2225ToP924Bootstrap(getSelf());
-        p121_bootstrap_verified = native::validateP2225ToP121Bootstrap(getSelf());
+        p975_bootstrap_verified = policy.allows(975) && native::validateP2225ToP975Bootstrap(getSelf());
+        p944_bootstrap_verified = policy.allows(944) && native::validateP2225ToP944Bootstrap(getSelf());
+        p924_bootstrap_verified = policy.allows(924) && native::validateP2225ToP924Bootstrap(getSelf());
+        if (const auto allowed = policy.allowed121Mask()) {
+            p121_bootstrap_verified = native::validateP2225ToP121Bootstrap(getSelf()) & allowed;
+        }
+        if ((p121_bootstrap_verified & packet_adapters::kP121UwpProtocols) && !mNativeHooks.installP121WindowsLogin(logger)) {
+            p121_bootstrap_verified &= ~packet_adapters::kP121UwpProtocols;
+        }
         if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified ||
             p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified || p121_bootstrap_verified) {
             if (!mNativeHooks.installLegacyLogin(logger) || !mNativeHooks.installLegacyWorld(logger)) return false;
@@ -3577,18 +3576,19 @@ bool MagicStar::installHooks() {
     }
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    logger.info("MagicStar latest_login stage={}", IsLatestLoginProtocolReady(1001) ? "ready" : "contract_unavailable");
-    logger.info("MagicStar latest_start_game stage={}", IsLatestWorldProtocolReady(1001) ? "ready" : "contract_unavailable");
-    logger.info("MagicStar p2193_login stage={}", IsLatestLoginProtocolReady(2193) ? "ready" : "contract_unavailable");
-    logger.info("MagicStar p975_bootstrap stage={}", IsLatestWorldProtocolReady(975) ? "ready" : "contract_unavailable");
-    logger.info("MagicStar p944_bootstrap stage={}", IsLatestWorldProtocolReady(944) ? "ready" : "contract_unavailable");
-    logger.info("MagicStar p924_bootstrap stage={}", IsLatestWorldProtocolReady(924) ? "ready" : "contract_unavailable");
-    for (const auto protocol : packet_adapters::kP121SupportedProtocols) {
-        logger.info("MagicStar p{}_bootstrap stage={}", protocol,
-                    IsLatestWorldProtocolReady(protocol) ? "ready" : "contract_unavailable");
+    const auto stage = [&](int protocol, bool ready) {
+        if (!policy.allows(protocol)) return "disabled_by_config";
+        return ready ? "ready" : "contract_unavailable";
+    };
+    logger.info("MagicStar latest_login stage={}", stage(1001, IsLatestLoginProtocolReady(1001)));
+    logger.info("MagicStar latest_start_game stage={}", stage(1001, IsLatestWorldProtocolReady(1001)));
+    logger.info("MagicStar p2193_login stage={}", stage(2193, IsLatestLoginProtocolReady(2193)));
+    for (const int protocol : {975, 944, 924, 2168}) {
+        logger.info("MagicStar p{}_bootstrap stage={}", protocol, stage(protocol, IsLatestWorldProtocolReady(protocol)));
     }
-    logger.info("MagicStar p2168_bootstrap stage={}",
-                IsLatestWorldProtocolReady(2168) ? "ready" : "contract_unavailable");
+    for (const auto protocol : packet_adapters::kP121SupportedProtocols) {
+        logger.info("MagicStar p{}_bootstrap stage={}", protocol, stage(protocol, IsLatestWorldProtocolReady(protocol)));
+    }
     bool const movementProbeRequested = native::DiagnosticRequested("MAGICSTAR_LATEST_P1001_MOVEMENT_PROBE");
     bool movementProbeReady = movementProbeRequested && mLatestLoginReady.load(std::memory_order_acquire)
         && mLatestStartGameReady.load(std::memory_order_acquire);
@@ -4013,13 +4013,6 @@ bool MagicStar::enable() {
     };
 
     try {
-#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-        configureTranslationCache();
-        if (mTranslationCache) {
-            logger.info("MagicStar subchunk_lookup stage={}", native::verifyNativeSubChunkLookup()
-                ? "verified" : "native_writer");
-        }
-#endif
         auto& eventBus = ll::event::EventBus::getInstance();
         auto stopping = eventBus.emplaceListener<ll::event::ServerStoppingEvent>(
             [this, registration](ll::event::ServerStoppingEvent&) { stopRuntimeAdmission(registration); }

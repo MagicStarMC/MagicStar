@@ -6,6 +6,11 @@
 #include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/Native/P121WindowsLogin.h"
+#    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#    include "ll/api/mod/NativeMod.h"
+#    include "mc/network/ConnectionRequest.h"
 #    include "mc/network/packet/LoginPacketPayload.h"
 #endif
 
@@ -14,6 +19,11 @@
 #include <utility>
 
 namespace magicstar {
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+namespace native {
+void armLoginReadLocation(NetworkIdentifier const&, LatestConnectionSelection const&) noexcept;
+}
+#endif
 namespace {
 
 static_assert(sizeof(RequestNetworkSettingsPacketPayload) == 4,
@@ -94,6 +104,9 @@ void native::handleRequestSettings(
       plugin.RejectLatestIngressSelection(captured);
       return;
     }
+    if (disposition == RequestDisposition::ForwardCanonicalCanary) {
+      armLoginReadLocation(source, captured);
+    }
     try {
         origin(dispatcher, source, callback, packet);
     } catch (...) {
@@ -124,21 +137,41 @@ void native::handleLegacyLogin(
       ? std::optional{NativeBootstrapHeader{packet->mClientNetworkVersion, packet->mSenderSubId}}
       : std::nullopt;
   LatestConnectionSelection captured;
-  if (plugin.processLatestLogin(source, header, captured)) {
-    if (captured.peer &&
-        !plugin.IsLatestLoginCurrent(captured, LatestLoginState::Forwarded)) {
-      plugin.RejectLatestIngressSelection(captured);
-      return;
-    }
+  const auto note = [&](const char* stage) noexcept {
+    if (!captured.peer) return;
     try {
-      (handler.*origin)(source, std::move(packet));
-    } catch (...) {
-      if (!captured.peer) {
-        throw;
-      }
-      plugin.RejectLatestIngressSelection(captured);
-    }
+      plugin.getSelf().getLogger().info(
+          "MagicStar latest_login stage={} sequence={} protocol={} native_protocol={}",
+          stage, captured.sequence, captured.protocol, ProtocolRegistry::kCanonicalProtocol);
+    } catch (...) {}
+  };
+  if (!plugin.processLatestLogin(source, header, captured)) {
+    note("native_rejected");
+    return;
   }
+  if (captured.peer &&
+      !plugin.IsLatestLoginCurrent(captured, LatestLoginState::Forwarded)) {
+    plugin.RejectLatestIngressSelection(captured);
+    note("native_rejected");
+    return;
+  }
+  if (captured.peer && packet_adapters::IsP1219xProtocol(captured.protocol) &&
+      P1219xLoginObservationEnabled()) {
+    note("native_enter");
+  }
+  try {
+    // _validateBase repeats the platform check before verifying the signatures.
+    BaseConnectionRequest const* request = captured.peer && packet ? packet->mConnectionRequest.get() : nullptr;
+    LoginPlatformScope scope(captured.protocol, request);
+    (handler.*origin)(source, std::move(packet));
+  } catch (...) {
+    if (!captured.peer) throw;
+    plugin.RejectLatestIngressSelection(captured);
+    note("native_exception");
+    return;
+  }
+  // A returned native call proves handoff only. Authentication may still fail.
+  note("native_forward");
 }
 #endif
 

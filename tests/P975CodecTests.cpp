@@ -44,6 +44,44 @@ void checkProjection(auto converter, auto converted, std::string const& source, 
     require(converter(source + 'x', output) != converted && output == "sentinel", "975 projection accepted trailing bytes");
 }
 
+void checkLegacyRosterPlatforms() {
+    using namespace packet_adapters;
+    using Status = PlayerListConversionStatus;
+    const auto add = [](char platform) {
+        std::string entry("\x01\x00", 2);
+        entry.append(16, '\0');
+        entry.append("\x02\x01n\x01x\x01p\x01q", 9);
+        entry.push_back(platform);
+        entry.append(3, '\0');
+        // Empty images, animation and persona lists, flags, trust and profile hash.
+        entry.append(40, '\0');
+        entry.append(7, '\0');
+        return entry;
+    };
+    const auto remove = std::string("\0\1", 2) + std::string(16, 'r');
+    const auto body = '\4' + add(8) + add(8) + remove + add(8);
+    const auto expectedBody = '\4' + add(7) + add(8) + remove + add(7);
+    std::vector<std::string> expected, actual;
+    constexpr auto colour = LegacyPlayerListColour::Present;
+    constexpr std::array<std::uint32_t, 2> mapped{0, 3};
+    require(ConvertP2225PlayerListToP975(expectedBody, expected) == Status::Converted && expected.size() == 3,
+            "mixed legacy roster fixture rejected");
+    require(ConvertP2225PlayerListToP975(body, actual, colour, mapped) == Status::Converted && actual == expected,
+            "UWP restoration must preserve native Win32, removals and run order");
+    const auto reject = [&](std::string_view source, std::span<const std::uint32_t> indices) {
+        actual = {"sentinel"};
+        require(ConvertP2225PlayerListToP975(source, actual, colour, indices) == Status::Malformed &&
+                actual == std::vector<std::string>{"sentinel"}, "invalid roster projection must be atomic");
+    };
+    reject(expectedBody, mapped);
+    reject(body, std::array<std::uint32_t, 1>{2});
+    reject(body, std::array<std::uint32_t, 1>{4});
+    reject(body, std::array<std::uint32_t, 2>{0, 0});
+    reject(body, std::array<std::uint32_t, 2>{3, 0});
+    for (std::size_t i = 0; i < body.size(); ++i) reject(std::string_view(body).substr(0, i), mapped);
+    reject(body + 'x', mapped);
+}
+
 void checkActorProjection() {
     using namespace packet_adapters;
     using Status = P2225ActorDataConversionStatus;
@@ -130,6 +168,7 @@ void checkActorProjection() {
 
 void runP975CodecTests() {
     using namespace packet_adapters;
+    checkLegacyRosterPlatforms();
     checkActorProjection();
     require(ProtocolRegistry{}.isEnabled(975) == (backend::kProtocol == 975), "975 escaped the canary gate");
     require(!OwnsLatestIngress(975, LatestLoginState::None) && OwnsLatestIngress(975, LatestLoginState::Forwarded),

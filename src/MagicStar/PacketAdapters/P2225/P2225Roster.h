@@ -386,12 +386,16 @@ inline bool copyP2225RosterSkin(P2225RosterCursor& cursor,
   return ReadRosterSkin(cursor, target, play_fab);
 }
 
+enum class RosterPlatform { Preserve, RestoreUwp };
+
 template <typename SkinWriter>
 bool ReadRosterEntry(P2225RosterCursor& cursor, P2225RosterWriter& entry,
-                     std::uint8_t& action, bool& trusted, bool& unsupported) {
+                     std::uint8_t& action, bool& trusted, bool& unsupported,
+                     RosterPlatform platform = RosterPlatform::Preserve) {
   auto variant = cursor.var32();
   action = cursor.byte();
-  if (!cursor.valid() || variant > 1 || action > 1 || variant == action)
+  if (!cursor.valid() || variant > 1 || action > 1 || variant == action ||
+      (platform == RosterPlatform::RestoreUwp && action != 0))
     return false;
   entry.append(cursor.take(16));
   if (action == 0) {
@@ -403,8 +407,11 @@ bool ReadRosterEntry(P2225RosterCursor& cursor, P2225RosterWriter& entry,
     auto play_fab = cursor.slice();
     start = cursor.offset();
     (void)cursor.slice();
-    (void)cursor.take(4);
     entry.append(cursor.since(start));
+    const auto build = cursor.fixed32();
+    if (!cursor.valid()) return false;
+    if (platform == RosterPlatform::RestoreUwp && build != 8) return false;
+    entry.fixed32(platform == RosterPlatform::RestoreUwp ? 7 : build);
     SkinWriter skin(entry, trusted, unsupported);
     if (!ReadRosterSkin(cursor, skin, play_fab)) return false;
     for (unsigned b = 0; b < 3; ++b) entry.byte(cursor.boolean());
