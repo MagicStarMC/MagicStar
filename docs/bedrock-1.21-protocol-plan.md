@@ -83,11 +83,33 @@ The two Wave 2 runs measured 502.38/424.51 MiB and 499.44/425.84 MiB (working se
 
 `magicstar_tests`, 42 Python tests, the two generator `--check` runs and the Windows x64 Release build passed. Offline regressions cover the startup layouts, reversible item mappings, exact vs. terrain-only block projection, subchunk heightmaps, movement correction, inventory options, sound IDs and malformed bodies. The packaged DLL and linker output match, SHA-256 `633a14f3f80b0561fccbc0943d2a498293c90d4d41370297f87fa3d30c4f8431`.
 
+### Windows login and player lists on 818, 819 and 898
+
+On BDS `1.26.60.6`, the native decoder and login handler both check the Windows platform. For these three protocols MagicStar presents deprecated UWP as Win32 during the matching native read and request validation. The signed request stays intact. Protocol `898` keeps its existing login envelope and disconnect reasons. A private player-list copy allows the native writer to serialize UWP entries. The adapter restores their original platform values by entry index while preserving real Win32 entries and removal order.
+
+On 2026-12-12, retail clients reported as 1.21.93 and 1.21.131 reached `Player Spawned` with online authentication enabled. The server recorded protocols `819` and `898` respectively. These sessions used the Windows login fixes before the configuration changes. On 1.21.131 the player reported missing enchanting options, unavailable middle-click block picking and a disconnect after saddling a horse.
+
+On the 0.2.1 configuration build, a local offline `898` probe spawned, received 1,895 items and 32 nonempty subchunks, moved, opened the inventory and ran a command. The same checks passed with the older 1.26 adapters disabled. Putting `898` in `compatibility.disabledProtocols` resulted in an outdated-client response before login.
+
+### 818, 819 and 898 item registry
+
+These clients receive the item registry after login. The same 2,080 vanilla entries can appear in two different orders on 26.60.6. For the second known packet, the adapter reorders the original record views and verifies the whole reconstructed packet against the original SHA-256 before converting it. The two input orders produced byte-identical output for each target, with 1,804 entries for 818, 1,805 for 819 and 1,895 for 898. Changed components and unrecognized packets still fail the pin check.
+
+To reproduce the order table, compile `tools/generate_p819_native_registry_order.cpp` with C++20, the `src` include directory and Windows CNG. Run it with the two raw item-registry bodies in the order recorded in `P819NativeRegistryOrder.h`. It checks all names, IDs and raw records before emitting the header.
+
 ### Wave 2 login formats
 
 The pinned gophertunnel tags for `776`, `786` and `800` use an outer `{"chain":[...]}` object. For `818` and `819`, the offline encoder puts the chain JSON in `Certificate` and writes `AuthenticationType` and an empty `Token`. In the native BDS comparison, the first group received `NetworkSettings`, reached MagicStar's `prepared` log and disconnected before `native_forward`. The second group reached the original login handler and got `LoginPacketNoCert` (53). For `776`/`786`/`800`, putting the unchanged historical chain and client data into the newer `Certificate` wrapper with an empty `Token` reached the handler too, then got the same reason. Nothing in that control was re-signed.
 
 The successful gameplay runs used the version-matched codecs with a modern offline login envelope against an offline server. MagicStar's production route still changes only the packet's outer protocol number; it neither wraps nor re-signs the identity data. BDS remains responsible for authentication and encryption. These tests do not establish whether the pinned BDS accepts a real Xbox session from those versions, and the certificate-only control is not a server-side authentication fix.
+
+For a new online run on 818 or 819, follow the same `sequence` across the login logs. `prepared` now checks the [two length-prefixed members](https://github.com/Sandertv/gophertunnel/blob/v1.48.0/minecraft/protocol/login/request.go#L264-L273) without decoding either payload. `native_rejected` means MagicStar stopped the handoff, `native_exception` means the original handler threw, and `native_forward` is emitted only after the original handler returns. A return does not establish authentication or spawn. Earlier builds logged `native_forward` before the final connection check.
+
+On an isolated test server, set `MAGICSTAR_P1219X_LOGIN_OBSERVATION=isolated` before launch to distinguish an outer format mismatch from a later failure. For primary 818/819 logins, `outer_shape` emits a fixed category: `chain_only`, `certificate_no_token_field`, `certificate_empty_token`, `certificate_with_token`, `token_only`, `other` or `unobserved`. The `layout` label is just the outer wire discriminator (full, guest, self_signed or legacy), not a sign-in result. The observer skips outer JSON over 64 KiB and never decodes a certificate, token or ClientData. `native_enter` marks the call to the original handler. When `observation_install` reports status 0, a `packet_violation` before that call also reports the numeric SDK error, category and response. The original BDS response is unchanged. If the native read-origin hook is available, a matched failure also logs opaque build-specific source locations; it ignores all native call-stack context and never reads the request a second time. Remove the variable and restart to disable these observations. The normal login path is identical in both modes.
+
+On 26.60.6 the ordinary decoder can report success for a mismatched protocol while leaving the native connection request empty. The manual and Cereal readers both left it empty on the 819 controls. Delaying the version rewrite until the native handler therefore produced LoginPacketNoRequest (52). Keep the canonical protocol on input to the native decoder. Before the Windows login fix, a retail 1.21.93 client reached spawn on its stock online server while the cross-version path rejected the same client before native login with error 22.
+
+The `disconnect` packet and `connection_closed` callback log their original numeric reasons separately. [818](https://github.com/PrismarineJS/minecraft-data/blob/master/data/bedrock/1.21.90/types.yml) and [819](https://github.com/PrismarineJS/minecraft-data/blob/master/data/bedrock/1.21.93/types.yml) end at 121. For [2225 reasons 122–150](https://mojang.github.io/bedrock-protocol-docs/1.26.60/types/disconnect-fail-reason/) the client receives `Unknown` with the native message fields preserved. This changes the error report only.
 
 ## Wave 3 coverage and validation
 

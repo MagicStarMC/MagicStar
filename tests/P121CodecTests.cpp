@@ -3,6 +3,7 @@
 #include "MagicStar/PacketAdapters/P121/P121ActorDirectory.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
 #include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
+#include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
 #include "MagicStar/PacketAdapters/P944/P944Actor.h"
 #include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
@@ -30,6 +31,25 @@ std::string hex(std::string_view text) {
     for (std::size_t i = 0; i < text.size(); i += 2)
         bytes.push_back(static_cast<char>(digit(text[i]) * 16 + digit(text[i + 1])));
     return bytes;
+}
+
+void checkP898LoginFrame() {
+    // Keep both members opaque and exercise a multi-byte length prefix.
+    const auto request = hex("020000007b7d80000000") + std::string(128, 'x');
+    auto login = hex("0100000382");
+    wire::appendVarUInt32(login, static_cast<std::uint32_t>(request.size()));
+    login.append(request);
+    const auto original = login;
+    const auto prefix = InspectLoginPrefix(login, 898);
+    require(prefix.status == LoginFrameStatus::Ready && prefix.protocol_offset == 1 &&
+            InspectLoginPrefix(login, 819).status == LoginFrameStatus::Invalid &&
+            InspectLoginPrefix(login, 897).status == LoginFrameStatus::Invalid &&
+            InspectLoginPrefix(std::string_view(login).substr(0, login.size() - 1), 898).status == LoginFrameStatus::Invalid,
+            "898 login must match the negotiated protocol and exact request size");
+    SharedWriteLoginProtocolVersion(login, prefix, ProtocolRegistry::kCanonicalProtocol);
+    require(login.front() == original.front() && login.substr(5) == original.substr(5) &&
+            InspectLoginPrefix(login, ProtocolRegistry::kCanonicalProtocol).status == LoginFrameStatus::Ready,
+            "898 login changed bytes outside the outer protocol number");
 }
 
 // A canonical 2225 body with distinct telemetry IDs, vanilla settings,
@@ -273,6 +293,7 @@ void checkWave2Wire() {
 } // namespace
 
 void runP121CodecTests() {
+    checkP898LoginFrame();
     for (const auto protocol : kP121SupportedProtocols) {
         require(P121NeedsInitialLoadingEnd(protocol) == (protocol <= 686),
                 "native loading completion crossed the old client boundary");

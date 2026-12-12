@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <span>
 #include "MagicStar/PacketAdapters/P2225/P2225Roster.h"
 
 namespace magicstar::packet_adapters {
@@ -11,7 +12,8 @@ enum class LegacyPlayerListColour { Absent, Present };
 // fixed skin counts, packet-level list action/trust, little-endian list colour.
 [[nodiscard]] inline PlayerListConversionStatus ConvertP2225PlayerListToP975(
     std::string_view body, std::vector<std::string>& output,
-    LegacyPlayerListColour colour = LegacyPlayerListColour::Present) {
+    LegacyPlayerListColour colour = LegacyPlayerListColour::Present,
+    std::span<const std::uint32_t> uwpEntries = {}) {
   using Status = PlayerListConversionStatus;
   if (body.size() > kP2225PlayerListBudget) return Status::TooLarge;
   detail::P2225RosterCursor cursor(body);
@@ -27,8 +29,11 @@ enum class LegacyPlayerListColour { Absent, Present };
     detail::P2225RosterWriter entry(budget);
     std::uint8_t action = 0;
     bool trusted = false;
+    const auto platform = !uwpEntries.empty() && uwpEntries.front() == i
+        ? detail::RosterPlatform::RestoreUwp : detail::RosterPlatform::Preserve;
+    if (platform == detail::RosterPlatform::RestoreUwp) uwpEntries = uwpEntries.subspan(1);
     if (!detail::ReadRosterEntry<detail::P1001SkinWriter>(
-            cursor, entry, action, trusted, unsupported)) return Status::Malformed;
+            cursor, entry, action, trusted, unsupported, platform)) return Status::Malformed;
     auto bytes = entry.release();
     if (action == 0 && bytes.size() >= 4) {
       if (colour == LegacyPlayerListColour::Present) std::reverse(bytes.end() - 4, bytes.end());
@@ -41,7 +46,7 @@ enum class LegacyPlayerListColour { Absent, Present };
     run.entries.append(bytes);
     if (action == 0 && budget.charge(1)) run.trust.push_back(trusted ? 1 : 0);
   }
-  if (!cursor.finished()) return Status::Malformed;
+  if (!cursor.finished() || !uwpEntries.empty()) return Status::Malformed;
   if (unsupported) return Status::Unsupported;
   if (runs.empty()) runs.push_back(Run{0, 0, {}, {}});
   std::vector<std::string> converted;

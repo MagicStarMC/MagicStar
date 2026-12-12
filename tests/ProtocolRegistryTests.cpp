@@ -1,4 +1,5 @@
 #include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/Runtime/CompatibilityPolicy.h"
 
 #include <array>
 #include <stdexcept>
@@ -14,9 +15,53 @@ void require(bool condition, std::string const& message) {
     }
 }
 
+void testCompatibilityPolicy() {
+    using packet_adapters::P121ReadinessBit;
+    constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193};
+    CompatibilityPolicy policy;
+    unsigned all121 = 0;
+    for (const int protocol : packet_adapters::kP121SupportedProtocols) {
+        require(CompatibilityPolicy::supports(protocol) && policy.allows(protocol),
+                std::to_string(protocol) + " must be allowed by default");
+        all121 |= P121ReadinessBit(protocol);
+    }
+    require(policy.allowed121Mask() == all121, "default policy must allow every built-in 1.21 adapter");
+    for (const int protocol : legacy126) {
+        require(CompatibilityPolicy::supports(protocol) && policy.allows(protocol),
+                std::to_string(protocol) + " must be allowed by default");
+    }
+    for (const int protocol : {-1, 0, 820, 925, 1002, 2225, 2226}) {
+        require(!CompatibilityPolicy::supports(protocol) && !policy.allows(protocol),
+                std::to_string(protocol) + " must not be treated as a legacy adapter");
+    }
+
+    policy.disabledProtocols = {818, 2168};
+    require(!policy.allows(818) && !policy.allows(2168) && policy.allows(819) && policy.allows(2193),
+            "individual exclusions must leave other adapters available");
+    require(policy.allowed121Mask() == (all121 & ~P121ReadinessBit(818)),
+            "individual exclusions must clear only the matching 1.21 bit");
+    constexpr unsigned verified = P121ReadinessBit(818) | P121ReadinessBit(819);
+    require((verified & policy.allowed121Mask()) == P121ReadinessBit(819),
+            "filtering bootstrap results must preserve only verified and allowed protocols");
+
+    policy.disabledProtocols.clear();
+    require(policy.allows(818) && policy.allows(2168) && policy.allowed121Mask() == all121,
+            "an empty exclusion list must restore group defaults");
+    policy.enable121 = false;
+    require(policy.allowed121Mask() == 0 && !policy.allows(819) && policy.allows(944),
+            "disabling 1.21 must leave 1.26 available");
+    policy.enable121 = true;
+    policy.enable126 = false;
+    for (const int protocol : legacy126) {
+        require(!policy.allows(protocol), "disabling 1.26 must exclude " + std::to_string(protocol));
+    }
+    require(policy.allowed121Mask() == all121, "disabling 1.26 must leave 1.21 available");
+}
+
 } // namespace
 
 void runProtocolRegistryTests() {
+    testCompatibilityPolicy();
     ProtocolRegistry registry;
 
     constexpr std::array<ProtocolDescriptor, 8> expectedProtocols{{

@@ -13,6 +13,7 @@
 #include "MagicStar/PacketAdapters/P944/Data/P944RegistryData.h"
 #include "MagicStar/PacketAdapters/P924/Data/P924RegistryData.h"
 #include "MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h"
+#include "MagicStar/PacketAdapters/P121/Data/P819NativeRegistryOrder.h"
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 #include "MagicStar/PacketAdapters/Common/BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ItemRegistry.h"
@@ -299,6 +300,30 @@ struct P944ComponentField {
   return true;
 }
 
+// Invoked only for 818/819/898 in the P924 layout after the exact alternate wire
+// digest and the original reader have verified complete unique raw entries.
+// Reorder views, never edit or reconstruct a record's fields or components.
+[[nodiscard]] inline bool RestoreP819PinnedRegistryOrder(
+    std::string_view source, P944RegistrySha256 sha256,
+    std::vector<P2225ItemRegistryEntryView>& entries) {
+  if (source.size() != kP819AlternateNativeRegistryBytes ||
+      entries.size() != kP819AlternateRecordInCanonicalOrder.size()) return false;
+  std::string canonical;
+  canonical.reserve(source.size());
+  wire::appendVarUInt32(canonical, static_cast<std::uint32_t>(entries.size()));
+  std::vector<P2225ItemRegistryEntryView> ordered;
+  ordered.reserve(entries.size());
+  for (const auto index : kP819AlternateRecordInCanonicalOrder) {
+    const auto& entry = entries[index];
+    canonical.append(entry.raw_entry);
+    ordered.push_back(entry);
+  }
+  if (canonical.size() != source.size() || sha256(canonical) != kP944NativeItemRegistrySha256)
+    return false;
+  entries.swap(ordered);
+  return true;
+}
+
 }  // namespace detail
 
 [[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistry(
@@ -309,7 +334,15 @@ struct P944ComponentField {
   if (status != P944RegistryStatus::Converted) return status;
   if (!sha256) return P944RegistryStatus::Unsupported;
   const auto digest = sha256(body);
-  if (!digest || *digest != detail::kP944NativeItemRegistrySha256)
+  if (!digest) return P944RegistryStatus::Unsupported;
+  // The reviewed permutation attests only the native source order. Conversion
+  // below still uses the requested protocol's own registry delta and binding.
+  const bool acceptsReviewedSourceOrder =
+      target == Legacy924Or944::P924 &&
+      (requestedProtocol == 818 || requestedProtocol == 819 || requestedProtocol == 898);
+  if (*digest != detail::kP944NativeItemRegistrySha256 &&
+      (!acceptsReviewedSourceOrder || *digest != detail::kP819AlternateNativeRegistrySha256 ||
+       !detail::RestoreP819PinnedRegistryOrder(body, sha256, entries)))
     return P944RegistryStatus::Unsupported;
 
   const int layoutProtocol = target == Legacy924Or944::P924 ? 924 : 944;

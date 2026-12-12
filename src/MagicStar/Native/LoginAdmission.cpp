@@ -267,11 +267,6 @@ bool MagicStar::processLatestLogin(
     if (!accepted) {
       RejectLatestIngressSelection(captured);
     }
-    getSelf().getLogger().info(
-        "MagicStar latest_login stage={} sequence={} protocol={} "
-        "native_protocol={}",
-        accepted ? "native_forward" : "native_rejected", captured.sequence,
-        captured.protocol, ProtocolRegistry::kCanonicalProtocol);
     return accepted;
   } catch (...) {
     RejectLatestIngressSelection(captured);

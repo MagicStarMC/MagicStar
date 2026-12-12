@@ -1,4 +1,5 @@
 #include "MagicStar/Native/HookControlOperation.h"
+#include "MagicStar/Native/P121WindowsLogin.h"
 #include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
 
@@ -71,6 +72,84 @@ void testStopDuringSetup() {
             "a stale enable cannot reopen the gate after the server stop event");
 }
 
+void testLoginFrameOwnership() {
+    native::PendingWindowsLogin<int> pending;
+    IngressSelection<int> route{819, 42, std::make_shared<int>(1), {"owner", "generation"}};
+    const std::string frame(64, 'a');
+    const auto copy = frame;
+    pending.prepare(frame, 1, route);
+    auto accepted = pending.take(frame, 1);
+    require(SameIngressPeer(accepted.peer, route.peer) && accepted.sequence == 42 &&
+            accepted.protocol == 819 && accepted.connection_identity == route.connection_identity,
+            "prepared login must retain the exact selection");
+    require(!pending.take(frame, 1).peer, "the same login cannot be consumed twice");
+    pending.prepare(frame, 1, route);
+    require(!pending.take(copy, 1).peer && !pending.take(frame, 1).peer,
+            "matching bytes in another buffer must consume and invalidate the pending read");
+    pending.prepare(frame, 1, route);
+    require(!pending.take(frame, 0).peer, "a different cursor is not this read");
+    pending.prepare(frame, 1, route);
+    require(!pending.take(std::string_view(frame).substr(0, 63), 1).peer, "a partial view cannot match");
+    pending.prepare(frame, 1, route);
+    pending.clear();
+    require(!pending.take(frame, 1).peer, "another receive retires an unconsumed login");
+    route.protocol = 898;
+    pending.prepare(frame, 1, route);
+    auto windows = pending.take(frame, 1);
+    require(windows.protocol == 898 && SameIngressPeer(windows.peer, route.peer) &&
+            !pending.take(frame, 1).peer, "898 must consume only its own prepared login");
+    windows = {};
+    for (int protocol : {800, 827, 860, 897, 899, 924, 2225}) {
+        route.protocol = protocol;
+        pending.prepare(frame, 1, route);
+        require(!pending.take(frame, 1).peer, "other protocols remain native");
+    }
+    route.protocol = 818;
+    pending.prepare(frame, 1, route);
+    accepted = {};
+    route.peer.reset();
+    require(!pending.take(frame, 1).peer, "pending work must not keep a closed peer alive");
+}
+
+void testLoginPlatformScope() {
+    using Scope = native::LoginPlatformScope;
+    int request = 0, otherRequest = 0;
+    require(!packet_adapters::IsP1219xProtocol(898), "898 must keep its own framing and disconnect layout");
+    for (int protocol : packet_adapters::kP121SupportedProtocols) {
+        Scope scope(protocol);
+        require(Scope::translatesUwp(&request) == (protocol == 818 || protocol == 819 || protocol == 898),
+                "unexpected UWP platform route");
+    }
+    for (int protocol : {818, 819, 898}) {
+        Scope legacy(protocol);
+        require(Scope::translatesUwp(&request), "UWP mapping missing in the 1.21 reader");
+        bool leaked = false;
+        std::jthread other([&] { leaked = Scope::translatesUwp(&request); });
+        other.join();
+        require(!leaked, "concurrent reads must be independent");
+        try {
+            Scope nested(2225);
+            require(!Scope::translatesUwp(&request), "nested native read must mask the legacy scope");
+            throw protocol;
+        } catch (int) {}
+        require(Scope::translatesUwp(&request), "exception must restore the enclosing reader");
+    }
+    require(!Scope::translatesUwp(&request), "no mapping between decode and dispatch");
+    for (int protocol : {818, 819, 898}) {
+        Scope handler(protocol, &request);
+        require(Scope::translatesUwp(&request) && !Scope::translatesUwp(&otherRequest),
+                "second validation must match the bound request only");
+        {
+            Scope nested(2225, &request);
+            require(!Scope::translatesUwp(&request), "no projection on the native route");
+        }
+        require(Scope::translatesUwp(&request), "restore the enclosing handler");
+        Scope missing(protocol, nullptr);
+        require(!Scope::translatesUwp(&request), "missing requests must never enable a projection");
+    }
+    require(!Scope::translatesUwp(&request), "no mapping after the native handler returns");
+}
+
 void testPartialResidentInstall() {
     using Hook = native::NetworkHook;
     native::ResidentHooks hooks;
@@ -117,6 +196,8 @@ void testExclusiveControlOperations() {
 } // namespace
 
 void runHookLifecycleTests() {
+    testLoginFrameOwnership();
+    testLoginPlatformScope();
     testCloseRacingAnEnteredListener();
     testRetiredListenerSnapshot();
     testStopDuringSetup();

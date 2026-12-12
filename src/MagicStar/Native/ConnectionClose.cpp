@@ -7,6 +7,7 @@
 #include "mc/network/connection/DisconnectFailReason.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #    include "ll/api/service/Bedrock.h"
 #    include "mc/network/NetworkConnection.h"
 #    include "mc/network/NetworkSystem.h"
@@ -55,6 +56,13 @@ void native::closeConnection(
         IngressSelection<BatchedNetworkPeer> const& selection;
         ~FinishClose() { if (selection.peer) plugin.FinishNativeClose(selection); }
     } finish{plugin, closing};
+    if (closing.peer && packet_adapters::IsP1219xProtocol(closing.protocol)) {
+        try {
+            plugin.getSelf().getLogger().info(
+                "MagicStar latest_login stage=connection_closed sequence={} protocol={} reason={}",
+                closing.sequence, closing.protocol, static_cast<int>(reason));
+        } catch (...) {}
+    }
 #else
     (void)plugin.BeginNativeClose(source, callback);
 #endif

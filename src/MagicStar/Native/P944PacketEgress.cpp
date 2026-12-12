@@ -40,18 +40,92 @@
 #include "mc/network/MinecraftPackets.h"
 #include "mc/network/packet/ItemData.h"
 #include "mc/network/packet/ItemRegistryPacket.h"
+#include "mc/network/packet/PlayerListPacket.h"
 #include "mc/network/packet/StartGamePacket.h"
+#include "mc/world/actor/player/PlayerListEntry.h"
 #include "mc/world/item/registry/ItemRegistryRef.h"
 #include "mc/world/level/Level.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
 #include "mc/world/level/storage/LevelData.h"
 
 #include <span>
+#include <variant>
 
 namespace magicstar {
 namespace {
 using namespace packet_adapters;
 using Id = MinecraftPacketIds;
+
+// Cereal stops before writing UwpDeprecated. Serialize a private copy and
+// restore only those entries for UWP-capable recipients, including mixed broadcasts.
+PlayerListConversionStatus ConvertP121UwpRoster(PlayerListPacket const& packet,
+                                              std::vector<std::string>& groups) {
+    using Add = PlayerListPacketPayload::AddEntry;
+    static_assert(int(BuildPlatform::UwpDeprecated) == 7 && int(BuildPlatform::Win32) == 8);
+    const auto& entries = packet.mEntries.get();
+    if (entries.size() > 1000) return PlayerListConversionStatus::Malformed;
+    std::vector<std::uint32_t> uwp;
+    for (std::uint32_t i = 0; i < entries.size(); ++i) {
+        const auto* add = std::get_if<Add>(&entries[i]);
+        if (add && add->mBuildPlatform == BuildPlatform::UwpDeprecated) uwp.push_back(i);
+    }
+    BinaryStream body;
+    if (uwp.empty()) {
+        packet.write(body);
+    } else {
+        auto copy = MinecraftPackets::createPacket(Id::PlayerList);
+        if (!copy || copy->getId() != Id::PlayerList) return PlayerListConversionStatus::Malformed;
+        auto& roster = static_cast<PlayerListPacket&>(*copy);
+        roster.setSerializationMode(packet.getSerializationMode());
+        auto& projected = roster.mEntries.get();
+        projected = std::vector<PlayerListPacketPayload::Entry>(entries);
+        for (auto i : uwp) std::get<Add>(projected[i]).mBuildPlatform = BuildPlatform::Win32;
+        roster.write(body);
+    }
+    return ConvertP2225PlayerListToP975(body.mBuffer, groups, LegacyPlayerListColour::Present, uwp);
+}
+
+bool ValidateP121UwpRoster() {
+    using Add = PlayerListPacketPayload::AddEntry;
+    using Remove = PlayerListPacketPayload::RemoveEntry;
+    try {
+        auto native = MinecraftPackets::createPacket(Id::PlayerList);
+        if (!native || native->getId() != Id::PlayerList) return false;
+        auto& packet = static_cast<PlayerListPacket&>(*native);
+        auto& entries = packet.mEntries.get();
+        PlayerListEntry player;
+        player.mSkin = SerializedSkinRef::createTrustedDefaultSerializedSkin();
+        player.mBuildPlatform = BuildPlatform::Win32;
+        player.mName.get() = "Fixture";
+        player.mPlatformOnlineId.get() = "local";
+        entries.emplace_back(std::in_place_type<Add>, player);
+        std::get<Add>(entries.front()).mPlayFabId.get() = "fixture";
+        entries.emplace_back(std::in_place_type<Add>, player);
+        auto& remove = std::get<Remove>(entries.emplace_back(std::in_place_type<Remove>));
+        remove.mAction = PlayerListPacketType::Remove;
+        remove.mUUID = player.mUUID;
+        entries.emplace_back(std::in_place_type<Add>, player);
+        std::vector<std::string> expected, actual;
+        if (ConvertP121UwpRoster(packet, expected) != PlayerListConversionStatus::Converted || expected.size() != 3)
+            return false;
+        // Each add run starts with a projected player. The adjacent Win32 entry must be byte-identical.
+        for (auto group : {0, 2}) {
+            detail::P2225RosterCursor cursor(expected[group]);
+            if (cursor.byte() != 0 || cursor.var32() != (group == 0 ? 2U : 1U)) return false;
+            (void)cursor.take(16);
+            (void)cursor.var<std::uint64_t>();
+            for (int i = 0; i < 3; ++i) (void)cursor.slice();
+            const auto offset = cursor.offset();
+            if (cursor.fixed32() != 8 || !cursor.valid()) return false;
+            expected[group][offset] = 7;
+        }
+        for (auto index : {0, 3}) std::get<Add>(entries[index]).mBuildPlatform = BuildPlatform::UwpDeprecated;
+        return ConvertP121UwpRoster(packet, actual) == PlayerListConversionStatus::Converted && actual == expected &&
+               std::get<Add>(entries[0]).mBuildPlatform == BuildPlatform::UwpDeprecated &&
+               std::get<Add>(entries[1]).mBuildPlatform == BuildPlatform::Win32 &&
+               std::get<Add>(entries[3]).mBuildPlatform == BuildPlatform::UwpDeprecated;
+    } catch (...) { return false; }
+}
 
 P944InventoryStatus ConvertInventory(Id id, std::string_view body, std::string& target,
                                      const P944ItemBinding* binding, Legacy924Or944 layout, int protocol) {
@@ -279,6 +353,14 @@ bool native::validateP2225ToP924Bootstrap(ll::mod::NativeMod& mod) {
 
 unsigned native::validateP2225ToP121Bootstrap(ll::mod::NativeMod& mod) {
     auto ready = ValidateBootstraps(mod, kP121SupportedProtocols);
+    if (ready & kP121UwpProtocols) {
+        if (!ValidateP121UwpRoster()) {
+            ready &= ~kP121UwpProtocols;
+            mod.getLogger().warn("MagicStar p121_uwp stage=roster_projection_rejected");
+        } else {
+            mod.getLogger().info("MagicStar p121_uwp stage=roster_projection_verified");
+        }
+    }
     if ((ready & (P121ReadinessBit(685) | P121ReadinessBit(686))) && !validateP2225LoadingEnd(mod))
         ready &= ~(P121ReadinessBit(685) | P121ReadinessBit(686));
     return ready;
@@ -343,6 +425,20 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                 (void)send(packet, {}, std::move(shared));
                 return;
             }
+        }
+        if (id == Id::PlayerList) {
+            std::vector<std::string> groups;
+            const auto convert = [&] {
+                if (SupportsP121Uwp(selected.protocol))
+                    return ConvertP121UwpRoster(static_cast<PlayerListPacket const&>(packet), groups);
+                packet.write(stream);
+                const auto colour = earlyP121 && selected.protocol < 800 ?
+                    LegacyPlayerListColour::Absent : LegacyPlayerListColour::Present;
+                return ConvertP2225PlayerListToP975(stream.mBuffer, groups, colour);
+            };
+            if (convert() != PlayerListConversionStatus::Converted) { reject(); return; }
+            for (auto& group : groups) if (!send(packet, std::move(group))) return;
+            return;
         }
         packet.write(stream);
         const auto body = std::string_view(stream.mBuffer);
@@ -473,14 +569,6 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                 if (!record) return;
                 record->p944_recipes.advance(std::move(published), pending, catalog);
             }
-            return;
-        }
-        if (id == Id::PlayerList) {
-            std::vector<std::string> groups;
-            const auto colour = earlyP121 && selected.protocol < 800 ?
-                LegacyPlayerListColour::Absent : LegacyPlayerListColour::Present;
-            if (ConvertP2225PlayerListToP975(body, groups, colour) != PlayerListConversionStatus::Converted) { reject(); return; }
-            for (auto& group : groups) if (!send(packet, std::move(group))) return;
             return;
         }
         if (id == Id::LeviLaminaRuntimePacket) {

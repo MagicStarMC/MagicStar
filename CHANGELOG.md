@@ -5,6 +5,20 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Added
+
+- MagicStar creates `config/config.json` on first launch. All built-in adapters are enabled by default after startup checks. Server owners can turn off a whole client family or exclude individual protocols. Existing files are left intact.
+
+### Fixed
+
+- Fixed Windows login and mixed-platform player lists for protocols `818`, `819` and `898`. The same clients now accept either known vanilla item order on BDS `1.26.60.6`.
+
+### Known issues
+
+- On 1.21.131, enchanting and middle-click block picking are unavailable. Equipping a horse with a saddle can disconnect the player.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

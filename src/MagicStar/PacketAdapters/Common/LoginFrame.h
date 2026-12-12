@@ -6,7 +6,9 @@
 #include <string>
 #include <string_view>
 
+#include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 
 namespace magicstar::packet_adapters {
 
@@ -46,6 +48,17 @@ struct LoginPrefix {
   auto request_bytes = wire::readVarUInt<std::uint32_t>(frame, offset);
   if (!request_bytes || *request_bytes != frame.size() - offset) {
     return {LoginFrameStatus::Invalid};
+  }
+  if (IsP1219xProtocol(expected_protocol)) {
+    // 818/819 have two LE32-sized members inside the VarUInt-sized request.
+    // Check only the boundaries. BDS owns both payloads and their validation.
+    detail::PacketCursor request(frame.substr(offset));
+    for (int member = 0; member < 2; ++member) {
+      const auto size = request.little32();
+      if (!size) return {LoginFrameStatus::Invalid};
+      request.skip(size);
+    }
+    if (!request.finished()) return {LoginFrameStatus::Invalid};
   }
   return {LoginFrameStatus::Ready, protocol_offset};
 }

@@ -6,6 +6,25 @@
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
 
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+#    include "MagicStar/MagicStar.h"
+#    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/Native/LoginReadLocation.h"
+#    include "MagicStar/Native/P121WindowsLogin.h"
+#    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#    include "ll/api/mod/NativeMod.h"
+#    include "mc/certificates/identity/PlayerAuthenticationType.h"
+#    include "ll/api/service/Bedrock.h"
+#    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
+#    include "mc/network/ConnectionRequest.h"
+#    include "mc/network/MinecraftPackets.h"
+#    include "mc/network/IPacketSecurityController.h"
+#    include "mc/network/NetworkConnection.h"
+#    include <cstring>
+#    include <mutex>
+#    include <system_error>
+#endif
+
 #include <type_traits>
 #include <utility>
 
@@ -102,6 +121,131 @@ LL_TYPE_INSTANCE_HOOK(
     ::magicstar::native::sendBroadcast(*this, recipients, packet, _OriginalFunc, &LatestStartGameSendHook::SendOriginal);
 }
 
+static_assert(static_cast<int>(PlayerAuthenticationType::Full) == 0 &&
+              static_cast<int>(PlayerAuthenticationType::Guest) == 1 &&
+              static_cast<int>(PlayerAuthenticationType::SelfSigned) == 2);
+
+using LoginReadResult = nonstd::expected<void, Bedrock::ErrorInfo<std::error_code>>;
+using LoginReader = Bedrock::Result<void> (Packet::*)(ReadOnlyBinaryStream&, cereal::ReflectionCtx const&);
+static std::uintptr_t loginReaderTarget = 0;
+
+LL_TYPE_INSTANCE_HOOK(
+    LoginPacketReadHook,
+    ll::memory::HookPriority::Normal,
+    Packet,
+    loginReaderTarget,
+    Bedrock::Result<void>,
+    ReadOnlyBinaryStream& stream,
+    cereal::ReflectionCtx const& context
+) {
+    static_assert(std::is_same_v<decltype(_OriginalFunc), LoginReader>);
+    LatestConnectionSelection selected{pendingWindowsLogin.take(stream.mView, stream.mReadPointer)};
+    auto& plugin = MagicStar::getInstance();
+    auto lease = plugin.enterNativeCallback();
+    const bool current = selected.peer && lease && mSenderSubId == SubClientId::PrimaryClient &&
+                         plugin.IsLatestLoginCurrent(selected, LatestLoginState::Prepared);
+    LoginPlatformScope scope(current ? selected.protocol : 0);
+    return origin(stream, context);
+}
+
+// Both the decoder and the login validator call isWellFormed(). Only the
+// Windows enum view changes. BDS verifies the original signed bytes.
+LL_TYPE_INSTANCE_HOOK(
+    LoginDevicePlatformHook,
+    ll::memory::HookPriority::Normal,
+    BaseConnectionRequest,
+    &BaseConnectionRequest::getDeviceOS,
+    BuildPlatform
+) {
+    static_assert(std::is_same_v<decltype(_OriginalFunc), decltype(&BaseConnectionRequest::getDeviceOS)>);
+    const auto platform = origin();
+    return platform == BuildPlatform::UwpDeprecated && LoginPlatformScope::translatesUwp(this)
+               ? BuildPlatform::Win32 : platform;
+}
+
+thread_local LoginReadEvidence loginReadEvidence;
+// The pinned runtime does not export the concrete controller's thunk. Arm the
+// optional observer from the actual SDK interface on a bound connection.
+std::uintptr_t loginReadLocationTarget = 0;
+
+// Observe the error passed into the security controller, not a second read
+// of the login and not the destructive consumePacketError diagnostic.
+LL_TYPE_INSTANCE_HOOK(
+    LoginReadLocationHook,
+    ll::memory::HookPriority::Normal,
+    IPacketSecurityController,
+    loginReadLocationTarget,
+    PacketViolationResponse,
+    MinecraftPacketIds id,
+    SubClientId subClient,
+    LoginReadResult const& result,
+    bool* newOrUpdated
+) {
+    static_assert(std::is_same_v<decltype(_OriginalFunc), decltype(&IPacketSecurityController::checkForViolation)>);
+    if (id == MinecraftPacketIds::Login) {
+        loginReadEvidence.clear();
+        if (subClient == SubClientId::PrimaryClient && !result) {
+            const auto& error = result.error();
+            const auto& frames = error.mCallStack.mFrames;
+            const auto location = [&](std::size_t i) noexcept -> LoginReadLocation {
+                if (i >= frames.size()) return {};
+                const auto& frame = frames[i].mFrame;
+                return {frame.mFilenameHash, frame.mLine};
+            };
+            loginReadEvidence.remember(this, error.code(),
+                                       std::chrono::steady_clock::now(), {location(0), location(1)});
+        }
+    }
+    return origin(id, subClient, result, newOrUpdated);
+}
+
+// Observe only a prepared legacy Login. Neither the native context nor any
+// connection identifier is formatted. Always pass the unchanged event to BDS.
+LL_TYPE_INSTANCE_HOOK(
+    LoginReadFailureHook,
+    ll::memory::HookPriority::Normal,
+    ServerNetworkHandler,
+    &ServerNetworkHandler::$handlePacketViolation,
+    void,
+    std::shared_ptr<IPacketSecurityController> const& controller,
+    std::error_code const& error,
+    PacketViolationResponse response,
+    MinecraftPacketIds packetId,
+    std::string&& context,
+    NetworkIdentifier const& source,
+    SubClientId client,
+    SubClientId sender,
+    uint packetSize
+) {
+    static_assert(std::is_same_v<decltype(_OriginalFunc), decltype(&ServerNetworkHandler::$handlePacketViolation)>);
+    if (packetId == MinecraftPacketIds::Login) {
+        const auto trace = loginReadEvidence.take(controller.get(), error, std::chrono::steady_clock::now());
+        try {
+            auto& plugin = MagicStar::getInstance();
+            if (auto lease = plugin.enterNativeCallback()) {
+                const auto selected = plugin.SelectLatestConnection(source);
+                if (selected.peer && packet_adapters::IsP1219xProtocol(selected.protocol) &&
+                    plugin.IsLatestLoginCurrent(selected, LatestLoginState::Prepared)) {
+                    const char* category = error.category() == std::generic_category() ? "generic" :
+                                           error.category() == std::system_category() ? "system" : "other";
+                    plugin.getSelf().getLogger().info(
+                        "MagicStar latest_login stage=packet_violation sequence={} protocol={} "
+                        "packet_id=1 error={} response={} category={}",
+                        selected.sequence, selected.protocol, error.value(), static_cast<int>(response), category);
+                    if (trace.cause) {
+                        plugin.getSelf().getLogger().info(
+                            "MagicStar latest_login stage=read_origin sequence={} protocol={} "
+                            "cause={:016x}:{} caller={:016x}:{}",
+                            selected.sequence, selected.protocol, trace.cause.file, trace.cause.line,
+                            trace.caller.file, trace.caller.line);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
+    origin(controller, error, response, packetId, std::move(context), source, client, sender, packetSize);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     LatestLoginHook,
     ll::memory::HookPriority::High,
@@ -145,7 +289,78 @@ bool HookManager::installCore(ll::io::Logger& logger) {
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+void armLoginReadLocation(NetworkIdentifier const& source,
+                          LatestConnectionSelection const& selected) noexcept {
+    if (!selected.peer || !packet_adapters::IsP1219xProtocol(selected.protocol) ||
+        !P1219xLoginObservationEnabled()) return;
+    try {
+        auto& plugin = MagicStar::getInstance();
+        if (!plugin.IsLatestLoginCurrent(selected, LatestLoginState::AwaitingLogin)) return;
+        std::shared_ptr<IPacketSecurityController> controller;
+        if (auto network = ll::service::getNetworkSystem()) {
+            std::scoped_lock lock(*network->mConnectionsMutex);
+            if (const auto* conn = network->getConnectionFromId(source);
+                conn && SameIngressPeer(conn->mBatchedPeer.lock(), selected.peer)) {
+                controller = conn->mPacketSecurityController;
+            }
+        }
+        if (!controller) return;
+
+        // Apply at most one process-resident optional hook. No native or MagicStar
+        // connection locks are held while the framework installs the detour.
+        static std::mutex installMutex;
+        std::unique_lock install(installMutex, std::try_to_lock);
+        if (!install) return;
+        static bool attempted = false;
+        if (attempted) return;
+        attempted = true;
+        constexpr auto member = &IPacketSecurityController::checkForViolation;
+        auto slot = ll::memory::getVtableIndex(member);
+#if defined(_WIN32) && defined(_M_X64) && defined(__clang__)
+        if (!slot) {
+            // 26.60.9's helper recognizes long displacements only. Our nominal
+            // clang-cl vcall thunk uses a short displacement of one pointer.
+            constexpr unsigned char pinnedVcall[] = {0x48, 0x8b, 0x01, 0x48, 0x8b, 0x40, 0x08, 0x48, 0xff, 0xe0};
+            const auto ourThunk = ll::memory::toFuncPtr(member);
+            if (ourThunk && std::memcmp(ourThunk, pinnedVcall, sizeof(pinnedVcall)) == 0) slot = 1;
+        }
+#endif
+        if (slot && *slot == 1) {
+            const auto table = *reinterpret_cast<void* const* const*>(controller.get());
+            loginReadLocationTarget = reinterpret_cast<std::uintptr_t>(table[*slot]);
+        }
+        const int status = loginReadLocationTarget ? LoginReadLocationHook::hook() : -1;
+        plugin.getSelf().getLogger().info(
+            "MagicStar latest_login stage=read_origin_install status={}", status);
+    } catch (...) {} // Diagnostics are never admission criteria.
+}
+
+bool HookManager::installP121WindowsLogin(ll::io::Logger& logger) {
+    const auto reader = mHooks.ensure(NetworkHook::LoginPacketRead, [] {
+        // LoginPacket has multiple bases. LL can decode the single-word
+        // member pointer on Packet, which owns the same virtual slot.
+        static_assert(sizeof(LoginReader) == sizeof(void*));
+        const auto slot = ll::memory::getVtableIndex(static_cast<LoginReader>(&Packet::_read));
+        auto login = MinecraftPackets::createPacket(MinecraftPacketIds::Login);
+        if (!slot || *slot != 16 || !login || login->getId() != MinecraftPacketIds::Login) return -1;
+        auto table = *reinterpret_cast<void* const* const*>(login.get());
+        loginReaderTarget = reinterpret_cast<std::uintptr_t>(table[*slot]);
+        return loginReaderTarget ? LoginPacketReadHook::hook() : -1;
+    });
+    const auto platform = reader == 0
+        ? mHooks.ensure(NetworkHook::LoginDevicePlatform, [] { return LoginDevicePlatformHook::hook(); }) : -1;
+    if (reader == 0 && platform == 0) return true;
+    logger.error("MagicStar 1.21 UWP platform adapter unavailable: reader={} platform={}", reader, platform);
+    return false;
+}
+
 bool HookManager::installLegacyLogin(ll::io::Logger& logger) {
+    if (P1219xLoginObservationEnabled()) {
+        try {
+            const int observed = mHooks.ensure(NetworkHook::LoginReadFailure, [] { return LoginReadFailureHook::hook(); });
+            logger.info("MagicStar latest_login stage=observation_install status={}", observed);
+        } catch (...) {} // Optional observations must not gate the native handoff.
+    }
     const int status = mHooks.ensure(NetworkHook::LegacyLogin, [] { return LatestLoginHook::hook(); });
     if (status == 0) return true;
     logger.error("MagicStar latest_login stage=hook_failed");
