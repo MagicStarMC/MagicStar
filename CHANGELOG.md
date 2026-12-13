@@ -5,8 +5,13 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Added a 26.70 client adapter (protocol `2259`) for LeviLamina 26.60.9. It follows the `1.26` configuration switch. Bedrock 26.65 uses the existing native protocol `2225`. See [connection tests and limitations](docs/p2259-compatibility.md).
+
 ### Fixed
 
+- Kept per-player packet translation bound to the NetherNet network ID when the WebRTC endpoint changes during login.
 - Bedrock 1.21.130–1.21.132 (protocol `898`): fixed disconnection when moving a saddle into a horse's inventory, restored enchanting table options and enabled middle-click block picking.
 
 ## [0.2.1] - 2026-12-12

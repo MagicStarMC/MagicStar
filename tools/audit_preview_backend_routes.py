@@ -13,8 +13,14 @@ from compare_mojang_protocol import compare
 
 
 ARCHIVE_PINS = {
-    2225: "a030a45d825b9ec8ea6bb744283648d5db1c0111592a8fd5eb0096ff05a0464b",
-    2259: "5ceeef0fc8a414cfd3657d32fb0912fca6658a8f01013392da45484620d7c821",
+    2225: {
+        "a030a45d825b9ec8ea6bb744283648d5db1c0111592a8fd5eb0096ff05a0464b",  # 26.60
+        "b5b3d8efa56c672f98055d069099b84e6bbb1a8efc7fd39bd76b12abcb511164",  # 26.65
+    },
+    2259: {
+        "5ceeef0fc8a414cfd3657d32fb0912fca6658a8f01013392da45484620d7c821",  # 26.70-preview.26
+        "ac0d80c26a5f610381503c50de500deb66ff00b8135b1c4ddf006d58883a6321",  # 26.70
+    },
 }
 PREVIEW_ADDED_DIRECTIONS = {
     361: ("C2S", "S2C"),
@@ -33,7 +39,7 @@ def read_pinned_delta(fixed: Path, preview: Path) -> dict:
     for protocol, path in ((2225, fixed), (2259, preview)):
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != ARCHIVE_PINS[protocol]:
+        if digest not in ARCHIVE_PINS[protocol]:
             raise ValueError(f"{path}: SHA-256 differs from the pinned {protocol} Mojang archive")
     delta = compare(fixed, preview)
     if (delta["base"]["protocol"], delta["candidate"]["protocol"]) != (2225, 2259):
@@ -113,8 +119,8 @@ def audit(fixed: Path, preview: Path, tsv: Path, projection_cli: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixed", type=Path, help="Mojang 1.26.60 metadata ZIP")
-    parser.add_argument("preview", type=Path, help="Mojang 1.26.70-preview.26 metadata ZIP")
+    parser.add_argument("fixed", type=Path, help="Mojang 1.26.60 or 1.26.65 metadata ZIP")
+    parser.add_argument("preview", type=Path, help="Mojang 1.26.70 or 1.26.70-preview.26 metadata ZIP")
     parser.add_argument("--cloudburst-tsv", required=True, type=Path, help="pinned Cloudburst direction inventory")
     parser.add_argument("--projection-cli", required=True, type=Path, help="built replay_backend_projection executable")
     args = parser.parse_args()

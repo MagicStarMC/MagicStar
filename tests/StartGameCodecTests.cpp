@@ -1,6 +1,7 @@
 #include "MagicStar/PacketAdapters/Preview/PreviewStartup.h"
 #include "MagicStar/PacketAdapters/P2168/P2168StartGame.h"
 #include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
+#include "MagicStar/PacketAdapters/P2259/P2259World.h"
 
 #include <stdexcept>
 #include <string>
@@ -174,6 +175,45 @@ void runStartGameCodecTests() {
     const auto definitions_begin = world_begin + fixture.definitions_in_world;
     const auto checksum_begin = world_begin + fixture.before_checksum.size();
     const auto generation = checksum_begin + 8 + 16;
+    {
+      // Stand in for the native digest after exercising the real 98-row NBT reader.
+      detail::StartGameWriter rows;
+      rows.varUInt32(98);
+      for (unsigned i = 0; i < 98; ++i) {
+        rows.string("x");
+        rows.bytes += "\x0a\0\0"s;
+      }
+      rows.bytes.pop_back();
+      rows.byte(8);
+      rows.string("p");
+      rows.string(std::string(72860 - rows.bytes.size() - 4, 'v'));
+      rows.byte(0);
+      const auto digest = [](std::string_view) -> std::optional<std::string> {
+        return "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247";
+      };
+      detail::StartGameSnapshot metadata;
+      for (const auto& base : {source, no_join}) {
+        auto canonical = base;
+        canonical[generation] = 0;
+        canonical.replace(checksum_begin, 8, "\xa2\xc9\xa8\x91\x82\x4d\x9b\x44"s);
+        canonical.replace(definitions_begin, 1, rows.bytes);
+        auto actual = canonical;
+        require(p2259::ProjectWorld(actual, metadata, actual, digest) &&
+                    metadata.entity_unique_id == -65 && metadata.entity_runtime_id == 130 &&
+                    metadata.join.has_value() == (base == source),
+                "the live 2259 projection must retain the player and distinguish successive join layouts");
+        auto expected = base == source ? expected_preview : no_join;
+        expected[generation] = 0;
+        expected.replace(checksum_begin, 8, "\x83\x28\xda\x02\xf3\x0a\xd8\x08"s);
+        expected.replace(definitions_begin, 1, p2259::BlockDefinitions());
+        require(actual == expected && InspectStartGame(actual, WireModel::P2259, layout) == StartGameReadStatus::Read &&
+                    layout.has_join == (base == source) && !layout.managed_chat,
+                "125 native 26.70 definitions and checksum must leave the rest of StartGame intact");
+        require(!p2259::ProjectWorld(canonical, metadata, actual, nullptr) &&
+                    !p2259::ProjectWorld(canonical + 'x', metadata, actual, digest) && actual == expected,
+                "unverified or malformed worlds never replace the last publication");
+      }
+    }
     const auto definitions = "\x02\x01z\x0a\x00\x01\x01x\x01\x00\x01" "a\x0a\x00\x00"s;
     const auto with_target_world = [&](std::string body) {
       body[generation] = 0;

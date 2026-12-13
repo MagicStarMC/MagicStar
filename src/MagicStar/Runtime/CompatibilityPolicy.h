@@ -34,7 +34,7 @@ struct CompatibilityPolicy {
 private:
     [[nodiscard]] static constexpr bool supports126(int protocol) noexcept {
         return protocol == 924 || protocol == 944 || protocol == 975 || protocol == 1001 ||
-               protocol == 2168 || protocol == 2193;
+               protocol == 2168 || protocol == 2193 || protocol == 2259;
     }
 };
 

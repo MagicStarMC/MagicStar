@@ -131,6 +131,15 @@ were checked against native BDS and the [AllayMC/BedrockData](https://github.com
 block-state catalogues ([CC0-1.0](https://github.com/AllayMC/BedrockData/blob/5d5e8cfe2cdf404aedcd5f95596da01cc0ccda7f/LICENSE)).
 The tables do not incorporate upstream implementation code.
 
+## Bedrock 26.70 block data
+
+`P2259TerrainData.h` and `P2259DefinitionData.h` are generated from
+[CloudburstMC/Data 26.60](https://github.com/CloudburstMC/Data/tree/0021592b1a4253528bad1e1d8b537e306e097557)
+and [26.70](https://github.com/CloudburstMC/Data/tree/9a8789872e1d6137a301b190b453cb3b358eff6d).
+Attribution to CloudburstMC/Data contributors under [Apache-2.0](licenses/CloudburstMC-Data-APACHE-2.0.txt).
+The generators select changed hashed block states, apply terrain-only substitutions, and
+encode `data_driven_blocks.nbt` as network NBT with shared component lists.
+
 ## JSPrismarine item and entity registry data
 
 `P2193ItemRegistryData.h` uses item order and network IDs from

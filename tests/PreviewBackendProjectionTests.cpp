@@ -1,3 +1,5 @@
+#include "MagicStar/PacketAdapters/P2259/P2259Routes.h"
+#include "MagicStar/PacketAdapters/P2259/P2259Terrain.h"
 #include "MagicStar/PacketAdapters/Preview/PreviewBackendProjection.h"
 
 #include <array>
@@ -47,6 +49,142 @@ void checkNegotiationOwnership() {
     const auto responseAsInput = ProjectPacket({C2S, kToFixed, 143}, previewSettings, output);
     require(responseAsInput.route == PacketRoute::UnsupportedDirection && !responseAsInput.body && output == "keep",
             "network settings have no client-to-server body projection");
+}
+
+void check2259Routes() {
+    using p2259::Ingress;
+    auto output = "keep"s;
+    for (const PacketId id : {4, 8, 69, 84, 115, 323, 340}) {
+        require(p2259::BootstrapRequest(id) && p2259::ProjectRequest(id, {}, output) == Ingress::Original &&
+                    output == "keep",
+                "bootstrap requests retain the native body");
+    }
+    require(!p2259::BootstrapRequest(1) && !p2259::BootstrapRequest(193) &&
+                p2259::ProjectRequest(1, {}, output) == Ingress::Discard &&
+                p2259::ProjectRequest(193, "\0\0\x08\xd3"sv, output) == Ingress::Discard &&
+                p2259::ProjectRequest(193, "\0\0\x08\xb1"sv, output) == Ingress::Discard && output == "keep",
+            "login and network negotiation stay outside ordinary requests even for a matching protocol");
+    require(p2259::SharedServerPacket(2) && p2259::SharedServerPacket(351) &&
+                !p2259::SharedServerPacket(77) && !p2259::SharedServerPacket(85) &&
+                !p2259::SharedServerPacket(143) && !p2259::SharedServerPacket(166) &&
+                !p2259::SharedServerPacket(1023),
+            "only shared server packets may bypass the outbound adapter");
+    require(!p2259::BootstrapRequest(47) && !p2259::BootstrapRequest(1023) &&
+                p2259::ProjectRequest(47, "\1\0\0"sv, output) == Ingress::Original &&
+                p2259::ProjectRequest(58, {}, output) == Ingress::Discard &&
+                p2259::ProjectRequest(85, "\3srv\xbc\x4a\1\0\0"sv, output) == Ingress::Discard &&
+                p2259::ProjectRequest(1023, {}, output) == Ingress::Discard && output == "keep",
+            "ordinary shared requests pass through while server-only and unknown packets stay out");
+
+    for (const PacketId id : {21, 58, 110, 136, 172, 174})
+        require(!p2259::SharedServerPacket(id), "terrain and native blobs must not bypass palette projection");
+    require(p2259::BootstrapRequest(129) && !p2259::BootstrapRequest(135) &&
+                p2259::ProjectRequest(129, "\1"sv, output) == Ingress::Projected && output == "\0"sv &&
+                p2259::ProjectRequest(129, "\2"sv, output) == Ingress::Discard &&
+                p2259::ProjectRequest(129, {}, output) == Ingress::Discard &&
+                p2259::ProjectRequest(135, {}, output) == Ingress::Discard && output == "\0"sv,
+            "projected terrain never advertises native blob caching");
+    constexpr auto chat = "\0\1\1\3Bob\2Hi\0\0\0"sv;
+    require(p2259::ProjectRequest(9, chat, output) == Ingress::Projected && output == chat &&
+                ProjectPacket({S2C, kToPreview, 9}, chat, output) && output == chat &&
+                p2259::ProjectRequest(361, chat, output) == Ingress::Discard && output == chat,
+            "ordinary chat is bidirectional without interpreting managed chat as plaintext");
+    const auto editor = "\0\x2a"s + std::string(10, '\0');
+    require(p2259::ProjectRequest(78, editor + '\0', output) == Ingress::Projected && output == editor,
+            "2259 command block updates lose only the disabled preview flag on their way to 2225");
+    require(p2259::ProjectRequest(78, editor, output) == Ingress::Discard &&
+                p2259::ProjectRequest(78, editor + '\1', output) == Ingress::Discard && output == editor,
+            "wrong-layout and unrepresentable command block updates preserve the prior output");
+}
+
+void check2259CommandAndMovement() {
+    using p2259::Ingress;
+    auto output = "keep"s;
+    const auto fields = "\1x\6player"s + std::string(26, '\0');
+    const auto latest = fields + "\6latest";
+    require(p2259::ProjectRequest(77, latest, output) == Ingress::Original &&
+                p2259::ProjectRequest(77, fields + "\7initial", output) == Ingress::Original && output == "keep",
+            "the receiving server selects latest and handles known explicit command versions");
+    require(p2259::ProjectRequest(77, latest + '\0', output) == Ingress::Discard &&
+                p2259::ProjectRequest(77, fields + "\6lates", output) == Ingress::Discard &&
+                p2259::ProjectRequest(77, fields + "\6future", output) == Ingress::Discard && output == "keep",
+            "malformed latest and unverified command versions cannot pass through");
+
+    // Eighteen seven-bit groups put actor flags 130 and 131 in bits 4 and 5 of the last group.
+    const auto prefix = std::string(18, '\x80');
+    const auto movement = std::string(48, '\0') + "\2\0"s;
+    require(p2259::ProjectRequest(322, prefix + '\x10' + movement, output) == Ingress::Original &&
+                p2259::ProjectRequest(322, prefix + '\x20' + movement, output) == Ingress::Discard &&
+                p2259::ProjectRequest(322, prefix + '\x10', output) == Ingress::Discard && output == "keep",
+            "movement prediction accepts the last shared actor flag and rejects extra flags or a missing body");
+}
+
+void check2259Terrain() {
+    using p2259::ProjectTerrain;
+    constexpr std::uint32_t scaffold = 0x94e65d0fU, bottomFalse = 0x18f0eed1U;
+    constexpr std::uint32_t powered = 0x558fbcfeU, unlocked = 0xbdc7ef11U;
+    constexpr std::uint32_t discPress = 0xa3104205U, jukebox = 0x5fb247a6U;
+    const auto block = [](std::uint32_t id) {
+        auto bytes = "\1\3\5"s;
+        wire::appendVarUInt32(bytes, id);
+        return bytes;
+    };
+    auto output = "keep"s;
+    const auto update = block(scaffold) + "\3\0"s;
+    require(ProjectTerrain(21, update, output) && output == block(bottomFalse) + "\3\0"s &&
+                ProjectTerrain(110, block(powered) + "\3\0\5\6"s, output) && output == block(unlocked) + "\3\0\5\6"s,
+            "single and synced block updates retain signed positions, flags, layers and entity fields");
+    const auto layers = [&](std::uint32_t first, std::uint32_t second) {
+        return "\2\4\6\1"s + block(first) + "\3\2\1\1"s + block(second) + "\1\2\3"s;
+    };
+    output = layers(discPress, 0x27e06abfU);
+    require(ProjectTerrain(172, output, output) && output == layers(jukebox, 0xe672e56cU) &&
+                ProjectTerrain(21, block(jukebox) + "\0\0"s, output) && output == block(jukebox) + "\0\0"s,
+            "both subchunk update layers use the terrain palette and shared IDs stay unchanged");
+
+    const auto storage = [](std::uint32_t id) {
+        auto bytes = "\x09\1\0\1"s;
+        wire::appendVarUInt32(bytes, (id << 1) ^ (0U - (id >> 31)));
+        return bytes;
+    };
+    const auto framed = [](const std::string& payload) {
+        std::string bytes;
+        wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(payload.size()));
+        return bytes + payload;
+    };
+    const auto request = "\0\0\0\0\1\1\0\0\1\x7f"s;
+    const auto level = "\0\0\0\1\0\0\0"s;
+    for (const char flag : {'\0', '\1'}) {
+        output = request + flag;
+        require(ProjectTerrain(58, output, output) && output == request + flag &&
+                    ProjectTerrain(58, level + framed(storage(scaffold) + "tail") + flag, output) &&
+                    output == level + framed(storage(bottomFalse) + "tail") + flag,
+                "request-mode and inline chunks preserve both biome-update flag values and the biome tail");
+    }
+    const auto subchunk = std::string(14, '\0') + "\1\0\0\0\1\1"s;
+    auto height = "\1\1"s;
+    for (char row = 0; row < 16; ++row) height += '\x10' + std::string(16, row);
+    const auto maps = height + height + '\0';
+    output = subchunk + framed(storage(powered) + "nbt") + maps;
+    require(ProjectTerrain(174, output, output) && output == subchunk + framed(storage(unlocked) + "nbt") + maps,
+            "subchunks keep both length-prefixed height maps and the block-entity suffix");
+
+    output = "keep";
+    require(!ProjectTerrain(21, block(bottomFalse) + "\0\0"s, output) && !ProjectTerrain(21, update + '\0', output) &&
+                !ProjectTerrain(110, update, output) && !ProjectTerrain(172, layers(scaffold, bottomFalse), output) &&
+                !ProjectTerrain(58, request, output) && !ProjectTerrain(58, request + '\2', output) &&
+                !ProjectTerrain(58, level + framed(storage(scaffold)) + '\0', output) &&
+                !ProjectTerrain(58, "\0\0\0\0\0\1\0\0\0"sv, output) &&
+                !ProjectTerrain(174, subchunk + framed(storage(powered)) + maps.substr(1), output) &&
+                !ProjectTerrain(174, subchunk + framed(storage(bottomFalse)) + maps, output) &&
+                !ProjectTerrain(175, {}, output) && output == "keep",
+            "reject unknown source IDs, partial layers, invalid flags, missing tails, cached and malformed chunks atomically");
+
+    // This source's four-byte signed ID grows to five bytes. Its target just fits before the final flag.
+    auto payload = storage(0x07d89310U);
+    payload.resize(kP2225ChunkBodyBudget - level.size() - 4 - 1, '\0');
+    require(!ProjectTerrain(58, level + framed(payload) + '\1', output) && output == "keep",
+            "reserve the biome-update flag within the target budget");
 }
 
 void checkRouteCategories() {
@@ -216,6 +354,9 @@ void checkThirdSoundBinding() {
 
 void runPreviewBackendProjectionTests() {
     checkNegotiationOwnership();
+    check2259Routes();
+    check2259CommandAndMovement();
+    check2259Terrain();
     checkRouteCategories();
     checkModeledBodies();
     checkTransferProjection(2225);

@@ -440,6 +440,7 @@ void MagicStar::revokeAdmissionsLocked() noexcept {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     mLatestLoginReady.store(false, std::memory_order_release);
     mP2193LoginReady.store(false, std::memory_order_release);
+    mP2259BootstrapReady.store(false, std::memory_order_release);
     mLatestStartGameReady.store(false, std::memory_order_release);
     mP2168BootstrapReady.store(false, std::memory_order_release);
     mP975BootstrapReady.store(false, std::memory_order_release);
@@ -507,6 +508,8 @@ bool MagicStar::IsLatestLoginProtocolReady(int protocol) const {
 
 bool MagicStar::IsLatestWorldProtocolReady(int protocol) const {
   switch (protocol) {
+    case 2259:
+      return mP2259BootstrapReady.load(std::memory_order_acquire);
     case 1001:
       return mLatestLoginReady.load(std::memory_order_acquire) &&
              mLatestStartGameReady.load(std::memory_order_acquire);
@@ -3492,6 +3495,7 @@ bool MagicStar::installHooks() {
         std::scoped_lock lock(mIngressMutex);
         mLatestLoginReady.store(false, std::memory_order_release);
         mP2193LoginReady.store(false, std::memory_order_release);
+        mP2259BootstrapReady.store(false, std::memory_order_release);
         mLatestStartGameReady.store(false, std::memory_order_release);
         mP2168BootstrapReady.store(false, std::memory_order_release);
         mP975BootstrapReady.store(false, std::memory_order_release);
@@ -3517,6 +3521,7 @@ bool MagicStar::installHooks() {
     bool latest_world_verified = false;
     bool p2168_bootstrap_verified = false;
     bool p2193_bootstrap_verified = false;
+    bool p2259_bootstrap_verified = false;
     bool p975_bootstrap_verified = false;
     bool p944_bootstrap_verified = false;
     bool p924_bootstrap_verified = false;
@@ -3531,11 +3536,12 @@ bool MagicStar::installHooks() {
         if (native::DiagnosticRequested("MAGICSTAR_P2168_INITIAL_WORLD_CODEC")) {
             (void)native::probeP2225ToP2168InitialWorld(getSelf());
         }
-        if ((policy.allows(1001) || policy.allows(2168) || policy.allows(2193)) &&
+        if ((policy.allows(1001) || policy.allows(2168) || policy.allows(2193) || policy.allows(2259)) &&
             native::validateP2225BlockRegistry(getSelf())) {
             latest_world_verified = policy.allows(1001) && native::validateP2225ToP1001Startup(getSelf());
             p2168_bootstrap_verified = policy.allows(2168) && native::validateP2225ToP2168Bootstrap(getSelf());
             p2193_bootstrap_verified = policy.allows(2193) && native::validateP2225ToP2193Startup(getSelf());
+            p2259_bootstrap_verified = policy.allows(2259) && native::validateP2225ToP2259Startup();
         }
         p975_bootstrap_verified = policy.allows(975) && native::validateP2225ToP975Bootstrap(getSelf());
         p944_bootstrap_verified = policy.allows(944) && native::validateP2225ToP944Bootstrap(getSelf());
@@ -3546,7 +3552,7 @@ bool MagicStar::installHooks() {
         if ((p121_bootstrap_verified & packet_adapters::kP121UwpProtocols) && !mNativeHooks.installP121WindowsLogin(logger)) {
             p121_bootstrap_verified &= ~packet_adapters::kP121UwpProtocols;
         }
-        if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified ||
+        if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified || p2259_bootstrap_verified ||
             p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified || p121_bootstrap_verified) {
             if (!mNativeHooks.installLegacyLogin(logger) || !mNativeHooks.installLegacyWorld(logger)) return false;
         }
@@ -3565,6 +3571,7 @@ bool MagicStar::installHooks() {
                                 std::memory_order_release);
         mP2193LoginReady.store(shared_hooks_ready && p2193_bootstrap_verified,
                               std::memory_order_release);
+        mP2259BootstrapReady.store(shared_hooks_ready && p2259_bootstrap_verified, std::memory_order_release);
         mLatestStartGameReady.store(shared_hooks_ready && latest_world_verified,
                                    std::memory_order_release);
         mP2168BootstrapReady.store(shared_hooks_ready && p2168_bootstrap_verified,
@@ -3583,7 +3590,7 @@ bool MagicStar::installHooks() {
     logger.info("MagicStar latest_login stage={}", stage(1001, IsLatestLoginProtocolReady(1001)));
     logger.info("MagicStar latest_start_game stage={}", stage(1001, IsLatestWorldProtocolReady(1001)));
     logger.info("MagicStar p2193_login stage={}", stage(2193, IsLatestLoginProtocolReady(2193)));
-    for (const int protocol : {975, 944, 924, 2168}) {
+    for (const int protocol : {975, 944, 924, 2168, 2259}) {
         logger.info("MagicStar p{}_bootstrap stage={}", protocol, stage(protocol, IsLatestWorldProtocolReady(protocol)));
     }
     for (const auto protocol : packet_adapters::kP121SupportedProtocols) {
