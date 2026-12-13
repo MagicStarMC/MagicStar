@@ -1,6 +1,7 @@
 #include "MagicStar/PacketAdapters/P2259/P2259Routes.h"
 #include "MagicStar/PacketAdapters/P2259/P2259Terrain.h"
 #include "MagicStar/PacketAdapters/Preview/PreviewBackendProjection.h"
+#include "MagicStar/PacketAdapters/Preview/PreviewInventoryInput.h"
 
 #include <array>
 #include <stdexcept>
@@ -124,6 +125,72 @@ void check2259Terrain() {
     constexpr std::uint32_t scaffold = 0x94e65d0fU, bottomFalse = 0x18f0eed1U;
     constexpr std::uint32_t powered = 0x558fbcfeU, unlocked = 0xbdc7ef11U;
     constexpr std::uint32_t discPress = 0xa3104205U, jukebox = 0x5fb247a6U;
+    const auto click = [](std::uint32_t hash) {
+        auto use = "\0\1\2\4\6\1\0\0"s + std::string(32, '\0');
+        wire::appendVarUInt32(use, hash);
+        return use + "\1\1"s;
+    };
+    const auto embedded = [&](std::uint32_t hash) {
+        return std::string(32, '\0') + "\1\104\1\0\0"s + std::string(21, '\0') + "\1\0\0\0"s +
+               click(hash) + std::string(32, '\0');
+    };
+    for (const auto& row : packet_adapters::detail::kP2259TerrainReplacements) {
+        const auto client = row.target;
+        const auto native = client == jukebox ? jukebox : row.source;
+        std::string converted;
+        const auto header = "\0\0\2\0"s;
+        require(p2259::ProjectRequest(30, header + click(client), converted) == p2259::Ingress::Projected &&
+                converted == header + click(native), "2259 standalone click must restore the backend block ID");
+        require(p2259::ProjectRequest(144, embedded(client), converted) == p2259::Ingress::Projected &&
+                converted == embedded(native), "2259 embedded click must restore the backend block ID");
+        using namespace preview_ingress;
+        InventoryInputLayout layout;
+        converted = header + click(client);
+        require(ProjectInventoryInput(converted, InventoryPacket::Transaction, WireModel::P2259,
+                                      WireModel::P2225, converted, layout) &&
+                converted == header + click(native) && layout.transaction && layout.transaction->block &&
+                layout.transaction->block->id == native && layout.transaction->bytes == converted.size() &&
+                layout.transaction->block->offset + layout.transaction->block->length + 2 == converted.size(),
+                "projected block layout must describe output after a variable-width change, including in-place");
+        // A second embedded action starts immediately after the resized transaction and its presence bit.
+        const auto withStack = [&](std::uint32_t hash) {
+            auto input = embedded(hash);
+            input.replace(32, 2, "\2\104\110"sv);
+            input.replace(input.size() - 32, 1, "\1\1\1\21\23\0\0\0\0\0"sv);
+            return input;
+        };
+        const auto expected = withStack(native);
+        require(ProjectInventoryInput(withStack(client), InventoryPacket::PlayerAuthInput, WireModel::P2259,
+                                      WireModel::P2225, converted, layout) &&
+                converted == expected && layout.transaction && layout.transaction->block &&
+                layout.transaction->block->id == native &&
+                layout.transaction->offset + layout.transaction->bytes + 1 == layout.requests.request_offset &&
+                layout.requests.request_offset + layout.requests.request_bytes == converted.size() - 31,
+                "a following embedded stack must stay aligned after the projected ID changes width");
+        auto air = header + click(client);
+        air[4] = 2;
+        require(p2259::ProjectRequest(30, air, converted) == p2259::Ingress::Projected &&
+                converted == air, "click-air placeholder has no block identity");
+    }
+    {
+        using namespace preview_ingress;
+        // A 4-byte p2259 ID becomes a 5-byte p2225 ID. Pad one legacy slot up to the exact limit.
+        const auto use = click(0x00e7420cU);
+        auto full = "\0\1\1\0"s;
+        const auto padding = static_cast<std::uint32_t>(kTransactionBodyBudget - use.size() - 9);
+        wire::appendVarUInt32(full, padding);
+        full.append(padding, '\0');
+        full += "\2\0"s + use;
+        InventoryInputLayout layout;
+        auto converted = "keep"s;
+        require(full.size() == kTransactionBodyBudget &&
+                InspectInventoryInput(full, InventoryPacket::Transaction, WireModel::P2259, layout) &&
+                ProjectInventoryInput(full, InventoryPacket::Transaction, WireModel::P2259, WireModel::P2225,
+                                      converted, layout).disposition == BodyDisposition::CapacityExceeded &&
+                converted == "keep" && layout.transaction && layout.transaction->block &&
+                layout.transaction->block->id == 0x00e7420cU && layout.transaction->bytes == full.size(),
+                "growing a block ID past the target budget cannot publish bytes or a partial layout");
+    }
     const auto block = [](std::uint32_t id) {
         auto bytes = "\1\3\5"s;
         wire::appendVarUInt32(bytes, id);

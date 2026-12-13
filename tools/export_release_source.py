@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +14,7 @@ PUBLIC_FILES = {
     'manifest.json', 'lip.toml', 'tooth.json', 'xmake.lua', 'assets/magicstar-icon.png',
 }
 README_ART = {'assets/readme/magicstar-cover.jpg', 'assets/readme/magicstar-single-port.jpg'}
+LEGACY_PROFILES = {'2632', '2640', '2651'}
 PUBLIC_DIRECTORIES = {'config', 'docs', 'licenses', 'src', 'tests', 'tools'}
 PUBLIC_SUFFIXES = {'.cpp', '.go', '.gradle', '.h', '.hpp', '.json', '.lua', '.md', '.mod',
                    '.ps1', '.py', '.sum', '.toml', '.tsv', '.txt'}
@@ -36,12 +37,45 @@ def git(*args):
 
 def public_file(name):
     path = PurePosixPath(name)
+    if path.parts[:1] == ('backends',):
+        if any(part.startswith('.') or part in {'build', 'bin', '__pycache__', 'runtime'}
+               for part in path.parts):
+            return False
+        if name == 'backends/package.py':
+            return True
+        if path.parts[1:2] == ('tests',):
+            return path.suffix in {'.cpp', '.h'}
+        if len(path.parts) < 3 or path.parts[1] not in LEGACY_PROFILES | {'common'}:
+            return False
+        return (path.parts[2] == 'src' and path.suffix in {'.cpp', '.h', '.hpp'}) or (
+            path.parts[1] in LEGACY_PROFILES and '/'.join(path.parts[2:]) in {
+                'config/backend-image.json', 'config/backend-profile.lua',
+                'manifest.json', 'tooth.json', 'xmake.lua',
+            })
     return name in REQUIRED_CONTENTS or name in README_ART or (
         len(path.parts) > 1
         and path.parts[0] in PUBLIC_DIRECTORIES
         and not any(part.startswith('.') or part in {'build', 'bin', '__pycache__'} for part in path.parts)
         and path.suffix in PUBLIC_SUFFIXES
     )
+
+
+def path_groups(files, budget=20000):
+    """Keep the Windows command line below 32K characters, including quoting."""
+    group = []
+    length = 0
+    for path in files:
+        # A Windows command line is UTF-16. Count escaping and separators too.
+        cost = len(path.encode('utf-16-le')) // 2 + path.count('"') + 3
+        if cost > budget:
+            raise ValueError(f'Path is too long to export: {path}')
+        if length + cost > budget:
+            yield group
+            group, length = [], 0
+        group.append(path)
+        length += cost
+    if group:
+        yield group
 
 
 def archive(commit):
@@ -56,7 +90,18 @@ def archive(commit):
             if not metadata.startswith((b'100644 blob ', b'100755 blob ')):
                 raise ValueError(f'Public path must be a regular file: {path}')
             files.append(path)
-    payload = git('archive', '--format=zip', revision, '--', *files)
+    merged = BytesIO()
+    with ZipFile(merged, 'w', compression=ZIP_DEFLATED) as result:
+        result.comment = revision.encode('ascii')
+        for group in path_groups(files):
+            raw = git('--literal-pathspecs', 'archive', '--format=zip', revision, '--', *group)
+            with ZipFile(BytesIO(raw)) as part:
+                members = [entry for entry in part.infolist() if not entry.is_dir()]
+                if sorted(entry.filename for entry in members) != sorted(group):
+                    raise ValueError('Archive chunk differs from the reviewed path list')
+                for entry in members:
+                    result.writestr(entry, part.read(entry), compress_type=ZIP_DEFLATED)
+    payload = merged.getvalue()
     with ZipFile(BytesIO(payload)) as bundle:
         entries = {entry.filename for entry in bundle.infolist() if not entry.is_dir()}
         if entries != set(files):

@@ -8,6 +8,8 @@
 #    include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 #    include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
 #    include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168BossEvent.h"
+#    include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225PlayerAuthInput.h"
@@ -100,6 +102,41 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001Ingress(
   }
 
   if (!worldReady || !authenticated || runtime == 0) return DataStatus::NoData;
+  if (route == Route::BodyConversion) {
+    // Diagnostics may span a MiB. Parse outside the shared lock and reselect the
+    // same authenticated world before publishing; record may no longer exist.
+    lock.unlock();
+    const bool valid = packet_adapters::ConvertP1001RequestBody(packetId, body, converted);
+    if (valid) converted.insert(0, frame, 0, offset);
+    lock.lock();
+    if (!valid) return discard();
+    const auto* active = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
+    if (!active || !mLatestStartGameReady.load(std::memory_order_acquire) ||
+        !active->startGameForwarded || active->startGameRuntimeId != runtime ||
+        !mSessions.isAuthenticated(active->identity.ownerKey, active->identity.connectionToken, 1001))
+      return DataStatus::NoData;
+    frame.swap(converted);
+    return DataStatus::HasData;
+  }
+  if (route == Route::BoundPlayer) {
+    if (!record.authenticated_player || record.authenticated_player->runtime_id != runtime) return discard();
+    const auto player = *record.authenticated_player;
+    const auto unique = record.startGamePlayerUniqueId;
+    lock.unlock();
+    const bool valid = packetId == 74
+        ? unique && packet_adapters::ConvertP2168BossEventToP2225(body, *unique, converted)
+        : body.size() >= 16 && packet_adapters::detail::p2225RosterPackUuid(body.substr(0, 16)) == player.uuid &&
+          packet_adapters::ConvertP975PlayerSkinToP2225(body, converted) ==
+              packet_adapters::P975PresentationStatus::kConverted;
+    lock.lock();
+    auto* active = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
+    if (!valid || !active || active->authenticated_player != player || active->startGamePlayerUniqueId != unique ||
+        active->startGameRuntimeId != runtime || !mSessions.isAuthenticated(
+            active->identity.ownerKey, active->identity.connectionToken, 1001)) return discard();
+    converted.insert(0, frame, 0, offset);
+    frame.swap(converted);
+    return DataStatus::HasData;
+  }
   if (route == Route::Gameplay) {
     return packet_adapters::ValidateP1001GameplayRequest(packetId, frame, body, runtime)
         ? DataStatus::HasData : discard();

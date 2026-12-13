@@ -1,0 +1,54 @@
+{
+  "format_uuid": "bb4be0b4-9fd8-4fb4-9aa9-54d5f974f001",
+  "format_version": 3,
+  "info": {
+    "avatar_url": "",
+    "description": "RakNet compatibility for Bedrock protocol 2225 on LeviLamina 26.51.9. Check the release notes for validation scope.",
+    "name": "MagicStar",
+    "tags": [
+      "platform:levilamina",
+      "type:mod",
+      "protocol:2193"
+    ]
+  },
+  "tooth": "github.com/MagicStarMC/MagicStar",
+  "variants": [
+    {
+      "assets": [
+        {
+          "placements": [
+            {
+              "dest": "plugins/MagicStar/",
+              "src": "MagicStar/",
+              "type": "dir"
+            }
+          ],
+          "type": "zip",
+          "urls": [
+            "https://{{tooth}}/releases/download/v{{version}}/MagicStar-{{version}}-LL-26.51.9-windows-x64.zip"
+          ]
+        }
+      ],
+      "dependencies": {
+        "github.com/LiteLDev/LeviLamina": "26.51.9",
+        "github.com/LiteLDev/bds": "1.26.51",
+        "github.com/LiteLDev/bedrock-runtime-data": "26.51.1-server.12"
+      },
+      "label": "server",
+      "platform": "win-x64",
+      "preserve_files": [],
+      "remove_files": [],
+      "scripts": {
+        "install": [],
+        "post_install": [],
+        "post_pack": [],
+        "post_uninstall": [],
+        "pre_install": [],
+        "pre_pack": [],
+        "pre_uninstall": [],
+        "uninstall": []
+      }
+    }
+  ],
+  "version": "0.3.0-rc.1"
+}

@@ -20,7 +20,7 @@ void MagicStar::onPlayerConnect(ll::event::PlayerConnectEvent& event) {
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto selected = SelectLatestConnection(event.networkIdentifier());
     std::optional<AuthenticatedPlayerIdentity> authenticatedPlayer;
-    if ((UsesLegacyWorldIdentity(selected.protocol) &&
+    if (((UsesLegacyWorldIdentity(selected.protocol) || selected.protocol == 1001) &&
          selected.disposition == LatestStartGameDisposition::Convert) ||
         (selected.protocol == 2193 &&
          selected.disposition == LatestStartGameDisposition::Joining)) {
@@ -56,7 +56,11 @@ void MagicStar::PublishLatestPlayerConnect(
         (session->protocol == ProtocolRegistry::kCanonicalProtocol ||
          session->protocol == 1001) &&
         (selected.protocol == 0 || selected.protocol == session->protocol)) {
-      (void)mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken);
+      if (mSessions.markAuthenticated(identity.ownerKey, identity.connectionToken) &&
+          selected.protocol == 1001 && current.record && player &&
+          (!current.record->authenticated_player || current.record->authenticated_player == player)) {
+        current.record->authenticated_player = std::move(player);
+      }
     }
     return;
   }

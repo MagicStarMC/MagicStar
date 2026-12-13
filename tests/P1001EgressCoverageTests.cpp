@@ -1,4 +1,6 @@
 #include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
+#include "MagicStar/PacketAdapters/Common/LegacyScoreboard.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMap.h"
 
 #include <stdexcept>
 #include <string>
@@ -18,6 +20,58 @@ void runP1001EgressCoverageTests() {
     using namespace packet_adapters;
     using Route = P1001NotificationRoute;
     using Status = P1001NotificationStatus;
+    {
+        std::vector<std::string> groups;
+        using namespace std::string_literals;
+        const auto change = "\3\20changefakeplayer\16\4test\5\0\0\0\1A"s;
+        const auto remove = "\0\6remove\16\1\4test"s;
+        requireP1001Egress(ProjectLegacyScores("\3"s + change + remove + change, groups) &&
+            groups.size() == 3 && groups[0] == "\0\1\16\4test\5\0\0\0\3\1A"sv &&
+            groups[1] == "\1\1\16\4test\0\0\0\0"sv && groups[2] == groups[0],
+            "mixed scoreboard updates preserve order");
+        requireP1001Egress(!ProjectLegacyScores("\2"s + change, groups) && groups.size() == 3,
+            "truncated batch must not publish the first score");
+        std::string body;
+        requireP1001Egress(ProjectLegacyScoreIdentities("\0\1\16\1\124"sv, body) &&
+            body == "\0\1\16\124"sv && !ProjectLegacyScoreIdentities("\0\1\16\0"sv, body),
+            "score identity removes presence bit, requires ID on register");
+        requireP1001Egress(ProjectLegacyMap(1001, "\2"s + std::string(14, 0), body) &&
+            body == "\2\0\0\0\0\0\0"sv, "empty map flags");
+        const auto texture = "\2\0\0\0\0\0\0\1\3\0\0\1\2\1\2\1\0\1\0\1\1\0\0\1\0"sv;
+        requireP1001Egress(ProjectLegacyMap(819, texture, body) &&
+            body == "\2\2\0\0\0\0\0\3\2\2\0\0\1\1"sv &&
+            !ProjectLegacyMap(819, texture.substr(0, texture.size() - 1), body),
+            "legacy pixel colour and texture flags");
+        const auto prior = body;
+        auto badTexture = std::string(texture);
+        badTexture[12] = 4;  // 2 x 1 area with only one pixel.
+        requireP1001Egress(!ProjectLegacyMap(819, badTexture, body) && body == prior,
+            "a texture must cover exactly its declared pixel area");
+        badTexture = texture;
+        badTexture[16] = 1;  // Negative X offset.
+        requireP1001Egress(!ProjectLegacyMap(819, badTexture, body) && body == prior,
+            "reject texture outside the 128x128 map without publishing a partial body");
+        badTexture.replace(16, 1, "\x80\x02"sv);  // X=128 with width 1.
+        requireP1001Egress(!ProjectLegacyMap(819, badTexture, body) && body == prior,
+            "a map update cannot overrun the right edge");
+        badTexture.replace(16, 2, "\xfe\x01"sv);
+        requireP1001Egress(ProjectLegacyMap(819, badTexture, body) &&
+            body == "\2\2\0\0\0\0\0\3\2\2\xfe\x01\0\1\1"sv, "allow the final map column");
+        const auto tracked = "\2\0\0\0\0\0\0\1\3\1\1\1\0\0\0\0\1\2\1\4\0\0\0\0\0\0"sv;
+        requireP1001Egress(ProjectLegacyMap(944, tracked, body) &&
+            body == "\2\4\0\0\0\0\0\3\1\1\0\0\0\2\1\4\0"sv &&
+            ProjectLegacyMap(924, tracked, body) &&
+            body == "\2\4\0\0\0\0\0\3\1\1\0\0\0\2\xff\xff\xff\xff\x0f\4\0"sv,
+            "only pre-944 tracked blocks encode negative Y as unsigned");
+        requireP1001Egress(ProjectLegacyScores("\2"s + change + change, groups) &&
+            groups.size() == 1 && groups[0] == "\0\2\16\4test\5\0\0\0\3\1A\16\4test\5\0\0\0\3\1A"sv,
+            "adjacent updates use a single scoreboard packet");
+        const auto saved = groups;
+        auto mixed = "\3"s + change + remove + change;
+        for (std::size_t end = 0; end < mixed.size(); ++end)
+            requireP1001Egress(!ProjectLegacyScores(std::string_view(mixed).substr(0, end), groups) &&
+                groups == saved, "truncated mixed scores cannot publish a partial group");
+    }
     const auto check = [](std::uint32_t id, std::string_view source, Status expected,
                           std::string_view projected = "sentinel") {
         std::string output = "sentinel";
@@ -29,9 +83,30 @@ void runP1001EgressCoverageTests() {
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Omit, "absent or disabled retail notification");
     for (const auto id : {76U, 82U, 83U, 180U, 338U})
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Bootstrap, "bootstrap ordering");
-    for (const auto id : {12U, 25U, 27U, 32U, 46U, 47U, 56U, 74U, 81U, 85U, 93U, 123U, 124U, 177U, 190U})
+    for (const auto id : {12U, 25U, 27U, 32U, 38U, 46U, 47U, 56U, 74U, 80U, 81U, 85U, 93U, 123U,
+                          124U, 164U, 177U, 190U, 325U, 326U})
         requireP1001Egress(ClassifyP1001Notification(id) == Route::Play, "authenticated play route required");
     requireP1001Egress(ClassifyP1001Notification(352) == Route::Unrouted, "retain existing RecordStarted handling");
+    check(38, "\0\0\1"sv, Status::Converted, "\0\0\2"sv);
+    check(80, ""sv, Status::Omitted);
+    check(164, "\21cleardebugmarkers\0"sv, Status::Converted, "\21cleardebugmarkers"sv);
+    {
+        using namespace std::string_literals;
+        const auto add = "\22adddebugmarkercube"s;
+        const auto marker = "\1x"s + std::string(12, '\0');
+        const auto duration = std::string(8, '\0');
+        check(164, add + '\1' + marker + "\xff\0\xff\0"s + duration, Status::Converted,
+              add + marker + "\0\0\x80\x3f\0\0\0\0\0\0\x80\x3f\0\0\0\0"s + duration);
+        check(164, add + "\1\x81\x20"s + std::string(4097 + 24, '\0'), Status::Rejected);
+    }
+    check(325, "\0\0\2\16setintoverride\52\0\0\0"sv, Status::Converted, "\0\0\2\52\0\0\0"sv);
+    check(325, "\0\0\3\20setfloatoverride\0\0\x80\x7f"sv, Status::Rejected);
+    check(325, "\0\0\3\20setfloatoverride\0\0\x80\x3f"sv, Status::Converted, "\0\0\3\0\0\x80\x3f"sv);
+    check(326, "\16\1\2"sv, Status::Converted, "\1\0\0\0\16"sv);
+    check(326, "\16\0\2"sv, Status::Rejected);
+    check(326, "\16\0\0\0\0\0\0\0\0\xc0\x7f\0\0\0\0"sv, Status::Rejected);
+    check(326, "\16\0\0\0\0\0\0\0\0\x80\x3f\0\0\0\0"sv, Status::Converted,
+        "\0\0\0\0\16\0\0\0\0\0\0\x80\x3f\0\0\0\0"sv);
 
     auto player = std::string(16, '\0');
     player.append("\1p\x82\x01\0"sv);

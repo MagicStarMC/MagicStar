@@ -80,6 +80,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP975Ingress(
     bool bodyOnly = false;
     bool preserve = false;
     switch (id) {
+    case 34: case 35: case 68: case 97: case 125: case 184: case 185:
+        preserve = true;
+        accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
+        break;
     case 8:
         accepted = ConvertP975ResourcePackResponseFrameToP2225(frame, converted) == ResourcePackConversionStatus::Converted;
         break;

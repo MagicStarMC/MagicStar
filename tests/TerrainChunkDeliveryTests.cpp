@@ -163,6 +163,50 @@ void checkMixedBlockSubmission() {
           "a repeated 2193 submission should invalidate the pair and retain the first receipt");
 }
 
+void checkBlockProjectionIndex() {
+  const auto check = [](const auto& rows, const auto& index) {
+    for (const auto& row : rows)
+      require(FindBlockProjectionRow(index, row.source) == &row, "indexed lookup must find the original row");
+    for (std::uint32_t bucket = 0; bucket < 4096; ++bucket) {
+      for (const auto id : {bucket << 20, (bucket << 20) | 0xfffffU})
+        require(FindBlockProjectionRow(index, id) == FindBlockProjectionRow(rows, id),
+                "indexed lookup must match binary search at both bucket boundaries");
+    }
+  };
+  check(detail::kP944BlockProjectionRows, detail::kP944BlockProjectionIndex);
+  check(detail::kP975BlockProjectionRows, detail::kP975BlockProjectionIndex);
+  check(detail::kP2225BlockProjectionRows, detail::kP2225BlockProjectionIndex);
+  check(detail::kP2168BlockProjectionRows, detail::kP2168BlockProjectionIndex);
+}
+
+void checkFourBitPaletteIndices() {
+  // Exercise every possible pair of indices in each byte lane of the first
+  // and final word. Other slots contain the largest valid index.
+  for (unsigned count = 1; count <= 16; ++count) {
+    auto storage = "\x09\x01\0\x09"s;
+    const auto full = static_cast<char>((count - 1) * 0x11);
+    storage.append(2048, full);
+    wire::appendVarUInt32(storage, count << 1);
+    storage.append(count, '\0');
+    for (auto base : {0U, 2040U}) {
+      for (unsigned lane = 0; lane < 8; ++lane) {
+        auto& byte = storage[4 + base + lane];
+        for (unsigned pair = 0; pair < 256; ++pair) {
+          byte = static_cast<char>(pair);
+          const bool valid = (pair & 15) < count && (pair >> 4) < count;
+          require(NetworkSubChunkView::readPrefix(storage).has_value() == valid,
+                  "validate low and high four-bit indices independently");
+        }
+        byte = full;
+      }
+    }
+    const auto bytes = std::string_view(storage);
+    require(!NetworkSubChunkView::readPrefix(bytes.substr(0, 4 + 2047)) &&
+                !NetworkSubChunkView::readPrefix(bytes.substr(0, bytes.size() - 1)),
+            "truncating the final word or palette must reject a four-bit storage");
+  }
+}
+
 void checkPaletteTargetScratch() {
   constexpr unsigned bits = 5;
   constexpr unsigned per_word = 32 / bits;
@@ -346,6 +390,8 @@ void checkSubChunkLookupBody() {
 }  // namespace
 
 void runTerrainChunkDeliveryTests() {
+  checkBlockProjectionIndex();
+  checkFourBitPaletteIndices();
   checkPaletteTargetScratch();
   checkLegacySubChunkEnvelope();
   checkCachedTerrainProjection();

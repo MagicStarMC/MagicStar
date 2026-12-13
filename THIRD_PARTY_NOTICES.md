@@ -5,6 +5,17 @@ materials identified here retain their respective licenses.
 
 ## Libraries used by the Windows server plugin
 
+The alternative backends use the corresponding SDK and dynamically loaded
+LeviLamina release: [26.32.0](https://github.com/LiteLDev/LeviLamina/tree/v26.32.0),
+[26.40.6](https://github.com/LiteLDev/LeviLamina/tree/v26.40.6) or
+[26.51.9](https://github.com/LiteLDev/LeviLamina/tree/v26.51.9). Refer to the
+specific release for its license and EULA. The plugin does not ship BDS,
+LeviLamina, the preloader or server runtime data. The older compatibility tables
+use the registry and wire-format facts described below. The 26.32 and 26.40
+local test packages additionally require exact native registry or definition
+inputs. These inputs are **not included** in the public source archive or
+distributed under MagicStar's license. See [the backend matrix](docs/backend-candidates.md).
+
 - **LeviLamina 26.60.9** (Copyright 2024 LeviMC). MagicStar uses its SDK and
   dynamically links to `LeviLamina.dll`, which is installed separately. Its
   open-source portions are licensed under LGPLv3. See the

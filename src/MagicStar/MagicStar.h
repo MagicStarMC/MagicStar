@@ -552,7 +552,7 @@ private:
         NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-        std::uint64_t runtimeId, SubClientId recipientSubId
+        P2168StartGameIdentity player, SubClientId recipientSubId
     ) noexcept;
     void observeLatestBlockDefinitions(NetworkIdentifier const&, LatestConnectionSelection const&, StartGamePacket const&) noexcept;
     bool BeginP2168ItemRegistrySend(NetworkIdentifier const&, LatestConnectionSelection const&);

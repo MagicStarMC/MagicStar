@@ -6,7 +6,6 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
-#include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/network/ClientNetworkSystem.h"
 #include "mc/network/LoopbackPacketSender.h"
@@ -94,18 +93,6 @@ void native::sendBroadcast(
         return;
     }
     auto id = packet.getId();
-    const bool legacyCovered = packet_adapters::ClassifyP1001Notification(static_cast<std::uint32_t>(id)) !=
-                                 packet_adapters::P1001NotificationRoute::Unrouted ||
-                         id == MinecraftPacketIds::PlayerList ||
-                         id == MinecraftPacketIds::SetActorData ||
-                         id == MinecraftPacketIds::AddActor ||
-                         id == MinecraftPacketIds::MoveDeltaActor ||
-                         id == MinecraftPacketIds::PlayerEquipment ||
-                         id == MinecraftPacketIds::Animate ||
-                         id == MinecraftPacketIds::PlaySound ||
-                         id == MinecraftPacketIds::ClientboundUpdateSoundData ||
-                         id == MinecraftPacketIds::RecordStarted ||
-                         id == MinecraftPacketIds::NetworkSettings;
     struct Target {
         NetworkIdentifier id;
         SubClientId subId;
@@ -133,9 +120,8 @@ void native::sendBroadcast(
             if (!native::matchesOutboundIdentifierSnapshot(recipient.id, target.id)) return;
             target.selection = plugin.SelectLatestConnection(target.id);
             auto const& selection = target.selection;
-            if (selection.disposition != LatestStartGameDisposition::PassOriginal
-                && (selection.protocol != 1001 || legacyCovered
-                    || selection.disposition != LatestStartGameDisposition::Convert)) { split = true; }
+            // Only the single-send dispatcher owns the per-version packet policy.
+            if (selection.disposition != LatestStartGameDisposition::PassOriginal) split = true;
             terrainBodies.Observe(selection);
         }
     } catch (...) { return; }

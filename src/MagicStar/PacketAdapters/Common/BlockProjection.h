@@ -2,6 +2,8 @@
 #define MAGICSTAR_PACKETADAPTERS_BLOCK_PROJECTION_H_
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -16,6 +18,34 @@ template <typename Rows>
       rows.begin(), rows.end(), source_id,
       [](const auto& row, std::uint32_t id) { return row.source < id; });
   return found != rows.end() && found->source == source_id ? &*found : nullptr;
+}
+
+// A palette lookup only needs the rows with the same 12 high ID bits.
+// The 23,960-row registries currently have at most 16 rows per bucket.
+// Build the boundaries at compile time; small alias tables keep binary search.
+template <typename Row, std::size_t N>
+struct BlockProjectionIndex {
+  static_assert(N <= std::numeric_limits<std::uint16_t>::max());
+  static constexpr unsigned kShift = 20;
+  const std::array<Row, N>& rows;
+  std::array<std::uint16_t, (1U << (32 - kShift)) + 1> offsets{};
+
+  constexpr explicit BlockProjectionIndex(const std::array<Row, N>& sorted) : rows(sorted) {
+    auto* starts = offsets.data();
+    for (const auto& row : sorted) ++starts[(row.source >> kShift) + 1];
+    for (std::size_t i = 1; i < offsets.size(); ++i) starts[i] += starts[i - 1];
+  }
+};
+
+template <typename Row, std::size_t N>
+[[nodiscard]] const Row* FindBlockProjectionRow(
+    const BlockProjectionIndex<Row, N>& index, std::uint32_t source_id) {
+  const auto bucket = source_id >> index.kShift;
+  const auto end = index.offsets[bucket + 1];
+  for (auto i = index.offsets[bucket]; i < end; ++i) {
+    if (index.rows[i].source == source_id) return &index.rows[i];
+  }
+  return nullptr;
 }
 
 // Missing targets include the generated uint64 sentinel above the uint32 range.

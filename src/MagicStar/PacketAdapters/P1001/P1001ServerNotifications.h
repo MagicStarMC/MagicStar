@@ -18,6 +18,8 @@
 #include "MagicStar/PacketAdapters/P2225/P2225TransferReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225UpdateEquipReader.h"
 #include "MagicStar/PacketAdapters/Common/ResourcePackReader.h"
+#include "MagicStar/PacketAdapters/P2193/P2193GearContent.h"
+#include <bit>
 
 #include <limits>
 
@@ -33,6 +35,7 @@ enum class P1001NotificationStatus { Converted, Preserved, Omitted, Rejected };
     case 82: case 83: case 180: case 338:
         return Route::Bootstrap;
     case 12: case 25: case 27: case 28: case 32: case 46: case 47: case 56: case 74:
+    case 38: case 80: case 164: case 325: case 326:
     case 81: case 85: case 93: case 123: case 124: case 142: case 177: case 190:
         return Route::Play;
     case 76:
@@ -177,7 +180,8 @@ namespace detail {
 
 [[nodiscard]] inline P1001NotificationStatus PrepareP1001Notification(
     std::uint32_t id, std::string_view body, std::string& output,
-    std::optional<std::int16_t> (*resolveItem)(std::int16_t) = nullptr) {
+    std::optional<std::int16_t> (*resolveItem)(std::int16_t) = nullptr,
+    bool (*hasItem)(std::string_view) = nullptr) {
     using Status = P1001NotificationStatus;
     const auto preserve = [](bool valid) { return valid ? Status::Preserved : Status::Rejected; };
     switch (id) {
@@ -206,6 +210,17 @@ namespace detail {
         return ValidateP975NativeGameplayBody(id, body) ? Status::Preserved : Status::Omitted;
     case 32:
         return detail::ProjectP1001Armor(body, output);
+    case 38: {
+        detail::PacketCursor cursor(body);
+        cursor.vars(2);
+        const auto prefix = cursor.offset();
+        const auto slots = cursor.var64();
+        if (!cursor.finished() || slots > (UINT64_MAX >> 1)) return Status::Rejected;
+        std::string target(body.substr(0, prefix));
+        binary::appendVarUInt(target, slots << 1);
+        output.swap(target);
+        return Status::Converted;
+    }
     case 46: case 47: {
         detail::PacketCursor cursor(body);
         cursor.byte();
@@ -231,6 +246,14 @@ namespace detail {
     case 76:
         return ConvertP2225AvailableCommandsToP975(body, output) == P975AvailableCommandsConversionStatus::Converted
             ? Status::Converted : Status::Rejected;
+    case 80: {
+        struct AdvertisedItems {
+            bool (*lookup)(std::string_view);
+            bool ContainsName(std::string_view name) const { return lookup && lookup(name); }
+        };
+        return ValidateLegacyUpdateTrade(body, AdvertisedItems{hasItem}, projectP2225BlockNetworkIdToP1001)
+            ? Status::Preserved : Status::Omitted;
+    }
     case 81:
         return detail::ReadP2225MountEquipLayout(body) != detail::P2225MountEquipLayout::Invalid
             ? Status::Preserved : Status::Omitted;
@@ -278,6 +301,64 @@ namespace detail {
     }
     case 180:
         return detail::ProjectP1001DimensionData(body, output);
+    case 164: {
+        detail::PacketCursor cursor(body);
+        const auto type = cursor.readString();
+        std::string target(body.substr(0, cursor.offset()));
+        const auto present = cursor.boolean();
+        if (type == "adddebugmarkercube" && present) {
+            const auto begin = cursor.offset();
+            if (cursor.readString().size() > 4096) return Status::Rejected;
+            for (int i = 0; i < 3; ++i) cursor.finiteFloat();
+            if (!cursor.valid()) return Status::Rejected;
+            target.append(body.substr(begin, cursor.offset() - begin));
+            const auto colour = cursor.little32();
+            for (unsigned shift : {16U, 8U, 0U, 24U}) {
+                const auto bits = std::bit_cast<std::uint32_t>(((colour >> shift) & 255U) / 255.0f);
+                for (unsigned j = 0; j < 32; j += 8) target.push_back(static_cast<char>(bits >> j));
+            }
+            target.append(cursor.readBytes(8));
+        } else if (type != "cleardebugmarkers" || present) return Status::Omitted;
+        if (!cursor.finished()) return Status::Rejected;
+        output.swap(target);
+        return Status::Converted;
+    }
+    case 325: {
+        detail::PacketCursor cursor(body);
+        cursor.var64();
+        cursor.var32();
+        const auto prefix = cursor.offset();
+        const auto type = cursor.var32();
+        constexpr std::string_view names[]{"clearoverrides", "removeoverride", "setintoverride", "setfloatoverride"};
+        if (type > 3 || cursor.readString() != names[type]) return Status::Rejected;
+        std::string target(body.substr(0, prefix));
+        target.push_back(static_cast<char>(type));
+        const auto value = cursor.offset();
+        if (type == 3) cursor.finiteFloat();
+        else if (type == 2) cursor.skip(4);
+        if (!cursor.finished()) return Status::Rejected;
+        target.append(body.substr(value));
+        output.swap(target);
+        return Status::Converted;
+    }
+    case 326: {
+        detail::PacketCursor cursor(body);
+        cursor.var64();
+        const auto actor = body.substr(0, cursor.offset());
+        const auto type = cursor.var32();
+        if (type > 1 || cursor.signed32() != static_cast<std::int32_t>(type)) return Status::Rejected;
+        std::string target(4, '\0');
+        target[0] = static_cast<char>(type);
+        target.append(actor);
+        const auto position = cursor.offset();
+        if (type == 0) {
+            for (int i = 0; i < 3; ++i) cursor.finiteFloat();
+        }
+        if (!cursor.finished()) return Status::Rejected;
+        target.append(body.substr(position));
+        output.swap(target);
+        return Status::Converted;
+    }
     case 190:
         return preserve(ValidateLegacyEditorNetwork(body));
     case 338: {

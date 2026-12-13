@@ -22,3 +22,7 @@ permissions.json
 server.properties
 bedrock_runtime_data
 worlds/
+
+# Local-only work notes and native protocol inputs are not release sources.
+/context.md
+/backends/*/runtime/

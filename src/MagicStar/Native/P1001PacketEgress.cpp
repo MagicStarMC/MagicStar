@@ -73,7 +73,7 @@ void native::SendP1001Packet(
             const auto status = packet_adapters::PrepareP1001Notification(
                 wireId, stream.mBuffer, target, [](std::int16_t item) -> std::optional<std::int16_t> {
                     return native::ResolveNumericItem(item, 0) ? std::optional{item} : std::nullopt;
-                });
+                }, [](std::string_view name) { return native::ResolveNamedItem(name, 0).has_value(); });
             if (!current()) return;
             if (status == Status::Converted || status == Status::Preserved) {
                 packet_adapters::P1001BodyPacket validated(packet, status == Status::Converted

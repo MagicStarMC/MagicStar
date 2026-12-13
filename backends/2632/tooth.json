@@ -1,0 +1,40 @@
+{
+  "format_uuid": "bb4be0b4-9fd8-4fb4-9aa9-54d5f974f001",
+  "format_version": 3,
+  "info": {
+    "avatar_url": "",
+    "description": "Source-only build profile for LeviLamina 26.32.0. No public binary; see docs/backend-candidates.md for required local inputs.",
+    "name": "MagicStar",
+    "tags": [
+      "platform:levilamina",
+      "type:mod",
+      "protocol:1001"
+    ]
+  },
+  "tooth": "github.com/MagicStarMC/MagicStar",
+  "variants": [
+    {
+      "assets": [],
+      "dependencies": {
+        "github.com/LiteLDev/LeviLamina": "26.32.0",
+        "github.com/LiteLDev/bds": "1.26.32",
+        "github.com/LiteLDev/bedrock-runtime-data": "26.32.2-server.4"
+      },
+      "label": "server",
+      "platform": "win-x64",
+      "preserve_files": [],
+      "remove_files": [],
+      "scripts": {
+        "install": [],
+        "post_install": [],
+        "post_pack": [],
+        "post_uninstall": [],
+        "pre_install": [],
+        "pre_pack": [],
+        "pre_uninstall": [],
+        "uninstall": []
+      }
+    }
+  ],
+  "version": "0.3.0-rc.1"
+}
