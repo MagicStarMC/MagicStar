@@ -47,9 +47,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         observation.note(getSelf(), selected.protocol, id, "request_discarded");
         return Status::NoData;
     };
-    const auto route = ClassifyP975ClientPacket(id);
-    if (*header != id || route == P975ClientRoute::Discard || (is924 && IsP944OnlyPacket(id)) ||
-        IsUnavailableEarlyP121Packet(selected.protocol, id)) return discard();
+    const auto route = p121 ? ClassifyP121ClientPacket(selected.protocol, id) : ClassifyP975ClientPacket(id);
+    if (*header != id || route == P975ClientRoute::Discard || (is924 && IsP944OnlyPacket(id))) return discard();
 
     const auto runtime = snapshot.player_runtime_id.value_or(0);
     const auto current = [&]() -> IngressRecord* {
@@ -130,6 +129,11 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         bodyOnly = true;
         accepted = binding && P1001InputNamesPlayer(id, body, runtime) &&
             ConvertP944EquipmentBodyToP2225(body, converted, itemAccess, project) == P975InventoryStatus::Converted;
+        break;
+    case 34:
+        // BlockPickRequest uses signed XYZ even on 898. BDS owns item selection and NBT permissions.
+        preserve = true;
+        accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
         break;
     case 36:
         bodyOnly = is924;

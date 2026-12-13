@@ -5,6 +5,10 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Bedrock 1.21.130–1.21.132 (protocol `898`): fixed disconnection when moving a saddle into a horse's inventory, restored enchanting table options and enabled middle-click block picking.
+
 ## [0.2.1] - 2026-12-12
 
 ### Added

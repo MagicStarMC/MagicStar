@@ -91,6 +91,18 @@ On 2026-12-12, retail clients reported as 1.21.93 and 1.21.131 reached `Player S
 
 On the 0.2.1 configuration build, a local offline `898` probe spawned, received 1,895 items and 32 nonempty subchunks, moved, opened the inventory and ran a command. The same checks passed with the older 1.26 adapters disabled. Putting `898` in `compatibility.disabledProtocols` resulted in an outdated-client response before login.
 
+### Protocol 898 gameplay
+
+On an isolated BDS `1.26.60.6` server with LeviLamina `26.60.9`, the offline protocol `898` Go client reproduced a disconnect on 0.2.1 after opening a tamed horse's inventory and moving a saddle to equipment slot 0. BDS omitted the optional container name on `InventorySlot` (50). The old adapter rejected this update. The new one writes the same unqualified name as the window's inventory snapshot when a regular window has neither a container name nor a storage item.
+
+The development DLL passed four separate runs with strict packet decoding:
+
+- The horse inventory showed the saddle in slot 0, the stack request succeeded and the horse's saddled flag changed. Direct interaction while holding a saddle also succeeded. BDS confirmed the horse had a saddle in both cases.
+- The enchanting table sent three choices. The client selected one by its server-issued recipe ID. After closing the table, a fresh inventory snapshot contained the enchanted diamond pickaxe with the stack ID returned by BDS.
+- A creative-mode `BlockPickRequest` (34) for a gold block put that block in the hotbar. The server confirmed the item independently.
+
+These are protocol tests. The 1.21.131 retail UI and mouse input still need an in-game check on the updated build.
+
 ### 818, 819 and 898 item registry
 
 These clients receive the item registry after login. The same 2,080 vanilla entries can appear in two different orders on 26.60.6. For the second known packet, the adapter reorders the original record views and verifies the whole reconstructed packet against the original SHA-256 before converting it. The two input orders produced byte-identical output for each target, with 1,804 entries for 818, 1,805 for 819 and 1,895 for 898. Changed components and unrecognized packets still fail the pin check.
