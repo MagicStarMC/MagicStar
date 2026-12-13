@@ -117,8 +117,9 @@ void runPreviewStartupTests() {
   checkNetworkSettings();
   checkResourcePackStack();
   const ProtocolRegistry registry;
-  require(!registry.isKnown(static_cast<int>(WireModel::P2259)),
-          "the offline preview model must not enable a native protocol route");
+  constexpr auto protocol = static_cast<int>(WireModel::P2259);
+  require(registry.isKnown(protocol) && registry.isEnabled(protocol) == (registry.canonicalProtocol() == protocol),
+          "a registered 26.70 client still requires an adapter on any other backend");
 }
 
 } // namespace magicstar::tests

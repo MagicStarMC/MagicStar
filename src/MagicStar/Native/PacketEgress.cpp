@@ -154,6 +154,10 @@ static void DispatchSelectedSend(
         return;
     }
     if (!selected.peer) { return; }
+    if (selected.protocol == 2259) {
+        plugin.SendP2259Packet(source, packet, recipientSubId, selected, origin);
+        return;
+    }
     if ((selected.protocol == 975 || UsesP944ItemBinding(selected.protocol)) && (recipientSubId != SubClientId::PrimaryClient ||
                                    packet.mSenderSubId != SubClientId::PrimaryClient)) return;
     if (id == MinecraftPacketIds::NetworkSettings) {

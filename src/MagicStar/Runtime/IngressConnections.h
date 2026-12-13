@@ -21,12 +21,12 @@ enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing 
 }
 
 [[nodiscard]] constexpr bool UsesLegacyWorldIdentity(int protocol) {
-    return protocol == 2168 || protocol == 975 || UsesP944ItemBinding(protocol);
+    return protocol == 2168 || protocol == 975 || protocol == 2259 || UsesP944ItemBinding(protocol);
 }
 
 [[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
     return protocol == 2168 ||
-           ((UsesP944ItemBinding(protocol) || protocol == 975 || protocol == 1001 || protocol == 2193) &&
+           ((UsesLegacyWorldIdentity(protocol) || protocol == 1001 || protocol == 2193) &&
             state != LatestLoginState::None);
 }
 

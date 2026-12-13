@@ -6,7 +6,7 @@
 namespace magicstar {
 namespace {
 
-constexpr std::array<ProtocolDescriptor, 7> kKnownProtocols{{
+constexpr std::array<ProtocolDescriptor, 8> kKnownProtocols{{
     {924, "1.26.0", false},
     {944, "1.26.10", false},
     {975, "1.26.20", false},
@@ -14,6 +14,7 @@ constexpr std::array<ProtocolDescriptor, 7> kKnownProtocols{{
     {2168, "1.26.40", false},
     {2193, "1.26.50", false},
     {2225, "1.26.60", false},
+    {2259, "1.26.70", false},
 }};
 
 } // namespace

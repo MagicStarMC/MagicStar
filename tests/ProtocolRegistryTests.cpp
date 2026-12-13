@@ -17,7 +17,7 @@ void require(bool condition, std::string const& message) {
 
 void testCompatibilityPolicy() {
     using packet_adapters::P121ReadinessBit;
-    constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193};
+    constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193, 2259};
     CompatibilityPolicy policy;
     unsigned all121 = 0;
     for (const int protocol : packet_adapters::kP121SupportedProtocols) {
@@ -35,8 +35,12 @@ void testCompatibilityPolicy() {
                 std::to_string(protocol) + " must not be treated as a legacy adapter");
     }
 
+    policy.disabledProtocols = {2259};
+    require(!policy.allows(2259) && policy.allows(2193) && policy.allows(2168) && policy.allowed121Mask() == all121,
+            "excluding 2259 alone must preserve older adapters");
     policy.disabledProtocols = {818, 2168};
-    require(!policy.allows(818) && !policy.allows(2168) && policy.allows(819) && policy.allows(2193),
+    require(!policy.allows(818) && !policy.allows(2168) && policy.allows(819) && policy.allows(2193) &&
+                policy.allows(2259),
             "individual exclusions must leave other adapters available");
     require(policy.allowed121Mask() == (all121 & ~P121ReadinessBit(818)),
             "individual exclusions must clear only the matching 1.21 bit");
@@ -48,7 +52,7 @@ void testCompatibilityPolicy() {
     require(policy.allows(818) && policy.allows(2168) && policy.allowed121Mask() == all121,
             "an empty exclusion list must restore group defaults");
     policy.enable121 = false;
-    require(policy.allowed121Mask() == 0 && !policy.allows(819) && policy.allows(944),
+    require(policy.allowed121Mask() == 0 && !policy.allows(819) && policy.allows(944) && policy.allows(2259),
             "disabling 1.21 must leave 1.26 available");
     policy.enable121 = true;
     policy.enable126 = false;
@@ -64,7 +68,7 @@ void runProtocolRegistryTests() {
     testCompatibilityPolicy();
     ProtocolRegistry registry;
 
-    constexpr std::array<ProtocolDescriptor, 8> expectedProtocols{{
+    constexpr std::array<ProtocolDescriptor, 9> expectedProtocols{{
         {766, "1.21.50", false},
         {924, "1.26.0", false},
         {944, "1.26.10", false},
@@ -73,6 +77,7 @@ void runProtocolRegistryTests() {
         {2168, "1.26.40", false},
         {2193, "1.26.50", false},
         {2225, "1.26.60", false},
+        {2259, "1.26.70", false},
     }};
     const auto canonical = registry.find(backend::kProtocol);
     require(registry.canonicalProtocol() == backend::kProtocol, "canonical protocol must follow the backend");

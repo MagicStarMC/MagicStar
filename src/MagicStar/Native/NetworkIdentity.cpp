@@ -8,6 +8,14 @@
 namespace magicstar::native {
 
 SessionIdentity sessionIdentity(NetworkIdentifier const& source) {
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+    if (source.mType == NetworkIdentifier::Type::NetherNet) {
+        // WebRTC can switch ICE endpoints during login. BDS addresses the peer by
+        // the tagged NetworkID, while the ingress ledger checks its generation.
+        auto const& id = source.mNetherNetId;
+        return {"nethernet:" + std::to_string(id.index()) + ":" + id.toString(), source.toString()};
+    }
+#endif
     auto endpoint = source.getIPAndPort();
     if (source.mType == NetworkIdentifier::Type::RakNet) {
         auto const& guid = source.mGuid;
@@ -48,7 +56,8 @@ bool matchesSessionIdentity(NetworkIdentifier const& source, const SessionIdenti
     || (defined(MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD) && MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD)
 bool matchesOutboundIdentifierSnapshot(
     NetworkIdentifier const& original, NetworkIdentifier const& snapshot) {
-    if (!snapshot.equalsTypeData(original) || snapshot.getIPAndPort() != original.getIPAndPort())
+    if (!snapshot.equalsTypeData(original)) return false;
+    if (original.mType != NetworkIdentifier::Type::NetherNet && snapshot.getIPAndPort() != original.getIPAndPort())
         return false;
     const auto originalIdentity = sessionIdentity(original);
     const auto snapshotIdentity = sessionIdentity(snapshot);

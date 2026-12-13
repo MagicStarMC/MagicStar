@@ -8,6 +8,8 @@
 #    include "MagicStar/Native/P1219xLoginShape.h"
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
+#    include "MagicStar/PacketAdapters/P2259/P2259Routes.h"
+#    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "ll/api/mod/NativeMod.h"
 #endif
 
@@ -210,6 +212,34 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       lock.unlock();
       RejectLatestIngressSelection(captured);
       return DataStatus::BrokenData;
+    }
+    if (record.protocol == 2259) {
+      using namespace packet_adapters::p2259;
+      if (!header || *header > 0x3ff || *header == 1 || *header == 193) return DataStatus::NoData;
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      const auto current = [&] {
+        const auto* active = FindLegacyWorldRecord(selected.connection_identity, selected);
+        if (!active) return false;
+        if (BootstrapRequest(*header)) return true;
+        return active->startGameForwarded && active->authenticated_player &&
+               active->authenticated_player->runtime_id == active->startGameRuntimeId &&
+               mSessions.isAuthenticated(active->identity.ownerKey, active->identity.connectionToken, 2259);
+      };
+      if (!current()) return DataStatus::NoData;
+      lock.unlock();
+      std::string target;
+      const auto route = ProjectRequest(*header, std::string_view(frame).substr(offset), target);
+      if (route == Ingress::Discard) {
+        static native::LegacyPacketObservation observation2259;
+        observation2259.note(getSelf(), 2259, *header, "request_discarded");
+        return DataStatus::NoData;
+      }
+      if (route == Ingress::Projected) target.insert(0, frame, 0, offset);
+      lock.lock();
+      if (!current()) return DataStatus::NoData;
+      if (route == Ingress::Projected) frame.swap(target);
+      return DataStatus::HasData;
     }
     if (record.protocol == 2193) {
       return PrepareP2193Ingress(record, captured, frame, header, offset,

@@ -33,6 +33,11 @@ void checkIngressOwnership() {
     using Identity = IngressIdentityStatus;
     using Removal = IngressGenerationRemoval;
     using Phase = LatestLoginState;
+    require(UsesLegacyWorldIdentity(2259) && !OwnsLatestIngress(2259, Phase::None) &&
+                OwnsLatestIngress(2259, Phase::AwaitingLogin) && OwnsLatestIngress(2259, Phase::Prepared) &&
+                OwnsLatestIngress(2259, Phase::Forwarded) && OwnsLatestIngress(2259, Phase::Closing) &&
+                !OwnsLatestIngress(2225, Phase::Forwarded),
+            "only admitted 2259 peers own translation through teardown, native 2225 peers never do");
     const SessionIdentity owner{"same-owner", "first-token"};
     const SessionIdentity replaced{"same-owner", "new-token"};
     FixtureConnections connections;

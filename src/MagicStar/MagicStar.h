@@ -370,6 +370,8 @@ public:
                         LatestConnectionSelection const&, native::PacketSend const&);
     void SendP944Packet(NetworkIdentifier const&, Packet const&, SubClientId,
                         LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP2259Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                         LatestConnectionSelection const&, native::PacketSend const&);
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
 #endif
 
@@ -491,6 +493,7 @@ private:
     void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     std::atomic_bool mP2193LoginReady{false};
+    std::atomic_bool mP2259BootstrapReady{false};
     // The protocol route takes ownership of the lock for the captured record.
     NetworkPeer::DataStatus PrepareP2193Ingress(
         IngressRecord&, LatestConnectionSelection const&, std::string&,
