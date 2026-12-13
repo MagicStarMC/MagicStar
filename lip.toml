@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/MagicStarMC/MagicStar"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 
 [info]
 name = "MagicStar"
