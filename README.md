@@ -1,32 +1,63 @@
 <p align="center">
-  <img src="assets/readme/magicstar-cover.jpg" alt="MagicStar：体素星体与汇入同一座服务器的连接路线" width="900">
+  <img src="assets/readme/magicstar-cover.jpg" alt="MagicStar" width="900">
 </p>
 
 <h1 align="center">MagicStar</h1>
-<p align="center"><strong>不同版本，同一个基岩版服务器。</strong></p>
 
 <p align="center">
   <a href="#安装">安装</a> ·
-  <a href="#配置">配置</a> ·
+  <a href="#2670-怎么进服">26.70 进服</a> ·
   <a href="#哪些客户端可以用">版本兼容</a> ·
+  <a href="#配置">配置</a> ·
   <a href="docs/build.md">构建文档</a> ·
   <a href="https://github.com/MagicStarMC/MagicStar/releases">发布下载</a>
 </p>
 
-MagicStar 是一个面向 Windows 基岩版专用服务器（BDS）的 LeviLamina 插件。玩家使用原来的服务器地址，不用为每个客户端版本另开一个端口。
+MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60，玩家已经更新到了 26.70，装上 MagicStar 就能让他们继续进服。插件只装在服务端，玩家照常填地址和端口就行。
 
 ## 安装
 
-需要 **Windows x64**、**BDS 1.26.60.6**、**LeviLamina 26.60.9** 和 **运行时数据 26.60.6-server.17**。升级前先停服并备份存档与配置。
+MagicStar v0.2.5 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
 
-- **用 lip 安装**（v0.40 或更新版）：`lip install github.com/MagicStarMC/MagicStar`
-- **手动安装**：从 [GitHub Releases](https://github.com/MagicStarMC/MagicStar/releases) 下载 `MagicStar-server-windows-x64.zip`，把解压后的 `MagicStar/` 放进服务器的 `mods/`。最终应有 `mods/MagicStar/MagicStar.dll` 和 `mods/MagicStar/manifest.json`。
+用 lip 0.40 或更高版本，在服务端目录运行这条命令就能安装。
 
-安装后直接启动服务器，保留现有的在线验证配置。所有适配器默认开启，通过启动自检后生效。开发版接入 26.70 正式客户端时还需要服务端提供 NetherNet 传输，详见[连接与验证记录](docs/p2259-compatibility.md)。
+```powershell
+lip install github.com/MagicStarMC/MagicStar
+```
+
+也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.2.5/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。解压后检查一下，DLL 应该在 `mods/MagicStar/MagicStar.dll`，别多套一层文件夹。
+
+### 26.70 怎么进服
+
+26.70 客户端要用 NetherNet。如果你的服还在用 RakNet，先确认其他玩家的客户端也支持 NetherNet，再把 `server.properties` 里的 `transport` 改成下面这样，保存后重启服务器。
+
+```properties
+transport=nethernet
+```
+
+已经在用 NetherNet 的服不用改。MagicStar 默认开启 26.70 兼容，也不用关掉在线验证。要是连不上，先核对游戏里保存的 IP 和端口，再看[连接说明](docs/p2259-compatibility.md#连接条件)。
+
+## 哪些客户端可以用
+
+| 客户端 | 目前测过的情况 |
+| --- | --- |
+| 26.70 | Windows 1.26.70.3 已在本机测试服进过世界。Xbox 在线登录还没测。 |
+| 26.60 / 26.65 | 两个版本共用服务端原生协议。26.65 用模拟客户端测过进服、移动和背包。 |
+| 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 都已适配。26.00 已通过 Xbox 在线验证并进入世界。 |
+| 1.21.0 至 1.21.132 | 16 组稳定协议都测过离线进服。1.21.93 和 1.21.131 也用正式客户端测过在线登录和进世界。 |
+| 1.20.x | 还在开发，v0.2.5 里没有。 |
+
+v0.2.5 修复了 1.21.131 上附魔台不显示选项、鼠标中键选不了方块、给马装鞍时掉线的问题。这三项都用[模拟客户端复测过](docs/bedrock-1.21-protocol-plan.md#protocol-898-gameplay)。
+
+玩法以服务端的 26.60 为准。用 26.70 进服也不会多出新版的方块和物品。目前主要测试原版生存世界，暂不支持自定义方块和物品、编辑器和教育版世界、预览版客户端。
+
+[1.21 小版本对照表](docs/bedrock-1.21-protocol-plan.md) · [26.65 和 26.70 测试记录](docs/p2259-compatibility.md) · [玩法兼容记录](docs/legacy-gameplay-audit.md)
 
 ## 配置
 
-首次启动会生成 `mods/MagicStar/config/config.json`。已有的配置不会被覆盖，旧配置只写了缓存选项也可以继续用。修改后重启服务器。
+所有兼容选项默认都开着。想限制哪些版本能进服，再改这里就行。
+
+第一次开服会生成 `mods/MagicStar/config/config.json`。升级时会保留旧配置，只有缓存选项的旧文件也能继续用。改完配置记得重启服务器。
 
 ```json
 {
@@ -40,26 +71,12 @@ MagicStar 是一个面向 Windows 基岩版专用服务器（BDS）的 LeviLamin
 }
 ```
 
-- `1.21` 控制 1.21.x 客户端，`1.26` 控制 26.00 到 26.51 的旧版适配器和开发版的 26.70 适配器。设为 `false` 可关闭对应版本组。两个开关都不影响原生协议 2225 的 26.60 和 26.65 客户端。
-- 只想关闭某个协议时，在 `compatibility` 内设置 `"disabledProtocols": [898]`。1.21.130、1.21.131 和 1.21.132 共用协议 898，会一起关闭。26.00、26.10、26.20、26.30、26.40、26.50 对应的协议号依次为 `924`、`944`、`975`、`1001`、`2168`、`2193`。
-- 开发版可用 `"disabledProtocols": [2259]` 单独关闭 26.70。0.2.1 尚未登记这个协议，请勿把 `2259` 写入该版本的配置。
-- `translationCache` 控制转换缓存，`translationCacheMiB` 是所有版本共用的缓存上限，默认 24 MiB，可设为 1–48。缓存设置无效时会直接转换。
+- 不想让 1.21 的玩家进服，就把 `"1.21"` 改成 `false`。关掉 `"1.26"` 会同时关闭 26.00 至 26.51 和 26.70 的兼容。26.60 和 26.65 不受这两个开关影响。
+- 只想关掉 26.70，可以填 `"disabledProtocols": [2259]`。几个版本共用一个协议号时会一起关闭，比如 `[898]` 会同时关掉 1.21.130、1.21.131 和 1.21.132。
+- 26.00、26.10、26.20、26.30、26.40、26.50 的协议号依次是 `924`、`944`、`975`、`1001`、`2168`、`2193`。
+- `translationCache` 控制转换缓存。`translationCacheMiB` 是所有版本共用的缓存上限，默认 24 MiB，可设为 1–48。缓存设置无效时会跳过缓存。
 
 启动日志中的 `stage=ready` 表示适配器已通过启动自检，`disabled_by_config` 表示配置已关闭，`contract_unavailable` 表示自检未通过。如果 JSON 损坏或兼容选项无效，跨版本适配会全部关闭，修正后重启即可。
-
-## 哪些客户端可以用
-
-| 客户端 | 进度 |
-| --- | --- |
-| 26.70 | 开发版适配协议 2259，已通过隔离服双人测试。正式客户端和 Xbox 在线登录待验证。 |
-| 26.60 / 26.65 | 共用 BDS 原生协议 2225。26.65 已用 Go 客户端验证进世界和基础交互。 |
-| 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 正式版已内置适配器。26.00 已验证 Xbox 在线登录并进世界。 |
-| 1.21.0 至 1.21.132 的 16 组稳定协议 | 离线验证覆盖进世界、地形、移动和基础交互。1.21.93、1.21.131 已在开启在线验证的服务器上实机进世界。 |
-| 1.20.x | 实验分支正在做地形适配，计划在实机进服验证后再发布。 |
-
-使用 1.21.131 连接 0.2.1 时，附魔台和中键选块不可用，从马的背包里装鞍可能断线。开发版已修复这三处协议转换问题，并通过了[协议 898 的隔离服测试](docs/bedrock-1.21-protocol-plan.md#protocol-898-gameplay)。正式客户端仍需复测。
-
-具体小版本和协议号见 [1.21 版本表](docs/bedrock-1.21-protocol-plan.md)。建议先在原版生存世界试用。自定义方块和物品、编辑器和教育版世界、预览版客户端暂不在支持范围内。细节见 [玩法兼容记录](docs/legacy-gameplay-audit.md)。
 
 ## 一个端口，多个版本
 
@@ -82,9 +99,9 @@ xmake build MagicStar
 
 ## 代码从哪看
 
-- [Native](src/MagicStar/Native) 接入 BDS；[Runtime](src/MagicStar/Runtime) 保存连接、会话和转换缓存状态。
+- [Native](src/MagicStar/Native) 接入 BDS，[Runtime](src/MagicStar/Runtime) 保存连接、会话和转换缓存状态。
 - [PacketAdapters](src/MagicStar/PacketAdapters) 放各版本的包转换和注册表。处理某个版本的地形、背包或动作时，从这里找对应协议。
-- [config](config) 固定服务端版本和镜像；[tools](tools) 放兼容检查和数据生成工具；[tests](tests) 放离线测试。
+- [config](config) 固定服务端版本和镜像，[tools](tools) 放兼容检查和数据生成工具，[tests](tests) 放离线测试。
 
 遇到问题，可以到 [Issues](https://github.com/MagicStarMC/MagicStar/issues) 附上客户端、BDS、LeviLamina 和 MagicStar 的版本，说明卡在连接、进世界还是某个具体操作，并附脱敏日志。
 
