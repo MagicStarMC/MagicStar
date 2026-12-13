@@ -5,6 +5,23 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-13
+
+### Added
+
+- Added separate Windows x64 targets for LeviLamina 26.32.0, 26.40.6 and 26.51.9. Only the RakNet primary-player protocol 2225 path is targeted on these older servers. See [the build and validation matrix](docs/backend-candidates.md) before selecting a package.
+- Added fixed-profile packaging checks, SDK-free session tests and a reproducible projection benchmark. The source export excludes private runtime inputs.
+
+### Fixed
+
+- Preserved native authentication sequencing, handled an optional empty resource-pack acknowledgement on the 26.32 target and checked delivery before advancing session state.
+- On the default server, fixed inventory action lengths when a converted field changes size, rejected invalid map dimensions and handled additional protocol 1001 packets.
+
+### Performance
+
+- Narrowed four block-state searches with a 32 KiB index and reduced 4-bit subchunk validation work. These are local CPU improvements, not a server TPS claim.
+- Replaced full-session scans on legacy authentication queries with bounded per-connection checks.
+
 ## [0.2.5] - 2026-12-13
 
 ### Added

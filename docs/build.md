@@ -2,6 +2,8 @@
 
 ## Windows x64 Release
 
+默认目标为 LeviLamina 26.60.9。独立旧服版本使用不同的 SDK、数据和安装目录，请使用[后端构建与验证说明](backend-candidates.md)，不要重命名或混用 DLL。
+
 需要 xmake 3.0 以上、LLVM（`clang-cl`）及 Visual Studio C++ 工具和 Windows SDK。使用无空格、纯 ASCII 的源码目录。构建从官方 xmake 配方取得 LeviLamina 和打包工具；BDS 和运行时数据在实际运行服务器时另外安装。
 
 ```powershell

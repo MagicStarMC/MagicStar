@@ -172,7 +172,7 @@ void MagicStar::SendP1001StartGame(
     LatestConnectionSelection const& selected, native::PacketSend const& origin) {
   using Status = packet_adapters::StartGameConversionStatus;
   std::optional<packet_adapters::P1001BodyPacket> converted;
-  std::uint64_t forwardedRuntimeId = 0;
+  P2168StartGameIdentity forwardedPlayer{};
   try {
     if (selected.disposition == LatestStartGameDisposition::Convert) {
       BinaryStream stream;
@@ -186,7 +186,7 @@ void MagicStar::SendP1001StartGame(
             registry.blockProperties == startGame.mBlockProperties.get().size() &&
             registry.hashes == static_cast<bool>(startGame.mBlockNetworkIdsAreHashes) &&
             MatchesStartGameIdentity(target, startGame)) {
-          forwardedRuntimeId = startGame.mRuntimeId.get().rawID;
+          forwardedPlayer = {startGame.mRuntimeId.get().rawID, startGame.mEntityId.get().rawID};
           observeLatestBlockDefinitions(source, selected, startGame);
           getSelf().getLogger().info(
               "MagicStar latest_block_registry stage=start_game_fields_verified checksum={} block_properties={} hashes={}",
@@ -211,15 +211,15 @@ void MagicStar::SendP1001StartGame(
     return;
   }
   origin(source, *converted, recipientSubId);
-  markLatestStartGameForwarded(source, selected, forwardedRuntimeId, recipientSubId);
+  markLatestStartGameForwarded(source, selected, forwardedPlayer, recipientSubId);
   getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}",
                             static_cast<int>(MinecraftPacketIds::StartGame));
 }
 
 void MagicStar::markLatestStartGameForwarded(
     NetworkIdentifier const& source, LatestConnectionSelection const& expected,
-    std::uint64_t runtimeId, SubClientId recipientSubId) noexcept {
-  if (!expected.peer || runtimeId == 0 ||
+    P2168StartGameIdentity player, SubClientId recipientSubId) noexcept {
+  if (!expected.peer || player.runtime_id == 0 ||
       recipientSubId != SubClientId::PrimaryClient) {
     return;
   }
@@ -233,7 +233,8 @@ void MagicStar::markLatestStartGameForwarded(
     auto& record = *bound;
     record.startGameForwarded = true;
     if (record.startGameRuntimeId == 0) {
-      record.startGameRuntimeId = runtimeId;
+      record.startGameRuntimeId = player.runtime_id;
+      record.startGamePlayerUniqueId = player.unique_id;
     }
   } catch (...) {
   }

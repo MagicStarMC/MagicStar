@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -69,7 +70,24 @@ public:
             }
             layer.palette = payload.substr(paletteStart, offset - paletteStart);
             // Every masked index fits when the palette fills the bit width.
-            if (bits != 0 && layer.paletteSize < (1U << bits)) {
+            if (bits == 4 && layer.paletteSize < 16) {
+                // Check both nibbles of eight bytes at once. Adding 16 - size
+                // sets bit 4 exactly for an invalid index; no sum exceeds 30,
+                // so bytes cannot carry into their neighbours. The repeated byte
+                // masks work in either byte order; memcpy allows unaligned input.
+                constexpr std::uint64_t low = 0x0f0f0f0f0f0f0f0fULL;
+                constexpr std::uint64_t overflow = 0x1010101010101010ULL;
+                const auto bias = (16U - layer.paletteSize) * 0x0101010101010101ULL;
+                // 4,096 four-bit slots occupy exactly 2,048 bytes, with no padding.
+                static_assert((4096 / 2) % sizeof(std::uint64_t) == 0);
+                for (std::size_t i = 0; i < layer.words.size(); i += sizeof(std::uint64_t)) {
+                    std::uint64_t word;
+                    std::memcpy(&word, layer.words.data() + i, sizeof(word));
+                    const auto even = (word & low) + bias;
+                    const auto odd = ((word >> 4) & low) + bias;
+                    if ((even | odd) & overflow) return std::nullopt;
+                }
+            } else if (bits != 0 && layer.paletteSize < (1U << bits)) {
                 unsigned remaining = 4096;
                 auto mask = (1U << bits) - 1U;
                 for (std::size_t wordOffset = 0; wordOffset < layer.words.size(); wordOffset += 4) {

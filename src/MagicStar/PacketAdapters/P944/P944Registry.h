@@ -391,16 +391,20 @@ struct P944ComponentField {
   return P944RegistryStatus::Converted;
 }
 
+namespace detail {
+inline constexpr BlockProjectionIndex kP944BlockProjectionIndex{kP944BlockProjectionRows};
+}  // namespace detail
+
 [[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225BlockToP944(std::uint32_t id) {
-  return ProjectBlockNetworkId(detail::kP944BlockProjectionRows, id);
+  return ProjectBlockNetworkId(detail::kP944BlockProjectionIndex, id);
 }
 
 [[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225TerrainToP944(std::uint32_t id) {
-  if (auto target = ProjectTerrainBlock(detail::kP944BlockProjectionRows, detail::kP944TerrainAliases, id))
+  if (auto target = ProjectTerrainBlock(detail::kP944BlockProjectionIndex, detail::kP944TerrainAliases, id))
     return target;
   // The pinned residual states are sulfur/cinnabar. Unknown source IDs are
   // still rejected, and this display substitution never enters item encoding.
-  if (FindBlockProjectionRow(detail::kP944BlockProjectionRows, id)) return 0x80310e21U;
+  if (FindBlockProjectionRow(detail::kP944BlockProjectionIndex, id)) return 0x80310e21U;
   return std::nullopt;
 }
 
@@ -410,7 +414,7 @@ struct P944ComponentField {
 
 [[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225BlockWithP121Delta(
     std::uint32_t id, const detail::P121RegistryDelta& delta) {
-  const auto* row = FindBlockProjectionRow(detail::kP944BlockProjectionRows, id);
+  const auto* row = FindBlockProjectionRow(detail::kP944BlockProjectionIndex, id);
   if (!row) return std::nullopt;
   if (std::binary_search(delta.addedBlocks.begin(), delta.addedBlocks.end(), row->sourceHash))
     return row->sourceHash;

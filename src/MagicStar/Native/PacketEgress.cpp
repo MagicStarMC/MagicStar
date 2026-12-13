@@ -6,6 +6,8 @@
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMap.h"
+#include "MagicStar/PacketAdapters/Common/LegacyScoreboard.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
@@ -24,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace magicstar {
 namespace {
@@ -220,6 +223,29 @@ static void DispatchSelectedSend(
       return;
     }
     if (selected.observeJoinSends) plugin.observeLatestJoinSend(selected, id);
+    const auto wireId = static_cast<std::uint32_t>(id);
+    if ((wireId == 67 || wireId == 108 || wireId == 112) &&
+        (selected.protocol == 1001 || selected.protocol == 975 || UsesP944ItemBinding(selected.protocol))) {
+        if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
+            disposition != LatestStartGameDisposition::Convert) return;
+        try {
+            BinaryStream stream;
+            packet.write(stream);
+            std::vector<std::string> bodies;
+            if (wireId == 108) {
+                if (!packet_adapters::ProjectLegacyScores(stream.mBuffer, bodies)) return;
+            } else {
+                auto& target = bodies.emplace_back();
+                if (wireId == 67 ? !packet_adapters::ProjectLegacyMap(selected.protocol, stream.mBuffer, target)
+                                 : !packet_adapters::ProjectLegacyScoreIdentities(stream.mBuffer, target)) return;
+            }
+            for (auto& body : bodies) {
+                if (!plugin.IsLatestConnectionCurrent(source, selected)) return;
+                origin(source, packet_adapters::P1001BodyPacket(packet, std::move(body)), recipientSubId);
+            }
+        } catch (...) { return; }
+        return;
+    }
     if (selected.protocol == 2168) {
         native::SendP2168Packet(plugin, source, packet, recipientSubId, selected, id, origin, terrain);
         return;

@@ -3,6 +3,7 @@
 #include "MagicStar/PacketAdapters/Preview/PreviewInventoryModel.h"
 #include "MagicStar/PacketAdapters/Preview/PreviewPlayerMovement.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventoryTransactionReader.h"
+#include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 
 #include <array>
 #include <bit>
@@ -89,10 +90,16 @@ struct StackRequest {
 };
 
 struct TransactionLayout {
+    struct BlockClaim {
+        std::uint32_t id;
+        std::size_t offset;
+        std::size_t length;
+    };
     std::size_t offset = 0;
     std::size_t bytes = 0;
     std::uint32_t variant = 0;
     std::uint32_t action_count = 0;
+    std::optional<BlockClaim> block{};
     ChangedContainers changed_containers{};
 };
 
@@ -349,6 +356,7 @@ private:
 struct TransactionVisitor {
     WireModel source;
     TransactionLayout layout;
+    const char* bodyStart;
 
     void Header(const detail::P2225TransactionHeaderView& header) {
         layout.variant = header.variant;
@@ -362,7 +370,13 @@ struct TransactionVisitor {
     }
 
     void Action(const detail::P2225TransactionActionView&) { ++layout.action_count; }
-    void UseItem(const detail::P2225TransactionUseView&) {}
+    void UseItem(const detail::P2225TransactionUseView& use) {
+        if (use.action != 0 && use.action != 2) return;
+        const auto start = use.vector_bytes.data() + use.vector_bytes.size();
+        layout.block = TransactionLayout::BlockClaim{
+            use.block, static_cast<std::size_t>(start - bodyStart),
+            static_cast<std::size_t>(use.prediction_bytes.data() - start)};
+    }
     void UseItemOnActor(const detail::P2225TransactionUseView&) {}
     void ReleaseItem(const detail::P2225TransactionUseView&) {}
 };
@@ -382,7 +396,7 @@ inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel
     if (*interaction) {
         const auto start = cursor.offset();
         detail::P2225InventoryCursor item(body.substr(start, kTransactionBodyBudget));
-        TransactionVisitor visitor{source, {.offset = start}};
+        TransactionVisitor visitor{source, {.offset = start}, body.data()};
         Require(detail::ReadP2225ItemInteractionPrefix(item, visitor) == detail::P2225TransactionReadStatus::Parsed,
                 "invalid or oversized embedded item interaction");
         Require(cursor.advance(item.offset()), "invalid embedded item interaction length");
@@ -406,7 +420,7 @@ inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel
 
 inline TransactionLayout ReadInventoryTransaction(std::string_view body, WireModel source) {
     detail::P2225InventoryCursor cursor(body);
-    TransactionVisitor visitor{source, {}};
+    TransactionVisitor visitor{source, {}, body.data()};
     Require(detail::ReadP2225InventoryTransaction(cursor, visitor) == detail::P2225TransactionReadStatus::Parsed,
             "invalid or oversized inventory transaction");
     visitor.layout.bytes = body.size();
@@ -447,8 +461,8 @@ inline void RequireSharedContainers(const ChangedContainers& containers) {
     std::string_view body, InventoryPacket packet, WireModel source, WireModel target,
     std::string& output, InventoryInputLayout& layout) {
     return implementation::CheckBody([&] {
-        const auto parsed = implementation::ReadInventoryInput(body, packet, source);
-        const auto& inventory = parsed.layout;
+        auto parsed = implementation::ReadInventoryInput(body, packet, source);
+        auto& inventory = parsed.layout;
         if (source != target) {
             if (parsed.movement) implementation::RequireSharedClientMovement(*parsed.movement);
             implementation::RequireRepresentable(!inventory.requests.has_action_18,
@@ -457,7 +471,33 @@ inline void RequireSharedContainers(const ChangedContainers& containers) {
             if (inventory.transaction)
                 implementation::RequireSharedContainers(inventory.transaction->changed_containers);
         }
-        output = std::string(body);
+        std::string projected(body);
+        if (source != target && inventory.transaction && inventory.transaction->block) {
+            auto& transaction = *inventory.transaction;
+            auto& claim = *transaction.block;
+            const bool incoming = source == WireModel::P2259;
+            for (const auto& row : detail::kP2259TerrainReplacements) {
+                // Four disc_press states share the real jukebox ID. This alias is terrain-only.
+                if (row.target == 0x5fb247a6U) continue;
+                if (claim.id != (incoming ? row.target : row.source)) continue;
+                const auto replacement = incoming ? row.source : row.target;
+                std::string mapped;
+                wire::appendVarUInt32(mapped, replacement);
+                const auto transactionBytes = transaction.bytes - claim.length + mapped.size();
+                if (transactionBytes > kTransactionBodyBudget ||
+                    projected.size() - claim.length + mapped.size() > InventoryBodyBudget(packet))
+                    throw BodyCheck{BodyDisposition::CapacityExceeded, "projected inventory exceeds budget"};
+                projected.replace(claim.offset, claim.length, mapped);
+                // The caller receives offsets into the projected body, not the original wire image.
+                transaction.bytes = transactionBytes;
+                if (inventory.requests.request_count != 0)
+                    inventory.requests.request_offset = inventory.requests.request_offset - claim.length + mapped.size();
+                claim.id = replacement;
+                claim.length = mapped.size();
+                break;
+            }
+        }
+        output.swap(projected);
         layout = inventory;
     });
 }

@@ -87,7 +87,43 @@ void checkUnrouted() {
                 ClassifyP1001Ingress(129) == Route::ChunkControl &&
                 ClassifyP1001Ingress(175) == Route::ChunkControl,
             "keep specialized login and terrain controls");
-    for (const auto id : {18U, 32U, 39U, 46U, 74U, 90U, 93U, 94U, 315U, 332U, 343U, 777U}) {
+    for (const auto id : {74U, 93U})
+        require(ClassifyP1001Ingress(id) == Route::BoundPlayer &&
+                ClassifyP1001Ingress(id | 0x400U) == Route::Discard, "require bound primary player");
+    for (const auto id : {90U, 315U, 343U})
+        require(ClassifyP1001Ingress(id) == Route::BodyConversion, "versioned player request");
+    std::string projected;
+    require(ConvertP1001RequestBody(343, "\1\7\0\0\0\2"sv, projected) &&
+            projected == "\7\0\0\0\16clientcanceled"sv &&
+            !ConvertP1001RequestBody(343, "\0\2"sv, projected), "screen close needs a real form ID");
+    require(ConvertP1001RequestBody(315, std::string(40, 0), projected) && projected == std::string(41, 0),
+            "diagnostics adds the optional system categories bit");
+    auto edit = std::string(50, 0);
+    edit[47] = 2;
+    require(ConvertP1001RequestBody(90, edit, projected) && projected.size() == 51 &&
+            projected[4] == 1 && projected[48] == 1, "structure filtered name and redstone mode");
+    const auto prior = projected;
+    std::string fullEdit(3, '\0');
+    constexpr auto nameBytes = 1024U * 1024U - 52;
+    wire::appendVarUInt32(fullEdit, nameBytes);
+    fullEdit.append(nameBytes, 'x');
+    fullEdit.append(edit.substr(4));
+    require(fullEdit.size() == 1024U * 1024U && !ConvertP1001RequestBody(90, fullEdit, projected) &&
+            projected == prior, "adding a filtered-name presence byte must not overflow the target budget");
+    auto sample = std::string(37, '\0') + '\1' + std::string("\1a\1b"sv) + std::string(9, '\0') +
+                  '\1' + std::string("\1s"sv) + std::string(18, '\0');
+    auto expected = sample;
+    expected.insert(51, 2, '\0');
+    expected.insert(expected.size() - 1, 1, '\0');
+    require(ConvertP1001RequestBody(315, sample, projected) && projected == expected,
+            "diagnostic defaults go after each entity and the system records, before whisker scopes");
+    for (std::size_t end = 0; end < sample.size(); ++end)
+        require(!ConvertP1001RequestBody(315, std::string_view(sample).substr(0, end), projected) &&
+                projected == expected, "a partial diagnostics frame cannot overwrite an accepted conversion");
+    require(!ConvertP1001RequestBody(343, "\1\7\0\0\0\5"sv, projected) &&
+            !ConvertP1001RequestBody(343, "\1\7\0\0\0\0\0"sv, projected) && projected == expected,
+            "a close must contain exactly a known reason and one form ID");
+    for (const auto id : {18U, 32U, 39U, 46U, 94U, 332U, 777U}) {
         require(ClassifyP1001Ingress(id) == Route::Discard, "unverified requests cannot fall through");
     }
     for (unsigned id = 353; id <= 360; ++id) {

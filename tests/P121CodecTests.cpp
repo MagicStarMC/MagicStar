@@ -239,12 +239,44 @@ void checkP898EquipmentSlot() {
             out == prior, "898 accepted a malformed slot update");
 }
 
-void checkP898BlockPick() {
+void checkLegacyPlayerRequests() {
     using Route = P975ClientRoute;
+    std::string translated;
+    using namespace std::string_view_literals;
+    require(ConvertLegacyPlayerRequest(819, 97, "\3\2\5\6"sv, translated) &&
+            translated == "\4\3\12\14"sv, "legacy book swap orders slot before action");
+    require(ConvertLegacyPlayerRequest(924, 125, "\1\2\0\377\377\377\377\17\0"sv, translated) &&
+            translated == "\1\2\0\1\0"sv, "lectern translates negative Y");
+    require(ConvertLegacyPlayerRequest(844, 185, "\0\0\0\0\0\0\0\0\2\1\0"sv, translated) &&
+            translated == "\0\0\0\0\0\0\0\0\4\1\0"sv, "legacy permission enum is unsigned");
+    require(!ConvertLegacyPlayerRequest(819, 97, "\3\2\1"sv, translated), "reject incomplete book swap");
+    // Exercise the same projection + native policy pair that gates the legacy ingress dispatcher.
+    const auto accepted = [&](int protocol, std::uint32_t id, std::string_view input, std::string_view expected) {
+        std::string frame;
+        wire::appendVarUInt32(frame, id);
+        frame.append(input);
+        return ConvertLegacyPlayerRequest(protocol, id, input, translated) && translated == expected &&
+               ValidateP1001GameplayRequest(id, frame, translated, 9) &&
+               !ValidateP1001GameplayRequest(id, frame, translated, 0) &&
+               !ValidateP1001GameplayRequest(id, frame, translated + '\0', 9);
+    };
+    const auto actorPick = "\x12\0\0\0\0\0\0\0\11\1"sv;
+    const auto mapInfo = "\2\1\0\0\0\xdd\xcc\xbb\xaa\xff\x3f"sv;
+    const auto ability = "\4\1\1\0\0\0\0"sv;
+    require(accepted(819, 35, actorPick, actorPick) && accepted(844, 68, mapInfo, mapInfo) &&
+            accepted(898, 184, ability, ability), "shared actor, map and ability requests require exact bound bodies");
+    const auto deletePage = "\4\2\x80\x01"sv;
+    const auto lectern = "\1\2\0\1\0"sv;
+    const auto permissions = "\0\0\0\0\0\0\0\0\4\1\0"sv;
+    require(accepted(898, 97, "\2\2\100"sv, deletePage) && accepted(924, 97, deletePage, deletePage) &&
+            accepted(924, 125, "\1\2\0\377\377\377\377\17\0"sv, lectern) && accepted(944, 125, lectern, lectern) &&
+            accepted(844, 185, "\0\0\0\0\0\0\0\0\2\1\0"sv, permissions) &&
+            accepted(859, 185, permissions, permissions), "legacy layout cutovers must not double-convert native fields");
     for (const auto protocol : kP121SupportedProtocols)
-        require(ClassifyP121ClientPacket(protocol, 34) == (protocol == 898 ? Route::World : Route::Discard),
-                "block picking must require a world session and stay scoped to 898");
-    require(ClassifyP975ClientPacket(34) == Route::Discard && ClassifyP121ClientPacket(898, 35) == Route::Discard &&
+        for (auto id : {34, 35, 68, 97, 125, 184, 185})
+            require(ClassifyP121ClientPacket(protocol, id) == Route::World,
+                    "legacy player requests must require a world session");
+    require(ClassifyP975ClientPacket(34) == Route::World && ClassifyP121ClientPacket(898, 35) == Route::World &&
             ClassifyP121ClientPacket(898, 8) == Route::Bootstrap && ClassifyP121ClientPacket(776, 323) == Route::Discard,
             "block picking changed an unrelated packet route");
 
@@ -348,7 +380,7 @@ void checkWave2Wire() {
 void runP121CodecTests() {
     checkP898LoginFrame();
     checkP898EquipmentSlot();
-    checkP898BlockPick();
+    checkLegacyPlayerRequests();
     for (const auto protocol : kP121SupportedProtocols) {
         require(P121NeedsInitialLoadingEnd(protocol) == (protocol <= 686),
                 "native loading completion crossed the old client boundary");

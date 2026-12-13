@@ -322,8 +322,43 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     return (id == 20 || id == 57) ? protocol >= 800 : (id == 24 || id == 120) && protocol >= 786;
 }
 
+// The caller validates the projected body with the native request policy before dispatch.
+[[nodiscard]] inline bool ConvertLegacyPlayerRequest(
+    int protocol, std::uint32_t id, std::string_view body, std::string& output) {
+    if (body.size() > 1024 * 1024) return false;
+    detail::PacketCursor cursor(body);
+    std::string converted;
+    if (id == 97 && protocol < 924) {
+        const auto action = cursor.byte();
+        const auto slot = cursor.byte();
+        if (action > 4 || slot > 8) return false;
+        wire::appendVarUInt32(converted, slot * 2U);
+        converted.push_back(static_cast<char>(action));
+        if (action < 4) wire::appendVarUInt32(converted, cursor.byte() * 2U);
+        if (action == 3) wire::appendVarUInt32(converted, cursor.byte() * 2U);
+        if (!cursor.valid()) return false;
+        converted.append(body.substr(cursor.offset()));
+    } else if (id == 125 && protocol < 944) {
+        cursor.skip(2);
+        cursor.var32();
+        const auto yOffset = cursor.offset();
+        const auto y = cursor.var32();
+        if (!cursor.valid()) return false;
+        converted.append(body.substr(0, yOffset));
+        wire::appendVarUInt32(converted, (y << 1) ^ (0U - (y >> 31)));
+        converted.append(body.substr(cursor.offset()));
+    } else {
+        converted.assign(body);
+        if (id == 185 && protocol < 859) {
+            if (body.size() != 11 || static_cast<unsigned char>(body[8]) > 3) return false;
+            converted[8] = static_cast<char>(body[8] * 2);
+        }
+    }
+    output.swap(converted);
+    return true;
+}
+
 [[nodiscard]] constexpr P975ClientRoute ClassifyP121ClientPacket(int protocol, std::uint32_t id) {
-    if (protocol == 898 && id == 34) return P975ClientRoute::World;
     if (IsUnavailableEarlyP121Packet(protocol, id)) return P975ClientRoute::Discard;
     return ClassifyP975ClientPacket(id);
 }

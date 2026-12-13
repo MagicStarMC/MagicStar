@@ -6,6 +6,8 @@
 #include "MagicStar/PacketAdapters/P2168/P2168PlayerChat.h"
 #include "MagicStar/PacketAdapters/P2193/P2193PlayerControls.h"
 #include "MagicStar/PacketAdapters/Common/ResourcePackReader.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Diagnostics.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
 
 namespace magicstar::packet_adapters {
 
@@ -17,6 +19,8 @@ enum class P1001IngressRoute {
     ResourceResponse,
     ChunkControl,
     Gameplay,
+    BoundPlayer,
+    BodyConversion,
     InputConversion,
     PlayerConversion
 };
@@ -39,6 +43,10 @@ enum class P1001IngressRoute {
         return Route::InputConversion;
     case 19: case 44: case 141:
         return Route::PlayerConversion;
+    case 74: case 93:
+        return Route::BoundPlayer;
+    case 90: case 315: case 343:
+        return Route::BodyConversion;
     case 9: case 27: case 33: case 34: case 35: case 36: case 47:
     case 48: case 56: case 60: case 62: case 64: case 68: case 75:
     case 77: case 78: case 92: case 97: case 98: case 101: case 102:
@@ -113,6 +121,72 @@ enum class P1001IngressRoute {
     default:
         return ValidateP2168PlayerRequest(id, body, runtime);
     }
+}
+
+[[nodiscard]] inline bool ConvertP1001RequestBody(std::uint32_t id, std::string_view body, std::string& output) {
+    if (body.size() > 1024 * 1024) return false;
+    detail::PacketCursor cursor(body);
+    std::string target;
+    if (id == 90) {
+        cursor.vars(3);
+        cursor.string();
+        const auto filtered = cursor.offset();
+        cursor.string();
+        cursor.string();
+        cursor.booleans(2);
+        cursor.signed32();
+        if (!detail::ReadP2225StructureSettings(cursor)) return false;
+        const auto modeOffset = cursor.offset();
+        const auto mode = cursor.signed32();
+        if (mode < 0 || mode > 1 || !cursor.valid()) return false;
+        target.assign(body.substr(0, filtered));
+        target.push_back(1);
+        target.append(body.substr(filtered, modeOffset - filtered));
+        target.push_back(static_cast<char>(mode));
+        target.append(body.substr(cursor.offset()));
+        detail::PacketCursor projected(target);
+        if (!detail::ReadStructureBlockUpdateFields(projected) || !projected.finished()) return false;
+    } else if (id == 343) {
+        constexpr std::string_view reasons[]{"programmaticclose", "programmaticcloseall",
+                                              "clientcanceled", "userbusy", "invalidform"};
+        // A missing form ID cannot identify a specific open screen on the backend.
+        if (!cursor.boolean()) return false;
+        target.assign(cursor.readBytes(4));
+        const auto reason = cursor.byte();
+        if (reason >= 5 || !cursor.finished()) return false;
+        target.push_back(static_cast<char>(reasons[reason].size()));
+        target.append(reasons[reason]);
+    } else if (id == 315) {
+        cursor.skip(detail::kDiagnosticsTimingBytes);
+        const auto memory = cursor.count(cursor.var32(), 9);
+        cursor.skip(memory * 9U);
+        const auto entities = cursor.count(cursor.var32(), 11);
+        if (!cursor.valid() || body.size() + 2 * entities + 1 > 1024 * 1024) return false;
+        target.reserve(body.size() + 2 * entities + 1);
+        std::size_t begin = 0;
+        for (unsigned i = 0; i < entities; ++i) {
+            cursor.string();
+            cursor.string();
+            cursor.skip(detail::kDiagnosticsEntityTimingBytes);
+            if (!cursor.valid()) return false;
+            target.append(body.substr(begin, cursor.offset() - begin));
+            target.append(2, '\0');
+            begin = cursor.offset();
+        }
+        const auto systems = cursor.count(cursor.var32(), 1 + detail::kDiagnosticsSystemTimingBytes);
+        for (unsigned i = 0; i < systems && cursor.valid(); ++i) {
+            cursor.string();
+            cursor.skip(detail::kDiagnosticsSystemTimingBytes);
+        }
+        if (!cursor.valid()) return false;
+        target.append(body.substr(begin, cursor.offset() - begin));
+        target.push_back(0);
+        target.append(body.substr(cursor.offset()));
+        if (!ReadP2225DiagnosticsCounts(target)) return false;
+    } else return false;
+    if (target.size() > 1024 * 1024) return false;
+    output.swap(target);
+    return true;
 }
 
 [[nodiscard]] inline bool P1001InputNamesPlayer(

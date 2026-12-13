@@ -1,0 +1,41 @@
+#include "MagicStar/ProtocolRegistry.h"
+
+#include <array>
+
+namespace magicstar {
+namespace {
+
+constexpr std::array<ProtocolDescriptor, 7> kKnownProtocols{{
+    {944, "1.26.10", false},
+    {975, "1.26.20", false},
+    {1001, "1.26.30", false},
+    {2168, "1.26.40", false},
+    {2193, "1.26.50", false},
+    {2225, "1.26.60", false},
+    {766, "1.21.50", false},
+}};
+
+} // namespace
+
+std::optional<ProtocolDescriptor> ProtocolRegistry::find(int protocol) const noexcept {
+    if (protocol == kCanonicalProtocol) {
+        return ProtocolDescriptor{kCanonicalProtocol, backend::kGameVersion, true};
+    }
+    for (auto const& descriptor : kKnownProtocols) {
+        if (descriptor.id == protocol) {
+            return descriptor;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ProtocolRegistry::isKnown(int protocol) const noexcept {
+    return find(protocol).has_value();
+}
+
+bool ProtocolRegistry::isEnabled(int protocol) const noexcept {
+    auto descriptor = find(protocol);
+    return descriptor.has_value() && descriptor->enabled;
+}
+
+} // namespace magicstar

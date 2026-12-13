@@ -6,9 +6,11 @@
 
 namespace magicstar::packet_adapters {
 namespace detail {
+inline constexpr BlockProjectionIndex kP975BlockProjectionIndex{kP975BlockProjectionRows};
+
 [[nodiscard]] inline const P975BlockProjectionRow* FindP975BlockProjectionRow(
     std::uint32_t source_id) {
-  return FindBlockProjectionRow(kP975BlockProjectionRows, source_id);
+  return FindBlockProjectionRow(kP975BlockProjectionIndex, source_id);
 }
 }  // namespace detail
 
@@ -20,12 +22,12 @@ namespace detail {
 
 [[nodiscard]] inline std::optional<std::uint32_t>
 ProjectP2225BlockNetworkIdToP975(std::uint32_t source_id) {
-  return ProjectBlockNetworkId(detail::kP975BlockProjectionRows, source_id);
+  return ProjectBlockNetworkId(detail::kP975BlockProjectionIndex, source_id);
 }
 
 [[nodiscard]] inline std::optional<std::uint32_t>
 ProjectP2225TerrainBlockToP975(std::uint32_t source_id) {
-  return ProjectTerrainBlock(detail::kP975BlockProjectionRows,
+  return ProjectTerrainBlock(detail::kP975BlockProjectionIndex,
                              detail::kP975TerrainAliasRows, source_id);
 }
 }  // namespace magicstar::packet_adapters

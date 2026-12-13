@@ -11,6 +11,7 @@ enum class P975ClientRoute { Discard, Bootstrap, World };
     switch (id) {
     case 4: case 8: case 69: case 84: case 115: case 323: case 340:
         return Route::Bootstrap;
+    case 34: case 35: case 68: case 97: case 125: case 184: case 185:
     case 9: case 19: case 27: case 30: case 31: case 33: case 36: case 44: case 45:
     case 47: case 48: case 56: case 77: case 93: case 101: case 102: case 113:
     case 123: case 129: case 135: case 140: case 144: case 147: case 152:

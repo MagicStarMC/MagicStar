@@ -130,10 +130,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         accepted = binding && P1001InputNamesPlayer(id, body, runtime) &&
             ConvertP944EquipmentBodyToP2225(body, converted, itemAccess, project) == P975InventoryStatus::Converted;
         break;
-    case 34:
-        // BlockPickRequest uses signed XYZ even on 898. BDS owns item selection and NBT permissions.
-        preserve = true;
-        accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
+    case 34: case 35: case 68: case 97: case 125: case 184: case 185:
+        bodyOnly = true;
+        accepted = ConvertLegacyPlayerRequest(selected.protocol, id, body, converted) &&
+            ValidateP1001GameplayRequest(id, frame, converted, runtime);
         break;
     case 36:
         bodyOnly = is924;
