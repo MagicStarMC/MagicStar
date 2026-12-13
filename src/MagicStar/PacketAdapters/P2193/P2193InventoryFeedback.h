@@ -7,6 +7,7 @@
 
 #include "MagicStar/PacketAdapters/P2193/P2193Inventory.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ContainerNameReader.h"
+#include "MagicStar/PacketAdapters/P2225/P2225EnchantOptionReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventoryTransactionReader.h"
 
 namespace magicstar::packet_adapters {
@@ -73,18 +74,9 @@ inline P2193InventoryStatus ReadP2193EnchantOptions(P2225InventoryCursor& cursor
   if (!cursor.countFits(options, 10)) return Status::Malformed;
   bool supported = true;
   for (std::uint32_t index = 0; index < options; ++index) {
-    cursor.take(5);  // Cost and little-endian enchantment slot.
-    for (unsigned group = 0; group < 3; ++group) {
-      const auto count = cursor.var32();
-      if (!cursor.countFits(count, 2)) return Status::Malformed;
-      for (std::uint32_t enchantment = 0; enchantment < count; ++enchantment) {
-        // The independent codecs agree on the single-byte enchantment IDs.
-        supported &= cursor.byte() < 128;
-        cursor.byte();  // Level.
-      }
-    }
-    cursor.slice();  // Display name.
-    cursor.var32();  // Authoritative recipe network ID.
+    const auto option = ReadP2225EnchantOption(cursor);
+    if (!option) return Status::Malformed;
+    supported &= option->highestType < 128;
   }
   if (!cursor.finished()) return Status::Malformed;
   return supported ? Status::Converted : Status::Unsupported;

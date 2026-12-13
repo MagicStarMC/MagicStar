@@ -12,6 +12,7 @@
 #include "MagicStar/PacketAdapters/P121/P121Actor.h"
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
+#include "MagicStar/PacketAdapters/P121/P898EnchantOptions.h"
 #include "MagicStar/PacketAdapters/P2168/P2168OptionalBootstrap.h"
 #include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
 #include "MagicStar/PacketAdapters/P944/P944Actor.h"
@@ -212,6 +213,7 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::ItemStackResponse:
         return (P121EmbedsItemRegistry(protocol) ? ConvertP2225ItemStackResponseToEarlyP121(protocol, body, target)
             : convertP2225ItemStackResponseToP1001(body, target, is924 ? 63 : 66)) == Inventory::Converted;
+    case Id::PlayerEnchantOptions: return ConvertP2225EnchantOptionsToP898(protocol, body, target);
     case Id::AvailableCommands:
         return (p121 ? ConvertP2225AvailableCommandsToP121(protocol, body, target) :
             ConvertP2225AvailableCommandsToP944(body, target)) == P975AvailableCommandsConversionStatus::Converted;

@@ -4,10 +4,12 @@
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
 #include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
+#include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
 #include "MagicStar/PacketAdapters/P944/P944Actor.h"
 #include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P944/P944Gameplay.h"
+#include "MagicStar/PacketAdapters/P944/P944Inventory.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
@@ -209,6 +211,57 @@ void checkGameplay(int protocol) {
             target == native, "truncated Wave 1 stack request changed output");
 }
 
+void checkP898EquipmentSlot() {
+    using Inventory = P944InventoryStatus;
+    std::string out;
+    const auto convert = [&](std::string_view body, int protocol = 898) {
+        return ConvertP2225InventorySlotToP944(body, out, nullptr, Legacy924Or944::P924, protocol);
+    };
+    const std::string air(8, '\0');
+    const auto clear = hex("02000000") + air;
+    require(convert(clear) == Inventory::Converted && out == hex("020000000000"),
+            "898 missing container did not match the horse window's empty slot");
+    require(convert(hex("64010000") + air) == Inventory::Converted && out == hex("640100000000"),
+            "898 equipment delta changed the window or slot");
+    require(convert(hex("0200011b0000") + air) == Inventory::Converted && out == hex("02001b000000"),
+            "898 discarded an explicit horse equipment container");
+    const auto prior = out;
+    require(convert(clear, 860) == Inventory::Unsupported && convert(hex("65000000") + air) == Inventory::Unsupported &&
+            convert(hex("02000001") + air + air) == Inventory::Unsupported && out == prior,
+            "898 equipment fallback crossed a protocol, window or storage boundary");
+    const auto saddle = hex("0200000076010100000108000a00000000000000000000");
+    require(convert(saddle) == Inventory::Unsupported && out == prior,
+            "898 missing container bypassed item binding");
+    for (std::size_t end = 0; end < saddle.size(); ++end)
+        require(convert(std::string_view(saddle).substr(0, end)) == Inventory::Malformed && out == prior,
+                "898 accepted a truncated saddle update");
+    require(convert(clear + '\0') == Inventory::Malformed && convert(hex("02000200") + air) == Inventory::Malformed &&
+            out == prior, "898 accepted a malformed slot update");
+}
+
+void checkP898BlockPick() {
+    using Route = P975ClientRoute;
+    for (const auto protocol : kP121SupportedProtocols)
+        require(ClassifyP121ClientPacket(protocol, 34) == (protocol == 898 ? Route::World : Route::Discard),
+                "block picking must require a world session and stay scoped to 898");
+    require(ClassifyP975ClientPacket(34) == Route::Discard && ClassifyP121ClientPacket(898, 35) == Route::Discard &&
+            ClassifyP121ClientPacket(898, 8) == Route::Bootstrap && ClassifyP121ClientPacket(776, 323) == Route::Discard,
+            "block picking changed an unrelated packet route");
+
+    const auto valid = [](std::string_view body, std::uint64_t runtime = 9) {
+        const auto frame = std::string(1, '\x22').append(body);
+        return ValidateP1001GameplayRequest(34, frame, body, runtime);
+    };
+    // Signed XYZ (-65, -64, 320), include NBT, final native byte outside the hotbar index range.
+    const auto pick = hex("81017f800501ff");
+    require(valid(pick) && valid(hex("0000000009")) && !valid(pick, 0),
+            "898 block picking lost a valid request or accepted an unbound player");
+    for (std::size_t end = 0; end < pick.size(); ++end)
+        require(!valid(std::string_view(pick).substr(0, end)), "898 block pick accepted a truncated body");
+    require(!valid(pick + '\0') && !valid(hex("81017f800502ff")) && !valid(hex("00ffffffff10000009")),
+            "898 block pick accepted trailing data, an invalid boolean or an overflowing coordinate");
+}
+
 void checkBlockUpdate(int protocol) {
     constexpr std::uint32_t air = 0xdbf44120U;
     auto block = hex("020704");  // Block (1, -4, 2); its Y is unsigned in all five target codecs.
@@ -294,6 +347,8 @@ void checkWave2Wire() {
 
 void runP121CodecTests() {
     checkP898LoginFrame();
+    checkP898EquipmentSlot();
+    checkP898BlockPick();
     for (const auto protocol : kP121SupportedProtocols) {
         require(P121NeedsInitialLoadingEnd(protocol) == (protocol <= 686),
                 "native loading completion crossed the old client boundary");

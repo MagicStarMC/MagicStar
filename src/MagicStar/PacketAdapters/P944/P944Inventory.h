@@ -215,18 +215,20 @@ class P944TransactionWriter {
   writer.var32(window);
   writer.var32(cursor.var32());
   const auto has_container = cursor.boolean();
-  if (has_container) {
-    const auto container = detail::ReadP2225FullContainerName(cursor);
-    if (!container) return Status::Malformed;
+  const auto container = has_container ? detail::ReadP2225FullContainerName(cursor) : std::nullopt;
+  if (has_container && !container) return Status::Malformed;
+  const auto has_storage = cursor.boolean();
+  if (container) {
     detail::WriteP944InventoryContainer(writer, *container, target, protocol, std::nullopt);
-  } else if (protocol <= 712 || window == 120) {
-    // The paired native offhand update uses an unqualified container.
+  } else if (protocol <= 712 || window == 120 || (protocol == 898 && window <= 100 && !has_storage)) {
+    // For ordinary windows 898 requires the same unqualified name as InventoryContent.
+    // BDS omits it on horse equipment deltas. The window and slot still identify the item.
     detail::WriteP944InventoryContainer(writer, {0, std::nullopt, {"\0\0", 2}},
                                         target, protocol, std::nullopt);
   } else if (cursor.valid()) {
     writer.unsupported();
   }
-  if (cursor.boolean()) {
+  if (has_storage) {
     if (!detail::ConvertP944InventoryStorage(cursor, writer, binding, protocol)) return Status::Malformed;
   } else if (protocol >= 748) {
     writer.zero();

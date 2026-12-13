@@ -9,6 +9,7 @@
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
 #include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
 #include "MagicStar/PacketAdapters/P2225/P2225TextReader.h"
@@ -319,6 +320,12 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     if (id >= 312 && id <= 315) return protocol < 712;
     if (id == 310) return protocol < 686;
     return (id == 20 || id == 57) ? protocol >= 800 : (id == 24 || id == 120) && protocol >= 786;
+}
+
+[[nodiscard]] constexpr P975ClientRoute ClassifyP121ClientPacket(int protocol, std::uint32_t id) {
+    if (protocol == 898 && id == 34) return P975ClientRoute::World;
+    if (IsUnavailableEarlyP121Packet(protocol, id)) return P975ClientRoute::Discard;
+    return ClassifyP975ClientPacket(id);
 }
 
 } // namespace magicstar::packet_adapters

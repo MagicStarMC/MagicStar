@@ -1,6 +1,8 @@
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
+#include "MagicStar/PacketAdapters/P121/P898EnchantOptions.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
+#include "MagicStar/PacketAdapters/P944/P944Input.h"
 #include "MagicStar/ProtocolRegistry.h"
 
 #include <stdexcept>
@@ -12,6 +14,42 @@ using namespace std::string_literals;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void checkP898EnchantOptions() {
+    const auto recipe = "\xff\xff\xff\xff\x0f"s;
+    const auto first = "\x1e\0\0\0\0\1\0\1\1\x09\2\1\x29\3\x03sky"s + recipe;
+    const auto second = "\1\0\0\0\0\0\0\0\x81\1"s;
+    const auto third = "\2\0\0\0\0\1\x0f\1\0\0\x7f"s;
+    const auto source = '\3' + first + '\x80' + second + '\xff' + third;
+    const auto expected = '\3' + first + "\x80\1"s + second + "\xff\1"s + third;
+    std::string output = "untouched";
+    require(ConvertP2225EnchantOptionsToP898(898, "\0"s, output) && output == "\0"s,
+            "empty 898 enchantment table did not clear its options");
+    require(ConvertP2225EnchantOptionsToP898(898, source, output) && output == expected,
+            "898 enchantment costs, groups or recipe IDs changed");
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        require(!ConvertP2225EnchantOptionsToP898(898, std::string_view(source).substr(0, i), output) &&
+                output == expected, "truncated 898 enchantment options changed output");
+    }
+    auto unknownType = first;
+    unknownType[12] = '\x2a';
+    for (const auto& malformed : {source + '\0', "\x80\0"s, '\1' + unknownType,
+            '\4' + first + first + first + first, "\1\1\0\0\0\0\x7f"s + first,
+            "\1\1\0\0\0\0\0\0\0\x7f\0"s, '\1' + first.substr(0, first.size() - 1) + '\x10'}) {
+        require(!ConvertP2225EnchantOptionsToP898(898, malformed, output) && output == expected,
+                "malformed or unsupported 898 enchantment options changed output");
+    }
+    for (const int protocol : {860, 924, 944}) {
+        require(!ConvertP2225EnchantOptionsToP898(protocol, source, output) && output == expected,
+                "898 enchantment projection leaked to another client protocol");
+    }
+
+    const auto craft = "\1\1\1\x0c"s + recipe + "\1\0\0\0\0\0"s;
+    const auto submitted = "\1\1\1\x0a\x0c"s + recipe + "\1\0\0\0\0\0"s;
+    require(ConvertP121ItemStackRequestBodyToP2225(898, craft, output, {}, ProjectP2225BlockToP924) ==
+            ItemStackRequestConversionStatus::Converted && output == submitted,
+            "898 CraftRecipe did not submit the original enchantment network ID");
 }
 
 void checkLoginFraming() {
@@ -182,6 +220,7 @@ void checkBiomes() {
 } // namespace
 
 void RunP121BootstrapWave2Tests() {
+    checkP898EnchantOptions();
     checkLoginFraming();
     checkDisconnectReasons();
     checkStartGame();
