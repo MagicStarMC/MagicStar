@@ -15,11 +15,11 @@
 
 MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60，玩家已经更新到了 26.70，装上 MagicStar 就能让他们继续进服。插件只装在服务端，玩家照常填地址和端口就行。
 
-> **测试版 0.3.0-rc.1** 新增了三套独立的旧服构建目标。它们只面向协议 `2225` 的 RakNet 主玩家，不提供下方 26.60 主版的完整兼容列表。请先查阅[后端版本、安装位置和验收范围](docs/backend-candidates.md)。下方安装命令和既有实测记录仍按稳定版 **0.2.5** 说明。
+> **0.3.0** 的默认安装包适用于 26.60。另有 26.51 实验包和 26.40、26.32 源码目标。旧服的跨版本通道只面向 RakNet 协议 2225 主玩家，不能套用下方主版兼容表。请先查阅[后端版本、安装位置和验收范围](docs/backend-candidates.md)。
 
 ## 安装
 
-MagicStar v0.2.5 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
+MagicStar v0.3.0 主版需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
 
 用 lip 0.40 或更高版本，在服务端目录运行这条命令就能安装。
 
@@ -27,7 +27,7 @@ MagicStar v0.2.5 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9
 lip install github.com/MagicStarMC/MagicStar
 ```
 
-也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.2.5/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。解压后检查一下，DLL 应该在 `mods/MagicStar/MagicStar.dll`，别多套一层文件夹。
+也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.3.0/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。解压后检查一下，DLL 应该在 `mods/MagicStar/MagicStar.dll`，别多套一层文件夹。
 
 ### 26.70 怎么进服
 
@@ -43,11 +43,11 @@ transport=nethernet
 
 | 客户端 | 目前测过的情况 |
 | --- | --- |
-| 26.70 | Windows 1.26.70.3 已在本机测试服进过世界。Xbox 在线登录还没测。 |
+| 26.70 | Windows 1.26.70.3 已在开启正版验证的 26.60 测试服通过 NetherNet 登录并进世界。 |
 | 26.60 / 26.65 | 两个版本共用服务端原生协议。26.65 用模拟客户端测过进服、移动和背包。 |
 | 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 都已适配。26.00 已通过 Xbox 在线验证并进入世界。 |
 | 1.21.0 至 1.21.132 | 16 组稳定协议都测过离线进服。1.21.93 和 1.21.131 也用正式客户端测过在线登录和进世界。 |
-| 1.20.x | 还在开发，v0.2.5 里没有。 |
+| 1.20.x | 还在开发，v0.3.0 里没有。 |
 
 v0.2.5 修复了 1.21.131 上附魔台不显示选项、鼠标中键选不了方块、给马装鞍时掉线的问题。这三项都用[模拟客户端复测过](docs/bedrock-1.21-protocol-plan.md#protocol-898-gameplay)。
 

@@ -5,11 +5,12 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.3.0-rc.1] - 2026-12-13
+## [0.3.0] - 2026-12-13
 
 ### Added
 
-- Added separate Windows x64 targets for LeviLamina 26.32.0, 26.40.6 and 26.51.9. Only the RakNet primary-player protocol 2225 path is targeted on these older servers. See [the build and validation matrix](docs/backend-candidates.md) before selecting a package.
+- Verified authenticated NetherNet login and spawning with the Windows 1.26.70.3 retail client on BDS 1.26.60.6, using the identical DLL shipped in the default package.
+- Added separate Windows x64 targets for LeviLamina 26.32.0, 26.40.6 and 26.51.9. Only the RakNet primary-player protocol 2225 path is targeted on these older servers. See [the build and validation matrix](docs/backend-candidates.md) before selecting a package. The 26.51 package is experimental. The 26.40 and 26.32 targets are source-only.
 - Added fixed-profile packaging checks, SDK-free session tests and a reproducible projection benchmark. The source export excludes private runtime inputs.
 
 ### Fixed
