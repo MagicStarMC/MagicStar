@@ -124,7 +124,8 @@ inline P2225ActorDataConversionStatus WriteP975ActorEnvelope(
     const P975ItemResolvers* resolve) {
   if (view.item_end && !resolve) return P2225ActorDataConversionStatus::Unsupported;
   return WriteLegacyActorEnvelope(body, view, output, [&](const auto& item, auto& writer) {
-    WriteP975Item<P975LegacyItemEncoding>(item, writer, *resolve);
+    if (view.hasPlayerEquipment()) WriteP975DisplayItem<P975LegacyItemEncoding>(item, writer, *resolve);
+    else WriteP975Item<P975LegacyItemEncoding>(item, writer, *resolve);
   }, ProjectP2225BlockNetworkIdToP975);
 }
 template <auto Read>
@@ -170,17 +171,6 @@ inline P2225ActorDataConversionStatus ConvertP975ActorEnvelope(
   return detail::ConvertP975ActorEnvelope<[](std::string_view bytes, detail::P2225ActorEnvelope& view) {
     return detail::ReadP2225ActorData(bytes, view);
   }>(body, output, nullptr);
-}
-[[nodiscard]] inline AnimateConversionStatus ConvertP2225AnimateToP975(
-    std::string_view body, std::string& output) {
-  using Status = AnimateConversionStatus;
-  if (body.size() > kAnimateBodyBudget) return Status::TooLarge;
-  auto end = detail::readAnimatePrefix(body);
-  if (!end || body.size() - *end != 1) return Status::Malformed;
-  if (static_cast<std::uint8_t>(body[*end]) != 0) return Status::Unsupported;
-  std::string converted(body.substr(0, *end));
-  output.swap(converted);
-  return Status::Converted;
 }
 [[nodiscard]] inline AnimateConversionStatus ConvertP975AnimateFrameToP2225(
     std::string_view frame, std::string& output) {

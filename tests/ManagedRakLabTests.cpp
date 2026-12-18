@@ -1,0 +1,113 @@
+#include "MagicStar/Native/RakLabAdmission.h"
+#include "../tools/managed_raknet/native/RakFlushQueue.h"
+
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+
+using namespace magicstar::lab;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+int main() {
+    {
+        using namespace std::chrono_literals;
+        using Action = RakCloseDrain::Action;
+        RakCloseDrain drain;
+        const auto start = std::chrono::steady_clock::now();
+        require(drain.advance(start) == Action::Notify, "first loss notification");
+        require(drain.advance(start) == Action::Wait, "duplicate loss notification");
+        require(drain.advance(start + 4999ms) == Action::Wait, "premature quarantine");
+        require(drain.advance(start + 5s) == Action::Quarantine, "unbounded drain");
+        drain = {};
+        require(drain.advance(start + 6s) == Action::Notify, "replacement cannot close");
+    }
+    {
+        RakFlushQueue writes;
+        std::string calls;
+        auto active = [] { return true; };
+        require(writes.submit([] { return 1; }), "ticket one");
+        writes.schedule([&] {
+            calls += 'a';
+            writes.schedule([&] { calls += 'c'; });
+        });
+        require(writes.submit([] { return 2; }), "ticket two");
+        writes.schedule([&] { calls += 'b'; });
+        writes.pump(0, active);
+        require(calls.empty(), "early flush");
+        writes.pump(1, active);
+        require(calls == "a", "incomplete second write");
+        writes.pump(2, active);
+        require(calls == "abc", "ordered reentrant flush");
+        require(!writes.submit([] { return -1; }), "queue failure");
+        require(!writes.submit([] { return 2; }), "duplicate ticket");
+    }
+    {
+        RakFlushQueue writes;
+        bool active = true;
+        int calls = 0;
+        writes.schedule([&] {
+            ++calls;
+            writes.schedule([&] { ++calls; });
+        });
+        writes.pump(0, [&] { return active; });
+        require(calls == 1, "unbounded synchronous reentry");
+        writes.schedule([&] { active = false; });
+        writes.schedule([&] { ++calls; });
+        writes.pump(0, [&] { return active; });
+        require(!active && calls == 2, "stale flush callback");
+    }
+    {
+        RakFlushQueue writes;
+        for (int i = 0; i < 256; ++i) require(writes.schedule([] {}), "callback limit");
+        require(!writes.schedule([] {}), "callback overflow");
+    }
+    const std::string good =
+        "online-mode=true\nallow-list=true\ntransport=nethernet\nserver-port=19132\n";
+    auto port = [](std::string text) {
+        std::istringstream input(text);
+        return labServerPort(input);
+    };
+    require(port("# isolated\n" + good + "server-portv6=19133\n") == 19132, "valid lab");
+    require(!port(""), "missing file");
+    const auto prefix = good.substr(0, good.find("server-port="));
+    for (int value : {1, 19132, 19260, 50524, 65535})
+        require(port(prefix + "server-port=" + std::to_string(value)) == value, "shared IPv4 port");
+    for (auto value : {"", "0", "0001", "65536", "99999999", "-1", "+80", " 80", "80 ", "80#port", "80:90"})
+        require(!port(prefix + "server-port=" + value), "ambiguous or invalid port");
+    for (const auto& malformed : {"online-mode=false", "allow-list=false", "transport=raknet",
+                                  "server-port=19133", "online-mode=true", " online-mode = false",
+                                  "allow-list:false", "transport", "server-port=19132"}) {
+        require(!port(good + malformed), malformed);
+    }
+    for (size_t start = 0; start < good.size();) {
+        auto next = good.find('\n', start) + 1;
+        require(!port(good.substr(0, start) + good.substr(next)), "missing setting");
+        start = next;
+    }
+
+    for (int i = 0; i < 256; ++i) {
+        ListenerLifetime lifetime;
+        std::atomic<int> retired{};
+        auto stop = [&](uint64_t token) { retired += token == 42 ? 1 : 100; };
+        if (i == 0) lifetime.seal(stop);
+        std::thread shutdown([&] { lifetime.seal(stop); });
+        const bool active = lifetime.publish(42, stop);
+        shutdown.join();
+        lifetime.seal(stop);
+        require((i != 0 || !active) && lifetime.closed() && retired == 1, "stop during bind");
+    }
+    ListenerLifetime failed;
+    require(!failed.publish(0, [](uint64_t) { std::terminate(); }) && failed.closed(), "failed bind");
+    ListenerLifetime running;
+    int closed = 0;
+    auto stop = [&](uint64_t token) { closed += token == 8 ? 1 : 100; };
+    require(running.publish(8, stop) && !running.closed() && !closed, "unexpected stop");
+    running.seal(stop);
+    running.seal(stop);
+    require(closed == 1, "duplicate stop");
+    std::cout << "Lab flush, properties and listener lifetime passed (256 shutdown races)\n";
+}

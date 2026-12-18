@@ -31,7 +31,7 @@ namespace magicstar::packet_adapters {
 }
 
 [[nodiscard]] constexpr bool IsP2193WorldContentNotification(std::uint32_t id) {
-    return id == 25 || id == 56 || id == 67 || id == 124 || id == 314;
+    return id == 56 || id == 67 || id == 124 || id == 314;
 }
 
 [[nodiscard]] constexpr bool IsP2193WorldEditRequest(std::uint32_t id) {
@@ -51,13 +51,6 @@ namespace magicstar::packet_adapters {
 
 [[nodiscard]] inline bool PrepareP2193WorldContentNotification(std::uint32_t id, std::string& body) {
     switch (id) {
-    case 25: {
-        std::string target;
-        const auto status = detail::ConvertP2225LevelEventBody<ProjectP2225BlockNetworkIdToP2193>(body, target);
-        if (status != LegacyLevelEventStatus::kValidated) return false;
-        body.swap(target);
-        return true;
-    }
     case 56:
         return ValidateP2193BlockActorData(body);
     case 67:

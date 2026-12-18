@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,20 @@ class LegacyPacketCoverageTests(unittest.TestCase):
         for identifier, name in ((353, "ClientboundMatchmakingState"), (355, "ClientboundStonecutterSetRecipe"),
                                  (357, "SetPassengerOfBlock"), (359, "ClientboundPlayAudioContent")):
             self.assertEqual(declared_route([name], identifier, "S2C", routes)["status"], "optional_omission")
+
+    def test_p2168_audit_rejects_broken_direct_dispatch(self):
+        egress = ROOT / "src/MagicStar/Native/PacketEgress.cpp"
+        read = Path.read_text
+        source = read(egress, encoding="utf-8")
+        for old, new in (("DispatchSelectedSend(plugin, snapshot", "Unwired(plugin, snapshot"),
+                         ("snapshot ? *snapshot : source", "snapshot ? *snapshot : other"),
+                         ("snapshot = snapshotOutboundIdentifier(source)", "snapshot = snapshotOutboundIdentifier(other)")):
+            with self.subTest(change=new):
+                self.assertEqual(source.count(old), 1)
+                def mutated(path, *args, **kwargs):
+                    return source.replace(old, new) if path == egress else read(path, *args, **kwargs)
+                with patch.object(Path, "read_text", mutated), self.assertRaisesRegex(ValueError, "common packet dispatch"):
+                    product_routes(ROOT)
 
     def test_p2193_matrix_keeps_variants_and_absent_packets_distinct(self):
         with (ROOT / "docs/p2193-packet-coverage.tsv").open(encoding="utf-8", newline="") as matrix:

@@ -1,4 +1,7 @@
+#include "MagicStar/PacketAdapters/Common/LegacyAimAssist.h"
+#include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
 #include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P975/P975AvailableCommands.h"
 #include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
@@ -8,11 +11,16 @@
 #include "MagicStar/PacketAdapters/P975/P975LevelEvent.h"
 #include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
 #include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PlayerChat.h"
 #include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P975/P975Sound.h"
 #include "MagicStar/PacketAdapters/P975/P975StartGame.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "fixtures/ChestMinecartAddActor.h"
+#include "fixtures/PlayerRoster.h"
+#include "fixtures/SeatedPlayer.h"
+#include "MagicStar/PacketAdapters/P975/P975Inventory.h"
 
 #include <stdexcept>
 
@@ -44,6 +52,35 @@ void checkProjection(auto converter, auto converted, std::string const& source, 
     require(converter(source + 'x', output) != converted && output == "sentinel", "975 projection accepted trailing bytes");
 }
 
+void checkRosterBaseColour() {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    using Status = PlayerListConversionStatus;
+    const auto batch = [](std::uint32_t argb) {
+        const auto guest = fixtures::visitor.rosterAdd("true", argb);
+        return '\4' + guest + fixtures::resident.rosterAdd("false") + fixtures::visitor.rosterRemove() + guest;
+    };
+    for (int protocol : {685, 975, 1001}) {
+        const auto project = [protocol](std::string_view source, std::vector<std::string>& groups) {
+            if (protocol == 1001) return convertP2225PlayerListToP1001(source, groups);
+            return ConvertP2225PlayerListToP975(source, groups,
+                protocol < 800 ? LegacyPlayerListColour::Absent : LegacyPlayerListColour::Present);
+        };
+        std::vector<std::string> opaque, actual;
+        require(project(batch(0xff112233), opaque) == Status::Converted && opaque.size() == 3 &&
+                    opaque[0].starts_with("\0\2"s) && opaque[0].ends_with("\1\0"s) &&
+                    opaque[0].find("\7#112233") != std::string::npos &&
+                    opaque[1] == "\1\1"s + fixtures::visitor.uuid() && opaque[2].back() == '\1',
+                "unexpected roster actions, RGB or trust order");
+        const auto partial = batch(0x80112233);
+        require(project(partial, actual) == Status::Converted && actual == opaque,
+                "one partial-alpha visitor dropped the roster or changed another player");
+        for (std::size_t end = 0; end < partial.size(); ++end)
+            require(project(std::string_view(partial).substr(0, end), actual) == Status::Malformed && actual == opaque,
+                    "incomplete alpha roster must not replace a published batch");
+    }
+}
+
 void checkLegacyRosterPlatforms() {
     using namespace packet_adapters;
     using Status = PlayerListConversionStatus;
@@ -55,7 +92,8 @@ void checkLegacyRosterPlatforms() {
         entry.append(3, '\0');
         // Empty images, animation and persona lists, flags, trust and profile hash.
         entry.append(40, '\0');
-        entry.append(7, '\0');
+        entry.append(3, '\0');
+        entry.append("\x11\x22\x33\x44", 4);
         return entry;
     };
     const auto remove = std::string("\0\1", 2) + std::string(16, 'r');
@@ -68,6 +106,18 @@ void checkLegacyRosterPlatforms() {
             "mixed legacy roster fixture rejected");
     require(ConvertP2225PlayerListToP975(body, actual, colour, mapped) == Status::Converted && actual == expected,
             "UWP restoration must preserve native Win32, removals and run order");
+    require(actual[2].ends_with(std::string_view("\x44\x33\x22\x11\0", 5)),
+            "the 800+ colour must be little-endian and precede the trust byte");
+    const auto oldColour = LegacyPlayerListColour::Absent;
+    std::vector<std::string> oldExpected;
+    require(ConvertP2225PlayerListToP975(expectedBody, oldExpected, oldColour) == Status::Converted &&
+            oldExpected.size() == 3 && oldExpected[0].size() + 8 == expected[0].size() &&
+            oldExpected[1] == expected[1] && oldExpected[2].size() + 4 == expected[2].size(),
+            "pre-800 lists omit exactly one colour per add and preserve removals");
+    require(ConvertP2225PlayerListToP975(body, actual, oldColour, mapped) == Status::Converted &&
+            actual == oldExpected && actual[2].back() == '\0' &&
+            actual[2].substr(0, actual[2].size() - 1) == expected[2].substr(0, expected[2].size() - 5),
+            "pre-800 mixed UWP and Win32 roster changed platform, trust or order");
     const auto reject = [&](std::string_view source, std::span<const std::uint32_t> indices) {
         actual = {"sentinel"};
         require(ConvertP2225PlayerListToP975(source, actual, colour, indices) == Status::Malformed &&
@@ -80,6 +130,47 @@ void checkLegacyRosterPlatforms() {
     reject(body, std::array<std::uint32_t, 2>{3, 0});
     for (std::size_t i = 0; i < body.size(); ++i) reject(std::string_view(body).substr(0, i), mapped);
     reject(body + 'x', mapped);
+}
+
+void checkBlockSounds() {
+    using namespace packet_adapters;
+    using Sound = SoundConversionStatus;
+    const auto position = fixture("0000803f0000004000004040");
+    const auto tail = fixture("01780100010203040506070801") + position;
+    const auto stone = fixture("bdc7f7fc0f"); // ZigZag32(0x80310e21).
+    const auto ingress = [](std::string_view frame, std::string& output) {
+        return ConvertP975LevelSoundEventFrameToP2225(frame, output);
+    };
+    const auto roundtrip = [&](char id, const std::string& name, const std::string& extra) {
+        const auto payload = position + extra + tail;
+        const auto native = static_cast<char>(name.size()) + name + payload;
+        const auto numeric = id + payload;
+        checkProjection(ConvertP2225LevelSoundEventToP975, Sound::Converted, native, numeric);
+        checkProjection(ingress, Sound::Converted, '\x7b' + numeric, '\x7b' + native);
+    };
+    for (const auto& extra : {stone, fixture("00"), fixture("01")}) {
+        roundtrip(0, "item.use.on", extra);
+        roundtrip(1, "hit", extra);
+        roundtrip(2, "step", extra);
+        roundtrip(5, "break", extra);
+        roundtrip(6, "place", extra);
+    }
+    roundtrip(26, "splash", fixture("a184929504"));
+    std::string output = "sentinel";
+    for (const auto& extra : {fixture("a184929504"), fixture("fefbdc3e")}) {
+        const auto payload = position + extra + tail;
+        require(ingress(fixture("7b01") + payload, output) == Sound::Unsupported &&
+                ConvertP2225LevelSoundEventToP975("\3hit" + payload, output) == Sound::Unsupported &&
+                output == "sentinel", "975 sound allowed an unknown or terrain-only hash");
+    }
+    // This state projects to 0xb9d87efb. Only the forward direction is defined.
+    const auto lossy = position + fixture("82e838") + tail;
+    require(ingress(fixture("7b01") + lossy, output) == Sound::Unsupported &&
+            ingress(fixture("7b03") + position + stone + tail, output) == Sound::Unsupported &&
+            ConvertP2225LevelSoundEventToP975("\3fly" + position + stone + tail, output) == Sound::Unsupported &&
+            output == "sentinel", "975 inferred a native block from a remapping or a non-block sound");
+    checkProjection(ConvertP2225LevelSoundEventToP975, Sound::Converted, "\3hit" + lossy,
+                    '\1' + position + fixture("8984bce208") + tail);
 }
 
 void checkActorProjection() {
@@ -138,6 +229,25 @@ void checkActorProjection() {
     require(detail::ReadP2225AddPlayer(player, playerActor) == Status::Converted, "2225 add player fixture is invalid");
     player[playerActor.metadata_offset] = 5;
     player.insert(playerActor.metadata_end, fixture("8c0103030000803f"));
+    {
+        using Packet = P975InventoryPacket;
+        using Inventory = P975InventoryStatus;
+        const auto held = '\5' + fixtures::equipmentItem(791) + std::string("\3\3\0", 3);
+        std::string target;
+        require(ConvertP2225InventoryToP975(Packet::MobEquipment, held, target, items, 42) == Inventory::Converted &&
+                target == '\5' + fixtures::equipmentItem(0) + held.substr(20) &&
+                ConvertP2225InventoryToP975(Packet::MobEquipment, held, target, items, 5) == Inventory::Unsupported &&
+                ConvertP2225InventoryToP975(Packet::MobEquipment, held + 'x', target, items, 42) == Inventory::Malformed,
+                "975 remote hand must use network air only for valid remote updates");
+        const auto armor = '\5' + fixtures::equipmentItem(791) + std::string(32, '\0');
+        require(ConvertP2225InventoryToP975(Packet::ArmourEquipment, armor, target, items, 42) == Inventory::Converted &&
+                target == '\5' + std::string(5, '\0'), "975 armor must use short air");
+        const auto newcomer = fixtures::playerWithBlockSeat(fixtures::blockSeat(0), 791);
+        std::string expected;
+        require(ConvertP2225AddPlayerToP975(newcomer, target, items) == Status::Converted &&
+                ConvertP2225AddPlayerToP975(fixtures::playerWithBlockSeat(fixtures::blockSeat(0), 0),
+                    expected, items) == Status::Converted && target == expected, "975 lost the remote player");
+    }
     checkProjection([&](std::string_view body, std::string& output) {
         return ConvertP2225AddPlayerToP975(body, output, items);
     }, Status::Converted, player, fixture(
@@ -155,13 +265,155 @@ void checkActorProjection() {
     }, P975InventoryStatus::Converted, attack,
         fixture("000003008001020400f40103000701f5010035ffff010a00000804006e616d650c006f7061717565e5ba93e5ad9800010000000f006d696e6563726166743a73746f6e65000000000000803f0000004000004040000000000000000000000000"));
 
+    const auto removal = fixture("8180808020"); // Unique ID -0x100000001.
+    const auto pickup = fixture("82818080208101"); // Runtime IDs 0x200000082 and 129.
+    require(ValidateP975NativeBootstrapBody(14, removal) && ValidateP975NativeGameplayBody(17, pickup) &&
+                !ValidateP975NativeBootstrapBody(14, pickup) && !ValidateP975NativeGameplayBody(17, removal) &&
+                !ValidateP975NativeBootstrapBody(14, removal + '\0') &&
+                !ValidateP975NativeGameplayBody(17, pickup + '\0') &&
+                !ValidateP975NativeBootstrapBody(14, fixture("ffffffffffffffffff02")),
+            "a removal and a pickup have distinct complete identity fields");
+    for (std::size_t size = 0; size < removal.size(); ++size)
+        require(!ValidateP975NativeBootstrapBody(14, removal.substr(0, size)), "truncated item removal");
+    for (std::size_t size = 0; size < pickup.size(); ++size)
+        require(!ValidateP975NativeGameplayBody(17, pickup.substr(0, size)), "truncated item pickup");
+
     require(ValidateP975NativeGameplayBody(27, fixture("01450600")) &&
             !ValidateP975NativeGameplayBody(27, fixture("0145800400")) &&
+            ValidateP975NativeGameplayBody(27, fixture("01510000")) &&
+            !ValidateP975NativeGameplayBody(27, fixture("01520000")) &&
             ValidateP975NativeGameplayBody(27, fixture("01020400")) &&
+            ValidateP975NativeGameplayBody(27, fixture("01024000")) &&
+            ValidateP975NativeGameplayBody(27, fixture("01024200")) &&
+            !ValidateP975NativeGameplayBody(27, fixture("01024400")) &&
+            !ValidateP975NativeGameplayBody(27, fixture("01020100")) &&
             ValidateP975NativeGameplayBody(27, fixture("01270e00")) &&
             ValidateP975NativeGameplayBody(27, fixture("01400400")), "975 actor event payload policy changed");
     const auto experience = fixture("b610") + std::string(13, '\0');
     checkProjection(ConvertP2225LevelEventToP975, P975LevelEventStatus::Converted, experience, experience);
+}
+
+void checkAbsoluteActorMovement() {
+    using namespace packet_adapters;
+    using Status = P975GameplayStatus;
+    const auto convert = [](std::string_view body, std::string& output) {
+        return ConvertP2225GameplayToP975(18, body, output);
+    };
+    const auto pose = fixture("000048c100808042000070400080ff");
+    const auto reject = [&](const std::string& body, Status expected) {
+        std::string output = "sentinel";
+        require(!ValidateP975NativeGameplayBody(18, body) && convert(body, output) == expected && output == "sentinel",
+                "invalid absolute movement passed validation or changed output");
+    };
+    for (const auto& actor : {fixture("01"), fixture("8201"), fixture("ffffffffffffffffff01")}) {
+        for (int flags = 0; flags < 16; ++flags) {
+            const auto source = actor + static_cast<char>(flags) + pose;
+            const auto target = actor + static_cast<char>(flags & 3) + pose;
+            require(ValidateP975NativeGameplayBody(18, source) == (flags < 4),
+                    "absolute movement used the wrong native pass-through policy");
+            checkProjection(convert, Status::Converted, source, target);
+        }
+    }
+    for (int flags = 16; flags <= 255; ++flags)
+        reject(fixture("8201") + static_cast<char>(flags) + pose, Status::Unsupported);
+    for (const auto actor : {"00", "8100", "ffffffffffffffffff02", "8080808080808080808001"})
+        reject(fixture(actor) + '\x0f' + pose, Status::Invalid);
+    for (auto offset : {0, 4, 8}) {
+        for (const auto scalar : {"0000807f", "000080ff", "0000c07f"})
+            reject(fixture("82010f") + std::string(pose).replace(offset, 4, fixture(scalar)), Status::Invalid);
+    }
+    reject(std::string(kP975GameplayBodyBudget + 1, '\0'), Status::CapacityExceeded);
+}
+
+void checkLegacyAimAssist() {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    const auto item = [](std::string_view name) { return name == "minecraft:bucket"; };
+    const auto actor = [](std::string_view name) { return name == "minecraft:arrow"; };
+    const auto bucket = "\x10minecraft:bucket"s;
+    const auto arrow = "\x0fminecraft:arrow"s;
+    const auto bedrock = "\x11minecraft:bedrock"s;
+    const auto category = "\1c"s;
+    const auto preset = "\1p"s;
+    const auto priorities = "\1"s + category + "\1"s + arrow + fixture("ffffffff01") + bedrock + fixture("01000000");
+    const auto defaults = fixture("01000000000001") + preset;
+    const auto settings = "\1"s + bucket + '\1' + bucket + category + '\1' + category + '\0';
+    const auto source = priorities + "\0\0"s + defaults + '\1' + bedrock + '\1' + arrow + "\0\0"s + settings + '\0';
+    const auto basic = priorities + defaults + '\2' + bedrock + arrow + settings + '\0';
+    const auto tags = priorities + '\0' + defaults + '\1' + bedrock + '\1' + arrow + '\0' + settings + '\0';
+    const auto numeric = fixture("0000f041000034423366b6400000");
+    const auto set = preset + numeric + '\1';
+    const auto clear = fixture("000000f041000034423366b640000100");
+    for (int protocol : {776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975}) {
+        const auto update = ProjectLegacyAimPresets(protocol, source, nullptr, item, actor);
+        require(update && update->body == (protocol < 898 ? basic : protocol == 898 ? tags : source),
+                "aim priority, exclusion or optional fields changed");
+        const auto& known = update->catalog;
+        require(!ProjectLegacyAimAssist(protocol, set, nullptr) &&
+                ProjectLegacyAimAssist(protocol, set, &known) == (protocol < 827 ? preset + numeric : set) &&
+                ProjectLegacyAimAssist(protocol, clear, nullptr) == clear.substr(0, protocol < 827 ? 15 : 16),
+                "aim set or clear has incorrect dependency or debug field");
+        const auto addition = "\0\1\1q"s + std::string(4, '\0') + settings + '\1';
+        const auto augmented = ProjectLegacyAimPresets(protocol, addition, &known, item, actor);
+        require(augmented && augmented->catalog.presets.contains("p") && augmented->catalog.presets.contains("q") &&
+                !known.presets.contains("q") && !ProjectLegacyAimPresets(protocol, addition, nullptr, item, actor),
+                "aim catalog append lost or leaked the prior categories");
+        const auto reset = ProjectLegacyAimPresets(protocol, std::string(3, '\0'), &known, item, actor);
+        require(reset && !ProjectLegacyAimAssist(protocol, set, &reset->catalog) &&
+                !ProjectLegacyAimPresets(protocol, source, nullptr, actor, actor) &&
+                !ProjectLegacyAimPresets(protocol, source, nullptr, item, item),
+                "aim catalog reset or identifier policy changed");
+    }
+    for (int protocol : {729, 748})
+        require(ProjectLegacyAimAssist(protocol, clear, nullptr) == clear.substr(1, 14) &&
+                ProjectLegacyAimAssist(protocol, "\0"s + numeric + '\0', nullptr) == numeric &&
+                !ProjectLegacyAimAssist(protocol, set, nullptr) &&
+                !ProjectLegacyAimPresets(protocol, source, nullptr, item, actor), "pre-preset aim layout");
+    const auto empty = ProjectLegacyAimPresets(766, std::string(3, '\0'), nullptr, item, actor);
+    require(empty && empty->body == std::string(2, '\0') &&
+            !ProjectLegacyAimPresets(766, "\0\0\1"s, nullptr, item, actor) &&
+            !ProjectLegacyAimPresets(766, source, nullptr, item, actor) &&
+            !ProjectLegacyAimAssist(712, clear, nullptr) && !ProjectLegacyAimAssist(1001, clear, nullptr),
+            "aim settings leaked across version boundaries");
+    for (std::size_t i = 0; i < source.size(); ++i)
+        require(!ProjectLegacyAimPresets(819, std::string_view(source).substr(0, i), nullptr, item, actor),
+                "truncated aim registry");
+    for (std::size_t i = 0; i < clear.size(); ++i)
+        require(!ProjectLegacyAimAssist(819, std::string_view(clear).substr(0, i), nullptr), "truncated aim clear");
+    for (auto offset : {13, 14, 15}) {
+        auto invalid = clear;
+        invalid[offset] = 2;
+        require(!ProjectLegacyAimAssist(819, invalid, nullptr), "invalid aim control");
+    }
+    require(!ProjectLegacyAimAssist(819, clear + '\0', nullptr) &&
+            !ProjectLegacyAimAssist(819, std::string(clear).replace(1, 4, fixture("0000807f")), nullptr) &&
+            !ProjectLegacyAimPresets(819, source + '\0', nullptr, item, actor) &&
+            !ProjectLegacyAimPresets(819, "\0\0\2"s, nullptr, item, actor) &&
+            !ProjectLegacyAimPresets(819, std::string(source).replace(source.find("bedrock"), 7, "no_name"), nullptr, item, actor),
+            "unsupported aim registry or malformed command escaped validation");
+}
+
+void checkPlayerChat() {
+    using namespace packet_adapters;
+    using Status = P975PresentationStatus;
+    std::string output;
+    const auto chat = fixture("00010103426f620248690000");
+    for (const auto tail : {"00", "0100", "01026869"}) {
+        const auto packet = chat + fixture(tail);
+        require(ValidateP2168PlayerChat(packet) &&
+                ConvertP2225TextToP975(packet, output) == Status::kConverted && output == packet,
+                "chat changed an absent, empty or non-empty filter");
+        require(!ValidateP2168PlayerChat(packet + '\0') &&
+                !ValidateP2168PlayerChat(packet.substr(0, packet.size() - 1)),
+                "unframed player chat accepted");
+    }
+    const auto translation = fixture("010202015801818004") + std::string(65537, 'x') + fixture("000000");
+    require(!ValidateP2168PlayerChat(translation) &&
+            ConvertP2225TextToP975(translation, output) == Status::kConverted && output == translation,
+            "translation parameter inherited the message limit");
+    require(ConvertP2225TextToP975(translation + '\0', output) == Status::kMalformed &&
+            ConvertP2225TextToP975(std::string(512 * 1024 + 1, 'x'), output) == Status::kTooLarge &&
+            output == translation, "invalid server notification changed output");
 }
 
 } // namespace
@@ -169,7 +421,12 @@ void checkActorProjection() {
 void runP975CodecTests() {
     using namespace packet_adapters;
     checkLegacyRosterPlatforms();
+    checkRosterBaseColour();
+    checkLegacyAimAssist();
+    checkPlayerChat();
+    checkBlockSounds();
     checkActorProjection();
+    checkAbsoluteActorMovement();
     require(ProtocolRegistry{}.isEnabled(975) == (backend::kProtocol == 975), "975 escaped the canary gate");
     require(!OwnsLatestIngress(975, LatestLoginState::None) && OwnsLatestIngress(975, LatestLoginState::Forwarded),
             "975 ingress ownership must follow admission");
@@ -181,13 +438,15 @@ void runP975CodecTests() {
             ClassifyP975ClientPacket(27) == P975ClientRoute::World &&
             ClassifyP975ClientPacket(147) == P975ClientRoute::World &&
             ClassifyP975ClientPacket(307) == P975ClientRoute::World &&
-            ClassifyP975ClientPacket(322) == P975ClientRoute::Discard && OmitP975ServerPacket(320),
+            ClassifyP975ClientPacket(322) == P975ClientRoute::Discard && !OmitP975ServerPacket(320) &&
+            !IsP975NativeBootstrapPacket(320),
             "975 packet phase or omission policy changed");
     const auto preserved = [](std::uint32_t id, std::string const& body) {
         checkProjection([=](std::string_view source, std::string& output) {
             return ConvertP2225GameplayToP975(id, source, output);
         }, P975GameplayStatus::Converted, body, body);
     };
+    preserved(17, fixture("89cf959a12818001"));
     preserved(96, fixture("62"));
     for (const auto effect : {"3c", "40", "4a"}) preserved(28, fixture(std::string("0101") + effect + "0201020100"));
     require(!ValidateP975NativeGameplayBody(28, fixture("01014c0201020100")),
@@ -283,6 +542,29 @@ void runP975CodecTests() {
         "027b7d03312e3009616e696d6174696f6e04636170650466756c6c01332211ff010570696563650d0000007766554433221100ffeeddccbbaa9988010770726f64756374"
         "010465796573443322112227a1ffccbbaa00000000000101000101047472756500036e6577036f6c64");
     checkProjection(ConvertP975PlayerSkinToP2225, P975PresentationStatus::kConverted, skin, nativeSkin);
+    const auto base = nativeSkin.find(fixture("332211ff"));
+    require(base != std::string::npos, "missing native skin base colour");
+    auto argbSkin = skin;
+    argbSkin.replace(skin.find("\7#112233"), 8, "\11#80112233");
+    auto partial = nativeSkin;
+    partial[base + 3] = static_cast<char>(0x80);
+    checkProjection(ConvertP975PlayerSkinToP2225, P975PresentationStatus::kConverted, argbSkin, partial);
+    std::string rgb;
+    require(ConvertP2225PlayerSkinToP975(nativeSkin, rgb) == P975PresentationStatus::kConverted &&
+                rgb.find("\7#112233") != std::string::npos && rgb.find("\11#11223344") != std::string::npos,
+            "skin base RGB or piece ARGB changed");
+    auto absent = rgb;
+    absent.replace(rgb.find("\7#112233"), 8, "\2#0");
+    for (unsigned alpha = 0; alpha < 256; ++alpha) {
+        partial[base + 3] = static_cast<char>(alpha);
+        const auto& expected = alpha == 0 ? absent : rgb;
+        std::string projected;
+        require(ConvertP2225PlayerSkinToP975(partial, projected) == P975PresentationStatus::kConverted &&
+                    projected == expected, "975 skin update lost its base RGB or changed tints");
+        projected.clear();
+        require(PrepareP1001Notification(93, partial, projected) == P1001NotificationStatus::Converted &&
+                    projected == expected, "1001 skin update differs from the legacy roster policy");
+    }
 
     std::size_t missing = 0;
     for (const auto& row : detail::kP975BlockProjectionRows) {

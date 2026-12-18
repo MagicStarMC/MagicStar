@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "MagicStar/Common/PacketCursor.h"
+#include "MagicStar/PacketAdapters/Common/ItemUseEvents.h"
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 
 namespace magicstar::packet_adapters {
@@ -23,9 +24,8 @@ enum class LegacyLevelEventStatus {
 
 namespace detail {
 
-template <auto ProjectBlock>
 [[nodiscard]] inline LegacyLevelEventStatus ConvertP2225LevelEventBody(
-    std::string_view body, std::string& output) {
+    std::string_view body, std::string& output, auto projectBlock, const auto& resolveItem) {
   constexpr std::size_t kBodyBudget = 64 * 1024;
   if (body.size() > kBodyBudget) {
     return LegacyLevelEventStatus::kTooLarge;
@@ -48,11 +48,22 @@ template <auto ProjectBlock>
   }
 
   switch (event_id) {
+    case 0x400e: { // Legacy particle mask | IconCrack. Zero is not an item here.
+      if (!event_data) return LegacyLevelEventStatus::kUnsupported;
+      const auto item = ProjectPackedItemData(event_data, resolveItem);
+      if (!item) return LegacyLevelEventStatus::kUnsupported;
+      if (*item == event_data) break;
+      const auto bits = std::bit_cast<std::uint32_t>(*item);
+      std::string target(body.substr(0, data_offset));
+      wire::appendVarUInt32(target, (bits << 1) ^ (0U - (bits >> 31)));
+      output.swap(target);
+      return LegacyLevelEventStatus::kValidated;
+    }
     case 2001:
     case 2021: {
       // Particle appearance uses the strict projection, not a terrain alias.
       const auto source_block = std::bit_cast<std::uint32_t>(event_data);
-      const auto target_block = ProjectBlock(source_block);
+      const auto target_block = projectBlock(source_block);
       if (!target_block) return LegacyLevelEventStatus::kUnsupported;
       if (*target_block != source_block) {
         std::string target(body.substr(0, data_offset));

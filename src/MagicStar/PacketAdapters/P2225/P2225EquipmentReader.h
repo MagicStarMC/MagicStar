@@ -11,6 +11,15 @@ namespace magicstar::packet_adapters::detail {
 
 enum class P2225EquipmentLayout { HeldItem, Armor };
 
+// Only a remote actor's visual equipment may substitute an unrepresentable
+// item. Before StartGame the recipient identity is unknown, so remain strict.
+[[nodiscard]] inline bool IsRemoteEquipment(std::string_view body, std::uint64_t recipient) {
+  if (!recipient) return false;
+  std::size_t offset = 0;
+  const auto actor = wire::readVarUInt<std::uint64_t>(body, offset);
+  return actor && *actor != 0 && *actor != recipient;
+}
+
 // Visit fields in wire order so targets can report conversion failures at the
 // current field or defer them until the full source body has been validated.
 template <class Append, class Item>

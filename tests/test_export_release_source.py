@@ -10,6 +10,21 @@ SPEC.loader.exec_module(export)
 
 
 class SourceManifestTests(unittest.TestCase):
+    def test_mixed_transport_reference_inputs_are_required_and_scoped(self):
+        for name in ("tools/managed_raknet/native/msrak.def", "tools/protocol_codegen/CheckLegacyUi.java",
+                     "tools/managed_raknet/testdata/managed_receive.go",
+                     "tools/managed_raknet/testdata/queue_test.go",
+                     "tools/managed_raknet/testdata/retry_test.go",
+                     "tools/protocol_codegen/testdata/lab_registry_test.go.in",
+                     "tools/protocol_codegen/testdata/movement.go.in"):
+            with self.subTest(name=name):
+                self.assertIn(name, export.REQUIRED_CONTENTS)
+                self.assertTrue(export.public_file(name))
+                self.assertTrue((export.ROOT / name).is_file())
+        for name in ("tools/other.def", "tools/Local.java", "tools/local.go.in",
+                     "tools/managed_raknet/msrak.dll", "tools/managed_raknet/server.log"):
+            self.assertFalse(export.public_file(name))
+
     def test_selects_code_but_not_raw_runtime_captures_or_builds(self):
         for name in (
             "backends/package.py",

@@ -144,8 +144,18 @@ LL_TYPE_INSTANCE_HOOK(
     auto lease = plugin.enterNativeCallback();
     const bool current = selected.peer && lease && mSenderSubId == SubClientId::PrimaryClient &&
                          plugin.IsLatestLoginCurrent(selected, LatestLoginState::Prepared);
-    LoginPlatformScope scope(current ? selected.protocol : 0);
-    return origin(stream, context);
+    const auto read = [&] {
+        LoginPlatformScope scope(current ? selected.protocol : 0);
+        return origin(stream, context);
+    };
+    if (!current || !ObserveP121Login(selected.protocol)) return read();
+    auto decoded = read();
+    try {
+        plugin.getSelf().getLogger().info(
+            "MagicStar latest_login stage=native_read sequence={} protocol={} status={}",
+            selected.sequence, selected.protocol, decoded ? "decoded" : "failed");
+    } catch (...) {} // Never change the decoder result or log its context.
+    return decoded;
 }
 
 // Both the decoder and the login validator call isWellFormed(). Only the

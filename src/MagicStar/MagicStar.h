@@ -37,9 +37,13 @@
 #    include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
 #    include "MagicStar/Runtime/MinecartIdentities.h"
 #    include "MagicStar/Runtime/P2168InventoryBootstrap.h"
+#    include "MagicStar/Runtime/P2193CommandCatalog.h"
 #    include "MagicStar/Runtime/P2193DimensionTransition.h"
 #    include "MagicStar/Runtime/P2193SoundOutbox.h"
 #    include "MagicStar/Runtime/P2193WorldPublication.h"
+#    if MAGICSTAR_MANAGED_RAKNET_LAB
+#        include "MagicStar/Runtime/P2259OffhandSwap.h"
+#    endif
 #    include "MagicStar/Runtime/RecipeDelivery.h"
 #    include "mc/network/NetworkPeer.h"
 #    include <thread>
@@ -57,6 +61,7 @@ class Level;
 class LoginPacket;
 class NetworkSystem;
 class Packet;
+class SetActorDataPacket;
 class StartGamePacket;
 enum class MinecraftPacketIds : int;
 
@@ -146,6 +151,8 @@ namespace packet_adapters {
 class P2168RecipeCatalog;
 class P975ItemBinding;
 class P944ItemBinding;
+class P944InventoryWindow;
+struct LegacyAimCatalog;
 class P975RecipeCatalog;
 struct P2168PreparedIngress;
 enum class LegacyLevelEventStatus;
@@ -156,7 +163,8 @@ enum class P2193InventoryStatus;
 struct P2193PreparedWorldPacket {
   packet_adapters::P2193WorldSendDisposition disposition = packet_adapters::P2193WorldSendDisposition::Reject;
   std::unique_ptr<packet_adapters::P1001BodyPacket> packet;
-  MinecartIdentities::Identity minecart{};
+  P2193WorldPublication::Selection selection{};
+  packet_adapters::P2193PreparedWorldPayload projected{};
 };
 enum class LatestStartGameDisposition {
   PassOriginal,
@@ -171,6 +179,7 @@ using P2168InventoryState =
 using P2168RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2168RecipeCatalog>;
 using P975InventoryState = P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P975ItemBinding>;
 using P944InventoryState = P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P944ItemBinding>;
+using P2193InventoryState = P2168InventoryBootstrap<packet_adapters::P1001BodyPacket, packet_adapters::P2193ItemBinding>;
 using P975RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P975RecipeCatalog>;
 using P2193RecipeState = RecipeDelivery<packet_adapters::P1001BodyPacket, packet_adapters::P2193RecipeCatalog>;
 using P2193SoundDelivery = P2193SoundOutbox<packet_adapters::P1001BodyPacket>;
@@ -181,6 +190,7 @@ struct LatestConnectionSelection : IngressSelection<BatchedNetworkPeer> {
     std::shared_ptr<const packet_adapters::P2168ItemBinding> item_binding;
     P975InventoryState::BindingPtr p975_item_binding;
     P944InventoryState::BindingPtr p944_item_binding;
+    std::uint64_t recipientRuntimeId = 0;
 
     [[nodiscard]] bool matchesRoute(LatestConnectionSelection const& captured) const {
         return disposition == captured.disposition && protocol == captured.protocol &&
@@ -298,12 +308,15 @@ public:
     P2193SoundDelivery::Decision QueueP2193Sound(
         LatestConnectionSelection const&, Packet const&, packet_adapters::P2193SoundPacket);
     P2193SoundDelivery::PacketPtr NextP2193Sound(LatestConnectionSelection const&);
-    bool PublishP2193DimensionChange(LatestConnectionSelection const&, const P2193DimensionChange&);
+    void SendP2193DimensionChange(
+        NetworkIdentifier const&, Packet const&, SubClientId, LatestConnectionSelection const&,
+        P2193DimensionChange, native::PacketSend const&);
     void SendP2193Recipes(
         NetworkIdentifier const&, Packet const&, SubClientId,
         LatestConnectionSelection const&, native::PacketSend const&);
-    enum class P2193CommandCatalog { Pending, Published };
-    bool SetP2193CommandCatalog(LatestConnectionSelection const&, P2193CommandCatalog);
+    void SendP2193CommandMetadata(
+        NetworkIdentifier const&, Packet const&, SubClientId, LatestConnectionSelection const&,
+        MinecraftPacketIds, native::PacketSend const&);
     void SendP2193WorldPacket(
         NetworkIdentifier const&, Packet const&, SubClientId, LatestConnectionSelection const&,
         packet_adapters::P2193WorldRoute, native::BroadcastTerrainReuse,
@@ -313,9 +326,16 @@ public:
     bool BlocksInactiveLegacyIngress(BatchedNetworkPeer const*) noexcept;
     LatestConnectionSelection CaptureLatestIngressSelection(
         BatchedNetworkPeer const*, bool& observeFirstFrame, std::string_view& pendingLoadingEnd);
+#    if MAGICSTAR_MANAGED_RAKNET_LAB
+    static std::optional<P2259OffhandSwap::Hands> CaptureP2259Hands(
+        AuthenticatedPlayerIdentity const&, SessionIdentity const&) noexcept;
+    bool TakeP2259OffhandTransaction(LatestConnectionSelection const&, std::string& frame) noexcept;
+#    endif
     void RejectLatestIngressSelection(
         LatestConnectionSelection const&) noexcept;
     LatestConnectionSelection SelectLatestConnection(NetworkIdentifier const&);
+    [[nodiscard]] NativeBroadcastPeer<BatchedNetworkPeer> CaptureNativeBroadcast(
+        std::shared_ptr<BatchedNetworkPeer> const&, LatestConnectionSelection const&) noexcept;
     bool IsLatestConnectionCurrent(NetworkIdentifier const&, LatestConnectionSelection const&);
     bool IsP2168BootstrapAnnouncementCurrent(
         NetworkIdentifier const&, LatestConnectionSelection const&);
@@ -356,16 +376,19 @@ public:
     void ObserveP2168Telemetry(LatestConnectionSelection const&, packet_adapters::P2168TelemetryStatus) noexcept;
     void ObserveP2168FilteredLevelEvent(
         LatestConnectionSelection const&, packet_adapters::LegacyLevelEventStatus, std::string_view) noexcept;
-    void MarkP2168SpawnForwarded(LatestConnectionSelection const&) noexcept;
-    bool PublishP2168ActorIdentity(LatestConnectionSelection const&, std::int64_t unique_id,
-                                  std::uint64_t runtime_id, std::string_view actor_type);
-    MinecartIdentities::Identity CaptureP2168Minecart(LatestConnectionSelection const&, std::uint64_t runtime_id);
-    bool IsP2168MinecartCurrent(LatestConnectionSelection const&, MinecartIdentities::Identity const&);
-    void RemoveP2168Minecart(LatestConnectionSelection const&, std::int64_t unique_id);
-    void ClearP2168Minecarts(LatestConnectionSelection const&);
+    void MarkLegacySpawnForwarded(LatestConnectionSelection const&) noexcept;
+    [[nodiscard]] bool CanSendLegacyDataDrivenUi(LatestConnectionSelection const&);
+    bool PublishDisplayActor(LatestConnectionSelection const&, std::int64_t unique_id,
+                             std::uint64_t runtime_id, std::string_view actor_type);
+    MinecartIdentities::Identity CaptureDisplayMinecart(LatestConnectionSelection const&, SetActorDataPacket const&);
+    bool IsDisplayMinecartCurrent(LatestConnectionSelection const&, MinecartIdentities::Identity const&);
+    void RemoveDisplayMinecart(LatestConnectionSelection const&, std::int64_t unique_id);
+    void ClearDisplayMinecarts(LatestConnectionSelection const&);
     bool SkipP2168UnadaptedEgress(LatestConnectionSelection const&, MinecraftPacketIds);
     bool CanSendP2168EditorNetwork(LatestConnectionSelection const&);
     bool CanSendP1001Play(LatestConnectionSelection const&);
+    void SendLegacyAimAssist(NetworkIdentifier const&, Packet const&, SubClientId,
+                             LatestConnectionSelection const&, native::PacketSend const&);
     void SendP975Packet(NetworkIdentifier const&, Packet const&, SubClientId,
                         LatestConnectionSelection const&, native::PacketSend const&);
     void SendP944Packet(NetworkIdentifier const&, Packet const&, SubClientId,
@@ -438,20 +461,27 @@ private:
         unsigned unadapted_egress_observations = 0;
         packet_adapters::P2193ResourceExchange p2193_resources;
         P2193WorldPublication p2193_world;
+        P2193InventoryState p2193_inventory;
         P2193RecipeState p2193_recipes;
         bool spawnForwarded = false;
-        P2193CommandCatalog p2193_command_catalog = P2193CommandCatalog::Pending;
-        P2193DimensionTransition p2193_dimension_transition;
+        P2193CommandCatalog p2193_command_catalog;
         std::optional<P2193SoundDelivery> p2193_sound_outbox;
         P2168InventoryState p2168_inventory;
         P975InventoryState p975_inventory;
         P975RecipeState p975_recipes;
         P944InventoryState p944_inventory;
+        std::shared_ptr<const packet_adapters::P944InventoryWindow> p944_window;
+        std::shared_ptr<const packet_adapters::LegacyAimCatalog> aimCatalog;
+        std::uint64_t cameraPresetRevision = 0;
+        std::uint32_t cameraPresetCount = 0;
         packet_adapters::P121InitialLoading p121_initial_loading;
         P975RecipeState p944_recipes;
-        P2168RecipeState p2168_recipes;
-        MinecartIdentities p2168_minecarts;
+        P2168RecipeState p2168_p2259_recipes;
+        MinecartIdentities display_minecarts;
         bool movementFrameObserved = false;
+#    if MAGICSTAR_MANAGED_RAKNET_LAB
+        P2259OffhandSwap offhandSwap;
+#    endif
         bool startGameForwarded = false;
         std::uint64_t startGameRuntimeId = 0;
         std::optional<std::int64_t> startGamePlayerUniqueId;
@@ -490,6 +520,12 @@ private:
                         LatestConnectionSelection& captured);
     void noteLatestMovementInput(BatchedNetworkPeer const* peer, std::uint64_t sequence) noexcept;
     void sampleLatestPositions(Level& level, std::uint64_t tick) noexcept;
+#    if MAGICSTAR_MANAGED_RAKNET_LAB
+    void refreshP2259Inventory(SessionIdentity const&, std::uint64_t tick) noexcept;
+#    endif
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    void sampleMixedPlayers(Level& level, std::uint64_t tick) noexcept;
+#endif
     void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
     std::atomic_bool mLatestLoginReady{false};
     std::atomic_bool mP2193LoginReady{false};
@@ -539,10 +575,9 @@ private:
         native::BroadcastTerrainReuse);
     packet_adapters::P2193WorldSendDisposition CommitP2193WorldPacket(
         LatestConnectionSelection const&, packet_adapters::P2193WorldRoute,
-        P2193WorldPublication::Selection const&, packet_adapters::P2193PreparedWorldPayload&);
-    bool CommitP2193ActorSend(
-        LatestConnectionSelection const&, Packet const&, MinecraftPacketIds,
-        MinecartIdentities::Identity const&);
+        Packet const&, P2193PreparedWorldPacket&, P2193WorldPublication::Draft&);
+    [[nodiscard]] bool FlushP2193Inventory(
+        NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&, native::PacketSend const&);
     packet_adapters::P2193WorldSendDisposition ReserveP2193SpawnSend(LatestConnectionSelection const&);
     void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
     P2168StartGameSend ReserveP2168StartGame(

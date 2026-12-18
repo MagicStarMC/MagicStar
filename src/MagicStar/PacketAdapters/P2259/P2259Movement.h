@@ -6,7 +6,15 @@
 
 namespace magicstar::packet_adapters::p2259 {
 
-[[nodiscard]] inline bool ProjectMovement(std::string_view body, std::string& output) {
+struct SwapOffhandObservation {
+    bool removed{};
+    bool itemInteraction{};
+    bool stackRequest{};
+};
+
+[[nodiscard]] inline bool ProjectMovement(std::string_view body, std::string& output,
+                                          SwapOffhandObservation* observation = nullptr) {
+    if (observation) *observation = {};
     constexpr AdapterKey input{PacketDirection::ClientToServer, {2259, 2225}, 144};
     const auto projection = preview_backend::ProjectPacket(input, body, output);
     if (projection) return true;
@@ -21,14 +29,18 @@ namespace magicstar::packet_adapters::p2259 {
     if (!count) return false;
     std::size_t swapBegin = std::string_view::npos;
     std::size_t swapEnd = 0;
+    SwapOffhandObservation controls;
     for (std::uint32_t i = 0; i < *count; ++i) {
         const auto start = offset;
         const auto flag = wire::readVarUInt<std::uint32_t>(body, offset);
         if (!flag) return false;
         if (*flag == (preview_ingress::kChangedInputFlag << 1)) {
+            controls.removed = true;
             swapBegin = start;
             swapEnd = offset;
         }
+        if (*flag == (preview_ingress::implementation::kItemInteraction << 1)) controls.itemInteraction = true;
+        if (*flag == (preview_ingress::implementation::kItemStackRequest << 1)) controls.stackRequest = true;
     }
     const auto modeOffset = offset;
     const auto mode = wire::readVarUInt<std::uint32_t>(body, offset);
@@ -46,7 +58,10 @@ namespace magicstar::packet_adapters::p2259 {
         adjusted.erase(swapBegin, swapEnd - swapBegin);
     }
     adjusted.append(body.substr(offset));
-    return static_cast<bool>(preview_backend::ProjectPacket(input, adjusted, output));
+    // The first projection can reject a flag before validating the embedded request or tail.
+    if (!preview_backend::ProjectPacket(input, adjusted, output)) return false;
+    if (observation && controls.removed) *observation = controls;
+    return true;
 }
 
 } // namespace magicstar::packet_adapters::p2259

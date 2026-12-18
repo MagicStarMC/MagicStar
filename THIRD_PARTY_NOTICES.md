@@ -3,6 +3,16 @@
 MagicStar's own work is covered by the [MIT license](LICENSE). The third-party
 materials identified here retain their respective licenses.
 
+## Optional managed RakNet transport
+
+The mixed transport build includes a separate `msrak.dll`. Its
+[go-raknet](https://github.com/Sandertv/go-raknet/tree/0d1fd09e2cf6) dependency
+is pinned in `tools/managed_raknet/go.mod`. The build applies the changes in
+`tools/check_managed_raknet.py` and `tools/managed_raknet/testdata/managed_receive.go`
+to a temporary copy for connection identifiers, handshake retries, receive
+queue limits and listener shutdown. See the [go-raknet MIT license](licenses/go-raknet-MIT.txt)
+and the [Go runtime license](licenses/Go-BSD.txt).
+
 ## Libraries used by the Windows server plugin
 
 The alternative backends use the corresponding SDK and dynamically loaded

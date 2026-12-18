@@ -3,7 +3,7 @@
 #include "MagicStar/PacketAdapters/Preview/PreviewInventoryModel.h"
 #include "MagicStar/PacketAdapters/Preview/PreviewPlayerMovement.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventoryTransactionReader.h"
-#include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
+#include "MagicStar/PacketAdapters/P2259/P2259BlockItems.h"
 
 #include <array>
 #include <bit>
@@ -22,7 +22,7 @@ namespace magicstar::packet_adapters::preview_ingress {
 inline constexpr std::size_t kStackRequestBodyBudget = 64 * 1024 - 3;
 inline constexpr std::size_t kTransactionBodyBudget = 64 * 1024;
 using preview_inventory::kFirstChangedContainer;
-inline constexpr std::uint8_t kChangedAction = 18;
+inline constexpr std::uint8_t kDiscPressAction = 18;
 using ChangedContainers =
     std::array<bool, preview_inventory::kLastPreviewContainer - kFirstChangedContainer + 1>;
 
@@ -116,7 +116,7 @@ inline StackRequestModel StackModel(WireModel source) {
 
 inline std::uint8_t LastContainer(StackRequestModel source) {
     switch (source) {
-    case StackRequestModel::Legacy2168And2193: return preview_inventory::kLastSharedContainer;
+    case StackRequestModel::Legacy2168And2193: return preview_inventory::kLastLegacyContainer;
     case StackRequestModel::P2225: return preview_inventory::LastSourceContainer(WireModel::P2225);
     case StackRequestModel::P2259: return preview_inventory::LastSourceContainer(WireModel::P2259);
     }
@@ -128,10 +128,20 @@ inline void ObserveContainer(std::uint8_t container, StackRequestModel source, C
     if (container >= kFirstChangedContainer) changed[container - kFirstChangedContainer] = true;
 }
 
+struct ItemBlocks {
+    const char* bodyStart;
+    std::vector<TransactionLayout::BlockClaim> fields;
+
+    void Record(std::uint32_t id, std::string_view bytes) {
+        if (id) fields.push_back({id, static_cast<std::size_t>(bytes.data() - bodyStart), bytes.size()});
+    }
+};
+
 class StackRequestReader {
 public:
-    StackRequestReader(std::string_view bytes, StackRequestModel source, std::vector<StackRequest>* requests = nullptr)
-        : cursor_(bytes), source_(source), requests_(requests) {}
+    StackRequestReader(std::string_view bytes, StackRequestModel source, ItemBlocks* itemBlocks,
+                       std::vector<StackRequest>* requests = nullptr)
+        : cursor_(bytes), source_(source), itemBlocks_(itemBlocks), requests_(requests) {}
 
     StackRequestLayout ReadBatch() {
         const auto count = Count(9);
@@ -246,7 +256,9 @@ private:
             CraftResult result;
             result.descriptor = ReadItemDescriptor();
             result.count = detail::ReadP2225ItemFixed16(cursor_);
+            const auto blockStart = cursor_.offset();
             result.block_network_id = cursor_.var32();
+            if (itemBlocks_) itemBlocks_->Record(result.block_network_id, cursor_.since(blockStart));
             result.user_data = cursor_.slice();
             Require(cursor_.valid(), "truncated craft result");
             Require(result.count >= 1 && result.count <= 64, "craft result amount is outside 1..64");
@@ -265,8 +277,9 @@ private:
         Require(cursor_.valid() && variant <= last_variant, "unknown or truncated stack action variant");
         // Selectors 7 and 8 have no variant in the published request list.
         Require(selector == (variant < 7 ? variant : variant + 2), "stack action selector disagrees with variant");
-        // 2225 inserted CraftReservedAction before CraftNonImplemented and CraftResults.
-        const auto action = source_ == StackRequestModel::Legacy2168And2193 && selector >= kChangedAction ? selector + 1 : selector;
+        // 2225 inserted CraftDiscPress before CraftNonImplemented and CraftResults.
+        const auto action = source_ == StackRequestModel::Legacy2168And2193 && selector >= kDiscPressAction
+            ? selector + 1 : selector;
         description.native_selector = static_cast<std::uint8_t>(action);
         const auto payload_start = cursor_.offset();
         switch (action) {
@@ -333,7 +346,7 @@ private:
             cursor_.slice();
             ReadCraftCount();
             break;
-        case kChangedAction:
+        case kDiscPressAction:
             layout_.has_action_18 = true;
             ReadString(256);
             ReadCraftCount();
@@ -349,6 +362,7 @@ private:
 
     detail::P2225InventoryCursor cursor_;
     StackRequestModel source_;
+    ItemBlocks* itemBlocks_;
     std::vector<StackRequest>* requests_;
     StackRequestLayout layout_;
 };
@@ -357,6 +371,7 @@ struct TransactionVisitor {
     WireModel source;
     TransactionLayout layout;
     const char* bodyStart;
+    ItemBlocks* itemBlocks;
 
     void Header(const detail::P2225TransactionHeaderView& header) {
         layout.variant = header.variant;
@@ -369,16 +384,24 @@ struct TransactionVisitor {
         }
     }
 
-    void Action(const detail::P2225TransactionActionView&) { ++layout.action_count; }
+    void Item(const P2225ItemInstanceNewView& item) {
+        if (itemBlocks) itemBlocks->Record(item.block_network_id, item.block_network_id_bytes);
+    }
+    void Action(const detail::P2225TransactionActionView& action) {
+        ++layout.action_count;
+        Item(action.old_item);
+        Item(action.new_item);
+    }
     void UseItem(const detail::P2225TransactionUseView& use) {
+        Item(use.item);
         if (use.action != 0 && use.action != 2) return;
         const auto start = use.vector_bytes.data() + use.vector_bytes.size();
         layout.block = TransactionLayout::BlockClaim{
             use.block, static_cast<std::size_t>(start - bodyStart),
             static_cast<std::size_t>(use.prediction_bytes.data() - start)};
     }
-    void UseItemOnActor(const detail::P2225TransactionUseView&) {}
-    void ReleaseItem(const detail::P2225TransactionUseView&) {}
+    void UseItemOnActor(const detail::P2225TransactionUseView& use) { Item(use.item); }
+    void ReleaseItem(const detail::P2225TransactionUseView& use) { Item(use.item); }
 };
 
 struct ParsedInventoryInput {
@@ -386,7 +409,7 @@ struct ParsedInventoryInput {
     std::optional<P2225OrdinaryPlayerAuthInputLayout> movement;
 };
 
-inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel source) {
+inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel source, ItemBlocks* itemBlocks) {
     detail::PlayerAuthInputCursor cursor(body);
     const auto movement = ReadMovementPrefix(cursor, source);
     const auto interaction = cursor.presence();
@@ -396,7 +419,7 @@ inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel
     if (*interaction) {
         const auto start = cursor.offset();
         detail::P2225InventoryCursor item(body.substr(start, kTransactionBodyBudget));
-        TransactionVisitor visitor{source, {.offset = start}, body.data()};
+        TransactionVisitor visitor{source, {.offset = start}, body.data(), itemBlocks};
         Require(detail::ReadP2225ItemInteractionPrefix(item, visitor) == detail::P2225TransactionReadStatus::Parsed,
                 "invalid or oversized embedded item interaction");
         Require(cursor.advance(item.offset()), "invalid embedded item interaction length");
@@ -408,7 +431,7 @@ inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel
     Require(*stack || *interaction, "packet 144 has no embedded inventory operation");
     if (*stack) {
         const auto start = cursor.offset();
-        StackRequestReader reader(body.substr(start, kStackRequestBodyBudget), StackModel(source));
+        StackRequestReader reader(body.substr(start, kStackRequestBodyBudget), StackModel(source), itemBlocks);
         inventory.requests = reader.ReadEmbedded(start);
         Require(cursor.advance(inventory.requests.request_bytes), "invalid embedded request length");
     }
@@ -418,9 +441,9 @@ inline ParsedInventoryInput ReadPlayerInventory(std::string_view body, WireModel
     return {std::move(inventory), movement};
 }
 
-inline TransactionLayout ReadInventoryTransaction(std::string_view body, WireModel source) {
+inline TransactionLayout ReadInventoryTransaction(std::string_view body, WireModel source, ItemBlocks* itemBlocks) {
     detail::P2225InventoryCursor cursor(body);
-    TransactionVisitor visitor{source, {}, body.data()};
+    TransactionVisitor visitor{source, {}, body.data(), itemBlocks};
     Require(detail::ReadP2225InventoryTransaction(cursor, visitor) == detail::P2225TransactionReadStatus::Parsed,
             "invalid or oversized inventory transaction");
     visitor.layout.bytes = body.size();
@@ -429,25 +452,82 @@ inline TransactionLayout ReadInventoryTransaction(std::string_view body, WireMod
 
 
 [[nodiscard]] inline ParsedInventoryInput ReadInventoryInput(
-    std::string_view body, InventoryPacket packet, WireModel source) {
+    std::string_view body, InventoryPacket packet, WireModel source, ItemBlocks* itemBlocks = nullptr) {
     if (body.size() > InventoryBodyBudget(packet))
         throw BodyCheck{BodyDisposition::CapacityExceeded, "inventory replay body exceeds the replay budget"};
     switch (packet) {
     case InventoryPacket::PlayerAuthInput:
-        return ReadPlayerInventory(body, source);
+        return ReadPlayerInventory(body, source, itemBlocks);
     case InventoryPacket::StackRequest: {
-        const auto requests = StackRequestReader(body, StackModel(source)).ReadBatch();
+        const auto requests = StackRequestReader(body, StackModel(source), itemBlocks).ReadBatch();
         return {{requests, std::nullopt}, std::nullopt};
     }
     case InventoryPacket::Transaction:
-        return {{StackRequestLayout{}, ReadInventoryTransaction(body, source)}, std::nullopt};
+        return {{StackRequestLayout{}, ReadInventoryTransaction(body, source, itemBlocks)}, std::nullopt};
     }
     throw std::logic_error("unknown inventory packet");
 }
 
 inline void RequireSharedContainers(const ChangedContainers& containers) {
-    for (bool changed : containers)
-        RequireRepresentable(!changed, "slot container is outside the shared range 0..66");
+    constexpr auto firstUnsupported = preview_inventory::kLastSharedContainer + 1 - kFirstChangedContainer;
+    for (std::size_t index = firstUnsupported; index < containers.size(); ++index)
+        RequireRepresentable(!containers[index], "slot container has no native counterpart");
+}
+
+inline std::string ProjectInventoryBlocks(
+    std::string_view body, InventoryPacket packet, WireModel source,
+    const ItemBlocks& items, InventoryInputLayout& inventory) {
+    const auto mapBlock = source == WireModel::P2259 ? p2259::ResolveNativeBlock : p2259::ProjectExactBlock;
+    std::string projected;
+    projected.reserve(body.size());
+    std::size_t copied = 0;
+    const auto copyUntil = [&](std::size_t end) {
+        projected.append(body.substr(copied, end - copied));
+        copied = end;
+    };
+    const auto writeBlock = [&](const TransactionLayout::BlockClaim& field, std::uint32_t id) {
+        copyUntil(field.offset);
+        copied += field.length;
+        const auto offset = projected.size();
+        wire::appendVarUInt32(projected, id);
+        return TransactionLayout::BlockClaim{id, offset, projected.size() - offset};
+    };
+    // In 144 the optional click follows transaction items, before any craft results.
+    auto item = items.fields.begin();
+    const auto writeItemsUntil = [&](std::size_t end) {
+        for (; item != items.fields.end() && item->offset < end; ++item) {
+            const auto target = mapBlock(item->id);
+            RequireRepresentable(target.has_value(), "inventory item has no exact block mapping");
+            if (*target != item->id) writeBlock(*item, *target);
+        }
+    };
+    if (auto& transaction = inventory.transaction) {
+        const auto end = transaction->offset + transaction->bytes;
+        writeItemsUntil(end);
+        if (auto& claim = transaction->block) {
+            // Preserve unrecognized click claims for native validation. Item identities require an exact match.
+            claim = writeBlock(*claim, mapBlock(claim->id).value_or(claim->id));
+        }
+        copyUntil(end);
+        transaction->bytes = projected.size() - transaction->offset;
+        if (transaction->bytes > kTransactionBodyBudget)
+            throw BodyCheck{BodyDisposition::CapacityExceeded, "projected transaction exceeds budget"};
+    }
+    auto& requests = inventory.requests;
+    if (requests.request_count != 0) {
+        const auto end = requests.request_offset + requests.request_bytes;
+        copyUntil(requests.request_offset);
+        requests.request_offset = projected.size();
+        writeItemsUntil(end);
+        copyUntil(end);
+        requests.request_bytes = projected.size() - requests.request_offset;
+        if (requests.request_bytes > kStackRequestBodyBudget)
+            throw BodyCheck{BodyDisposition::CapacityExceeded, "projected stack request exceeds budget"};
+    }
+    copyUntil(body.size());
+    if (projected.size() > InventoryBodyBudget(packet))
+        throw BodyCheck{BodyDisposition::CapacityExceeded, "projected inventory exceeds budget"};
+    return projected;
 }
 
 } // namespace implementation
@@ -461,42 +541,18 @@ inline void RequireSharedContainers(const ChangedContainers& containers) {
     std::string_view body, InventoryPacket packet, WireModel source, WireModel target,
     std::string& output, InventoryInputLayout& layout) {
     return implementation::CheckBody([&] {
-        auto parsed = implementation::ReadInventoryInput(body, packet, source);
+        implementation::ItemBlocks items{body.data(), {}};
+        auto parsed = implementation::ReadInventoryInput(body, packet, source, source != target ? &items : nullptr);
         auto& inventory = parsed.layout;
         if (source != target) {
             if (parsed.movement) implementation::RequireSharedClientMovement(*parsed.movement);
-            implementation::RequireRepresentable(!inventory.requests.has_action_18,
-                                                 "stack action 18 has different source release declarations");
             implementation::RequireSharedContainers(inventory.requests.changed_containers);
             if (inventory.transaction)
                 implementation::RequireSharedContainers(inventory.transaction->changed_containers);
         }
-        std::string projected(body);
-        if (source != target && inventory.transaction && inventory.transaction->block) {
-            auto& transaction = *inventory.transaction;
-            auto& claim = *transaction.block;
-            const bool incoming = source == WireModel::P2259;
-            for (const auto& row : detail::kP2259TerrainReplacements) {
-                // Four disc_press states share the real jukebox ID. This alias is terrain-only.
-                if (row.target == 0x5fb247a6U) continue;
-                if (claim.id != (incoming ? row.target : row.source)) continue;
-                const auto replacement = incoming ? row.source : row.target;
-                std::string mapped;
-                wire::appendVarUInt32(mapped, replacement);
-                const auto transactionBytes = transaction.bytes - claim.length + mapped.size();
-                if (transactionBytes > kTransactionBodyBudget ||
-                    projected.size() - claim.length + mapped.size() > InventoryBodyBudget(packet))
-                    throw BodyCheck{BodyDisposition::CapacityExceeded, "projected inventory exceeds budget"};
-                projected.replace(claim.offset, claim.length, mapped);
-                // The caller receives offsets into the projected body, not the original wire image.
-                transaction.bytes = transactionBytes;
-                if (inventory.requests.request_count != 0)
-                    inventory.requests.request_offset = inventory.requests.request_offset - claim.length + mapped.size();
-                claim.id = replacement;
-                claim.length = mapped.size();
-                break;
-            }
-        }
+        auto projected = source != target && (inventory.transaction || !items.fields.empty())
+            ? implementation::ProjectInventoryBlocks(body, packet, source, items, inventory)
+            : std::string(body);
         output.swap(projected);
         layout = inventory;
     });
@@ -509,7 +565,7 @@ inline void RequireSharedContainers(const ChangedContainers& containers) {
         return {BodyDisposition::CapacityExceeded, "inventory replay body exceeds the replay budget"};
     return implementation::CheckBody([&] {
         std::vector<StackRequest> requests;
-        implementation::StackRequestReader(body, source, &requests).ReadBatch();
+        implementation::StackRequestReader(body, source, nullptr, &requests).ReadBatch();
         output.swap(requests);
     });
 }

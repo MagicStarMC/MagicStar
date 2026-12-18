@@ -4,14 +4,19 @@
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/LoadedBlockAccess.h"
 #include "MagicStar/Native/P944ItemAccess.h"
+#include "MagicStar/PacketAdapters/Common/LegacyPlayControls.h"
+#include "MagicStar/PacketAdapters/P1001/P1001AnvilDamage.h"
 #include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
+#include "MagicStar/PacketAdapters/P2168/P2168PlayerChat.h"
 #include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975Actor.h"
 #include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
 #include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
 #include "MagicStar/PacketAdapters/P944/P944Input.h"
+#include "MagicStar/PacketAdapters/P944/P944InventoryWindow.h"
+#include "MagicStar/PacketAdapters/P944/P944Prediction.h"
 #include "MagicStar/PacketAdapters/P944/P944Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975PlayerPresentation.h"
 #include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
@@ -19,6 +24,7 @@
 #include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P975/P975ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
 
 namespace magicstar {
@@ -47,28 +53,36 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         observation.note(getSelf(), selected.protocol, id, "request_discarded");
         return Status::NoData;
     };
-    const auto route = p121 ? ClassifyP121ClientPacket(selected.protocol, id) : ClassifyP975ClientPacket(id);
+    const auto route = p121 ? ClassifyP121ClientPacket(selected.protocol, id)
+                            : ClassifyP975ClientPacket(selected.protocol, *header);
     if (*header != id || route == P975ClientRoute::Discard || (is924 && IsP944OnlyPacket(id))) return discard();
 
     const auto runtime = snapshot.player_runtime_id.value_or(0);
     const auto current = [&]() -> IngressRecord* {
         auto* record = FindLegacyWorldRecord(selected.connection_identity, selected);
-        if (!record || record->p944_inventory.binding() != selected.p944_item_binding ||
-            (selected.p944_item_binding && selected.p944_item_binding->protocol() != selected.protocol)) return nullptr;
+        if (!record) return nullptr;
         const auto& identity = record->identity;
-        if (route == P975ClientRoute::Bootstrap) {
-            const auto session = mSessions.lookup(identity.ownerKey);
-            return session && session->protocol == selected.protocol && session->connectionToken == identity.connectionToken &&
-                (session->state == SessionState::LoginForwarded || session->state == SessionState::Authenticated) ? record : nullptr;
+        if (route == P975ClientRoute::Bootstrap || route == P975ClientRoute::AnnouncedPlayer) {
+            if (route == P975ClientRoute::AnnouncedPlayer &&
+                (!runtime || !record->startGameForwarded || record->startGameRuntimeId != runtime)) return nullptr;
+            return mSessions.acceptsConnectionControl(identity.ownerKey, identity.connectionToken, selected.protocol) ? record : nullptr;
         }
+        if (record->p944_inventory.binding() != selected.p944_item_binding ||
+            (selected.p944_item_binding && selected.p944_item_binding->protocol() != selected.protocol)) return nullptr;
+        if (route == P975ClientRoute::SpawnedWorld && !record->spawnForwarded) return nullptr;
         return runtime != 0 && record->startGameForwarded && record->startGameRuntimeId == runtime &&
             snapshot.authenticated_player && snapshot.authenticated_player->runtime_id == runtime &&
             record->authenticated_player == snapshot.authenticated_player &&
             mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol) ? record : nullptr;
     };
+    std::optional<std::int64_t> bossPlayer;
+    std::shared_ptr<const P944InventoryWindow> closingWindow;
     {
         std::scoped_lock lock(mIngressMutex);
-        if (!current()) return Status::NoData;
+        const auto* record = current();
+        if (!record) return Status::NoData;
+        if (id == 74) bossPlayer = record->startGamePlayerUniqueId;
+        if (id == 47) closingWindow = record->p944_window;
     }
 
     const auto body = std::string_view(frame).substr(offset);
@@ -91,6 +105,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     bool bodyOnly = false;
     bool preserve = false;
     switch (id) {
+    case 5:
+        bodyOnly = true;
+        accepted = ConvertLegacyDisconnectToP2225(selected.protocol, body, converted);
+        break;
     case 8:
         accepted = ConvertP975ResourcePackResponseFrameToP2225(frame, converted) == ResourcePackConversionStatus::Converted;
         break;
@@ -135,10 +153,29 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         accepted = ConvertLegacyPlayerRequest(selected.protocol, id, body, converted) &&
             ValidateP1001GameplayRequest(id, frame, converted, runtime);
         break;
+    case 74:
+        bodyOnly = true;
+        accepted = ConvertLegacyBossRequestToP2225(body, bossPlayer, converted);
+        break;
+    case 60: case 62: case 64: case 75: case 98: case 105: case 109:
+    case 139: case 177: case 178:
+    case 78: case 131: case 132: case 154: case 306:
+        preserve = true;
+        accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
+        break;
+    case 90:
+        bodyOnly = true;
+        accepted = ConvertP1001RequestBody(id, body, converted);
+        break;
+    case 141:
+        bodyOnly = is924;
+        accepted = is924 ? ConvertP924AnvilDamageToP2225(body, converted)
+                         : convertP1001AnvilDamageFrameToP2225(frame, converted) == AnvilDamageConversionStatus::Converted;
+        break;
     case 36:
         bodyOnly = is924;
         preserve = !is924;
-        accepted = is924 ? ConvertP924PlayerActionToP2225(body, converted, runtime)
+        accepted = is924 ? ConvertP924PlayerActionToP2225(selected.protocol, body, converted, runtime)
                          : ValidateP975PlayerRequest(id, body, runtime);
         break;
     case 19:
@@ -152,9 +189,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
             ConvertP975AnimateFrameToP2225(frame, converted) == AnimateConversionStatus::Converted;
         break;
     case 9:
-        bodyOnly = true;
+        bodyOnly = p121;
+        preserve = !p121;
         accepted = p121 ? ConvertP121TextToP2225(selected.protocol, body, converted) :
-            ConvertP975TextToP2225(body, converted) == P975PresentationStatus::kConverted;
+            ValidateP2168PlayerChat(body);
         break;
     case 33:
         if (before898) {
@@ -162,8 +200,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
             accepted = ConvertP121InteractToP2225(body, converted, runtime);
         } else {
             preserve = true;
-            BootstrapControlFrame control;
-            accepted = InspectP975BootstrapControlFrame(frame, control) == BootstrapControlStatus::kValidated;
+            accepted = ValidatePlayerInteract(body, runtime);
         }
         break;
     case 77:
@@ -203,13 +240,39 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         break;
     case 45: case 113: case 312:
         preserve = true;
-        accepted = ValidateP1001AnnouncedRequest(id, frame, body, runtime);
+        accepted = ValidateAnnouncedPlayerRequest(id, body, runtime);
+        break;
+    case 138:
+        bodyOnly = p121 && selected.protocol <= 712;
+        preserve = !bodyOnly;
+        accepted = bodyOnly ? ConvertP712EmoteToP2225(body, runtime, converted)
+                            : ValidateP975PlayerRequest(id, body, runtime);
+        break;
+    case 332:
+        preserve = true;
+        accepted = ValidateLegacyDataStoreUpdate(selected.protocol, body);
+        break;
+    case 343:
+        bodyOnly = true;
+        accepted = ConvertP1001RequestBody(id, body, converted);
+        break;
+    case 322:
+        bodyOnly = true;
+        accepted = ConvertLegacyPredictionToP2225(selected.protocol, body, converted);
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (accepted) {
+            static native::LegacyPacketObservation prediction;
+            prediction.note(getSelf(), selected.protocol, id, "prediction_converted");
+        }
+#endif
         break;
     case 307:
-        bodyOnly = p121 && selected.protocol <= 819;
-        preserve = !bodyOnly;
-        accepted = bodyOnly ? ConvertEarlyP121InventoryOptionsToP2225(body, converted)
-                            : ValidateP2168InventoryOptions(body);
+        preserve = true;
+        accepted = ValidateP2168InventoryOptions(body);
+        if (accepted && InventoryObservationEnabled()) {
+            static native::LegacyPacketObservation layout;
+            layout.note(getSelf(), selected.protocol, id, "request_validated");
+        }
         break;
     default: {
         preserve = true;
@@ -223,7 +286,12 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     if (bodyOnly) converted.insert(0, frame, 0, offset);
     std::scoped_lock lock(mIngressMutex);
     auto* record = current();
-    if (!record) return Status::NoData;
+    if (!record || (id == 74 && record->startGamePlayerUniqueId != bossPlayer)) return Status::NoData;
+    if (id == 47) {
+        if (closingWindow != record->p944_window) return Status::NoData;
+        if (closingWindow && !body.empty() && static_cast<std::uint8_t>(body.front()) == closingWindow->id())
+            record->p944_window.reset();
+    }
     if (P121NeedsInitialLoadingEnd(selected.protocol)) {
         if (id == 113) record->p121_initial_loading.confirmInitialization();
         if (id == 45) record->p121_initial_loading.confirmRespawn();

@@ -28,6 +28,12 @@ struct P944PreparedItemRegistry;
     std::string_view, P944RegistrySha256, P944PreparedItemRegistry&,
     Legacy924Or944 = Legacy924Or944::P944, int requestedProtocol = 0);
 
+// Allows a caller to track digest availability without changing conversion
+// statuses, exposing hash input, or changing the ordinary function pointer API.
+template <typename Digest>
+[[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistryWithDigest(
+    std::string_view, Digest&&, P944PreparedItemRegistry&, Legacy924Or944, int);
+
 [[nodiscard]] constexpr std::optional<std::uint32_t> P924BlockId(std::optional<std::uint32_t> projected) {
   return projected == detail::kBlockIntroducedIn944 ? std::nullopt : projected;
 }
@@ -73,8 +79,9 @@ class P944ItemBinding {
   }
 
  private:
-  friend P944RegistryStatus PrepareP944ItemRegistry(
-      std::string_view, P944RegistrySha256, P944PreparedItemRegistry&, Legacy924Or944, int);
+  template <typename Digest>
+  friend P944RegistryStatus PrepareP944ItemRegistryWithDigest(
+      std::string_view, Digest&&, P944PreparedItemRegistry&, Legacy924Or944, int);
 
   [[nodiscard]] static const detail::P944ItemIdentity* FindFact(std::string_view name) {
     const auto& facts = detail::kP944Items;
@@ -303,8 +310,9 @@ struct P944ComponentField {
 // Invoked only for 818/819/898 in the P924 layout after the exact alternate wire
 // digest and the original reader have verified complete unique raw entries.
 // Reorder views, never edit or reconstruct a record's fields or components.
+template <typename Digest>
 [[nodiscard]] inline bool RestoreP819PinnedRegistryOrder(
-    std::string_view source, P944RegistrySha256 sha256,
+    std::string_view source, Digest& sha256,
     std::vector<P2225ItemRegistryEntryView>& entries) {
   if (source.size() != kP819AlternateNativeRegistryBytes ||
       entries.size() != kP819AlternateRecordInCanonicalOrder.size()) return false;
@@ -326,13 +334,13 @@ struct P944ComponentField {
 
 }  // namespace detail
 
-[[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistry(
-    std::string_view body, P944RegistrySha256 sha256, P944PreparedItemRegistry& output,
+template <typename Digest>
+[[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistryWithDigest(
+    std::string_view body, Digest&& sha256, P944PreparedItemRegistry& output,
     Legacy924Or944 target, int requestedProtocol) {
   std::vector<detail::P2225ItemRegistryEntryView> entries;
   const auto status = detail::ReadP2225ItemRegistry(body, entries);
   if (status != P944RegistryStatus::Converted) return status;
-  if (!sha256) return P944RegistryStatus::Unsupported;
   const auto digest = sha256(body);
   if (!digest) return P944RegistryStatus::Unsupported;
   // The reviewed permutation attests only the native source order. Conversion
@@ -389,6 +397,16 @@ struct P944ComponentField {
   output.body.swap(converted);
   output.binding.swap(binding);
   return P944RegistryStatus::Converted;
+}
+
+[[nodiscard]] inline P944RegistryStatus PrepareP944ItemRegistry(
+    std::string_view body, P944RegistrySha256 sha256, P944PreparedItemRegistry& output,
+    Legacy924Or944 target, int requestedProtocol) {
+  const auto digest = [sha256](std::string_view data) -> std::optional<std::string> {
+    if (!sha256) return std::nullopt;
+    return sha256(data);
+  };
+  return PrepareP944ItemRegistryWithDigest(body, digest, output, target, requestedProtocol);
 }
 
 namespace detail {

@@ -19,7 +19,7 @@ inline constexpr std::size_t kP2193EquipmentBodyBudget = 64 * 1024;
 
 [[nodiscard]] inline P2193InventoryStatus ConvertP2225ItemTransportBodyToP2193(
     std::uint32_t packet_id, std::string_view body, std::string& output,
-    const P2193ItemBinding& binding) {
+    const P2193ItemBinding& binding, std::uint64_t recipient = 0) {
   using Status = P2193InventoryStatus;
   if (body.size() > kP2193InventoryBodyBudget) return Status::TooLarge;
   std::string converted;
@@ -37,12 +37,17 @@ inline constexpr std::size_t kP2193EquipmentBodyBudget = 64 * 1024;
     case 31:  // MobEquipment
     case 32: {  // MobArmorEquipment
       using Layout = detail::P2225EquipmentLayout;
+      const auto remote = detail::IsRemoteEquipment(body, recipient);
       const auto status = detail::VisitP2225Equipment(
           body, packet_id == 31 ? Layout::HeldItem : Layout::Armor,
           [&](std::string_view bytes) {
             return append(bytes) ? Status::Converted : Status::TooLarge;
           },
-          append_item);
+          [&](const P2225ItemInstanceNewView& item) {
+            const auto result = append_item(item);
+            if (result != Status::Unsupported || !remote || !item.item_id) return result;
+            return append(kEmptyNetworkItem) ? Status::Converted : Status::TooLarge;
+          });
       if (status != Status::Converted) return status;
       break;
     }

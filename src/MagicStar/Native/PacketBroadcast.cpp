@@ -97,7 +97,12 @@ void native::sendBroadcast(
         NetworkIdentifier id;
         SubClientId subId;
         LatestConnectionSelection selection;
+        NativeBroadcastPeer<BatchedNetworkPeer> originalRecipient{};
     };
+    auto& network = std::visit(
+        [](auto const& reference) -> NetworkSystem& { return reference.get(); },
+        static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
+    );
     std::vector<Target> targets;
     BroadcastTerrainBodies terrainBodies(id);
     // A recipient can bind a 2193 route while a mixed broadcast is collected.
@@ -120,8 +125,24 @@ void native::sendBroadcast(
             if (!native::matchesOutboundIdentifierSnapshot(recipient.id, target.id)) return;
             target.selection = plugin.SelectLatestConnection(target.id);
             auto const& selection = target.selection;
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+            if (selection.disposition == LatestStartGameDisposition::PassOriginal &&
+                (target.id.mType == NetworkIdentifier::Type::RakNet ||
+                 target.id.mType == NetworkIdentifier::Type::NetherNet)) {
+                // Never fall back to the full input list after skipping a stale recipient.
+                split = true;
+                target.originalRecipient = plugin.CaptureNativeBroadcast(CurrentBatchedPeer(network, target.id), selection);
+                if (!target.originalRecipient.peer) {
+                    targets.pop_back();
+                    continue;
+                }
+            }
+#endif
             // Only the single-send dispatcher owns the per-version packet policy.
-            if (selection.disposition != LatestStartGameDisposition::PassOriginal) split = true;
+            // A native-only audience may still be receiving a legacy UWP player.
+            if (selection.disposition != LatestStartGameDisposition::PassOriginal ||
+                (selection.sequence && (id == MinecraftPacketIds::AddPlayer || id == MinecraftPacketIds::PlayerList)))
+                split = true;
             terrainBodies.Observe(selection);
         }
     } catch (...) { return; }
@@ -129,11 +150,6 @@ void native::sendBroadcast(
         (sender.*origin)(recipients, packet);
         return;
     }
-    auto& network = std::visit(
-        [](auto const& reference) -> NetworkSystem& { return reference.get(); },
-        static_cast<ClientOrServerNetworkSystemRef::BaseT&>(sender.mNetwork.get())
-    );
-    const PacketSend send{network, sendOriginal};
     static std::atomic<unsigned> mixedBlockReceipts{0};
     constexpr unsigned receiptLimit = 256;
     std::optional<MixedBlockSubmission> submission;
@@ -143,6 +159,7 @@ void native::sendBroadcast(
         submission.emplace();
     }
     for (auto const& target : targets) {
+        const PacketSend send{network, sendOriginal, target.originalRecipient};
         if (split) {
             auto* observe = submission && target.subId == SubClientId::PrimaryClient ? &*submission : nullptr;
             DispatchLatestSend(plugin, target.id, packet, target.subId, target.selection,

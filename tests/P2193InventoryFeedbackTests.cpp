@@ -1,7 +1,10 @@
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P2193/P2193Gameplay.h"
 #include "MagicStar/PacketAdapters/P2193/P2193InventoryFeedback.h"
+#include "MagicStar/PacketAdapters/P2193/P2193WorldContent.h"
+#include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
+#include "fixtures/SeatedPlayer.h"
 
 #include <array>
 #include <cstddef>
@@ -10,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace magicstar::tests {
@@ -145,6 +149,34 @@ void checkRequestObservation(const P2193ItemBinding& binding) {
               output == input && embedded.total == 1 && embedded.captured().front() == -17,
           "observe an embedded request without changing the 2193 movement frame");
 
+  using Movement = PlayerMovementInputStatus;
+  // The ordinary packet has an empty flag list. The request has one flag (36).
+  std::string ordinary(32 + 1 + 3 + 21 + 5 + 28, '\0');
+  auto nested = input;
+  for (char device = 0; device <= 4; ++device) {
+    for (char play = 0; play <= 8; ++play) {
+      for (char model = 0; model <= 3; ++model) {
+        ordinary[33] = nested[34] = device;
+        ordinary[34] = nested[35] = play;
+        ordinary[35] = nested[36] = static_cast<char>(model * 2);
+        const bool allowed = device < 4 && (play < 3 || play == 7) && model < 3;
+        require(inspectP2225PlayerMovementInputBody(ordinary) ==
+                    (allowed ? Movement::Valid : Movement::Unsupported),
+                "2193 ordinary movement must use client modes accepted by BDS");
+        InventoryRequestObservation observed;
+        output = "unchanged";
+        require(ConvertP2193GameplayInputToP2225(nested, output, access, &observed) ==
+                    (allowed ? Status::Converted : Status::Unsupported) &&
+                    (allowed ? output == nested && observed.total == 1 : output == "unchanged" && !observed.total),
+                "2193 rejected modes must not publish or observe an embedded request");
+      }
+    }
+  }
+  ordinary[33] = ordinary[34] = 0;
+  require(validateP2225OrdinaryPlayerAuthInputBody(ordinary).has_value() &&
+              inspectP2225PlayerMovementInputBody(ordinary) == Movement::Unsupported,
+          "the factory interaction sentinel is not valid client input");
+
   std::string larger(1, '\21');
   for (unsigned index = 0; index < 16; ++index) larger.append(request);
   larger.append("\4\0\0\0\0\0\0"sv);
@@ -158,6 +190,84 @@ void checkRequestObservation(const P2193ItemBinding& binding) {
                                         binding, nullptr, &incomplete) == Status::Malformed &&
               output == larger,
           "the observation must preserve failure and output atomicity");
+}
+
+void checkInitialInventory(const P2193PreparedItemRegistry& registry) {
+  using Send = P2193WorldSendDisposition;
+  using Delivery = P2168InventoryDelivery;
+  struct Stored {
+    P2193WorldRoute route;
+    std::string bytes;
+    std::string_view body() const { return bytes; }
+  };
+  using Pending = P2168InventoryBootstrap<Stored, P2193ItemBinding>;
+  constexpr auto start = DescribeP2193WorldPacket(11);
+  constexpr auto items = DescribeP2193WorldPacket(162);
+  constexpr auto contents = DescribeP2193WorldPacket(49);
+  constexpr auto slot = DescribeP2193WorldPacket(50);
+  constexpr auto response = DescribeP2193WorldPacket(148);
+  constexpr auto transaction = DescribeP2193WorldPacket(30);
+  const auto decisions = std::string("\2\1\15\0\0\17\1\0"sv);
+  const auto clear = std::string("\x77"sv) + std::string(11, '\0');
+  const auto snapshot = [](int item) {
+    return std::string("\0\2"sv) + fixtures::equipmentItem(item) + std::string(18, '\0');
+  };
+  P2193WorldPublication world;
+  Pending pending;
+  require(!world.allowsEarlyInventory(contents, true), "no initial inventory before StartGame");
+  P2193PreparedWorldPayload game{.announcedRuntimeId = 42};
+  require(world.commit(start, true, world.select(start, true), game) == Send::Forward &&
+              world.allowsEarlyInventory(contents, true) && !world.allowsEarlyInventory(contents, false) &&
+              !world.allowsEarlyInventory(items, true), "initial inventory must be gated by the world");
+  const auto enqueue = [&](P2193WorldRoute route, std::string body) {
+    require(world.outbound()->allowsEarlyInventory(route, true), "not inventory feedback");
+    auto packet = std::make_unique<Stored>(Stored{route, std::move(body)});
+    Pending::BindingPtr binding;
+    const auto status = InspectP2193InitialInventory(route, packet->body());
+    return pending.route(status, packet, binding);
+  };
+  require(enqueue(response, decisions) == Delivery::kImmediate &&
+              enqueue(transaction, std::string(4, '\0')) == Delivery::kImmediate &&
+              enqueue(response, decisions.substr(0, 7)) == Delivery::kRejected,
+          "independent decisions may precede the first held snapshot");
+  require(enqueue(contents, snapshot(883)) == Delivery::kDeferred &&
+              enqueue(slot, clear) == Delivery::kDeferred && enqueue(response, decisions) == Delivery::kDeferred,
+          "inventory decisions must not overtake a waiting snapshot or slot");
+  P2193WorldPublication::Draft root;
+  auto* staged = world.stage(items, root);
+  P2193PreparedWorldPayload directory{.itemRegistry = registry.binding};
+  require(staged && staged->commit(items, true, staged->select(items, true), directory) == Send::Forward &&
+              pending.beginRegistrySend() && !world.itemBinding() && !pending.ready() &&
+              enqueue(slot, std::string("\0\5\0\0"sv) + fixtures::equipmentItem(883)) == Delivery::kDeferred,
+          "nested slot must follow the queued packets until directory return");
+  const auto binding = staged->itemBinding();
+  const auto first = pending.advanceRegistrySend(binding);
+  const auto* batch = std::get_if<Pending::Batch>(&first);
+  require(batch && batch->size() == 4 && enqueue(slot, clear) == Delivery::kDeferred,
+          "nested sends must stay behind the entire detached batch");
+  const auto project = [&](const Stored& saved, std::uint32_t expected, const std::string& bytes) {
+    const auto update = PrepareP2193WorldPayload(saved.route, saved.bytes, {42, binding.get()});
+    require(saved.route.wireId == expected && update.disposition == Send::Forward && update.bytes == bytes,
+            "queued inventory changed order, count or item binding");
+  };
+  project(*(*batch)[0], 49, snapshot(882));
+  project(*(*batch)[1], 50, clear);
+  project(*(*batch)[2], 148, decisions);
+  project(*(*batch)[3], 50, std::string("\0\5\0\0"sv) + fixtures::equipmentItem(882));
+  const auto second = pending.advanceRegistrySend(binding);
+  batch = std::get_if<Pending::Batch>(&second);
+  require(batch && batch->size() == 1, "lost inventory reentry during flush");
+  project(*batch->front(), 50, clear);
+  Pending successor;
+  P2193WorldPublication replacement;
+  require(!replacement.publish(root) && !replacement.discard(root) &&
+              std::holds_alternative<Pending::Rejected>(successor.advanceRegistrySend(binding)) &&
+              successor.beginRegistrySend() &&
+              std::holds_alternative<Pending::Published>(successor.advanceRegistrySend(binding)),
+          "a replacement record must not acquire the previous generation's pending packets");
+  require(std::holds_alternative<Pending::Published>(pending.advanceRegistrySend(binding)) &&
+              world.publish(root) && world.itemBinding() == pending.binding() && pending.ready(),
+          "publish one binding only after all initial updates have drained");
 }
 
 void checkItemUse(const P2193ItemBinding& binding) {
@@ -183,6 +293,26 @@ void checkItemUse(const P2193ItemBinding& binding) {
   require(ConvertP2193GameplayInputToP2225(prefix + source + suffix, output, access) == Status::Converted &&
               output == prefix + target + suffix && !worldReads,
           "2193 PlayerAuthInput translates the same embedded interaction");
+  const auto actor = std::string("\0\0\3\0\52\2\1"sv);
+  const auto releasePrefix = std::string("\0\0\4\0\2\1"sv);
+  require(ConvertP2193TransactionToP2225(actor + vectorsAndStack, output, access) == Status::Converted &&
+              output == actor + '\0' + vectorsAndStack,
+          "2193 actor interaction preserves slot -1 and supplies a main-hand selector");
+  for (auto stack : {"\0\0\1\0\0\0\0\0"sv, "\0\0\0\0\7\0\0\0"sv,
+                     "\0\0\0\0\0\1\5\0\0"sv, "\0\0\0\0\0\0\0\1\52"sv}) {
+    const auto click = std::string(use) + std::string(stack) + std::string(27, '\0');
+    output = "unchanged";
+    for (const auto& body : {std::string("\0\0\2\0"sv) + click, actor + std::string(stack) + std::string(24, '\0'),
+                             releasePrefix + std::string(stack) + std::string(12, '\0')}) {
+      require(ConvertP2193TransactionToP2225(body, output, access) == Status::Unsupported &&
+                  ConvertP2193TransactionToP2225(body.substr(0, body.size() - 1), output, access) == Status::Malformed &&
+                  output == "unchanged", "2193 slot -1 requires an empty stack and a complete transaction");
+    }
+    require(ConvertP2193GameplayInputToP2225(prefix + click + suffix, output, access) == Status::Unsupported &&
+                ConvertP2193GameplayInputToP2225(prefix + click.substr(0, click.size() - 1), output, access) ==
+                    Status::Malformed && output == "unchanged",
+            "2193 embedded slot -1 requires an empty stack and a complete use tail");
+  }
   for (char action : {'\0', '\2'}) {
     const auto release = std::string("\0\0\4\0"sv) + action + '\1' + std::string(20, '\0');
     require(ConvertP2193TransactionToP2225(release, output, access) == Status::Converted &&
@@ -193,6 +323,102 @@ void checkItemUse(const P2193ItemBinding& binding) {
               output == "\x72\3\1\0\0\0"sv &&
               ConvertP2225ActorEventToP2193("\1\x45\4\0"sv, output, binding) == Status::Converted &&
               output == "\1\x45\4\0"sv, "2193 preserves item completion and stack merge feedback");
+}
+
+void checkInteractionReplies(const P2193ItemBinding& binding) {
+  using fixtures::equipmentItem;
+  using Send = P2193WorldSendDisposition;
+  const auto project = [&](const std::string& body) {
+    return PrepareP2193WorldPayload(DescribeP2193WorldPacket(30), body, {42, &binding});
+  };
+  const auto check = [&](const std::string& native, const std::string& expected) {
+    const auto sent = project(native);
+    require(sent.disposition == Send::Forward && sent.bytes == expected,
+            "2193 interaction reply lost its item, hand or movement fields");
+    std::string target = "unchanged";
+    for (std::size_t n = 0; n < native.size(); ++n)
+      require(ConvertP2225InventoryTransactionToP2193(std::string_view(native).substr(0, n), target, binding) ==
+                  Status::Malformed && target == "unchanged", "truncated interaction reply was published");
+    require(project(native + 'x').disposition == Send::Reject, "interaction reply with trailing bytes was accepted");
+  };
+  const auto skip = [&](const std::string& native) {
+    const auto sent = project(native);
+    require(sent.disposition == Send::Skip && sent.bytes.empty(), "unrepresentable interaction reply escaped");
+  };
+  const auto vectors = std::string(24, '\0');
+  const auto click = std::string("\0\0\2\0\0\1\4\7\6\3\14"sv);
+  const auto block = std::string("\xfb\xd0\x48\1\0"sv);
+  const auto projectedBlock = std::string("\xdc\xdc\xec\x98\x0e\1\0"sv);
+  for (char hand : {'\0', '\1'}) {
+    check(click + hand + equipmentItem(883) + vectors + block,
+          click + hand + equipmentItem(882) + vectors + projectedBlock);
+  }
+  skip(click + '\2' + equipmentItem(883) + vectors + block);
+  skip(click + '\0' + equipmentItem(791) + vectors + block);
+  skip(click + '\0' + equipmentItem(883) + vectors + std::string("\xff\xff\xff\xff\x0f\0\0"sv));
+  skip('\3' + click.substr(1) + '\0' + equipmentItem(883) + vectors + block);
+  const auto attack = std::string("\0\0\3\0\x82\1\2\14"sv);
+  check(attack + '\0' + equipmentItem(883) + vectors, attack + equipmentItem(882) + vectors);
+  skip(attack + '\1' + equipmentItem(883) + vectors);
+  skip(std::string("\0\0\3\0\0\2\14\0"sv) + equipmentItem(883) + vectors);
+  const auto release = std::string("\0\0\4\0\2\14"sv);
+  check(release + equipmentItem(883) + vectors.substr(12) + '\0',
+        release + equipmentItem(882) + vectors.substr(12));
+  skip(release + equipmentItem(883) + vectors.substr(12) + '\1');
+}
+
+void checkLevelEventFeedback(const P2193PreparedItemRegistry& registry) {
+  using Send = P2193WorldSendDisposition;
+  constexpr bool packsConfirmed = true;
+  constexpr auto start = DescribeP2193WorldPacket(11);
+  constexpr auto items = DescribeP2193WorldPacket(162);
+  constexpr auto event = DescribeP2193WorldPacket(25);
+  static_assert(!IsP2193WorldContentNotification(25) && event.requirement == P2193WorldRequirement::Feedback);
+  const auto position = std::string(12, '\0');
+  const auto crack = std::string("\x9c\x80\x02") + position;
+  const auto apple = crack + "\x80\x80\x98\x37"; // 883
+  const auto destroy = std::string("\xa2\x1f") + position;
+  P2193WorldPublication world;
+  P2193PreparedWorldPayload startGame{.announcedRuntimeId = 42};
+  require(world.select(event, packsConfirmed).disposition == Send::Skip &&
+              world.commit(start, packsConfirmed, world.select(start, packsConfirmed), startGame) == Send::Forward &&
+              world.select(event, false).disposition == Send::Skip,
+          "level events require both StartGame and confirmed packs");
+  const auto early = world.select(event, packsConfirmed);
+  // DestroyBlock carries a signed redstone-wire network ID, independent of the item registry.
+  auto block = PrepareP2193WorldPayload(event, destroy + "\xf6\xa1\x91\x01", {});
+  require(early.disposition == Send::Forward && !early.itemBinding &&
+              block.disposition == Send::Forward && block.bytes == destroy + "\xc7\xc6\xa6\xce\x03" &&
+              world.commit(event, packsConfirmed, early, block) == Send::Forward &&
+              PrepareP2193WorldPayload(event, apple, {}).disposition == Send::Skip,
+          "before the item registry, project block particles and omit item particles");
+
+  P2193PreparedWorldPayload itemRegistry{.itemRegistry = registry.binding};
+  require(world.commit(items, packsConfirmed, world.select(items, packsConfirmed), itemRegistry) == Send::Forward &&
+              world.commit(event, packsConfirmed, early, block) == Send::Skip,
+          "publishing the registry invalidates unbound level event selections");
+  const auto selected = world.select(event, packsConfirmed);
+  const P2193WorldCodecInputs inputs{.itemBinding = selected.itemBinding.get()};
+  auto mapped = PrepareP2193WorldPayload(event, apple, inputs);
+  require(selected.disposition == Send::Forward && selected.itemBinding == registry.binding &&
+              mapped.disposition == Send::Forward && mapped.bytes == crack + "\x80\x80\x90\x37" &&
+              world.commit(event, packsConfirmed, selected, mapped) == Send::Forward,
+          "2193 must project the apple particle from 883 to the advertised 882");
+  for (const auto& invalid : {crack + "\x80\x80\xb8\x31", apple + '\0', apple.substr(0, apple.size() - 1)}) {
+    const auto omitted = PrepareP2193WorldPayload(event, invalid, inputs);
+    require(omitted.disposition == Send::Skip && omitted.bytes.empty(),
+            "source-only 791 and malformed particles must not emit a partial level event");
+  }
+
+  P2193WorldPublication replacement;
+  P2193PreparedWorldPayload nextRegistry{.itemRegistry = makeFixtureRegistry().binding};
+  require(replacement.commit(start, packsConfirmed, replacement.select(start, packsConfirmed), startGame) ==
+              Send::Forward &&
+              replacement.commit(items, packsConfirmed, replacement.select(items, packsConfirmed), nextRegistry) ==
+                  Send::Forward &&
+              replacement.itemBinding() != selected.itemBinding &&
+              replacement.commit(event, packsConfirmed, selected, mapped) == Send::Skip,
+          "another registry cannot publish an item particle prepared for the previous binding");
 }
 
 void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
@@ -218,6 +444,41 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
   P2193PreparedWorldPayload unchanged;
   P2193PreparedWorldPayload zeroRuntime{.announcedRuntimeId = 0};
   P2193PreparedWorldPayload startGame{.announcedRuntimeId = 42};
+  {
+    P2193WorldPublication committed, replacement;
+    P2193WorldPublication::Draft aborted, root, nested;
+    auto* first = committed.stage(start, aborted);
+    require(first && first->commit(start, packsConfirmed, startSend, startGame) == Disposition::Forward &&
+                !committed.startGameForwarded() && committed.outbound()->startGameRuntimeId() == 42,
+            "only the outbound writer may see the pending runtime id");
+    committed.discard(aborted);
+    require(!committed.startGameForwarded() && committed.outbound() == &committed,
+            "a throwing writer cannot publish or poison a later attempt");
+    auto* pending = committed.stage(start, root);
+    require(pending && pending->commit(start, packsConfirmed, startSend, startGame) == Disposition::Forward &&
+                !replacement.publish(root) && !committed.publish(aborted),
+            "a replacement record and a stale completion cannot accept this draft");
+    committed.discard(aborted);
+    bool isolated = false;
+    std::thread other([&] {
+      P2193WorldPublication::Draft foreign;
+      isolated = !committed.outbound() && !committed.stage(items, foreign) && !committed.publish(root);
+    });
+    other.join();
+    require(isolated, "a concurrent sender cannot observe or publish the pending world");
+    P2193PreparedWorldPayload registryBody{.itemRegistry = registry.binding};
+    require(committed.stage(items, nested) == pending && !nested &&
+                pending->commit(items, packsConfirmed, pending->select(items, packsConfirmed), registryBody) ==
+                    Disposition::Forward &&
+                committed.outbound()->select(recipes, packsConfirmed).itemBinding == registry.binding &&
+                committed.stage(biomes, nested) == pending && !nested &&
+                pending->commit(biomes, packsConfirmed, pending->select(biomes, packsConfirmed), unchanged) ==
+                    Disposition::Forward &&
+                !committed.itemBinding() && !committed.biomesForwarded() &&
+                committed.publish(root) && !committed.publish(root) &&
+                committed.itemBinding() == registry.binding && committed.biomesForwarded(),
+            "synchronous dependents publish together exactly once after the outer native return");
+  }
   require(world.commit(start, packsConfirmed, startSend, unchanged) == Disposition::Reject &&
               world.commit(start, packsConfirmed, startSend, zeroRuntime) == Disposition::Reject &&
               !world.startGameForwarded() &&
@@ -257,13 +518,17 @@ void checkWorldPublication(const P2193PreparedItemRegistry& registry) {
           "spawn is available once the biome catalogue is published");
   auto spawnPayload = PrepareP2193WorldPayload(spawn, std::string("\0\0\0\x03", 4), {});
   const auto spawnSend = world.select(spawn, packsConfirmed);
+  require(world.reserveSpawnSend() == Disposition::Forward, "reserve first native Spawn attempt");
+  world.releaseSpawnSend();
+  require(!world.spawnForwarded() && world.select(spawn, packsConfirmed).disposition == Disposition::Forward,
+          "aborted native Spawn leaves gameplay gated and permits a fresh attempt");
   require(spawnPayload.disposition == Disposition::Forward &&
               PrepareP2193WorldPayload(spawn, "wrong body", {}).disposition == Disposition::Reject &&
               world.reserveSpawnSend() == Disposition::Forward &&
               world.reserveSpawnSend() == Disposition::Skip && !world.spawnForwarded() &&
               world.commit(spawn, packsConfirmed, spawnSend, spawnPayload) == Disposition::Forward &&
               world.spawnForwarded(),
-          "coalesce overlapping Spawn sends and publish only after successful preparation");
+          "coalesce overlapping Spawn sends and publish only on explicit completion");
   world.releaseSpawnSend();
   require(world.reserveSpawnSend() == Disposition::Forward, "allow a later independent Spawn send");
   world.releaseSpawnSend();
@@ -286,11 +551,48 @@ void runP2193InventoryFeedbackTests() {
   constexpr auto apple_target = "\0\0\0\1\0\1\0\0\10\x72\3\1\0\0\1\5\0\12"
                                 "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"sv;
   const auto registry = makeFixtureRegistry();
+  checkLevelEventFeedback(registry);
   checkWorldPublication(registry);
   checkInventoryDecisionProjection(registry);
+  checkInitialInventory(registry);
   const auto& binding = *registry.binding;
+  {
+    using Actor = P2225ActorDataConversionStatus;
+    const auto expected = fixtures::playerWithBlockSeat({}, 882);
+    std::string converted;
+    for (char pose : {0, 1, 2}) {
+      const auto player = fixtures::playerWithBlockSeat(fixtures::blockSeat(pose));
+      require(ConvertP2225AddPlayerToP2193(player, converted, binding) == Actor::Converted &&
+              converted == expected, "2193 lost seated player or device suffix");
+    }
+    require(ConvertP2225AddPlayerToP2193(fixtures::playerWithBlockSeat(fixtures::blockSeat(3)),
+              converted, binding) == Actor::Malformed && converted == expected, "2193 accepted invalid pose");
+  }
+  {
+    using Send = P2193WorldSendDisposition;
+    using fixtures::equipmentItem;
+    const auto remote = [&](unsigned id, std::string body, std::uint64_t recipient) {
+      return PrepareP2193WorldPayload(DescribeP2193WorldPacket(id), std::move(body), {recipient, &binding});
+    };
+    const auto visitor = fixtures::playerWithBlockSeat(fixtures::blockSeat(1), 791);
+    const auto spawn = remote(12, visitor, 42);
+    require(spawn.disposition == Send::Forward && spawn.bytes == fixtures::playerWithBlockSeat({}, 0),
+            "2193 must keep the player when the held item is newer");
+    const auto held = '\5' + equipmentItem(791) + std::string("\3\3\0", 3);
+    const auto hand = remote(31, held, 42);
+    require(hand.disposition == Send::Forward && hand.bytes == '\5' + equipmentItem(0) + held.substr(20) &&
+            remote(31, held, 5).disposition != Send::Forward &&
+            remote(31, held, 0).disposition != Send::Forward &&
+            remote(31, held + 'x', 42).disposition == Send::Reject,
+            "2193 visual equipment must never overwrite self, unknown or malformed equipment");
+    const auto armor = remote(32, '\5' + equipmentItem(791) + equipmentItem(883) + std::string(24, '\0'), 42);
+    require(armor.disposition == Send::Forward &&
+            armor.bytes == '\5' + equipmentItem(0) + equipmentItem(882) + std::string(24, '\0'),
+            "2193 lost a representable slot after an unrepresentable slot");
+  }
   checkRequestObservation(binding);
   checkItemUse(binding);
+  checkInteractionReplies(binding);
   const auto convert = [&](std::string_view body, std::string& output) {
     return ConvertP2225InventoryTransactionToP2193(body, output, binding);
   };

@@ -17,6 +17,7 @@ namespace magicstar::packet_adapters {
 
 enum class P2193IngressGate {
   World,
+  SpawnedWorld,
   Discard,
   ConnectionControl,
   PlayerService,
@@ -46,6 +47,8 @@ namespace detail {
 inline P2193IngressGate P2193MaskedRequestGate(std::uint32_t id) {
   using Gate = P2193IngressGate;
   switch (id) {
+    case 30: case 31: case 33: case 36: case 44: case 144: case 147: case 322:
+      return Gate::SpawnedWorld;
     case 18:  // MoveActorAbsolute, superseded by authenticated input
     case 19:  // MovePlayer
     case 32:  // MobArmorEquipment, server state

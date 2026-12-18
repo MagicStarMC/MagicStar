@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/PacketAdapters/P975/P975PlayerAuthInput.h"
 
@@ -10,11 +11,12 @@ template <Legacy924Or944 Target>
 inline constexpr auto kP944StrictBlockProjection =
     Target == Legacy924Or944::P924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944;
 
-template <LegacyItemUseLayout Layout>
+template <LegacyItemUseLayout Layout, typename TerrainProjector = P944BlockProjector>
 inline P975InventoryStatus ConvertP944Transaction(
     std::string_view bytes, std::size_t& consumed, std::string& output,
     const P975TransactionResolvers& resolve, std::optional<std::uint32_t> implicitVariant,
-    P944BlockProjector project) {
+    P944BlockProjector project, TerrainProjector terrain = Layout == LegacyItemUseLayout::WithCooldown
+        ? ProjectP2225TerrainToP944 : ProjectP2225TerrainToP924) {
   using Status = P975InventoryStatus;
   if (bytes.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
   P2225InventoryCursor cursor(bytes);
@@ -29,7 +31,13 @@ inline P975InventoryStatus ConvertP944Transaction(
   if (status != Status::Converted) return status;
   if (variant >= 2) {
     P1001ActorInteraction actor;
-    status = ReadP975Use<Layout>(cursor, writer, resolve, variant, actor, project, project);
+    const auto projectWorld = [project, terrain](std::uint32_t loaded) {
+      if (auto exact = project(loaded)) return exact;
+      // A display-only air substitution has no clickable surface.
+      const auto displayed = terrain(loaded);
+      return displayed == 0xdbf44120U ? std::nullopt : displayed;
+    };
+    status = ReadP975Use<Layout>(cursor, writer, resolve, variant, actor, project, projectWorld);
     if (status != Status::Converted) return status;
   }
   if (!cursor.valid() || (!implicitVariant && !cursor.finished())) return Status::Malformed;
@@ -46,19 +54,13 @@ inline P975InventoryStatus ConvertP121Transaction(
     int protocol, std::string_view bytes, std::size_t& consumed, std::string& output,
     const P975TransactionResolvers& resolve, std::optional<std::uint32_t> implicitVariant,
     P944BlockProjector project) {
+    const auto terrain = LegacyTerrainProjector(protocol);
     if (protocol <= 686) {
-        if (implicitVariant)
-            return ConvertP944Transaction<LegacyItemUseLayout::BeforePredictionSignedPosition>(
-                bytes, consumed, output, resolve, implicitVariant, project);
         return ConvertP944Transaction<LegacyItemUseLayout::BeforePrediction>(
-            bytes, consumed, output, resolve, implicitVariant, project);
+            bytes, consumed, output, resolve, implicitVariant, project, terrain);
     }
-    // Standalone transactions use unsigned Y. The embedded transaction switched at 859.
-    if (implicitVariant && protocol < 859)
-        return ConvertP944Transaction<LegacyItemUseLayout::SignedPosition>(
-            bytes, consumed, output, resolve, implicitVariant, project);
     return ConvertP944Transaction<LegacyItemUseLayout::P924>(
-        bytes, consumed, output, resolve, implicitVariant, project);
+        bytes, consumed, output, resolve, implicitVariant, project, terrain);
 }
 
 [[nodiscard]] constexpr LegacyStackRequestLayout P121StackRequestLayout(int protocol) {

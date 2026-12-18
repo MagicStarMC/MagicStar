@@ -89,7 +89,7 @@ namespace detail {
   return detail::ConvertLegacyAnimateFrameToP2225(frame, output);
 }
 
-[[nodiscard]] inline AnimateConversionStatus convertP2225AnimateToP1001(
+[[nodiscard]] inline AnimateConversionStatus ProjectP2225LegacyAnimate(
     std::string_view body, std::string& output) {
   using Status = AnimateConversionStatus;
   if (body.size() > kAnimateBodyBudget) {

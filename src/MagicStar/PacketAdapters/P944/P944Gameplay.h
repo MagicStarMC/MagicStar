@@ -8,10 +8,15 @@
 namespace magicstar::packet_adapters {
 
 [[nodiscard]] inline bool ProjectP2225ActorEventToP944(std::string_view body, std::string& output,
-                                                       const P944ItemBinding* binding = nullptr) {
+                                                       const P944ItemBinding* binding = nullptr, int protocol = 944) {
     return ProjectActorEvent(body, output, ActorEventPosition::Omitted, [binding](auto item) {
         return binding ? binding->TargetId(item) : std::nullopt;
-    }, p975_gameplay::actorEvent);
+    }, [protocol](std::uint8_t event, std::int32_t data) {
+        // gophertunnel v1.51 adds WetnessStop, v1.53 KineticDamageDealt.
+        // HurtWithoutReceivingDamage first appears with the 975 position field.
+        const auto lastEvent = protocol < 859 ? 78 : protocol < 898 ? 79 : 80;
+        return event <= lastEvent && p975_gameplay::actorEvent(event, data);
+    });
 }
 
 [[nodiscard]] inline bool ProjectP2225PlaySoundToP944(std::string_view body, std::string& output) {
@@ -65,12 +70,19 @@ namespace magicstar::packet_adapters {
         }
     }
     if (LegacyLevelSoundId(protocol, canonical) != target) return Status::Unsupported;
+    // Check the old layout before padding can complete a spurious FireAtPosition.
+    detail::PacketCursor payload(frame.substr(offset));
+    payload.skip(12);
+    payload.var32();
+    payload.string();
+    payload.skip(protocol <= 776 ? 2 : 10);
+    if (!payload.finished()) return Status::Malformed;
     std::string framed(frame.substr(0, idOffset));
     wire::appendVarUInt32(framed, canonical);
     framed.append(frame.substr(offset));
     if (protocol <= 776) framed.append(8, '\0'); // This layout has no entity ID.
     framed.push_back('\0'); // No FireAtPosition on these protocols.
-    return ConvertP975LevelSoundEventFrameToP2225(framed, output);
+    return ConvertP975LevelSoundEventFrameToP2225(framed, output, SelectLegacyBlockProjector(protocol));
 }
 
 template <Legacy924Or944 Target = Legacy924Or944::P944>
@@ -86,14 +98,8 @@ template <Legacy924Or944 Target = Legacy924Or944::P944>
     auto position = cursor.take(12);
     (void)cursor.signed32();
     const auto tail = cursor.offset();
-    auto extra = std::bit_cast<std::uint32_t>(source.extra_data);
-    if (p975_sound::blockSound(source.sound_name) && source.extra_data != -1) {
-        auto projected = SelectLegacyBlockProjector(protocol)(extra);
-        if (!projected) return false;
-        extra = *projected;
-    } else if (source.sound_name != "splash" && source.extra_data != -1 && source.extra_data != 0) {
-        return false;
-    }
+    const auto extra = p975_sound::projectExtra(source, protocol, SelectLegacyBlockProjector(protocol));
+    if (!extra) return false;
     cursor.slice();
     cursor.boolean();
     cursor.boolean();
@@ -103,7 +109,7 @@ template <Legacy924Or944 Target = Legacy924Or944::P944>
     std::string target;
     wire::appendVarUInt32(target, *id);
     target.append(position);
-    p975_sound::appendSigned(target, extra);
+    p975_sound::appendSigned(target, *extra);
     // 786 adds the actor unique ID; this family predates FireAtPosition.
     target.append(body.substr(tail, commonEnd - tail));
     target.swap(output);

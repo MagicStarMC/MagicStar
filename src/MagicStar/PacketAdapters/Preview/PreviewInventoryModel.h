@@ -6,12 +6,14 @@
 
 namespace magicstar::packet_adapters::preview_inventory {
 
-inline constexpr std::uint8_t kLastSharedContainer = 66;
-inline constexpr std::uint8_t kFirstChangedContainer = kLastSharedContainer + 1;
+// 2225 and 2259 share all four disc press slots. Older releases stop before them.
+inline constexpr std::uint8_t kLastLegacyContainer = 66;
+inline constexpr std::uint8_t kFirstChangedContainer = kLastLegacyContainer + 1;
+inline constexpr std::uint8_t kLastSharedContainer = 70;
 inline constexpr std::uint8_t kLastPreviewContainer = 71;
 
 [[nodiscard]] constexpr std::uint8_t LastSourceContainer(preview_wire::WireModel model) {
-    return model == preview_wire::WireModel::P2225 ? 70 : kLastPreviewContainer;
+    return model == preview_wire::WireModel::P2225 ? kLastSharedContainer : kLastPreviewContainer;
 }
 
 } // namespace magicstar::packet_adapters::preview_inventory

@@ -5,6 +5,7 @@
 #include <cmath>
 #include "MagicStar/PacketAdapters/Common/NetworkNbtReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Item.h"
+#include "MagicStar/PacketAdapters/P2225/P2225LegacyLevelEvent.h"
 #include "MagicStar/PacketAdapters/P975/P975BlockProjection.h"
 
 namespace magicstar::packet_adapters {
@@ -119,65 +120,34 @@ enum class P975LevelEventStatus { Converted, Malformed, Unsupported, TooLarge };
 }
 
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225LevelEventForLegacy(
-    std::string_view body, std::string& output, auto projectBlock) {
+    std::string_view body, std::string& output, auto projectBlock, const auto& resolveItem) {
     using Status = P975LevelEventStatus;
-    if (body.size() > 64U * 1024U) return Status::TooLarge;
-    detail::P2225InventoryCursor cursor(body);
-    const auto event = cursor.signed32();
-    for (unsigned i = 0; i < 3; ++i) {
-        auto component = cursor.take(4);
-        if (!cursor.valid() || !std::isfinite(std::bit_cast<float>(wire::little32(component))))
-            return Status::Malformed;
+    using Event = LegacyLevelEventStatus;
+    switch (detail::ConvertP2225LevelEventBody(body, output, projectBlock, resolveItem)) {
+    case Event::kValidated: return Status::Converted;
+    case Event::kMalformed: return Status::Malformed;
+    case Event::kTooLarge: return Status::TooLarge;
+    case Event::kUnsupported:
+    case Event::kOmitted: return Status::Unsupported;
     }
-    const auto data_start = cursor.offset();
-    const auto extra = cursor.signed32();
-    if (!cursor.finished()) return Status::Malformed;
-    switch (event) {
-    case 2001:
-    case 2021: {
-        // Particle appearance must use strict projection, never a terrain alias.
-        auto block = projectBlock(std::bit_cast<std::uint32_t>(extra));
-        if (!block) return Status::Unsupported;
-        std::string converted(body.substr(0, data_start));
-        wire::appendVarUInt32(converted, (*block << 1) ^ (0U - (*block >> 31)));
-        output.swap(converted);
-        return Status::Converted;
-    }
-    case 2015:
-        if (extra != 8) return Status::Unsupported;
-        break;
-    case 1051: // Experience orb pickup uses zero event data on the native path.
-    case 2025:
-    case 3601:
-        if (extra != 0) return Status::Unsupported;
-        break;
-    case 3600:
-    case 3602:
-        if (extra < 0) return Status::Unsupported;
-        break;
-    case 3001: case 3002: case 3003: case 3004:
-        break;
-    default:
-        return Status::Unsupported;
-    }
-    std::string converted(body);
-    output.swap(converted);
-    return Status::Converted;
+    return Status::Unsupported;
 }
 
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225LevelEventToP975(
     std::string_view body, std::string& output) {
-    return ConvertP2225LevelEventForLegacy(body, output, ProjectP2225BlockNetworkIdToP975);
+    return ConvertP2225LevelEventForLegacy(body, output, ProjectP2225BlockNetworkIdToP975,
+        [](auto) { return std::optional<std::int16_t>{}; });
 }
 
 [[nodiscard]] inline P975LevelEventStatus ConvertP2225BlockEventToP975(
     std::string_view body, std::string& output) {
     using Status = P975LevelEventStatus;
     if (body.size() > 1024) return Status::TooLarge;
-    // Both pinned SDKs and CB v291 use x/z signed, y unsigned BlockPos.
+    // From 944 all three coordinates use signed VarInts. Earlier clients
+    // use ConvertP2225PositionPacketToP924 to rewrite Y.
     detail::P2225InventoryCursor cursor(body);
     (void)cursor.signed32();
-    (void)cursor.var32();
+    (void)cursor.signed32();
     (void)cursor.signed32();
     const auto type = cursor.signed32();
     const auto extra = cursor.signed32();

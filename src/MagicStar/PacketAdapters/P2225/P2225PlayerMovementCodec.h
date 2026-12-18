@@ -122,7 +122,6 @@ struct MoveActorDeltaView {
   std::size_t ticks_offset = 0;
   std::array<std::string_view, 6> values{};
   std::uint16_t flags = 0;
-  bool force_completion = false;
 };
 
 inline PlayerMovementConversionStatus ParseMoveActorDelta(
@@ -148,9 +147,7 @@ inline PlayerMovementConversionStatus ParseMoveActorDelta(
     if (!enabled) return Status::Malformed;
     if (*enabled) parsed.flags |= static_cast<std::uint16_t>(0x40U << index);
   }
-  auto force_completion = cursor.Boolean();
-  if (!force_completion) return Status::Malformed;
-  parsed.force_completion = *force_completion;
+  if (!cursor.Boolean()) return Status::Malformed;  // ForceCompletion
   parsed.ticks_offset = cursor.Offset();
   if (!cursor.Var64() || !cursor.Finished()) return Status::Malformed;
   view = parsed;
@@ -160,8 +157,9 @@ inline PlayerMovementConversionStatus ParseMoveActorDelta(
 inline PlayerMovementConversionStatus WriteMoveActorDeltaToP1001(
     std::string_view body, const MoveActorDeltaView& view,
     std::string& output) {
-  if (view.force_completion) return PlayerMovementConversionStatus::Unsupported;
-  // P1001 owns interpolation; its flags cannot express native tick timing.
+  // Older clients own interpolation. Keep the absolute update even when
+  // the server requests completion of a previous move. That request is
+  // distinct from snapping the new move or overriding a locally owned entity.
   std::string converted(body.substr(0, view.runtime_size));
   converted.push_back(static_cast<char>(view.flags & 0xffU));
   converted.push_back(static_cast<char>(view.flags >> 8));

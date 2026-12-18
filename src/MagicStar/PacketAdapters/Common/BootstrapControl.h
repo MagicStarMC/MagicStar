@@ -47,22 +47,15 @@ struct BootstrapControlFrame {
   std::optional<std::uint32_t> loading_screen_id;
 };
 
-// Validation grants no ownership or native gameplay authority; the caller
-// retains the original frame.
-[[nodiscard]] inline BootstrapControlStatus InspectBootstrapControlFrame(
-    std::string_view frame, BootstrapControlFrame& output) {
+namespace detail {
+
+[[nodiscard]] inline BootstrapControlStatus InspectBootstrapControlBody(
+    std::uint32_t header, std::string_view frame, BootstrapControlFrame& output) {
   using Status = BootstrapControlStatus;
-  if (frame.size() > kBootstrapControlFrameBudget) {
-    return Status::kTooLarge;
-  }
   std::size_t offset = 0;
-  const auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
-  if (!header || *header > 0x3fffU) {
-    return Status::kMalformed;
-  }
   BootstrapControlFrame parsed;
-  parsed.header = *header;
-  parsed.packet_id = *header & 0x3ffU;
+  parsed.header = header;
+  parsed.packet_id = header & 0x3ffU;
   bool supported = true;
   switch (parsed.packet_id) {
     case 4:
@@ -72,10 +65,13 @@ struct BootstrapControlFrame {
         return Status::kMalformed;
       }
       const auto action = static_cast<std::uint8_t>(frame[offset++]);
-      if (!wire::readVarUInt<std::uint64_t>(frame, offset) ||
-          offset == frame.size()) {
+      const auto target = wire::readVarUInt<std::uint64_t>(frame, offset);
+      if (!target || offset == frame.size()) {
         return Status::kMalformed;
       }
+      // Only OpenInventory names the sender. A mount, hovered actor or NPC
+      // can legitimately name a different entity.
+      if (action == 6) parsed.player_runtime_id = *target;
       const auto present = static_cast<std::uint8_t>(frame[offset++]);
       if (present > 1) {
         return Status::kMalformed;
@@ -182,6 +178,44 @@ struct BootstrapControlFrame {
   }
   output = parsed;
   return Status::kValidated;
+}
+
+} // namespace detail
+
+// Validation grants no ownership or native gameplay authority; the caller
+// retains the original frame.
+[[nodiscard]] inline BootstrapControlStatus InspectBootstrapControlFrame(
+    std::string_view frame, BootstrapControlFrame& output) {
+  if (frame.size() > kBootstrapControlFrameBudget) return BootstrapControlStatus::kTooLarge;
+  std::size_t offset = 0;
+  const auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
+  if (!header || *header > 0x3fffU) return BootstrapControlStatus::kMalformed;
+  return detail::InspectBootstrapControlBody(*header, frame.substr(offset), output);
+}
+
+[[nodiscard]] inline bool ValidatePlayerInteract(std::string_view body, std::uint64_t runtime) {
+  BootstrapControlFrame control;
+  if (detail::InspectBootstrapControlBody(33, body, control) != BootstrapControlStatus::kValidated)
+    return false;
+  return !control.player_runtime_id ||
+         (runtime != 0 && (*control.player_runtime_id == 0 || *control.player_runtime_id == runtime));
+}
+
+[[nodiscard]] constexpr bool IsAnnouncedPlayerRequest(std::uint32_t id) {
+  return id == 45 || id == 113 || id == 312;
+}
+
+[[nodiscard]] inline bool ValidateAnnouncedPlayerRequest(
+    std::uint32_t id, std::string_view body, std::uint64_t runtime) {
+  if (!runtime || !IsAnnouncedPlayerRequest(id)) return false;
+  if (id == 45) {
+    const auto respawn = ReadBootstrapRespawn(body);
+    return respawn && respawn->state == 2 && respawn->player_runtime_id == runtime;
+  }
+  BootstrapControlFrame control;
+  if (detail::InspectBootstrapControlBody(id, body, control) != BootstrapControlStatus::kValidated)
+    return false;
+  return id == 113 ? control.player_runtime_id == runtime : control.loading_screen_type.value_or(0) > 0;
 }
 
 // The 26.40 container enum has two negative sentinels and contiguous values

@@ -83,9 +83,21 @@ The two Wave 2 runs measured 502.38/424.51 MiB and 499.44/425.84 MiB (working se
 
 `magicstar_tests`, 42 Python tests, the two generator `--check` runs and the Windows x64 Release build passed. Offline regressions cover the startup layouts, reversible item mappings, exact vs. terrain-only block projection, subchunk heightmaps, movement correction, inventory options, sound IDs and malformed bodies. The packaged DLL and linker output match, SHA-256 `633a14f3f80b0561fccbc0943d2a498293c90d4d41370297f87fa3d30c4f8431`.
 
-### Windows login and player lists on 818, 819 and 898
+### Camera presets
 
-On BDS `1.26.60.6`, the native decoder and login handler both check the Windows platform. For these three protocols MagicStar presents deprecated UWP as Win32 during the matching native read and request validation. The signed request stays intact. Protocol `898` keeps its existing login envelope and disconnect reasons. A private player-list copy allows the native writer to serialize UWP entries. The adapter restores their original platform values by entry index while preserving real Win32 entries and removal order.
+For packet 198 the adapter reads every native field before publishing a list. It keeps the original preset order and projects optional fields by target layout. View offset and radius start at 712, rotation speed, snap and entity offset at 729, rotation limits and continued targeting at 748, tracking radius at 766, yaw limits and aim settings at 776, and control scheme at 800. Protocols 748 through 800 also require an absent alignment marker before the aim settings. A starting rotation or inherited rotation with a parent still prevents projection. Protocols 924 and 944 accept only an empty spline directory through the shared 975 converter.
+
+A two-preset fixture decoded and re-encoded byte-for-byte with the matching Go codecs for the 16 registered 1.21 protocols and 924, 944, 975 and 1001. The fixture omitted the optional aim target mode because these Go versions model it as a 32-bit field. The C++ test separately checks the native one-byte enum. This validates packet layout, not in-game camera behaviour.
+
+### Windows login and player lists on registered 1.21 protocols
+
+On BDS `1.26.60.6`, the native decoder and login handler both check the Windows platform. For the 16 registered 1.21 protocols MagicStar presents deprecated UWP as Win32 during the matching native read and request validation. The signed request stays intact. Each protocol keeps its existing login envelope and disconnect reasons. This platform mapping cannot supply a missing identity token or establish that BDS accepts a historical login envelope.
+
+When a native player list contains UWP entries, the writer serializes a private copy with those entries projected to Win32. Modern recipients use this copy. The 1.21 adapter restores UWP platform values by entry index while preserving real Win32 entries and removal order. Lists without UWP entries need no copy. Already serialized packet bodies do not expose native list fields.
+
+On the same backend, the native AddPlayer writer stops after the device ID for a UWP player. A synthetic player with device ID `device` produced 94 bytes for UWP and 98 for Win32. MagicStar appends the missing little-endian platform field to a private body and validates the full player packet before sending it through the recipient's adapter. Registered 1.21 recipients get 7 and newer recipients get 8. The startup fixture compares the entire result with Win32 serialization for empty and nonempty device IDs, checks that the source stays unchanged, and excludes already wrapped packets from a second repair.
+
+Protocols through `786` omit the four colour bytes on each added player. Protocols starting at `800` receive the colour in little-endian order before the trust list. Startup checks each layout independently and compares the modern projection with a native Win32 fixture. The unit tests cover scoped Windows reads and mixed add/remove runs. Retail login evidence below applies only to the listed clients.
 
 On 2026-12-12, retail clients reported as 1.21.93 and 1.21.131 reached `Player Spawned` with online authentication enabled. The server recorded protocols `819` and `898` respectively. These sessions used the Windows login fixes before the configuration changes. On 1.21.131 the player reported missing enchanting options, unavailable middle-click block picking and a disconnect after saddling a horse.
 

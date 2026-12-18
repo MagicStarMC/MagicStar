@@ -4,19 +4,30 @@
 
 默认目标为 LeviLamina 26.60.9。独立旧服版本使用不同的 SDK、数据和安装目录，请使用[后端构建与验证说明](backend-candidates.md)，不要重命名或混用 DLL。
 
-需要 xmake 3.0 以上、LLVM（`clang-cl`）及 Visual Studio C++ 工具和 Windows SDK。使用无空格、纯 ASCII 的源码目录。构建从官方 xmake 配方取得 LeviLamina 和打包工具；BDS 和运行时数据在实际运行服务器时另外安装。
+需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
 ```powershell
-xmake f -c -y -p windows -a x64 -m release
+xmake f -y -p windows -a x64 -m release
+if ($LASTEXITCODE) { throw "SDK 配置失败" }
+$transport = Join-Path (Get-Location) "build/msrak-031"
+python -B tools/check_managed_raknet.py --output $transport
+if ($LASTEXITCODE) { throw "传输校验失败" }
+xmake f -y -p windows -a x64 -m release --mixed_native_lanes=y "--managed_raknet_lab=$transport"
+if ($LASTEXITCODE) { throw "双入口配置失败" }
 xmake build MagicStar
+if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
-默认构建将 `MagicStar.dll` 和 `manifest.json` 放在 `bin/MagicStar/`。发布 ZIP 只包含这两份文件，路径分别为 `MagicStar/MagicStar.dll` 和 `MagicStar/manifest.json`。
+未配齐两个选项的构建标为 `-dev`。正式包从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，另含许可证及第三方声明。打包工具沿用原文件名，检查 DLL 配对摘要、架构和导出表。
 
 打包后检查最终上传的文件：
 
 ```powershell
-Compress-Archive -LiteralPath bin/MagicStar -DestinationPath MagicStar-server-windows-x64.zip
+$dll = Join-Path $transport "msrak.dll"
+python -B tools/stage_mixed_lab.py MagicStar-server-windows-x64.zip --transport $dll
+if ($LASTEXITCODE) { throw "打包失败" }
+python -B tools/stage_mixed_lab.py MagicStar-server-windows-x64.zip --transport $dll --verify
+if ($LASTEXITCODE) { throw "配套文件验证失败" }
 python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/MagicStar/MagicStar.dll
 ```
 

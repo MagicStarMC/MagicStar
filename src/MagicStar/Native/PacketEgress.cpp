@@ -2,16 +2,29 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BroadcastTerrainSource.h"
+#include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/Native/WindowsRoster.h"
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/Common/LegacyAimAssist.h"
+#include "MagicStar/PacketAdapters/Common/LegacyDataStore.h"
 #include "MagicStar/PacketAdapters/Common/LegacyMap.h"
 #include "MagicStar/PacketAdapters/Common/LegacyScoreboard.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
+#include "MagicStar/PacketAdapters/P944/P944Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975Actor.h"
+#include "MagicStar/PacketAdapters/P975/P975ItemBinding.h"
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+#include "MagicStar/Runtime/MixedNativeLane.h"
+#include "MagicStar/Native/DiagnosticEnvironment.h"
+#include "MagicStar/Native/NetworkIdentity.h"
+#include "mc/network/EncryptedNetworkPeer.h"
+#endif
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -29,7 +42,66 @@
 #include <vector>
 
 namespace magicstar {
+
+std::shared_ptr<BatchedNetworkPeer> native::CurrentBatchedPeer(NetworkSystem& network, NetworkIdentifier const& source) {
+    std::scoped_lock lock(*network.mConnectionsMutex);
+    if (const auto* connection = network.getConnectionFromId(source)) return connection->mBatchedPeer.lock();
+    return {};
+}
+
 namespace {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+void ObserveWorldEncryption(MagicStar& plugin, NetworkSystem& network, NetworkIdentifier const& source,
+                            LatestConnectionSelection const& selected) noexcept try {
+    static const bool enabled = native::DiagnosticRequested("MAGICSTAR_MIXED_PLAYER_OBSERVATION");
+    if (!enabled) return;
+    // Native pass-through selections omit the peer. Resolve it from the
+    // authenticated connection without changing the send route.
+    const auto nativeRoute = selected.disposition == LatestStartGameDisposition::PassOriginal
+        ? plugin.CaptureNativeInventoryFeedback(network, source) : std::nullopt;
+    if (selected.disposition == LatestStartGameDisposition::PassOriginal && !nativeRoute) return;
+    const auto& route = nativeRoute ? *nativeRoute : selected;
+    if (!route.sequence || !route.peer || (selected.sequence && selected.sequence != route.sequence)) return;
+    std::shared_ptr<EncryptedNetworkPeer> encryption;
+    {
+        std::scoped_lock lock(*network.mConnectionsMutex);
+        const auto* connection = network.getConnectionFromId(source);
+        if (!connection || !SameIngressPeer(connection->mBatchedPeer.lock(), route.peer)) return;
+        encryption = connection->mEncryptedPeer.lock();
+    }
+    // This describes the BDS application layer only. NetherNet transport
+    // encryption has a different lifetime and is not inferred from this flag.
+    const char* state = !encryption ? "absent" : encryption->isEncrypted() ? "active" : "inactive";
+    if (nativeRoute ? !plugin.IsNativeInventoryObservationCurrent(route)
+                    : !plugin.IsLatestConnectionCurrent(source, route)) return;
+    plugin.getSelf().getLogger().info(
+        "MagicStar world_encryption sequence={} protocol={} transport={} bedrock={}",
+        route.sequence, route.protocol, static_cast<int>(source.mType), state);
+} catch (...) {}
+
+[[nodiscard]] bool CanDispatchMixedNativeLane(
+    MagicStar& plugin, NetworkSystem& network, NetworkIdentifier const& source,
+    LatestConnectionSelection const& selected, bool primary) noexcept {
+    if (!RequiredMixedNativeLane(selected.protocol)) return true;
+
+    const auto lane = source.mType == NetworkIdentifier::Type::RakNet ? MixedNativeLane::RakNet :
+                      source.mType == NetworkIdentifier::Type::NetherNet ? MixedNativeLane::NetherNet :
+                      MixedNativeLane::Other;
+    if (!selected.peer || selected.sequence == 0 ||
+        !AllowsMixedNativeLane(true, selected.protocol, lane, primary)) return false;
+
+    try {
+        const auto nativePeer = native::CurrentBatchedPeer(network, source);
+        // Rechecking the same native peer and captured ledger generation opens
+        // only this dispatch. Native send later resolves the identifier again;
+        // never hold its connection lock across conversion or origin calls.
+        return SameIngressPeer(nativePeer, selected.peer) &&
+               plugin.IsLatestConnectionCurrent(source, selected);
+    } catch (...) {
+        return false;
+    }
+}
+#endif
 
 std::optional<packet_adapters::InventoryUpdateObservation> ReadNativeInventoryUpdate(
     MinecraftPacketIds id, Packet const& packet
@@ -65,11 +137,55 @@ void SendLegacyNetworkSettings(
         native::SendP2193Control(plugin, source, packet, recipientSubId, selected, origin);
         return;
     }
-    if (plugin.IsLatestConnectionCurrent(source, selected))
+    if (plugin.IsLatestConnectionCurrent(source, selected)) {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+        if (!CanDispatchMixedNativeLane(plugin, origin.network, source, selected, true)) return;
+#endif
         origin(source, packet, recipientSubId);
+    }
 }
 
 } // namespace
+
+bool native::PacketSend::matchesRecipient(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected
+) const noexcept {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    return CanDispatchMixedNativeLane(plugin, network, source, selected,
+        subId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient);
+#else
+    (void)plugin; (void)source; (void)packet; (void)subId; (void)selected;
+    return true;
+#endif
+}
+
+bool native::PacketSend::sendCurrent(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected
+) const {
+    if (!matchesRecipient(plugin, source, packet, subId, selected)) return false;
+    sendOriginal(network, source, packet, subId);
+    return true;
+}
+
+bool native::SendP2193Current(
+    MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected, PacketSend const& origin
+) {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    // A conversion may have outlived its peer even when the ledger still has the old generation.
+    if (selected.protocol != 2193) return false;
+#endif
+    return origin.sendCurrent(plugin, source, packet, subId, selected);
+}
+
+NativeBroadcastPeer<BatchedNetworkPeer> MagicStar::CaptureNativeBroadcast(
+    std::shared_ptr<BatchedNetworkPeer> const& peer, LatestConnectionSelection const& selected
+) noexcept try {
+    std::scoped_lock lock(mIngressMutex);
+    return mIngressConnections.captureNativeBroadcast(selected, peer, ProtocolRegistry::kCanonicalProtocol);
+} catch (...) { return {}; }
 
 std::optional<LatestConnectionSelection> MagicStar::CaptureNativeInventoryFeedback(
     NetworkSystem& network, NetworkIdentifier const& source
@@ -77,12 +193,7 @@ std::optional<LatestConnectionSelection> MagicStar::CaptureNativeInventoryFeedba
     if (ProtocolRegistry::kCanonicalProtocol != 2225) return {};
     try {
         LatestConnectionSelection observation;
-        {
-            std::scoped_lock lock(*network.mConnectionsMutex);
-            if (const auto* connection = network.getConnectionFromId(source)) {
-                observation.peer = connection->mBatchedPeer.lock();
-            }
-        }
+        observation.peer = native::CurrentBatchedPeer(network, source);
         if (!observation.peer) return {};
 
         // NetherNet send identifiers can carry a different endpoint token than the ingress binding.
@@ -119,17 +230,117 @@ bool MagicStar::IsNativeInventoryObservationCurrent(LatestConnectionSelection co
     }
 }
 
+void MagicStar::SendLegacyAimAssist(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected, native::PacketSend const& origin
+) {
+    using namespace packet_adapters;
+    const auto id = static_cast<std::uint32_t>(packet.getId());
+    const int protocol = selected.protocol;
+    if ((id != 316 && id != 320) || !packet_adapters::detail::HasLegacyAimAssist(protocol) ||
+        (id == 320 && protocol < 766) ||
+        !IsCurrentLegacyWorldSelection(source, selected)) return;
+    const auto current = [&]() -> IngressRecord* {
+        auto* record = FindLegacyWorldRecord(selected.connection_identity, selected);
+        if (!record || !record->startGameForwarded) return nullptr;
+        if (protocol == 975) {
+            if (record->p975_inventory.binding() != selected.p975_item_binding) return nullptr;
+        } else if (record->p944_inventory.binding() != selected.p944_item_binding ||
+                   (selected.p944_item_binding && selected.p944_item_binding->protocol() != protocol)) return nullptr;
+        return record;
+    };
+    std::shared_ptr<const LegacyAimCatalog> previous, next;
+    {
+        std::scoped_lock lock(mIngressMutex);
+        const auto* record = current();
+        if (!record) return;
+        previous = record->aimCatalog;
+    }
+    const auto omit = [&] {
+        // Even an unrepresentable update can replace a preset with the same
+        // name. Do not let a later Set select the client's stale definition.
+        if (id == 320 && previous) {
+            std::scoped_lock lock(mIngressMutex);
+            if (auto* record = current(); record && record->aimCatalog == previous)
+                record->aimCatalog.reset();
+        }
+        static native::LegacyPacketObservation omitted;
+        omitted.note(getSelf(), protocol, id, "notification_omitted");
+    };
+    try {
+        BinaryStream stream;
+        packet.write(stream);
+        std::string target;
+        if (id == 316) {
+            auto projected = ProjectLegacyAimAssist(protocol, stream.mBuffer, previous.get());
+            if (!projected) return omit();
+            target = std::move(*projected);
+        } else {
+            const auto item = [&](std::string_view key) {
+                return protocol == 975 ? selected.p975_item_binding && selected.p975_item_binding->ContainsName(key)
+                                      : selected.p944_item_binding && selected.p944_item_binding->ContainsName(key);
+            };
+            const auto actor = [protocol](std::string_view key) {
+                if (protocol == 975) return packet_adapters::detail::P975KnownActor(key);
+                return protocol <= 898 ? IsP121VanillaActor(protocol, key) : IsP944VanillaActor(key);
+            };
+            auto update = ProjectLegacyAimPresets(protocol, stream.mBuffer, previous.get(), item, actor);
+            if (!update) return omit();
+            next = std::make_shared<const LegacyAimCatalog>(std::move(update->catalog));
+            target = std::move(update->body);
+        }
+        {
+            std::scoped_lock lock(mIngressMutex);
+            const auto* record = current();
+            if (!record || record->aimCatalog != previous) return;
+        }
+        const P1001BodyPacket outgoing(packet, std::move(target));
+        if (!origin.sendCurrent(*this, source, outgoing, subId, selected)) return omit();
+        // A send can re-enter the plugin. Only publish against the generation
+        // and catalog used to validate this update, after native submission.
+        if (next) {
+            std::scoped_lock lock(mIngressMutex);
+            auto* record = current();
+            if (!record || record->aimCatalog != previous) return;
+            record->aimCatalog = std::move(next);
+        }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        static native::LegacyPacketObservation submitted;
+        submitted.note(getSelf(), protocol, id, "aim_submitted");
+#endif
+    } catch (...) { omit(); }
+}
+
 static void DispatchSelectedSend(
     MagicStar& plugin,
     NetworkIdentifier const& source,
-    Packet const& packet,
+    Packet const& original,
     SubClientId recipientSubId,
     LatestConnectionSelection const& selected,
     native::PacketSend const& origin,
     native::BroadcastTerrainReuse terrain
 ) {
-    auto id = packet.getId();
+    auto id = original.getId();
     auto disposition = selected.disposition;
+    std::shared_ptr<Packet> projected;
+    if ((selected.sequence || origin.originalRecipient.sequence) && recipientSubId == SubClientId::PrimaryClient &&
+        original.mSenderSubId == SubClientId::PrimaryClient) {
+        const auto rosterProtocol = selected.sequence ? selected.protocol : ProtocolRegistry::kCanonicalProtocol;
+        try {
+            if (id == MinecraftPacketIds::AddPlayer) {
+                if (!native::PrepareWindowsPlayer(original, rosterProtocol, projected)) return;
+            } else if (id == MinecraftPacketIds::PlayerList && !packet_adapters::SupportsP121Uwp(rosterProtocol)) {
+                native::WindowsRoster roster;
+                if (!roster.prepare(original)) return;
+                projected = std::move(roster.projected);
+            }
+        } catch (...) { return; }
+    }
+    auto const& packet = projected ? *projected : original;
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    if (id == MinecraftPacketIds::StartGame && recipientSubId == SubClientId::PrimaryClient)
+        ObserveWorldEncryption(plugin, origin.network, source, selected);
+#endif
     if (disposition == LatestStartGameDisposition::PassOriginal) {
         std::optional<LatestConnectionSelection> observation;
         std::optional<packet_adapters::InventoryUpdateObservation> update;
@@ -138,6 +349,15 @@ static void DispatchSelectedSend(
             packet.mSenderSubId == SubClientId::PrimaryClient && plugin.InventoryObservationEnabled()) {
             observation = plugin.CaptureNativeInventoryFeedback(origin.network, source);
             if (observation && isUpdate) update = ReadNativeInventoryUpdate(id, packet);
+        }
+        if (origin.originalRecipient.peer) {
+            // Projecting player data may reenter BDS after the route was selected.
+            try {
+                if (!plugin.IsLatestConnectionCurrent(source, selected) ||
+                    !plugin.CaptureNativeBroadcast(origin.originalRecipient.peer, selected).matches(origin.originalRecipient) ||
+                    !SameIngressPeer(native::CurrentBatchedPeer(origin.network, source), origin.originalRecipient.peer))
+                    return;
+            } catch (...) { return; }
         }
         origin(source, packet, recipientSubId);
         if (observation && plugin.IsNativeInventoryObservationCurrent(*observation)) {
@@ -157,6 +377,11 @@ static void DispatchSelectedSend(
         return;
     }
     if (!selected.peer) { return; }
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    const bool primary = recipientSubId == SubClientId::PrimaryClient &&
+                         packet.mSenderSubId == SubClientId::PrimaryClient;
+    if (!CanDispatchMixedNativeLane(plugin, origin.network, source, selected, primary)) return;
+#endif
     if (selected.protocol == 2259) {
         plugin.SendP2259Packet(source, packet, recipientSubId, selected, origin);
         return;
@@ -176,13 +401,16 @@ static void DispatchSelectedSend(
         // Rejection emits these controls; routing them back into rejection would recurse.
         std::optional<packet_adapters::P1001BodyPacket> projected;
         const bool p1219x = packet_adapters::IsP1219xProtocol(selected.protocol);
-        if (id == MinecraftPacketIds::Disconnect && (selected.protocol == 2168 || p1219x)) {
+        const bool singleMessage = selected.protocol == 685 || selected.protocol == 686;
+        if (id == MinecraftPacketIds::Disconnect && (selected.protocol == 2168 || p1219x || singleMessage)) {
           try {
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            if (p1219x ? packet_adapters::ProjectP2225DisconnectReasonToP1219x(stream.mBuffer, target)
-                       : packet_adapters::ProjectP2225DisconnectReasonToP2168(stream.mBuffer, target)) {
+            const auto project = singleMessage ? packet_adapters::ProjectP2225DisconnectToP686 :
+                p1219x ? packet_adapters::ProjectP2225DisconnectReasonToP1219x :
+                         packet_adapters::ProjectP2225DisconnectReasonToP2168;
+            if (project(stream.mBuffer, target)) {
               projected.emplace(packet, std::move(target));
             }
           } catch (...) {
@@ -204,11 +432,19 @@ static void DispatchSelectedSend(
                                              selected.sequence, static_cast<int>(reason));
           }
           const Packet& control = projected ? static_cast<const Packet&>(*projected) : packet;
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+          if (!CanDispatchMixedNativeLane(plugin, origin.network, source, selected, primary)) return;
+#endif
           origin(source, control, recipientSubId);
-          if (selected.protocol == 2168 && recipientSubId == SubClientId::PrimaryClient &&
+          if ((selected.protocol == 2168 || selected.protocol == 1001 || selected.protocol == 975 ||
+               (selected.protocol >= 776 && UsesP944ItemBinding(selected.protocol))) &&
+              recipientSubId == SubClientId::PrimaryClient &&
               packet.mSenderSubId == SubClientId::PrimaryClient && id == MinecraftPacketIds::PlayStatus &&
               static_cast<const PlayStatusPacket&>(packet).mStatus == PlayStatus::PlayerSpawn) {
-            plugin.MarkP2168SpawnForwarded(selected);
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+            if (!CanDispatchMixedNativeLane(plugin, origin.network, source, selected, primary)) return;
+#endif
+            plugin.MarkLegacySpawnForwarded(selected);
           }
         }
         return;
@@ -224,6 +460,31 @@ static void DispatchSelectedSend(
     }
     if (selected.observeJoinSends) plugin.observeLatestJoinSend(selected, id);
     const auto wireId = static_cast<std::uint32_t>(id);
+    if ((wireId == 330 || (wireId >= 333 && wireId <= 336)) &&
+        packet_adapters::HasLegacyDataDrivenScreen(selected.protocol)) {
+        if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient)
+            return;
+        try {
+            if (!plugin.CanSendLegacyDataDrivenUi(selected)) return;
+            BinaryStream stream;
+            packet.write(stream);
+            std::string target;
+            if (wireId == 330) {
+                if (!packet_adapters::ValidateLegacyDataStoreBatch(selected.protocol, stream.mBuffer)) return;
+                target = std::move(stream.mBuffer);
+            } else if (!packet_adapters::ProjectLegacyDataDrivenScreen(
+                            selected.protocol, wireId, stream.mBuffer, target)) return;
+            const packet_adapters::P1001BodyPacket outgoing(packet, std::move(target));
+            if (plugin.CanSendLegacyDataDrivenUi(selected) && plugin.IsLatestConnectionCurrent(source, selected))
+                (void)origin.sendCurrent(plugin, source, outgoing, recipientSubId, selected);
+        } catch (...) {}
+        return;
+    }
+    if ((wireId == 316 || wireId == 320) && (selected.protocol == 975 || UsesP944ItemBinding(selected.protocol))) {
+        if (disposition == LatestStartGameDisposition::Convert)
+            plugin.SendLegacyAimAssist(source, packet, recipientSubId, selected, origin);
+        return;
+    }
     if ((wireId == 67 || wireId == 108 || wireId == 112) &&
         (selected.protocol == 1001 || selected.protocol == 975 || UsesP944ItemBinding(selected.protocol))) {
         if (recipientSubId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
@@ -241,7 +502,11 @@ static void DispatchSelectedSend(
             }
             for (auto& body : bodies) {
                 if (!plugin.IsLatestConnectionCurrent(source, selected)) return;
-                origin(source, packet_adapters::P1001BodyPacket(packet, std::move(body)), recipientSubId);
+                const packet_adapters::P1001BodyPacket outgoing(packet, std::move(body));
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+                if (!CanDispatchMixedNativeLane(plugin, origin.network, source, selected, primary)) return;
+#endif
+                origin(source, outgoing, recipientSubId);
             }
         } catch (...) { return; }
         return;
@@ -297,9 +562,26 @@ void native::sendSingle(
         return;
     }
     LatestConnectionSelection selected;
-    try { selected = plugin.SelectLatestConnection(source); } catch (...) { return; }
-    DispatchSelectedSend(plugin, source, packet, recipientSubId, selected,
-        PacketSend{network, sendOriginal}, {});
+    PacketSend origin{network, sendOriginal};
+    std::unique_ptr<NetworkIdentifier> snapshot;
+    try {
+        selected = plugin.SelectLatestConnection(source);
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+        if (selected.disposition == LatestStartGameDisposition::PassOriginal &&
+            (source.mType == NetworkIdentifier::Type::RakNet || source.mType == NetworkIdentifier::Type::NetherNet)) {
+            const auto id = packet.getId();
+            if (id == MinecraftPacketIds::AddPlayer || id == MinecraftPacketIds::PlayerList) {
+                // The outbound ICE token may differ from the ingress token. Pin the original
+                // native generation before player projection can re-enter the network system.
+                snapshot = snapshotOutboundIdentifier(source);
+                if (!snapshot) return;
+                origin.originalRecipient = plugin.CaptureNativeBroadcast(CurrentBatchedPeer(network, *snapshot), selected);
+                if (!origin.originalRecipient.peer) return;
+            }
+        }
+#endif
+    } catch (...) { return; }
+    DispatchSelectedSend(plugin, snapshot ? *snapshot : source, packet, recipientSubId, selected, origin, {});
 }
 
 } // namespace magicstar

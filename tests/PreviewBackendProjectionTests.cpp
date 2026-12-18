@@ -65,6 +65,24 @@ void check2259Routes() {
                 p2259::ProjectRequest(193, "\0\0\x08\xd3"sv, output) == Ingress::Discard &&
                 p2259::ProjectRequest(193, "\0\0\x08\xb1"sv, output) == Ingress::Discard && output == "keep",
             "login and network negotiation stay outside ordinary requests even for a matching protocol");
+    const auto respawn = std::string(12, '\0') + "\2\x82\1"s;
+    require(p2259::ProjectRequest(113, "\x82\1"sv, output, 130) == Ingress::Original &&
+                p2259::ProjectRequest(113, "\x82\1"sv, output, 131) == Ingress::Discard &&
+                p2259::ProjectRequest(113, "\x82\1\0"sv, output, 130) == Ingress::Discard &&
+                p2259::ProjectRequest(45, respawn, output, 130) == Ingress::Original &&
+                p2259::ProjectRequest(45, respawn, output, 131) == Ingress::Discard &&
+                p2259::ProjectRequest(45, std::string(13, '\0') + "\x82\1"s, output, 130) == Ingress::Discard &&
+                p2259::ProjectRequest(312, "\4\0"sv, output, 130) == Ingress::Original &&
+                p2259::ProjectRequest(312, "\4\0"sv, output, 0) == Ingress::Discard &&
+                p2259::ProjectRequest(312, "\4\1\0"sv, output, 130) == Ingress::Discard &&
+                p2259::ProjectRequest(312, "\0\0"sv, output, 130) == Ingress::Discard && output == "keep",
+            "2259 acknowledgements must match the announced player and exact request layout");
+    require(!p2259::BootstrapRequest(5) &&
+                p2259::ProjectRequest(5, "\x1c\1"sv, output) == Ingress::Projected && output == "\x1c\1"sv &&
+                p2259::ProjectRequest(5, "\xae\2\1"sv, output) == Ingress::Discard &&
+                p2259::ProjectRequest(5, "\x1c\0\0"sv, output) == Ingress::Discard && output == "\x1c\1"sv,
+            "2259 disconnect must use the native reason and message projector before player binding");
+    output = "keep";
     require(p2259::SharedServerPacket(2) && p2259::SharedServerPacket(351) &&
                 !p2259::SharedServerPacket(77) && !p2259::SharedServerPacket(85) &&
                 !p2259::SharedServerPacket(143) && !p2259::SharedServerPacket(166) &&
@@ -79,6 +97,9 @@ void check2259Routes() {
 
     for (const PacketId id : {21, 58, 110, 136, 172, 174})
         require(!p2259::SharedServerPacket(id), "terrain and native blobs must not bypass palette projection");
+    for (const PacketId id : {12, 13, 15, 25, 31, 32, 39, 49, 50, 52, 123, 145})
+        require(!p2259::SharedServerPacket(id), "item and actor block hashes require palette projection");
+    require(!p2259::SharedServerPacket(199), "unlocks must follow the recipient's filtered recipe directory");
     require(p2259::BootstrapRequest(129) && !p2259::BootstrapRequest(135) &&
                 p2259::ProjectRequest(129, "\1"sv, output) == Ingress::Projected && output == "\0"sv &&
                 p2259::ProjectRequest(129, "\2"sv, output) == Ingress::Discard &&
@@ -86,7 +107,16 @@ void check2259Routes() {
                 p2259::ProjectRequest(135, {}, output) == Ingress::Discard && output == "\0"sv,
             "projected terrain never advertises native blob caching");
     constexpr auto chat = "\0\1\1\3Bob\2Hi\0\0\0"sv;
-    require(p2259::ProjectRequest(9, chat, output) == Ingress::Projected && output == chat &&
+    constexpr auto system = "\0\0\6\1X\0\0\0"sv;
+    constexpr auto whisper = "\0\1\7\3Bob\2Hi\0\0\0"sv;
+    constexpr auto translated = "\1\2\2\1X\0\0\0\0\0"sv;
+    require(p2259::ProjectRequest(9, chat, output) == Ingress::Original && output == "\0"sv &&
+                p2259::ProjectRequest(9, system, output) == Ingress::Discard &&
+                p2259::ProjectRequest(9, whisper, output) == Ingress::Discard &&
+                p2259::ProjectRequest(9, translated, output) == Ingress::Discard && output == "\0"sv &&
+                ProjectPacket({S2C, kToPreview, 9}, system, output) && output == system &&
+                ProjectPacket({S2C, kToPreview, 9}, whisper, output) && output == whisper &&
+                ProjectPacket({S2C, kToPreview, 9}, "\1\2\2\1X\0\0\0\0"sv, output) && output == translated &&
                 ProjectPacket({S2C, kToPreview, 9}, chat, output) && output == chat &&
                 p2259::ProjectRequest(361, chat, output) == Ingress::Discard && output == chat,
             "ordinary chat is bidirectional without interpreting managed chat as plaintext");

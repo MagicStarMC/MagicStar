@@ -23,16 +23,15 @@ namespace detail {
 inline bool copyP1001TransactionItem(
     P2225InventoryCursor& cursor, P2225InventoryWriter& writer, P1001TransactionResolvers const& resolve
 ) {
-    auto start = cursor.offset();
+    const auto itemStart = cursor.offset();
     auto idBytes = cursor.take(2);
-    const bool emptyHand = idBytes == std::string_view("\0\0", 2);
     (void)cursor.take(2);
     auto aux = cursor.var32();
     auto hasNetworkId = cursor.boolean();
-    writer.append(cursor.since(start));
+    writer.append(cursor.since(itemStart));
     if (hasNetworkId) {
         if (cursor.var32() != 0) { writer.unsupported(); }
-        start = cursor.offset();
+        const auto start = cursor.offset();
         (void)cursor.signed32();
         writer.append(cursor.since(start));
     }
@@ -48,10 +47,10 @@ inline bool copyP1001TransactionItem(
         else { nativeBlock = identity->blockNetworkId; }
     }
     writer.var32(nativeBlock);
-    start = cursor.offset();
+    const auto start = cursor.offset();
     (void)cursor.slice();
     writer.append(cursor.since(start));
-    return emptyHand;
+    return cursor.since(itemStart) == kEmptyNetworkItem;
 }
 
 inline P2225InventoryConversionStatus copyP1001TransactionActions(

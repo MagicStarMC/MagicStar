@@ -3,10 +3,12 @@
 #include "MagicStar/PacketAdapters/P944/P944AvailableCommands.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
+#include "MagicStar/Runtime/P2193CommandCatalog.h"
 
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace magicstar::tests {
 namespace {
@@ -17,9 +19,50 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void checkCommandPublication() {
+    P2193CommandCatalog catalog;
+    P2193CommandCatalog replacementPeer;
+    require(catalog.select().expired(), "updates require a catalog");
+    auto skipped = catalog.replace();
+    require(catalog.select().expired() && !catalog.publish(skipped),
+            "a prepared catalog alone cannot authorize updates");
+    require(catalog.beginSend(skipped), "begin a native write");
+    auto nestedUpdate = catalog.select();
+    require(catalog.matches(nestedUpdate), "synchronous enum update may use the current writer");
+    bool isolated = false;
+    std::thread reader([&] {
+        isolated = catalog.select().expired() && !catalog.publish(skipped);
+    });
+    reader.join();
+    require(isolated && !replacementPeer.publish(skipped), "isolate writers and replacement peers");
+    skipped.reset();
+    require(nestedUpdate.expired() && catalog.select().expired(),
+            "an unsubmitted write cannot authorize later updates");
+
+    auto outer = catalog.replace();
+    require(catalog.beginSend(outer), "retry after cancellation");
+    auto oldUpdate = catalog.select();
+    auto inner = catalog.replace();
+    require(!catalog.matches(oldUpdate) && !catalog.beginSend(outer) &&
+            catalog.beginSend(inner) && catalog.publish(inner) && !catalog.publish(outer),
+            "a nested catalog must supersede the outer writer");
+    auto committed = catalog.select();
+    inner.reset();
+    std::thread observer([&] {
+        isolated = catalog.matches(committed) && !catalog.matches(oldUpdate);
+    });
+    observer.join();
+    require(isolated, "a completed catalog admits other writers on this generation");
+    auto malformed = catalog.replace();
+    malformed.reset();
+    require(!catalog.matches(committed) && catalog.select().expired(),
+            "a rejected replacement closes updates even when the old catalog was valid");
+}
+
 } // namespace
 
 void runChatCommands2193Tests() {
+    checkCommandPublication();
     using namespace packet_adapters;
 
     constexpr auto chat = "\0\1\1\4Alex\2hi\0\0\1\2h*"sv;
@@ -112,6 +155,26 @@ void runChatCommands2193Tests() {
     require(!ConvertP2225ChatCommandNotificationToP2193(114, "\4soft\0\3"sv, output)
                 && output == update,
             "unknown soft-enum update action must fail atomically");
+
+    // Go 2225 and 2193 both encode permission 1 by name. Through 860 the
+    // permission is one byte, while the dynamic enum and its update stay intact.
+    constexpr auto prefix = "\0\0\0\0\0\1\4test\11test desc\0\0"sv;
+    constexpr auto tail = "\xff\xff\xff\xff\0\1\0\1\13destination\0\0\20\4\0\0"
+                          "\1\5place\3\6nether\3end\11overworld\0"sv;
+    const auto dynamic = std::string(prefix) + "\15gamedirectors" + std::string(tail);
+    const auto early = std::string(prefix) + "\1" + std::string(tail);
+    require(ConvertP2225ChatCommandNotificationToP2193(76, dynamic, output) && output == dynamic,
+            "preserve a catalog naming its dynamic parameter and permission");
+    for (int protocol : {685, 860, 898}) {
+        require(ConvertP2225AvailableCommandsToP121(protocol, dynamic, output) ==
+                    P975AvailableCommandsConversionStatus::Converted &&
+                output == (protocol == 898 ? dynamic : early),
+                "the permission layout boundary must not change dynamic argument references");
+    }
+    constexpr auto remove = "\5place\2\6nether\3end\1"sv;
+    require(ConvertP2225ChatCommandNotificationToP2193(114, remove, output) &&
+            output == remove && ValidateP975NativeGameplayBody(114, remove),
+            "the same enum name and removal order must survive on both layouts");
 }
 
 } // namespace magicstar::tests

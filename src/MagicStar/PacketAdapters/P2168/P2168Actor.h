@@ -5,6 +5,7 @@
 #include <string>
 
 #include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
+#include "MagicStar/PacketAdapters/P2168/P2168CatalogItems.h"
 #include "MagicStar/PacketAdapters/P2168/P2168Item.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Actor.h"
 namespace magicstar::packet_adapters {
@@ -25,6 +26,7 @@ inline P2225ActorDataConversionStatus WriteP2168ActorEnvelope(
   if (view.item_end != 0) {
     if (!binding) return Status::Unsupported;
     auto item = WriteP2168ItemInstanceNew(view.item, *binding);
+    if (!item && view.hasPlayerEquipment() && view.item.item_id) item.emplace(kEmptyNetworkItem);
     if (!item) return Status::Unsupported;
     if (!append(body.substr(0, view.item_offset)) || !append(*item))
       return Status::TooLarge;
@@ -74,7 +76,14 @@ ConvertP2225AddItemActorToP2168(std::string_view body, std::string& output,
   detail::P2225ActorEnvelope view;
   auto status = detail::ReadP2225AddItemActor(body, view);
   if (status != Status::Converted) return status;
-  return detail::WriteP2168ActorEnvelope(body, view, output, &binding);
+  status = detail::WriteP2168ActorEnvelope(body, view, output, &binding);
+  // A drop has no empty-hand presentation. Only hide a known unavailable
+  // stack after checking the complete spawn, including metadata and fishing.
+  if (status == Status::Unsupported && view.item.item_id && view.item.count &&
+      detail::ClassifyP2168CatalogItem(view.item, binding) ==
+          P2168CatalogReferenceStatus::KnownUnavailable)
+    return Status::Omitted;
+  return status;
 }
 [[nodiscard]] inline P2225ActorDataConversionStatus
 ConvertP2225ActorDataToP2168(std::string_view body, std::string& output,
@@ -95,17 +104,6 @@ ConvertP2225UpdateAbilitiesToP2168(std::string_view body, std::string& output) {
   if (!cursor.finished()) return Status::Malformed;
   // Native 2168 evidence corrects the pinned Go SDK's uint8 layer count.
   std::string converted(body);
-  output.swap(converted);
-  return Status::Converted;
-}
-[[nodiscard]] inline AnimateConversionStatus ConvertP2225AnimateToP2168(
-    std::string_view body, std::string& output) {
-  using Status = AnimateConversionStatus;
-  if (body.size() > kAnimateBodyBudget) return Status::TooLarge;
-  auto end = detail::readAnimatePrefix(body);
-  if (!end || body.size() - *end != 1) return Status::Malformed;
-  if (static_cast<std::uint8_t>(body[*end]) != 0) return Status::Unsupported;
-  std::string converted(body.substr(0, *end));
   output.swap(converted);
   return Status::Converted;
 }

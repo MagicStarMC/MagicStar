@@ -12,10 +12,7 @@
 namespace magicstar::packet_adapters {
 namespace detail {
 
-struct SignedSubChunkUpdateCenter {};
-
-template <typename Target, typename CenterCoordinates = Target,
-          typename Projector = decltype(&Target::Project)>
+template <typename Target, typename Projector = decltype(&Target::Project)>
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertBlockUpdate(
     std::uint32_t packet_id, std::string_view body, std::string& output,
     Projector project = Target::Project) {
@@ -31,11 +28,12 @@ template <typename Target, typename CenterCoordinates = Target,
   std::size_t copied = 0;
   bool unavailable = false;
   bool too_large = false;
-  auto position = [&]<typename Coordinates> {
+  // UpdateSubChunkBlocks uses the same network position for its base and both layers.
+  auto position = [&] {
     (void)cursor.Signed32();
     const auto yStart = cursor.Offset();
     const auto y = cursor.Signed32();
-    if constexpr (requires { Coordinates::AppendBlockY(converted, y); }) {
+    if constexpr (requires { Target::AppendBlockY(converted, y); }) {
       if (cursor.Valid() && !too_large) {
         const auto prefix = body.substr(copied, yStart - copied);
         if (prefix.size() > kP2225ChunkBodyBudget - converted.size()) {
@@ -43,7 +41,7 @@ template <typename Target, typename CenterCoordinates = Target,
           return;
         }
         converted.append(prefix);
-        Coordinates::AppendBlockY(converted, y);
+        Target::AppendBlockY(converted, y);
         too_large = converted.size() > kP2225ChunkBodyBudget;
         copied = cursor.Offset();
       }
@@ -51,7 +49,7 @@ template <typename Target, typename CenterCoordinates = Target,
     (void)cursor.Signed32();
   };
   auto block = [&] {
-    position.template operator()<Target>();
+    position();
     if (too_large) return;
     auto start = cursor.Offset();
     auto source = cursor.Var32();
@@ -78,7 +76,7 @@ template <typename Target, typename CenterCoordinates = Target,
     copied = cursor.Offset();
   };
   if (packet_id == 172) {
-    position.template operator()<CenterCoordinates>();
+    position();
     if (too_large) return Status::TooLarge;
     for (unsigned layer = 0; layer < 2; ++layer) {
       auto count = cursor.Var32();

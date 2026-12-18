@@ -1,0 +1,220 @@
+package minecraft
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+func TestLabInventoryOptions(t *testing.T) {
+	options := packet.SetPlayerInventoryOptions{
+		LeftInventoryTab: 6, RightInventoryTab: 3, Filtering: true,
+		InventoryLayout: 2, CraftingLayout: 3,
+	}
+	var body bytes.Buffer
+	options.Marshal(protocol.NewWriter(&body, 0))
+	if options.ID() != 307 || !bytes.Equal(body.Bytes(), []byte{12, 6, 1, 4, 6}) {
+		t.Fatal("inventory tabs and layouts require signed VarInts")
+	}
+	var decoded packet.SetPlayerInventoryOptions
+	decoded.Marshal(protocol.NewReader(&body, 0, true))
+	if body.Len() != 0 || decoded != options {
+		t.Fatal("inventory layout round trip changed")
+	}
+}
+
+func TestLabSoundPosition(t *testing.T) {
+	for _, tc := range []struct {
+		y    float32
+		want []byte
+	}{
+		{-0.5, []byte{23, 0xfc, 0xff, 0xff, 0xff, 15, 36}},
+		{8, []byte{23, 64, 36}},
+	} {
+		play := packet.PlaySound{
+			SoundName: "pop", Position: [3]float32{-1.5, tc.y, 2.25}, Volume: 1, Pitch: 0.5,
+		}
+		var body bytes.Buffer
+		play.Marshal(protocol.NewWriter(&body, 0))
+		want := append([]byte("\x03pop"), tc.want...)
+		want = append(want, 0, 0, 128, 63, 0, 0, 0, 63)
+		if play.ID() != 86 || !bytes.Equal(body.Bytes(), want) {
+			t.Fatalf("wrong scaled sound position at Y=%v", tc.y)
+		}
+		var decoded packet.PlaySound
+		decoded.Marshal(protocol.NewReader(&body, 0, true))
+		if body.Len() != 0 || decoded != play {
+			t.Fatal("positioned sound changed on readback")
+		}
+	}
+}
+
+func TestLabItemUsePosition(t *testing.T) {
+	start := 1 // Action, followed by the trigger from 712 onward.
+	if protocol.CurrentProtocol > 686 {
+		start++
+	}
+	for _, tc := range []struct {
+		y    int32
+		want []byte
+	}{
+		{-4, []byte{4, 0xfc, 0xff, 0xff, 0xff, 15, 6}},
+		{64, []byte{4, 64, 6}},
+	} {
+		use := protocol.UseItemTransactionData{
+			BlockPosition: protocol.BlockPos{2, tc.y, 3}, BlockFace: 5, HotBarSlot: 2,
+		}
+		var standalone, embedded bytes.Buffer
+		use.Marshal(protocol.NewWriter(&standalone, 0))
+		protocol.NewWriter(&embedded, 0).PlayerInventoryAction(&use)
+		// Zero request ID and zero actions precede the packed use.
+		if !bytes.Equal(embedded.Bytes(), append([]byte{0, 0}, standalone.Bytes()...)) ||
+			standalone.Len() < start || !bytes.HasPrefix(standalone.Bytes()[start:], tc.want) {
+			t.Fatalf("wrong network block position for item use at Y=%d", tc.y)
+		}
+		var decoded protocol.UseItemTransactionData
+		protocol.NewReader(&embedded, 0, true).PlayerInventoryAction(&decoded)
+		if embedded.Len() != 0 || decoded.BlockPosition != use.BlockPosition ||
+			decoded.BlockFace != use.BlockFace || decoded.HotBarSlot != use.HotBarSlot {
+			t.Fatal("packed item use changed the clicked position, face or held slot")
+		}
+	}
+}
+
+func TestLabStartGameRegistry(t *testing.T) {
+	checkLabBlockChanges(t)
+	for _, spawnFirst := range []bool{false, true} {
+		checkLabSpawn(t, spawnFirst)
+	}
+}
+
+func checkLabBlockChanges(t *testing.T) {
+	const air = 0xdbf44120
+	update := packet.UpdateSubChunkBlocks{
+		Position: [3]int32{2, -1, 3},
+		Blocks: []protocol.BlockChangeEntry{{
+			BlockPos: protocol.BlockPos{1, -4, 2}, BlockRuntimeID: air, Flags: 3,
+			SyncedUpdateEntityUniqueID: 0x100000001, SyncedUpdateType: 1,
+		}},
+		Extra: []protocol.BlockChangeEntry{{
+			BlockPos: protocol.BlockPos{1, 64, 2}, BlockRuntimeID: air, Flags: 2,
+		}},
+	}
+	var buf bytes.Buffer
+	update.Marshal(protocol.NewWriter(&buf, 0))
+	want := []byte{
+		4, 0xff, 0xff, 0xff, 0xff, 15, 6,
+		1, 2, 0xfc, 0xff, 0xff, 0xff, 15, 4, 0xa0, 0x82, 0xd1, 0xdf, 13, 3, 0x81, 0x80, 0x80, 0x80, 16, 1,
+		1, 2, 64, 4, 0xa0, 0x82, 0xd1, 0xdf, 13, 2, 0, 0,
+	}
+	if update.ID() != 172 || !bytes.Equal(buf.Bytes(), want) {
+		t.Fatal("wrong block update position, state or transition fields")
+	}
+	if dir := os.Getenv("MAGICSTAR_LAB_SPAWN_OUTPUT"); dir != "" {
+		name := fmt.Sprintf("%d.blocks", protocol.CurrentProtocol)
+		if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var decoded packet.UpdateSubChunkBlocks
+	decoded.Marshal(protocol.NewReader(&buf, 0, true))
+	if buf.Len() != 0 || !reflect.DeepEqual(decoded, update) {
+		t.Fatal("both update layers must decode without changing coordinates")
+	}
+}
+
+func checkLabSpawn(t *testing.T, spawnFirst bool) {
+	c := &Conn{ctx: context.Background(), hdr: &packet.Header{}, proto: DefaultProtocol, spawn: make(chan struct{})}
+	items := []protocol.ItemEntry{{Name: "minecraft:shield", RuntimeID: 513}}
+	start := &packet.StartGame{WorldName: "probe", EntityRuntimeID: 130, PlayerPosition: [3]float32{1, -61, 2}}
+	// REGISTRY_SETUP
+	if err := c.handleStartGame(start); err != nil {
+		t.Fatal(err)
+	}
+	// REGISTRY_DELIVERY
+	if c.gameData.WorldName != "probe" || c.shieldID.Load() != 513 || !reflect.DeepEqual(c.gameData.Items, items) {
+		t.Fatal("lost world or item registry")
+	}
+	if !reflect.DeepEqual(c.expectedIDs.Load(), []uint32{packet.IDChunkRadiusUpdated, packet.IDPlayStatus}) {
+		t.Fatal("wrong spawn phase")
+	}
+	if len(c.bufferedSend) != 1 {
+		t.Fatal("expected exactly one chunk radius request")
+	}
+	if !bytes.Equal(c.bufferedSend[0], []byte{69, 32, 16}) {
+		t.Fatal("expected a signed radius followed by a one-byte maximum")
+	}
+	var wide bytes.Buffer
+	(&packet.RequestChunkRadius{ChunkRadius: 16, MaxChunkRadius: 64}).Marshal(protocol.NewWriter(&wide, 0))
+	if !bytes.Equal(wide.Bytes(), []byte{32, 64}) {
+		t.Fatal("maximum radius 64 must still occupy one byte")
+	}
+	buf := bytes.NewBuffer(c.bufferedSend[0])
+	var header packet.Header
+	if header.Read(buf) != nil || header.PacketID != packet.IDRequestChunkRadius {
+		t.Fatal("wrong request")
+	}
+	var radius packet.RequestChunkRadius
+	radius.Marshal(protocol.NewReader(buf, 0, true))
+	if buf.Len() != 0 || radius.ChunkRadius != 16 || radius.MaxChunkRadius != 16 {
+		t.Fatal("incorrect chunk radius encoding")
+	}
+	spawn := func() error { return c.handlePlayStatus(&packet.PlayStatus{Status: packet.PlayStatusPlayerSpawn}) }
+	chunks := func() error { return c.handleChunkRadiusUpdated(&packet.ChunkRadiusUpdated{ChunkRadius: 8}) }
+	first, second := chunks, spawn
+	if spawnFirst {
+		first, second = spawn, chunks
+	}
+	if err := first(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.spawn:
+		t.Fatal("spawn announced before both server notifications")
+	default:
+	}
+	if len(c.bufferedSend) != 1 || c.loggedIn {
+		t.Fatal("premature acknowledgement")
+	}
+	if err := second(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.spawn:
+	default:
+		t.Fatal("missing spawn completion")
+	}
+	c.tryFinaliseClientConn()
+	if !c.loggedIn || len(c.bufferedSend) != 3 || !bytes.Equal(c.bufferedSend[1], []byte{113, 0x82, 1}) {
+		t.Fatal("expected one initialization for the announced player")
+	}
+	ack := c.bufferedSend[2]
+	if protocol.CurrentProtocol <= 686 {
+		buf = bytes.NewBuffer(ack)
+		if header.Read(buf) != nil || header.PacketID != 45 {
+			t.Fatal("expected legacy respawn acknowledgement")
+		}
+		var ready packet.Respawn
+		ready.Marshal(protocol.NewReader(buf, 0, true))
+		if buf.Len() != 0 || ready.State != 2 || ready.EntityRuntimeID != 130 || ready.Position != start.PlayerPosition {
+			t.Fatal("wrong respawn identity, state or position")
+		}
+	} else if !bytes.Equal(ack, []byte{0xb8, 2, 4, 0}) {
+		t.Fatal("expected loading end without a dimension token")
+	}
+	if dir := os.Getenv("MAGICSTAR_LAB_SPAWN_OUTPUT"); spawnFirst && dir != "" {
+		for i, frame := range c.bufferedSend {
+			name := fmt.Sprintf("%d.spawn.%d", protocol.CurrentProtocol, i)
+			if err := os.WriteFile(filepath.Join(dir, name), frame, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

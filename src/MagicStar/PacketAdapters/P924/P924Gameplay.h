@@ -3,6 +3,7 @@
 #include <array>
 #include <limits>
 
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P924/P924Wire.h"
 #include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
@@ -13,6 +14,14 @@ namespace magicstar::packet_adapters {
 
 [[nodiscard]] constexpr bool IsP944OnlyPacket(std::uint32_t id) {
     return id >= 340 && id <= 345;
+}
+
+[[nodiscard]] inline bool ConvertP2225VoxelShapesToP924(std::string_view body, std::string& target) {
+    // The shape table and its local name-to-ID map are unchanged. Only 944+
+    // carries the trailing uint16 count of custom shapes.
+    if (!ValidateP975NativeBootstrapBody(337, body)) return false;
+    target.assign(body.substr(0, body.size() - 2));
+    return true;
 }
 
 namespace detail {
@@ -55,17 +64,21 @@ inline bool RewriteP924BlockPosForNative(std::string_view body, StartGameCursor&
 }
 
 [[nodiscard]] inline bool ConvertP924PlayerActionToP2225(
-    std::string_view body, std::string& output, std::uint64_t runtime) {
-    if (body.size() > 64) return false;
+    int protocol, std::string_view body, std::string& output, std::uint64_t runtime) {
+    if ((protocol != 924 && !P121ReadinessBit(protocol)) || body.size() > 64 || !runtime) return false;
     detail::StartGameCursor cursor(body);
-    cursor.var64();
-    cursor.signed32();
+    if (cursor.var64() != runtime) return false;
+    const auto action = cursor.signed32();
+    // ClientAckServerData is reserved from 818 through 924. StartUsingItem first appears at 748.
+    if (action < 0 || action > 37 || (action == 36 && protocol > 800) || (action == 37 && protocol < 748))
+        return false;
     std::string converted;
     std::size_t copied = 0;
     if (!detail::RewriteP924BlockPosForNative(body, cursor, converted, copied) ||
         !detail::RewriteP924BlockPosForNative(body, cursor, converted, copied)) return false;
+    cursor.signed32(); // Block face follows both positions.
+    if (!cursor.finished()) return false;
     converted.append(body.substr(copied));
-    if (!ValidateP975PlayerRequest(36, converted, runtime)) return false;
     output.swap(converted);
     return true;
 }

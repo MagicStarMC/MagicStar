@@ -2,6 +2,7 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/PacketAdapters/P2168/Data/P2168SoundCatalog.h"
+#include "MagicStar/PacketAdapters/P2193/P2193BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2225/P2225SoundReader.h"
 
 #include <cstdint>
@@ -60,24 +61,34 @@ struct P2193SoundUpdate {
     detail::P2225LevelSoundEventView sound;
     if (detail::ReadP2225LevelSoundEvent(body, sound) != SoundConversionStatus::Converted)
         return false;
-    constexpr std::string_view no_entity("\xff\xff\xff\xff\xff\xff\xff\xff", 8);
-    if (sound.entity_unique_id != no_entity || sound.is_baby || sound.is_global ||
-        sound.has_fire_at_position || (sound.extra_data != -1 && sound.extra_data != 0) ||
-        (!sound.entity_type.empty() && sound.entity_type != "minecraft:player")) return false;
+    if (!detail::IsUnboundPlayerSound(sound)) return false;
+    if (sound.extra_data != -1 && sound.extra_data != 0)
+        return detail::IsSharedBlockSound(sound, ProjectP2225BlockNetworkIdToP2193);
     // A client may emit only the verified unbound advisory sound family.
     const auto name = sound.sound_name;
     return name == "attack.nodamage" || name == "fall" || name == "jump" ||
            name == "place" || name == "splash" || name == "step";
 }
 
-[[nodiscard]] inline bool ValidateP2193LevelSoundNotification(std::string_view body) {
-    detail::P2225LevelSoundEventView sound;
+[[nodiscard]] inline bool ReadP2193LevelSoundNotification(
+    std::string_view body, detail::P2225LevelSoundEventView& sound) {
     if (detail::ReadP2225LevelSoundEvent(body, sound) != SoundConversionStatus::Converted)
         return false;
     return sound.sound_name != "undefined" && sound.sound_name != "step_sand" &&
-           sound.sound_name != "dash_ready" &&
-           detail::IsP2168CommonSoundName(sound.sound_name) &&
-           (sound.sound_name == "splash" || sound.extra_data == -1 || sound.extra_data == 0);
+           sound.sound_name != "dash_ready" && detail::IsP2168CommonSoundName(sound.sound_name);
+}
+
+[[nodiscard]] inline bool ValidateP2193LevelSoundNotification(std::string_view body) {
+    detail::P2225LevelSoundEventView sound;
+    return ReadP2193LevelSoundNotification(body, sound) && detail::CanPreserveLegacyLevelSoundExtra(sound);
+}
+
+[[nodiscard]] inline bool PrepareP2193LevelSoundNotification(std::string& body) {
+    detail::P2225LevelSoundEventView sound;
+    if (!ReadP2193LevelSoundNotification(body, sound)) return false;
+    if (detail::CanPreserveLegacyLevelSoundExtra(sound)) return true;
+    return detail::IsBlockSound(sound.sound_name) &&
+           detail::ProjectLevelSoundBlockId(body, sound, body, ProjectP2225BlockNetworkIdToP2193);
 }
 
 enum class P2193SoundAction { Play, Update, StopHandle, Record, StopNamed, StopAll };

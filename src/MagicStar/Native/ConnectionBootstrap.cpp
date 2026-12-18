@@ -155,8 +155,7 @@ void native::handleLegacyLogin(
     note("native_rejected");
     return;
   }
-  if (captured.peer && packet_adapters::IsP1219xProtocol(captured.protocol) &&
-      P1219xLoginObservationEnabled()) {
+  if (captured.peer && ObserveP121Login(captured.protocol)) {
     note("native_enter");
   }
   try {

@@ -42,7 +42,7 @@ inline bool ReadP2225PassengerOfBlock(StartGameCursor& cursor) {
   if (present) {
     cursor.vars(3);
     for (unsigned index = 0; index < 5; ++index) cursor.finiteFloat();
-    (void)cursor.byte();
+    if (cursor.byte() > 2) cursor.invalidate();
   }
   return present;
 }
@@ -65,6 +65,10 @@ struct P2225ActorEnvelope {
   std::size_t passenger_offset = 0;
   std::size_t passenger_end = 0;
   bool passenger_present = false;
+
+  // Only AddPlayer has both an item and a block passenger optional. A dropped
+  // item cannot fall back to air without losing the entity's actual identity.
+  [[nodiscard]] bool hasPlayerEquipment() const { return item_end && passenger_end; }
 };
 
 enum class ActorMetadataSelector { LegacyTypeOnly, TypeAndSelector };

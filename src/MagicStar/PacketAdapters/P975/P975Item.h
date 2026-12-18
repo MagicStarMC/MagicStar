@@ -106,6 +106,19 @@ inline void WriteP975Item(const P2225ItemInstanceNewView& item,
   Encoding::block(writer, block.value_or(0));
   writer.append(item.user_data_bytes);
 }
+template <typename Encoding>
+inline void WriteP975DisplayItem(const P2225ItemInstanceNewView& item, P2225InventoryWriter& writer,
+                                const P975ItemResolvers& resolve) {
+  P2225InventoryWriter slot;
+  WriteP975Item<Encoding>(item, slot, resolve);
+  std::string bytes;
+  const auto status = slot.finish(bytes);
+  if (status == P2225InventoryConversionStatus::Converted) writer.append(bytes);
+  else if (status == P2225InventoryConversionStatus::Unsupported && item.item_id != 0) {
+    if constexpr (Encoding::short_air) writer.zero();
+    else writer.append(kEmptyNetworkItem);
+  } else writer.unsupported();
+}
 inline void WriteP2225ItemFromP975(const P2225ItemInstanceNewView& item,
                                   P2225InventoryWriter& writer,
                                   const P975ItemResolvers& resolve,

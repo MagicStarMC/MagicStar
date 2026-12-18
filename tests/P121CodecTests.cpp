@@ -1,9 +1,11 @@
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
+#include "MagicStar/PacketAdapters/P121/P121Camera.h"
 #include "MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h"
 #include "MagicStar/PacketAdapters/P121/P121ActorDirectory.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
 #include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
+#include "MagicStar/PacketAdapters/Common/StartGameSnapshot.h"
 #include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
 #include "MagicStar/PacketAdapters/P944/P944Actor.h"
@@ -11,6 +13,7 @@
 #include "MagicStar/PacketAdapters/P944/P944Gameplay.h"
 #include "MagicStar/PacketAdapters/P944/P944Inventory.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
+#include "MagicStar/PacketAdapters/P975/P975Camera.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "fixtures/ChestMinecartAddActor.h"
@@ -33,6 +36,24 @@ std::string hex(std::string_view text) {
     for (std::size_t i = 0; i < text.size(); i += 2)
         bytes.push_back(static_cast<char>(digit(text[i]) * 16 + digit(text[i + 1])));
     return bytes;
+}
+
+void checkLegacySwingHands() {
+    using Animation = AnimateConversionStatus;
+    for (const auto& body : {hex("01090000000000"), hex("0182010000803f01077573656974656d")}) {
+        std::string output = "unchanged";
+        for (char hand : {'\0', '\1'}) {
+            require(ProjectP2225LegacyAnimate(body + hand, output) == Animation::Converted && output == body,
+                    "valid swing hand changed the legacy payload");
+        }
+        output = "unchanged";
+        require(ProjectP2225LegacyAnimate(body + '\2', output) == Animation::Unsupported &&
+                ProjectP2225LegacyAnimate(body + "\1\0"s, output) == Animation::Malformed &&
+                output == "unchanged", "invalid swing hand or suffix changed output");
+        for (std::size_t size = 0; size <= body.size(); ++size)
+            require(ProjectP2225LegacyAnimate(std::string_view(body).substr(0, size), output) == Animation::Malformed &&
+                    output == "unchanged", "truncated swing was published");
+    }
 }
 
 void checkP898LoginFrame() {
@@ -139,6 +160,36 @@ void checkDirectories(int protocol) {
 void checkGameplay(int protocol) {
     const auto nativeChat = hex("0001010161026869000000");
     std::string target, roundtrip;
+    for (char operation : {1, 2, 3}) {
+        auto effect = hex("010148010101ac0201");
+        effect[1] = operation;
+        auto expected = protocol < 748 ? hex("0101480101012c01000000000000") : hex("010148010101ac02");
+        if (protocol == 898) expected.push_back('\1');
+        expected[1] = operation;
+        require(ConvertP2225MobEffectToP121(protocol, effect, target) && target == expected,
+                "shared effect must preserve operation, negative fields, tick and applicable ambient flag");
+        effect[2] = 74;
+        if (protocol < 898) {
+            require(!ConvertP2225MobEffectToP121(protocol, effect, target) && target == expected,
+                    "Breath of the Nautilus must not be sent before 898");
+        } else {
+            expected = effect;
+            target = effect;
+            require(ConvertP2225MobEffectToP121(protocol, target, target) && target == expected,
+                    "898 must retain the effect and ambient flag when projecting in place");
+        }
+        for (char wireId : {0, 1, 76}) {
+            effect[2] = wireId;
+            require(!ConvertP2225MobEffectToP121(protocol, effect, target) && target == expected,
+                    "zero, negative and future effects must leave the previous frame intact");
+        }
+    }
+    for (auto const& invalid : {hex("010448010101ac0201"), hex("010148010201ac0201"),
+                                hex("010148010101ac0202"), hex("010148010101ac020100")}) {
+        const auto previous = target;
+        require(!ConvertP2225MobEffectToP121(protocol, invalid, target) && target == previous,
+                "reject invalid operations, booleans and trailing bytes before changing the effect");
+    }
     require(ConvertP2225TextToP121(protocol, nativeChat, target), "Wave 1 chat output failed");
     if (protocol == 898) {
         require(target == hex("0001046368617407776869737065720c616e6e6f756e63656d656e74010161026869000000"),
@@ -154,6 +205,8 @@ void checkGameplay(int protocol) {
     if (protocol < 898) {
         require(ConvertP121InteractToP2225(hex("0600"), target, 9) && target == hex("060000"),
                 "old inventory action must gain an absent position");
+        require(!ConvertP121InteractToP2225(hex("060a"), target, 9) && target == hex("060000"),
+                "legacy inventory action named another player");
         require(!ConvertP121InteractToP2225(hex("060000"), target, 9) && target == hex("060000"),
                 "legacy inventory action accepted trailing bytes");
         const auto hover = hex("0401") + std::string(12, '\0');
@@ -174,6 +227,8 @@ void checkGameplay(int protocol) {
         require(ConvertP121AnimateToP2225(protocol, oldAnimation, target, 9) && target == hex("0109000000000000") &&
                 ConvertP2225AnimateToP121(protocol, target, roundtrip) && roundtrip == oldAnimation,
                 "old animation did not roundtrip");
+        require(ConvertP2225AnimateToP121(protocol, hex("0109000000000001"), roundtrip) &&
+                roundtrip == oldAnimation, "old clients must show the same swing for either hand");
         require(!ConvertP121AnimateToP2225(protocol, oldAnimation, target, 8), "animation claimed another player");
         const auto effect = hex("010102000128ac0200");
         const auto expectedEffect = protocol < 748 ? hex("0101020001282c01000000000000") : hex("010102000128ac02");
@@ -218,6 +273,24 @@ void checkP898EquipmentSlot() {
         return ConvertP2225InventorySlotToP944(body, out, nullptr, Legacy924Or944::P924, protocol);
     };
     const std::string air(8, '\0');
+    for (int protocol : {729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944}) {
+        const auto inventory = hex("00060000") + air;
+        require(convert(inventory, protocol) == Inventory::Converted && out == hex("000600000000"),
+                "unnamed player slot did not preserve hotbar index and empty item");
+        const auto previous = out;
+        const auto explicitAir = hex("00060001") + air + air;
+        require(convert(explicitAir, protocol) == Inventory::Converted && out == previous,
+                "explicit empty storage changed the player slot or item");
+        auto stored = explicitAir;
+        stored[4] = stored[6] = 1;
+        require(convert(stored, protocol) == Inventory::Unsupported &&
+                convert(explicitAir.substr(0, explicitAir.size() - 1), protocol) == Inventory::Malformed &&
+                convert(explicitAir + '\0', protocol) == Inventory::Malformed &&
+                convert(hex("77060000") + air, protocol) == Inventory::Unsupported &&
+                convert(inventory + '\0', protocol) == Inventory::Malformed &&
+                convert(inventory.substr(0, inventory.size() - 1), protocol) == Inventory::Malformed &&
+                out == previous, "player slot fallback crossed a window, storage or framing boundary");
+    }
     const auto clear = hex("02000000") + air;
     require(convert(clear) == Inventory::Converted && out == hex("020000000000"),
             "898 missing container did not match the horse window's empty slot");
@@ -237,6 +310,31 @@ void checkP898EquipmentSlot() {
                 "898 accepted a truncated saddle update");
     require(convert(clear + '\0') == Inventory::Malformed && convert(hex("02000200") + air) == Inventory::Malformed &&
             out == prior, "898 accepted a malformed slot update");
+}
+
+void checkLegacyArmorDamage() {
+    // Boots -1, helmet 128, body 2. Preserve order for lists, sort for masks.
+    const auto body = hex("0306ffff008000080200");
+    for (int protocol : kP121SupportedProtocols) {
+        std::string out = "unchanged";
+        if (protocol > 844) {
+            require(!ConvertP2225ArmorDamageToP121(protocol, body, out) && out == "unchanged" &&
+                    ValidateP975NativeGameplayBody(149, body), "native armor route changed");
+            continue;
+        }
+        const auto expected = hex(protocol == 844 ? "0303ffff008000040200" :
+                                  protocol <= 686 ? "09800201" : "1980020104");
+        require(ConvertP2225ArmorDamageToP121(protocol, body, out) && out == expected, "wrong armor damage layout");
+        for (std::size_t end = 0; end < body.size(); ++end)
+            require(!ConvertP2225ArmorDamageToP121(protocol, std::string_view(body).substr(0, end), out) &&
+                    out == expected, "truncated armor damage overwrote output");
+        for (const auto& invalid : {body + '\0', hex("01010000"), hex("010a0000"), hex("ff80808010")})
+            require(!ConvertP2225ArmorDamageToP121(protocol, invalid, out) && out == expected, "invalid armor update");
+        if (protocol < 844)
+            require(!ConvertP2225ArmorDamageToP121(protocol, hex("02000000000100"), out) && out == expected,
+                    "duplicate armor slot silently overwritten");
+        require(ConvertP2225ArmorDamageToP121(protocol, hex("00"), out) && out == hex("00"), "empty armor update");
+    }
 }
 
 void checkLegacyPlayerRequests() {
@@ -296,20 +394,35 @@ void checkLegacyPlayerRequests() {
 
 void checkBlockUpdate(int protocol) {
     constexpr std::uint32_t air = 0xdbf44120U;
-    auto block = hex("020704");  // Block (1, -4, 2); its Y is unsigned in all five target codecs.
-    wire::appendVarUInt32(block, air);
-    block += hex("000000");
-    const auto native = hex("04010601") + block + '\0';  // Center (2, -1, 3), one update on the first layer.
-    auto expected = (protocol <= 844 ? hex("04010601") : hex("04ffffffff0f0601")) + hex("02fcffffff0f04");
-    wire::appendVarUInt32(expected, air);
-    expected += std::string(4, '\0');
+    std::string state;
+    wire::appendVarUInt32(state, air);
+    const auto falling = state + hex("03818080801001"); // Flags, 64-bit actor, transition.
+    const auto extra = state + hex("020000");
+    const auto layers = hex("01020704") + falling + hex("0102800104") + extra;
+    const auto oldLayers = hex("0102fcffffff0f04") + falling + hex("01024004") + extra;
     using Chunk = P2225ChunkConversionStatus;
     std::string target;
-    require(ConvertP2225BlockUpdateToP121(protocol, 172, native, target) == Chunk::Converted &&
-            target == expected, "Wave 1 bulk block update used the wrong center or block coordinate layout");
-    require(ConvertP2225BlockUpdateToP121(protocol, 172, std::string_view(native).substr(0, native.size() - 1),
-                target) == Chunk::Malformed && target == expected,
-            "truncated bulk block update changed output");
+    for (int y : {-64, -4, -1, 0, 1, 64, 127, 128, 319}) {
+        detail::StartGameWriter base, oldBase;
+        base.varSigned32(2); base.varSigned32(y); base.varSigned32(3);
+        oldBase.varSigned32(2); oldBase.varUInt32(static_cast<std::uint32_t>(y)); oldBase.varSigned32(3);
+        const auto native = base.bytes + layers;
+        const auto expected = oldBase.bytes + oldLayers;
+        target = native;
+        require(ConvertP2225BlockUpdateToP121(protocol, 172, target, target) == Chunk::Converted &&
+                target == expected, "both layers and the base need the same network Y encoding");
+        require(ConvertP2225BlockUpdateToP121(protocol, 172, native + '\0', target) == Chunk::Malformed &&
+                target == expected, "unexpected fields after the extra layer changed output");
+        for (std::size_t length = 0; length < native.size(); ++length)
+            require(ConvertP2225BlockUpdateToP121(protocol, 172, std::string_view(native).substr(0, length),
+                        target) == Chunk::Malformed && target == expected,
+                    "truncated bulk block update changed output");
+        for (auto id : {21, 110}) {
+            const auto suffix = state + (id == 21 ? hex("0301") : hex("0301818080801001"));
+            require(ConvertP2225BlockUpdateToP121(protocol, id, base.bytes + suffix, target) == Chunk::Converted &&
+                    target == oldBase.bytes + suffix, "single update changed Y or its synchronization fields");
+        }
+    }
 }
 
 void checkTerrainDelta(int protocol) {
@@ -324,6 +437,138 @@ void checkTerrainDelta(int protocol) {
         else ++displayOnly;
     }
     require(displayOnly > 0, "early P121 cannot fall back to the untouched 924 palette");
+}
+
+void checkCameraPresets() {
+    using Result = CameraPresetsStatus;
+    const auto prefix = hex("016100010000803f00000000");
+    const auto speed = hex("01000000400101");
+    const auto limits = hex("010000803f00000040000100");
+    const auto tracking = hex("0100004040");
+    const auto view = hex("01000080400000a040");
+    const auto entity = hex("010000c0400000e04000000041");
+    const auto radius = hex("0100001041");
+    const auto yaw = hex("01000020410100003041");
+    const auto audio = hex("01010100");
+    const auto aim = hex("0101017000000100004041");
+    const auto control = hex("0102");
+    const auto rotation = hex("0000");
+    const auto common = prefix + speed + limits + tracking + view + entity + radius + yaw + audio;
+    const auto native = common + aim + control + rotation;
+    auto source = '\2' + native + native;
+    source[native.size() + 2] = 'b';
+    const auto align = hex("00");
+    const auto check = [&](int protocol, const std::string& entry) {
+        std::string output;
+        auto second = entry;
+        second[1] = 'b';
+        require(ConvertP2225CameraPresetsToLegacy(protocol, source, output) == Result::Converted &&
+                output == '\2' + entry + second, "legacy camera preset order or boundary changed");
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            output = "sentinel";
+            require(ConvertP2225CameraPresetsToLegacy(protocol, std::string_view(source).substr(0, i), output) ==
+                        Result::Malformed && output == "sentinel", "truncated camera preset published");
+        }
+    };
+    for (auto p : {685, 686}) check(p, prefix + audio);
+    check(712, prefix + view + radius + audio);
+    check(729, prefix + speed + view + entity + radius + audio);
+    check(748, prefix + speed + limits + view + entity + radius + audio + align);
+    check(766, prefix + speed + limits + tracking + view + entity + radius + audio + align);
+    for (auto p : {776, 786}) check(p, common + align + aim);
+    check(800, common + align + aim + control);
+    for (auto p : {818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001}) check(p, common + aim + control);
+    auto invalid = source;
+    invalid[1 + prefix.size()] = 2;
+    std::string output = "sentinel";
+    require(ConvertP2225CameraPresetsToLegacy(685, invalid, output) == Result::Malformed &&
+            ConvertP2225CameraPresetsToLegacy(685, source + 'x', output) == Result::Malformed &&
+            ConvertP2225CameraPresetsToLegacy(799, source, output) == Result::Unsupported &&
+            ConvertP2225CameraPresetsToLegacy(685, '\1' + common + aim + control + hex("00010000000000000000"),
+                                             output) == Result::Unsupported &&
+            output == "sentinel", "omitted or unsupported camera fields escaped validation");
+    const auto targetMode = hex("010001010000");
+    const auto modeBody = '\1' + common + targetMode + control + rotation;
+    require(ConvertP2225CameraPresetsToLegacy(800, modeBody, output) == Result::Converted &&
+            output == '\1' + common + align + targetMode + control,
+            "native one-byte aim target mode shifted control scheme");
+    require(ConvertP2225CameraSplineToP975(hex("00"), output) == Result::Converted && output == hex("00") &&
+            ConvertP2225CameraSplineToP975(hex("0000"), output) == Result::Malformed &&
+            ConvertP2225CameraSplineToP975(hex("01"), output) == Result::Malformed && output == hex("00"),
+            "truncated spline directories must leave output unchanged");
+
+    const auto select = hex("010100000000000000") + view + entity + hex("010101");
+    const auto setOnly = select + std::string(8, '\0');
+    const auto withClear = select + hex("0101") + std::string(7, '\0');
+    for (auto p : kP121SupportedProtocols) {
+        output = "unchanged";
+        require(!ConvertLegacyCameraInstruction(p, setOnly, 0, output) &&
+                !ConvertLegacyCameraInstruction(p, setOnly, 1, output) && output == "unchanged",
+                "Set cannot use an unpublished or out-of-range preset");
+        require(ConvertLegacyCameraInstruction(p, setOnly, 2, output) == (p != 712),
+                "only known Set layouts may reference the second preset");
+        const auto suffix = p < 712 ? 1 : p < 827 ? 3 : p < 859 ? 4 : 7;
+        require(ConvertLegacyCameraInstruction(p, withClear, 1, output) &&
+                output == hex("000101") + std::string(suffix, '\0'),
+                "independent clear survives a directory change");
+        auto truncated = withClear.substr(0, withClear.size() - 1);
+        output = "unchanged";
+        require(!ConvertLegacyCameraInstruction(p, truncated, 2, output) &&
+                !ConvertLegacyCameraInstruction(p, withClear + 'x', 2, output) && output == "unchanged",
+                "unavailable trailing fields must still validate");
+    }
+    require(!ConvertLegacyCameraInstruction(823, withClear, 2, output) &&
+            ConvertLegacyCameraInstruction(944, withClear, 2, output) && output == withClear,
+            "only an exact target layout can receive an instruction");
+    const auto fov = std::string(5, '\0') + hex("010000b4420000803f");
+    for (const auto& [ease, expected] : {std::pair{"in_quad", 0}, {"spring", 1}, {"in_out_circ", 22}}) {
+        const auto sourceFov = fov + char(std::string_view(ease).size()) + ease + hex("01000000");
+        require(ConvertLegacyCameraInstruction(827, sourceFov, 0, output) &&
+                output == fov + char(expected) + '\1', "FOV clear and duration must survive easing fallback");
+    }
+}
+
+void checkLegacyBlockSounds(int protocol) {
+    using Sound = SoundConversionStatus;
+    const auto position = hex("0000803f0000004000004040");
+    const auto flags = "\x10minecraft:player\1\0"s;
+    const auto actor = protocol <= 776 ? std::string(8, '\0') : hex("0102030405060708");
+    const auto native = [&](const std::string& extra) {
+        return "\3hit"s + position + extra + flags + actor + '\0';
+    };
+    const auto legacy = [&](const std::string& extra) {
+        return "\1"s + position + extra + flags + (protocol <= 776 ? ""s : actor);
+    };
+    std::string output;
+    const auto roundtrip = [&](const std::string& extra) {
+        const auto body = native(extra);
+        const auto old = legacy(extra);
+        require(ProjectP2225LevelSoundToP944(body, output, protocol) && output == old &&
+                ConvertLegacyLevelSoundToP2225(protocol, '\x7b' + old, output) == Sound::Converted &&
+                output == '\x7b' + body, "legacy block sound changed its hash, flags or entity ID");
+    };
+    const auto reject = [&](const std::string& extra) {
+        output = "sentinel";
+        require(!ProjectP2225LevelSoundToP944(native(extra), output, protocol) &&
+                ConvertLegacyLevelSoundToP2225(protocol, '\x7b' + legacy(extra), output) == Sound::Unsupported &&
+                output == "sentinel", "unknown or display-only block entered a legacy sound");
+    };
+    const auto stone = hex("bdc7f7fc0f"); // ZigZag32(0x80310e21).
+    for (const auto& extra : {stone, hex("00"), hex("01")}) roundtrip(extra);
+    reject(hex("a184929504")); // Unknown hash 0xdeadbeef.
+    reject(hex("fefbdc3e"));   // Terrain-only alias 0x03eb9eff.
+    const auto introducedIn944 = hex("cdbed4d305");
+    if (protocol == 944) roundtrip(introducedIn944);
+    else reject(introducedIn944);
+    const auto frame = '\x7b' + legacy(stone);
+    auto extended = frame + std::string(12, '\0');
+    extended[frame.size() + (protocol <= 776 ? 8 : 0)] = '\1';
+    output = "sentinel";
+    require(ConvertLegacyLevelSoundToP2225(protocol, frame + '\0', output) == Sound::Malformed &&
+            ConvertLegacyLevelSoundToP2225(protocol, frame.substr(0, frame.size() - 1), output) == Sound::Malformed &&
+            ConvertLegacyLevelSoundToP2225(protocol, extended, output) == Sound::Malformed &&
+            !ProjectP2225LevelSoundToP944(native(stone) + '\0', output, protocol) && output == "sentinel",
+            "legacy block sound accepted a malformed tail");
 }
 
 void checkWave2Wire() {
@@ -352,11 +597,6 @@ void checkWave2Wire() {
     require(!ConvertP2225MoveCorrectionToEarlyP121(vehicle.substr(0, vehicle.size() - 1), output) && output == vehicle,
             "truncated prediction changed the output");
 
-    require(ConvertEarlyP121InventoryOptionsToP2225(hex("0603010302"), output) && output == hex("0c06010604") &&
-            ConvertP2225InventoryOptionsToEarlyP121(output, output) && output == hex("0603010302") &&
-            !ConvertEarlyP121InventoryOptionsToP2225(hex("0703010302"), output) && output == hex("0603010302"),
-            "Wave 2 inventory options changed settings or admitted an out-of-range tab");
-
     const auto sound = "\x13record.lava_chicken"s + std::string(16, '\0') + std::string(8, '\x64') + '\0';
     using Sound = SoundConversionStatus;
     auto oldSound = hex("b104") + std::string(16, '\0') + std::string(8, '\x64');
@@ -378,14 +618,95 @@ void checkWave2Wire() {
 } // namespace
 
 void runP121CodecTests() {
+    for (int protocol : kP121SupportedProtocols) {
+        require(ClassifyP121ClientPacket(protocol, 307) == P975ClientRoute::World &&
+                ClassifyP121ClientPacket(protocol, 307 | 1024) == P975ClientRoute::Discard,
+                "inventory options require the main player");
+    }
+    // The signed wire layout predates 1.21. A byte conversion would silently
+    // double some legal values and reject others, including the Search tab.
+    for (char left = 0; left <= 12; left += 2)
+        for (char right = 0; right <= 6; right += 2)
+            for (char filter = 0; filter <= 1; ++filter)
+                for (char inv = 0; inv <= 6; inv += 2)
+                    for (char craft = 0; craft <= 6; craft += 2) {
+                        const std::string body{left, right, filter, inv, craft};
+                        require(ValidateP2168InventoryOptions(body) && ValidateP975NativeGameplayBody(307, body),
+                                "legal inventory options rejected");
+                    }
+    for (auto invalid : {"0c060104", "0c0601040600", "0e06010406", "0c08010406", "0c06020406",
+                         "0c06010806", "0c06010408", "0603010302", "0100000000", "8000000000"}) {
+        const auto body = hex(invalid);
+        require(!ValidateP2168InventoryOptions(body) && !ValidateP975NativeGameplayBody(307, body),
+                "malformed inventory options admitted");
+    }
+    {
+        const auto prefix = hex("82010477617665");
+        const auto suffix = hex("03313233027063");
+        const auto request = prefix + suffix + '\2';
+        const auto broadcast = prefix + hex("ac02") + suffix + '\3';
+        std::string result;
+        require(ConvertP712EmoteToP2225(request, 130, result) && result == prefix + '\0' + suffix + '\2' &&
+                ValidateP975PlayerRequest(138, result, 130) && !ValidateP975PlayerRequest(138, result, 129) &&
+                !ValidateP975NativeGameplayBody(138, result), "emote request identity or duration changed");
+        require(ValidateP975NativeGameplayBody(138, broadcast) && !ValidateP975PlayerRequest(138, broadcast, 130) &&
+                ConvertP2225EmoteToP712(broadcast, result) && result == prefix + suffix + '\3',
+                "emote broadcast did not strip exactly the duration");
+        const auto before = result;
+        for (std::size_t size = 0; size < broadcast.size(); ++size)
+            require(!ConvertP2225EmoteToP712(broadcast.substr(0, size), result), "truncated emote accepted");
+        require(!ConvertP712EmoteToP2225(request, 129, result) &&
+                !ConvertP712EmoteToP2225(before, 130, result) &&
+                !ConvertP2225EmoteToP712(broadcast + 'x', result) &&
+                !ConvertP712EmoteToP2225(prefix + suffix + '\4', 130, result) && result == before,
+                "invalid emote changed output");
+        for (int protocol : kP121SupportedProtocols)
+            require(ClassifyP121ClientPacket(protocol, 138) == P975ClientRoute::World,
+                    "emote requires authenticated play");
+    }
+    checkCameraPresets();
+    checkLegacySwingHands();
     checkP898LoginFrame();
     checkP898EquipmentSlot();
+    checkLegacyArmorDamage();
     checkLegacyPlayerRequests();
+    checkLegacyBlockSounds(924);
+    checkLegacyBlockSounds(944);
     for (const auto protocol : kP121SupportedProtocols) {
+        checkLegacyBlockSounds(protocol);
+        using Route = P975ClientRoute;
+        require(ClassifyP121ClientPacket(protocol, 5) == Route::Bootstrap &&
+                ClassifyP121ClientPacket(protocol, 45) == Route::AnnouncedPlayer &&
+                ClassifyP121ClientPacket(protocol, 113) == Route::AnnouncedPlayer &&
+                ClassifyP121ClientPacket(protocol, 312) ==
+                    (protocol <= 686 ? Route::Discard : Route::AnnouncedPlayer) &&
+                ClassifyP121ClientPacket(protocol, 31) == Route::World,
+                "1.21 controls must not depend on a fully bound player or loosen gameplay");
         require(P121NeedsInitialLoadingEnd(protocol) == (protocol <= 686),
                 "native loading completion crossed the old client boundary");
     }
     P121InitialLoading loading;
+    for (const auto protocol : {924, 944, 975}) {
+        using Route = P975ClientRoute;
+        require(ClassifyP975ClientPacket(protocol, 5) == Route::Bootstrap &&
+                ClassifyP975ClientPacket(protocol, 45) == Route::AnnouncedPlayer &&
+                ClassifyP975ClientPacket(protocol, 113) == Route::AnnouncedPlayer &&
+                ClassifyP975ClientPacket(protocol, 312) == Route::AnnouncedPlayer &&
+                ClassifyP975ClientPacket(protocol, 113 | 1024) == Route::Discard &&
+                ClassifyP975ClientPacket(protocol, 5 | 1024) == Route::Discard &&
+                ClassifyP975ClientPacket(protocol, 144) == Route::World,
+                "main connection controls must not include subclients or player input");
+    }
+    require(ValidatePlayerInteract(hex("060000"), 9) && ValidatePlayerInteract(hex("060900"), 9) &&
+            !ValidatePlayerInteract(hex("060a00"), 9) && !ValidatePlayerInteract(hex("060000"), 0) &&
+            ValidatePlayerInteract(hex("06810100"), 129) && !ValidatePlayerInteract(hex("06810100"), 1) &&
+            !ValidatePlayerInteract(hex("06090000"), 9) && !ValidatePlayerInteract(hex("0609"), 9),
+            "inventory target did not match the bound player");
+    for (auto action : {"030a01", "040a01", "050a01"}) {
+        const auto interact = hex(action) + std::string(12, '\0');
+        require(ValidatePlayerInteract(interact, 9) && !ValidatePlayerInteract(interact + '\0', 9),
+                "mount, hover or NPC interaction was mistaken for an inventory request");
+    }
     require(!loading.pendingEnd(), "a new connection cannot complete loading");
     loading.confirmRespawn();
     require(!loading.pendingEnd(), "respawn alone cannot complete initial loading");

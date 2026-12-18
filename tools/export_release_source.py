@@ -28,6 +28,15 @@ REQUIRED_CONTENTS = PUBLIC_FILES | {
     'licenses/COPYING', 'licenses/COPYING.LESSER', 'licenses/CloudburstMC-Data-APACHE-2.0.txt',
     'licenses/JSPrismarine-MIT.txt', 'licenses/fmt-MIT.txt', 'tests/pure/xmake.lua',
     'tools/xmake/backend_profile.lua',
+    'licenses/go-raknet-MIT.txt', 'licenses/Go-BSD.txt',
+    'tools/stage_mixed_lab.py', 'tools/check_managed_raknet.py',
+    'tools/managed_raknet/native/msrak.def',
+    'tools/managed_raknet/testdata/managed_receive.go',
+    'tools/managed_raknet/testdata/queue_test.go',
+    'tools/managed_raknet/testdata/retry_test.go',
+    'tools/protocol_codegen/CheckLegacyUi.java',
+    'tools/protocol_codegen/testdata/lab_registry_test.go.in',
+    'tools/protocol_codegen/testdata/movement.go.in',
 }
 
 

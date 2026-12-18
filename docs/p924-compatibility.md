@@ -90,7 +90,7 @@ independently of those declarations.
 | Item use | InventoryTransaction and embedded PlayerAuthInput item use omit the cooldown byte. Native receives the legacy default `0`. Containers 64–66 are excluded from inventory and stack traffic. |
 | Optional join | The present StartGame join envelope contains one absent inner field rather than the three optionals of 944. Nonempty gatherings, store or presence data are unsupported on this vanilla path. |
 | Sound and particles | The 944 growth additions at sound IDs 597 and 598 and particle IDs 99 and 100 do not exist in 924. The bounded event and sound routes do not forward them. |
-| Other codecs | Cloudburst replaces serializers for camera instruction and spline, two UI packets, input locks and VoxelShapes. Those features are outside the 924 route. Go also reports related helper/editor changes; a changed file is not necessarily a changed wire body. |
+| Other codecs | The 924 route validates spline definitions and removes named path references from camera instructions. It also projects UI packets, input locks and VoxelShapes. See the [wire checks](managed-raknet-lab.md#相机样条与播放指令) for the limits of these tests. |
 | Registries | All 15,845 shared block states, 1,905 item identities and their typed component data agree in the pinned public copies. 944 adds `minecraft:golden_dandelion` (block `0xd2c57059`, item `-1091`). The 135-entry entity directory is byte identical. |
 
 The two versions share the 944 resource-pack exchange, StartGame world

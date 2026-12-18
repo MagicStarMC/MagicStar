@@ -24,6 +24,13 @@ enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing 
     return protocol == 2168 || protocol == 975 || protocol == 2259 || UsesP944ItemBinding(protocol);
 }
 
+// StartGame and PlayerConnect can publish in either order. Spawn by itself
+// does not establish that the primary player owns the announced actor.
+[[nodiscard]] bool HasMatchingSpawnedPlayer(const auto& record) {
+    return record.spawnForwarded && record.startGameForwarded && record.startGameRuntimeId != 0 &&
+           record.authenticated_player && record.authenticated_player->runtime_id == record.startGameRuntimeId;
+}
+
 [[nodiscard]] inline bool OwnsLatestIngress(int protocol, LatestLoginState state) {
     return protocol == 2168 ||
            ((UsesLegacyWorldIdentity(protocol) || protocol == 1001 || protocol == 2193) &&
@@ -46,6 +53,16 @@ template<class Peer>
 
 enum class IngressIdentityStatus { Missing, Unique, Collision };
 enum class IngressGenerationRemoval { Unmatched, IdentityRetained, LastIdentityBinding };
+
+template<class Peer>
+struct NativeBroadcastPeer {
+    std::shared_ptr<Peer> peer;
+    std::uint64_t sequence = 0;
+
+    [[nodiscard]] bool matches(const NativeBroadcastPeer& captured) const {
+        return peer && sequence == captured.sequence && SameIngressPeer(peer, captured.peer);
+    }
+};
 
 // The caller serializes operations with its phase transitions. Record identity
 // and sequence are fixed after bind. The weak peer lets native teardown win.
@@ -119,6 +136,41 @@ public:
     [[nodiscard]] Record* findUnique(const Selection& expected) {
         const auto match = findIdentity(expected.connection_identity);
         return match.record && matches(match.address, *match.record, expected) ? match.record : nullptr;
+    }
+
+    // A pass-through route may have no ingress token match. A native peer is
+    // evidence for this broadcast only, never a replacement login identity.
+    [[nodiscard]] NativeBroadcastPeer<Peer> captureNativeBroadcast(
+        const Selection& route, const std::shared_ptr<Peer>& peer, int nativeProtocol
+    ) {
+        if (!peer) return {};
+        const auto* record = findPeer(peer.get());
+        if (!record) {
+            if (route.sequence || findIdentity(route.connection_identity).status != IngressIdentityStatus::Missing)
+                return {};
+            return {peer, 0};
+        }
+        if (!SameIngressPeer(retain(peer.get(), *record), peer) ||
+            findIdentity(record->identity).record != record) return {};
+        if (route.sequence) {
+            if (record->sequence != route.sequence || record->protocol != route.protocol ||
+                record->identity != route.connection_identity) return {};
+        } else {
+            // Only the canonical NetherNet endpoint can change its ICE token.
+            const auto& owner = route.connection_identity.ownerKey;
+            if (record->protocol != nativeProtocol || !owner.starts_with("nethernet:") ||
+                owner != record->identity.ownerKey ||
+                findIdentity(route.connection_identity).status != IngressIdentityStatus::Missing) return {};
+        }
+        return {peer, record->sequence};
+    }
+
+    static void rejectLogin(Record& record, auto& sessions) {
+        // An exact peer can be rejected before admission because its identity
+        // still belongs to another generation. Only begin() grants ownership.
+        const auto previous = std::exchange(record.loginState, LatestLoginState::Closing);
+        if (previous == LatestLoginState::None || previous == LatestLoginState::Closing) return;
+        (void)sessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
     }
 
     // Identity visitors may inspect or update the record without changing its

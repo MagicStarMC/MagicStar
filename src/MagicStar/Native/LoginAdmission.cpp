@@ -1,6 +1,7 @@
 #include "MagicStar/MagicStar.h"
 
 #include "MagicStar/Native/NetworkIdentity.h"
+#include "MagicStar/Runtime/MixedNativeLane.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/BatchedNetworkPeer.h"
@@ -11,6 +12,41 @@
 #include <utility>
 
 namespace magicstar {
+
+namespace {
+
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+constexpr bool kMixedNativeLanes = true;
+#else
+constexpr bool kMixedNativeLanes = false;
+#endif
+
+[[nodiscard]] constexpr MixedNativeLane ObserveNativeLane(NetworkIdentifier::Type transport) noexcept {
+    switch (transport) {
+    case NetworkIdentifier::Type::RakNet: return MixedNativeLane::RakNet;
+    case NetworkIdentifier::Type::NetherNet: return MixedNativeLane::NetherNet;
+    default: return MixedNativeLane::Other;
+    }
+}
+
+[[nodiscard]] std::shared_ptr<BatchedNetworkPeer> RetainNativeBootstrapPeer(
+    NetworkSystem& network, NetworkIdentifier const& source, int protocol) {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    if (RequiredMixedNativeLane(protocol)) {
+        // Native owns the raw table entry; retain only its shared peer while
+        // under this lock. Do not call admission, native handlers or sends here.
+        std::scoped_lock lock(*network.mConnectionsMutex);
+        const auto* connection = network.getConnectionFromId(source);
+        return connection ? connection->mBatchedPeer.lock() : nullptr;
+    }
+#else
+    (void)protocol;
+#endif
+    const auto* connection = network.getConnectionFromId(source);
+    return connection ? connection->mBatchedPeer.lock() : nullptr;
+}
+
+} // namespace
 
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 namespace {
@@ -58,6 +94,12 @@ RequestDisposition MagicStar::processRequest(
     return RequestDisposition::Drop;
   }
 
+  // A mismatched route cannot even become a passive witness in the ledger.
+  if (!AllowsMixedNativeLane(kMixedNativeLanes, protocol, ObserveNativeLane(source.mType),
+                              header.senderSubId == SubClientId::PrimaryClient)) {
+    return RequestDisposition::NativeVersionReject;
+  }
+
 #if MAGICSTAR_P1001_LOGIN_CANARY_BUILD
   if (mLoginCanaryReady.load(std::memory_order_acquire) &&
       mStartGameAdapterReady.load(std::memory_order_acquire) &&
@@ -74,13 +116,11 @@ RequestDisposition MagicStar::processRequest(
     // Bind before Login arrives; do not intercept WebKey ownership to observe
     // acceptance.
     if (auto network = ll::service::getNetworkSystem()) {
-      if (auto connection = network->getConnectionFromId(source)) {
-        if (auto peer = connection->mBatchedPeer.lock()) {
-          bindIngress(source, peer, protocol, *admission);
+      if (auto peer = RetainNativeBootstrapPeer(*network, source, protocol)) {
+        bindIngress(source, peer, protocol, *admission);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-          latestPeer = std::move(peer);
+        latestPeer = std::move(peer);
 #endif
-        }
       }
     }
   } catch (...) {
@@ -189,6 +229,10 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
   auto* bound = mIngressConnections.findPeer(peer.get());
   if (!bound || !SameIngressPeer(IngressLedger::retain(peer.get(), *bound), peer) ||
       bound->identity != identity || bound->protocol != expected_protocol) return false;
+  if constexpr (kMixedNativeLanes) {
+    const auto required = RequiredMixedNativeLane(expected_protocol);
+    if (required && ObserveNativeLane(bound->transport) != *required) return false;
+  }
   auto& record = *bound;
   captured.protocol = record.protocol;
   captured.sequence = record.sequence;
@@ -239,9 +283,7 @@ bool MagicStar::processLatestLogin(
     }
     std::shared_ptr<BatchedNetworkPeer> currentPeer;
     if (auto network = ll::service::getNetworkSystem()) {
-      if (auto connection = network->getConnectionFromId(source)) {
-        currentPeer = connection->mBatchedPeer.lock();
-      }
+      currentPeer = RetainNativeBootstrapPeer(*network, source, captured.protocol);
     }
     bool accepted = false;
     {
@@ -252,6 +294,8 @@ bool MagicStar::processLatestLogin(
           mHookLifecycle.load(std::memory_order_acquire) ==
               NativeHookLifecycle::Active &&
           IsLatestLoginProtocolReady(captured.protocol) && header &&
+          AllowsMixedNativeLane(kMixedNativeLanes, captured.protocol, ObserveNativeLane(source.mType),
+                                header->senderSubId == SubClientId::PrimaryClient) &&
           ((captured.protocol != 2259 && captured.protocol != 2193 && captured.protocol != 975 && !UsesP944ItemBinding(captured.protocol)) ||
            header->senderSubId == SubClientId::PrimaryClient) &&
           header->clientNetworkVersion == ProtocolRegistry::kCanonicalProtocol &&

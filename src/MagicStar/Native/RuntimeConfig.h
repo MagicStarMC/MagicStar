@@ -13,6 +13,7 @@ namespace magicstar::native {
 struct RuntimeConfig {
     CompatibilityPolicy compatibility;
     int cacheMiB = 24;
+    bool dualTransportRequested = false;
 };
 
 inline bool writeDefaultConfig(const std::filesystem::path& path) {
@@ -20,7 +21,8 @@ inline bool writeDefaultConfig(const std::filesystem::path& path) {
     const nlohmann::ordered_json config{
         {"compatibility", {{"1.21", defaults.compatibility.enable121}, {"1.26", defaults.compatibility.enable126},
                            {"disabledProtocols", defaults.compatibility.disabledProtocols}}},
-        {"translationCache", true}, {"translationCacheMiB", defaults.cacheMiB}};
+        {"translationCache", true}, {"translationCacheMiB", defaults.cacheMiB},
+        {"dualTransport", {{"enabled", defaults.dualTransportRequested}}}};
     const auto text = config.dump(2) + '\n';
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
@@ -73,6 +75,14 @@ RuntimeConfig loadRuntimeConfig(const std::filesystem::path& path, Logger& logge
         const auto config = nlohmann::json::parse(stream, nullptr, false);
         if (!config.is_object()) throw std::invalid_argument("expected a readable JSON object");
         settings.compatibility = readCompatibility(config);
+        if (const auto dual = config.find("dualTransport"); dual != config.end()) {
+            if (dual->is_object() && dual->size() == 1 && dual->contains("enabled") &&
+                dual->at("enabled").is_boolean()) {
+                settings.dualTransportRequested = dual->at("enabled").get<bool>();
+            } else {
+                logger.warn("MagicStar invalid dualTransport settings, expected only a boolean enabled field");
+            }
+        }
         const auto enabled = config.find("translationCache");
         const auto budget = config.find("translationCacheMiB");
         if ((enabled != config.end() && !enabled->is_boolean()) ||
@@ -88,6 +98,7 @@ RuntimeConfig loadRuntimeConfig(const std::filesystem::path& path, Logger& logge
         // A broken exclusion list must never silently reopen restricted versions.
         logger.warn("MagicStar config/config.json invalid ({}), legacy adapters disabled", error.what());
         settings.compatibility = {false, false, {}};
+        settings.dualTransportRequested = false;
         settings.cacheMiB = 0;
     }
     return settings;

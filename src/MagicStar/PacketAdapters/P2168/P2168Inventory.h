@@ -96,11 +96,12 @@ inline P2168InventoryStatus FinishP2168Inventory(
 
 inline P2168InventoryStatus ConvertP2225EquipmentToP2168(
     std::string_view body, std::string& output, const P2168ItemBinding& binding,
-    P2225EquipmentLayout layout) {
+    P2225EquipmentLayout layout, std::uint64_t recipient) {
   using Status = P2168InventoryStatus;
   if (body.size() > kP2168InventoryBodyBudget) return Status::TooLarge;
   P2168InventoryWriter writer;
   bool supported = true;
+  const auto remote = IsRemoteEquipment(body, recipient);
   const auto status = VisitP2225Equipment(
       body, layout,
       [&](std::string_view bytes) {
@@ -108,7 +109,10 @@ inline P2168InventoryStatus ConvertP2225EquipmentToP2168(
         return Status::Converted;
       },
       [&](const P2225ItemInstanceNewView& item) {
-        AppendP2168InventoryItem(item, writer, binding, supported);
+        const auto encoded = WriteP2168ItemInstanceNew(item, binding);
+        if (encoded) writer.Append(*encoded);
+        else if (remote && item.item_id) writer.Append(kEmptyNetworkItem);
+        else supported = false;
         return Status::Converted;
       });
   if (status != Status::Converted) return status;
@@ -118,16 +122,16 @@ inline P2168InventoryStatus ConvertP2225EquipmentToP2168(
 
 [[nodiscard]] inline P2168InventoryStatus P2225MobEquipmentToP2168(
     std::string_view body, std::string& output,
-    const P2168ItemBinding& binding) {
+    const P2168ItemBinding& binding, std::uint64_t recipient = 0) {
   return detail::ConvertP2225EquipmentToP2168(
-      body, output, binding, detail::P2225EquipmentLayout::HeldItem);
+      body, output, binding, detail::P2225EquipmentLayout::HeldItem, recipient);
 }
 
 [[nodiscard]] inline P2168InventoryStatus P2225MobArmourEquipmentToP2168(
     std::string_view body, std::string& output,
-    const P2168ItemBinding& binding) {
+    const P2168ItemBinding& binding, std::uint64_t recipient = 0) {
   return detail::ConvertP2225EquipmentToP2168(
-      body, output, binding, detail::P2225EquipmentLayout::Armor);
+      body, output, binding, detail::P2225EquipmentLayout::Armor, recipient);
 }
 
 [[nodiscard]] inline P2168InventoryStatus P2225InventoryContentToP2168(

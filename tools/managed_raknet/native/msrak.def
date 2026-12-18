@@ -1,0 +1,12 @@
+LIBRARY msrak.dll
+EXPORTS
+ MSListenProtocol
+ MSListenIPv4
+ MSStop
+ MSSetOnline
+ MSClaim
+ MSClaimExcept
+ MSDrop
+ MSCompleted
+ MSRead
+ MSEnqueue

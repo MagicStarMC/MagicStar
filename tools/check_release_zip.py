@@ -17,6 +17,13 @@ DIRECTORY = "MagicStar/"
 DLL = DIRECTORY + "MagicStar.dll"
 MANIFEST = DIRECTORY + "manifest.json"
 LIMITS = {DLL: 128 * 1024 * 1024, MANIFEST: 64 * 1024}
+TRANSPORT = DIRECTORY + "msrak.dll"
+NOTICES = (
+    "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/COPYING", "licenses/COPYING.LESSER",
+    "licenses/fmt-MIT.txt", "licenses/JSPrismarine-MIT.txt", "licenses/CloudburstMC-Data-APACHE-2.0.txt",
+    "licenses/go-raknet-MIT.txt", "licenses/Go-BSD.txt",
+)
+DUAL_LIMITS = {**LIMITS, TRANSPORT: 32 << 20, **{DIRECTORY + p: 128 << 10 for p in NOTICES}}
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 COFF = struct.Struct("<4sHHIIIHH")
 
@@ -47,11 +54,11 @@ def checkout_version():
     return version
 
 
-def checked_members(bundle):
+def checked_members(bundle, limits=LIMITS):
     members = {}
     for info in bundle.infolist():
         name = info.orig_filename
-        if name != info.filename or name not in (DIRECTORY, DLL, MANIFEST):
+        if name != info.filename or (name != DIRECTORY and name not in limits):
             raise ValueError(f"Unexpected ZIP path: {name!r}; files must be under MagicStar/")
         if name in members:
             raise ValueError(f"Duplicate ZIP path: {name!r}")
@@ -63,10 +70,10 @@ def checked_members(bundle):
         if info.flag_bits & 1 or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
             raise ValueError(f"ZIP member must use unencrypted store or deflate: {name}")
         if (directory and info.file_size != 0) or (
-                not directory and not 0 < info.file_size <= LIMITS[name]):
+                not directory and not 0 < info.file_size <= limits[name]):
             raise ValueError(f"ZIP member size is outside the release limits: {name}")
         members[name] = info
-    if missing := LIMITS.keys() - members.keys():
+    if missing := limits.keys() - members.keys():
         raise ValueError(f"Missing ZIP paths: {', '.join(sorted(missing))}")
     return members
 
@@ -86,21 +93,21 @@ def checked_dll_digest(bundle, info):
     with bundle.open(info) as source:
         dos = source.read(64)
         if len(dos) != 64 or dos[:2] != b"MZ":
-            raise ValueError(f"{DLL}: missing DOS image header")
+            raise ValueError(f"{info.filename}: missing DOS image header")
         pe_offset = struct.unpack_from("<I", dos, 60)[0]
         if not 64 <= pe_offset <= info.file_size - COFF.size - 2:
-            raise ValueError(f"{DLL}: invalid PE header offset")
+            raise ValueError(f"{info.filename}: invalid PE header offset")
         source.seek(pe_offset)
         coff = source.read(COFF.size)
         if len(coff) != COFF.size:
-            raise ValueError(f"{DLL}: truncated PE header")
+            raise ValueError(f"{info.filename}: truncated PE header")
         signature, machine, section_count, _, _, _, optional_size, flags = COFF.unpack(coff)
         if (signature != b"PE\0\0" or machine != 0x8664 or not flags & 0x2000
                 or source.read(2) != b"\x0b\x02"):
-            raise ValueError(f"{DLL}: expected a Windows x64 PE32+ DLL")
+            raise ValueError(f"{info.filename}: expected a Windows x64 PE32+ DLL")
         if (section_count == 0 or optional_size < 112
                 or pe_offset + COFF.size + optional_size + 40 * section_count > info.file_size):
-            raise ValueError(f"{DLL}: invalid PE image headers")
+            raise ValueError(f"{info.filename}: invalid PE image headers")
         source.seek(0)
         # Read the full member to check its ZIP CRC and compare the actual bytes.
         return hashlib.file_digest(source, "sha256").hexdigest()
@@ -120,9 +127,14 @@ def main():
             raise ValueError("Specify a release version such as 0.2.0 or 0.2.1-rc.1")
         with args.zip.open("rb") as archive:
             with ZipFile(archive) as bundle:
-                members = checked_members(bundle)
+                dual = tuple(map(int, version.split("-")[0].split("+")[0].split("."))) >= (0, 3, 1)
+                members = checked_members(bundle, DUAL_LIMITS if dual else LIMITS)
                 check_manifest(bundle, members[MANIFEST], version)
                 digest = checked_dll_digest(bundle, members[DLL])
+                if dual:
+                    transport_digest = checked_dll_digest(bundle, members[TRANSPORT])
+                    for notice in NOTICES:
+                        bundle.read(members[DIRECTORY + notice])
             if args.json:
                 zip_size = archive.seek(0, 2)
                 archive.seek(0)
@@ -143,6 +155,8 @@ def main():
             "dll": {"size_bytes": members[DLL].file_size, "sha256": digest,
                     "compared_to_build": args.dll is not None},
         }
+        if dual:
+            receipt["transport"] = {"size_bytes": members[TRANSPORT].file_size, "sha256": transport_digest}
         print(json.dumps(receipt, indent=2))
         return
     print(f"MagicStar {version}: Windows x64 server ZIP OK")

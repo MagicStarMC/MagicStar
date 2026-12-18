@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include <bit>
 #include <cmath>
 
@@ -38,8 +39,10 @@ public:
 };
 }
 
-inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view body, std::string& output) {
+inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::string_view body, std::string& output) {
     using Status = CameraPresetsStatus;
+    if (!P121ReadinessBit(protocol) && protocol != 924 && protocol != 944 && protocol != 975 && protocol != 1001)
+        return Status::Unsupported;
     if (body.size() > 1024U * 1024U) { return Status::TooLarge; }
     detail::CameraCursor c(body);
     auto count = c.var32();
@@ -48,23 +51,42 @@ inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view bod
     bool unsupported = false;
     for (std::uint32_t i = 0; i < count && c.valid; ++i) {
         auto start = c.offset;
+        const auto since = [&](int introduced) {
+            if (c.valid && protocol >= introduced) converted.append(body.substr(start, c.offset - start));
+            start = c.offset;
+        };
         (void)c.text();
         auto parent = c.text();
-        for (unsigned field = 0; field < 6; ++field) { c.optionalFloats(1); }
-        c.optionalBool();
+        for (unsigned field = 0; field < 5; ++field) { c.optionalFloats(1); }
+        since(685);
+        c.optionalFloats(1); c.optionalBool();
+        since(729);
         c.optionalFloats(2); c.optionalFloats(2); c.optionalBool();
-        c.optionalFloats(1); c.optionalFloats(2); c.optionalFloats(3);
-        for (unsigned field = 0; field < 3; ++field) { c.optionalFloats(1); }
+        since(748);
+        c.optionalFloats(1); // Tracking radius precedes the older view offset.
+        since(766);
+        c.optionalFloats(2);
+        since(712);
+        c.optionalFloats(3);
+        since(729);
+        c.optionalFloats(1);
+        since(712);
+        c.optionalFloats(1); c.optionalFloats(1);
+        since(776);
         c.optionalEnum(1); c.optionalBool();
+        since(685);
+        // AlignTargetAndCameraForward was optional only in these layouts.
+        if (protocol >= 748 && protocol < 818) converted.push_back('\0');
         if (c.boolean()) {
             if (c.boolean()) { c.text(); }
             // Native CameraAimAssist::TargetMode is a one-byte Angle/Distance enum.
             c.optionalEnum(1);
             c.optionalFloats(2); c.optionalFloats(1);
         }
+        since(776);
         c.optionalEnum(4);
         if (!c.valid) { return Status::Malformed; }
-        converted.append(body.substr(start, c.offset - start));
+        since(800);
         // With no parent, the default inheritance switch has no rotation to inherit.
         if (c.boolean() && !parent.empty()) { unsupported = true; }
         if (c.boolean()) { c.floats(2); unsupported = true; }
@@ -73,5 +95,9 @@ inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view bod
     if (unsupported) { return Status::Unsupported; }
     output.swap(converted);
     return Status::Converted;
+}
+
+inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view body, std::string& output) {
+    return ConvertP2225CameraPresetsToLegacy(1001, body, output);
 }
 }

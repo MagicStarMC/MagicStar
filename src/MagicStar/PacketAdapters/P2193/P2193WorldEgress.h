@@ -5,6 +5,7 @@
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
 #include "MagicStar/PacketAdapters/P2168/P2168PlayerSkin.h"
 #include "MagicStar/PacketAdapters/P2193/P2193ActorCatalog.h"
+#include "MagicStar/PacketAdapters/P2193/P2193BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2193/P2193CraftingDirectory.h"
 #include "MagicStar/PacketAdapters/P2193/P2193CreativeCatalog.h"
 #include "MagicStar/PacketAdapters/P2193/P2193Gameplay.h"
@@ -14,6 +15,7 @@
 #include "MagicStar/PacketAdapters/P2193/P2193TelemetryAttributes.h"
 #include "MagicStar/PacketAdapters/P2225/P2225BlockUpdateConversion.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ChunkConversion.h"
+#include "MagicStar/PacketAdapters/P2225/P2225LegacyLevelEvent.h"
 
 #include <cstdint>
 #include <memory>
@@ -31,7 +33,7 @@ enum class P2193WorldRequirement {
 };
 enum class P2193WorldPayload {
     Unrouted, NativeBody, Spawn, StartGame, AddPlayer, AddActor, AddItemActor, BlockUpdate,
-    ActorEvent, InventoryTransaction, ItemTransport, ActorData, Animate, Respawn,
+    LevelEvent, ActorEvent, InventoryTransaction, ItemTransport, ActorData, Animate, Respawn,
     RecipeDirectory, LevelChunk, PlayerList, Telemetry, Trade, Equip, PlayerSkin,
     ActorCatalog, Biomes, CompletedUsingItem, CreativeContent, StackResponse, ItemRegistry,
     ActorProperty, SubChunk, DimensionData, RecipeUnlocks, Trim, AttributeLayer,
@@ -57,6 +59,7 @@ struct P2193WorldRoute {
     case 110: // UpdateBlockSynced
     case 172: // UpdateSubChunkBlocks
         return {id, Require::Feedback, Payload::BlockUpdate};
+    case 25:  return {id, Require::Feedback, Payload::LevelEvent};
     case 27:  return {id, Require::BoundFeedback, Payload::ActorEvent};
     case 30:  return {id, Require::Feedback, Payload::InventoryTransaction};
     case 31:  // MobEquipment
@@ -133,6 +136,21 @@ struct P2193WorldCodecInputs {
     P2193RegistrySha256 digest = nullptr;
     const P2225MinecartDisplayActor* minecart = nullptr;
 };
+
+// A correction with no items and a stack acknowledgement need no item IDs.
+// They still enter the same FIFO when an earlier inventory update is waiting.
+[[nodiscard]] inline P2193InventoryStatus InspectP2193InitialInventory(
+    P2193WorldRoute route, std::string_view body) {
+    using Status = P2193InventoryStatus;
+    if (body.empty()) return Status::Malformed;
+    if (body.size() > kP2193InventoryBodyBudget) return Status::TooLarge;
+    if (route.payload == P2193WorldPayload::StackResponse) return ValidateP2225StackResponseForP2193(body);
+    if (route.payload == P2193WorldPayload::InventoryTransaction) {
+        std::string correction;
+        return ConvertP2225BootstrapInventoryTransactionToP2193(body, correction);
+    }
+    return Status::Unsupported;
+}
 
 struct P2193PreparedWorldPayload {
     P2193WorldSendDisposition disposition = P2193WorldSendDisposition::Reject;
@@ -261,12 +279,15 @@ struct P2193PreparedWorldPayload {
         projection.itemRegistry = std::move(registry.binding);
         break;
     }
-    case Payload::Biomes:
-        // Both releases serialize the same complete vanilla biome catalogue.
-        if (!inputs.digest || native.size() != 7667 || inputs.digest(native) !=
-            "6c444ef1401a2a7f0dcd1de4eb744b9235b8bd578035f626562e48f732a0fb69") return {};
+    case Payload::Biomes: {
+        // Vanilla p2225 emitted distinct catalogues for retail and Go p2193 joins.
+        if (!inputs.digest || native.size() != 7667) return {};
+        const auto hash = inputs.digest(native);
+        if (hash != "6c444ef1401a2a7f0dcd1de4eb744b9235b8bd578035f626562e48f732a0fb69" &&
+            hash != "c51ab95599555250169fc93ba1b62a107e2bc90b046d01efc97335ab1a200717") return {};
         converted = std::move(native);
         break;
+    }
     case Payload::ActorCatalog:
         if (!ConvertP2225ActorCatalogToP2193(native, converted, inputs.digest)) return {};
         break;
@@ -323,9 +344,15 @@ struct P2193PreparedWorldPayload {
     case Payload::ItemTransport: {
         using Status = P2193InventoryStatus;
         const auto status = ConvertP2225ItemTransportBodyToP2193(
-            route.wireId, native, converted, *inputs.itemBinding);
+            route.wireId, native, converted, *inputs.itemBinding, inputs.runtimeId);
         if (status == Status::Unsupported) return {Disposition::Skip};
         if (status != Status::Converted) return {};
+        break;
+    }
+    case Payload::LevelEvent: {
+        const auto status = detail::ConvertP2225LevelEventBody(native, converted, ProjectP2225BlockNetworkIdToP2193,
+            [&](auto id) { return inputs.itemBinding ? inputs.itemBinding->ToTargetItemId(id) : std::nullopt; });
+        if (status != LegacyLevelEventStatus::kValidated) return {Disposition::Skip};
         break;
     }
     case Payload::ActorEvent: {
@@ -351,8 +378,7 @@ struct P2193PreparedWorldPayload {
         break;
     }
     case Payload::Animate:
-        // The older presentation has a single swing for both source hands.
-        if (convertP2225AnimateToP1001(native, converted) != AnimateConversionStatus::Converted)
+        if (ProjectP2225LegacyAnimate(native, converted) != AnimateConversionStatus::Converted)
             return {};
         break;
     case Payload::Spawn:

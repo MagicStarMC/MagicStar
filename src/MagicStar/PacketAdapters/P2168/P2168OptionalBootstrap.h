@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CameraMotion.h"
 
 namespace magicstar::packet_adapters {
 
@@ -61,23 +62,14 @@ InspectP2168RuntimeRegistration(std::string_view body) {
   return registered == 1 ? Status::kOmitted : Status::kUnsupported;
 }
 
-[[nodiscard]] inline P2168OptionalBootstrapStatus InspectP2168EmptyCameraSpline(
-    std::string_view body) {
+[[nodiscard]] inline P2168OptionalBootstrapStatus InspectP2168CameraSpline(std::string_view body) {
   using Status = P2168OptionalBootstrapStatus;
-  if (body.size() > kP2168OptionalBootstrapBodyBudget) {
-    return Status::kTooLarge;
-  }
+  if (body.size() > kP2168OptionalBootstrapBodyBudget) return Status::kTooLarge;
+  if (ValidateCameraSplineDefinitions(body)) return Status::kValidated;
+  // An unsupported optional definition must not interrupt world entry.
   std::size_t offset = 0;
   const auto count = wire::readVarUInt<std::uint32_t>(body, offset);
-  if (!count) {
-    return Status::kMalformed;
-  }
-  // Nonempty nested formats differ. Unsupported does not promise complete
-  // consumption and must not authorize passthrough.
-  if (*count != 0) {
-    return Status::kUnsupported;
-  }
-  return offset == body.size() ? Status::kValidated : Status::kMalformed;
+  return count && *count != 0 ? Status::kUnsupported : Status::kMalformed;
 }
 
 namespace detail {

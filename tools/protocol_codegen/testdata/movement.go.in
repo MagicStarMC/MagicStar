@@ -1,0 +1,150 @@
+// Build this fixture against one pinned Bedrock library at a time.
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+func save(name string, pk packet.Packet) {
+	var buf bytes.Buffer
+	pk.Marshal(protocol.NewWriter(&buf, 0))
+	if err := os.WriteFile(name, buf.Bytes(), 0600); err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	version, err := strconv.Atoi(os.Args[1])
+	if err != nil || version != protocol.CurrentProtocol {
+		panic("unexpected movement codec")
+	}
+	var deltas bytes.Buffer
+	for mask := uint16(0); mask < 1024; mask++ {
+		delta := packet.MoveActorDelta{EntityRuntimeID: 130}
+		$delta
+		var body bytes.Buffer
+		delta.Marshal(protocol.NewWriter(&body, 0))
+		if body.Len() > 255 { panic("unexpected delta size") }
+		deltas.WriteByte(byte(body.Len()))
+		deltas.Write(body.Bytes())
+	}
+	if err := os.WriteFile(fmt.Sprintf("%d.deltas", version), deltas.Bytes(), 0600); err != nil {
+		panic(err)
+	}
+	shield, err := strconv.ParseInt(os.Args[2], 10, 32)
+	if err != nil || shield <= 0 { panic("invalid shield ID") }
+	for _, arg := range os.Args[3:] {
+		target, err := strconv.Atoi(arg)
+		if err != nil { panic(err) }
+		for mode := byte(0); mode <= 3; mode++ {
+			move := &packet.MovePlayer{
+				EntityRuntimeID: 130, Position: [3]float32{17.25, -61, -260.5},
+				Pitch: 20, Yaw: -30, HeadYaw: 110, Mode: mode, OnGround: true,
+				RiddenEntityRuntimeID: 305, Tick: 65537,
+			}
+			if mode == packet.MoveModeTeleport {
+				$teleport
+			}
+			save(fmt.Sprintf("%d.%d.move.%d", version, target, mode), move)
+		}
+		for scenario := 0; scenario <= 10; scenario++ {
+			input := &packet.PlayerAuthInput{
+				Pitch: 20, Yaw: -30, HeadYaw: 110, Position: [3]float32{17.25, -61, -260.5},
+				MoveVector: [2]float32{0.25, -0.5}, AnalogueMoveVector: [2]float32{-0.75, 0.25},
+				InputMode: uint32(1 + scenario%3), InteractionModel: 2, Tick: 65537,
+				Delta: [3]float32{-0.125, 0.25, 0.5},
+			}
+			$angles
+			$raw
+			$flags
+			// Only the legacy client sends a targetless stop. The native
+			// expectation keeps targeted stops from modern clients.
+			if scenario == 10 && (version != 2225 || target >= 2168) {
+				set(packet.InputFlagPerformBlockActions)
+				actions := []protocol.PlayerBlockAction{
+					{Action: protocol.PlayerActionStopBreak, BlockPos: protocol.BlockPos{-65,-61,320}, Face: 3},
+				}
+				$blocks
+			}
+			if scenario == 8 || scenario == 10 {
+				const blockingTick = 0x1000000001234
+				use := protocol.UseItemTransactionData{
+					LegacyRequestID: -3, ActionType: 1, HotBarSlot: 6,
+					BlockPosition: protocol.BlockPos{2, -4, 3}, BlockFace: -1,
+				}
+				use.HeldItem.Stack.NetworkID = int32(shield)
+				use.HeldItem.Stack.Count = 1
+				use.HeldItem.StackNetworkID = -3
+				$interaction
+				var item bytes.Buffer
+				protocol.NewWriter(&item, int32(shield)).$item_writer(&use.HeldItem)
+				saveShield := func(kind string, sample int, pk packet.Packet) {
+					var frame bytes.Buffer
+					pk.Marshal(protocol.NewWriter(&frame, int32(shield)))
+					if item.Len() < 8 || bytes.Count(frame.Bytes(), item.Bytes()) != 1 {
+						panic("ambiguous shield in " + kind)
+					}
+					start := bytes.Index(frame.Bytes(), item.Bytes())
+					if kind == "input" && (target == 2193 || target == 2259) && (start == 0 || frame.Bytes()[start-1] != 1) {
+						panic("missing offhand before embedded shield")
+					}
+					tick := frame.Bytes()[start+item.Len()-8 : start+item.Len()]
+					if version < 975 {
+						// Older ItemInstance writers reserve the tick without exposing it.
+						if binary.LittleEndian.Uint64(tick) != 0 { panic("unexpected legacy shield tick") }
+						binary.LittleEndian.PutUint64(tick, blockingTick)
+					}
+					if binary.LittleEndian.Uint64(tick) != blockingTick { panic("missing shield tick") }
+					path := fmt.Sprintf("%d.%d.%s.%d", version, target, kind, sample)
+					if err := os.WriteFile(path, frame.Bytes(), 0600); err != nil { panic(err) }
+				}
+				saveShield("input", scenario, input)
+				if scenario == 8 {
+					entity := protocol.UseItemOnEntityTransactionData{
+						TargetEntityRuntimeID: 130, HotBarSlot: 6, HeldItem: use.HeldItem,
+					}
+					release := protocol.ReleaseItemTransactionData{
+						HotBarSlot: 6, HeldItem: use.HeldItem, HeadPosition: [3]float32{1.5, -61, 3.25},
+					}
+					$hands
+					saveTx := func(sample int, data protocol.InventoryTransactionData) {
+						saveShield("transaction", sample, &packet.InventoryTransaction{
+							LegacyRequestID: -3, TransactionData: data,
+						})
+					}
+					saveTx(0, &use)
+					saveTx(1, &entity)
+					entity.ActionType = 1
+					saveTx(2, &entity)
+					saveTx(3, &release)
+					release.ActionType = 1
+					saveTx(4, &release)
+				}
+				continue
+			}
+			if scenario == 1 || scenario == 3 || scenario == 9 {
+				actions := []protocol.PlayerBlockAction{
+					{Action: protocol.PlayerActionStartBreak, BlockPos: protocol.BlockPos{-65,-61,320}, Face: 3},
+					{Action: protocol.PlayerActionContinueDestroyBlock, BlockPos: protocol.BlockPos{3,200,-5}, Face: 2},
+				}
+				if scenario == 9 {
+					// Legacy writers omit the second target. The native writer includes it.
+					actions[1] = actions[0]
+					actions[1].Action = protocol.PlayerActionStopBreak
+				}
+				$blocks
+			}
+			if scenario < 4 && scenario&2 != 0 {
+				$vehicle
+			}
+			save(fmt.Sprintf("%d.%d.input.%d", version, target, scenario), input)
+		}
+	}
+}

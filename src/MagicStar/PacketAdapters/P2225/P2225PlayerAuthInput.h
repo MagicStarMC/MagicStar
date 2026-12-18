@@ -10,7 +10,10 @@
 namespace magicstar::packet_adapters {
 
 inline constexpr std::size_t kPlayerAuthInputFrameBudget = 1024 * 1024;
-enum class PlayerAuthInputConversionStatus { Converted, Malformed, Unsupported, TooLarge };
+inline constexpr std::uint32_t kP2225PlayerBlockActionLimit = 100;
+// OmitFrame is reserved for complete movement ticks that cannot be represented.
+// Unsupported may also come from an unparsed item or action payload.
+enum class PlayerAuthInputConversionStatus { Converted, Malformed, Unsupported, TooLarge, OmitFrame };
 enum class PlayerMovementInputStatus { Valid, Unsupported, Malformed };
 
 enum class LegacyPlayerAuthInputLayout { Modern, P748, P729, P712, P685 };
@@ -21,9 +24,17 @@ struct P2225OrdinaryPlayerAuthInputLayout {
     std::uint32_t interactionModel = 0;
     std::uint32_t inputMode = 0;
     std::uint32_t playMode = 0;
+    std::uint64_t clientTick = 0;
 };
 
 namespace detail {
+[[nodiscard]] constexpr bool isP2225ClientMode(
+    std::uint32_t input, std::uint32_t play, std::uint32_t interaction
+) {
+    // The factory emits sentinel values and the native reader rejects deprecated modes.
+    return input <= 3 && (play <= 2 || play == 7) && interaction <= 2;
+}
+
 class PlayerAuthInputCursor {
 public:
     explicit PlayerAuthInputCursor(std::string_view bytes) : mBytes(bytes) {}
@@ -72,7 +83,10 @@ readPlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     auto interactionModel = cursor.var32();
     if (!inputMode || !playMode || *playMode > 8
         || !interactionModel || (*interactionModel & 1U) != 0 || *interactionModel > 6
-        || !cursor.floats(2) || !cursor.var64() || !cursor.floats(3)) { return std::nullopt; }
+        || !cursor.floats(2)) { return std::nullopt; }
+    const auto clientTick = cursor.var64();
+    if (!clientTick || !cursor.floats(3)) return std::nullopt;
+    layout.clientTick = *clientTick;
     // The native factory emits Count(3). Retain that sentinel for its guard;
     // actual legacy clients are restricted to models 0..2 by the converter.
     layout.interactionModel = *interactionModel / 2;
@@ -103,7 +117,7 @@ readP2225PlayerAuthInputPrefix(PlayerAuthInputCursor& cursor) {
     if (!block_actions) return Status::Malformed;
     if (!*block_actions) return Status::Valid;
     auto count = cursor.var32();
-    if (!count || *count > 100) return Status::Malformed;
+    if (!count || *count > kP2225PlayerBlockActionLimit) return Status::Malformed;
     bool supported = layout.flags[35];
     for (std::uint32_t index = 0; index < *count; ++index) {
         auto action = cursor.var32();
@@ -159,6 +173,8 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
     detail::PlayerAuthInputCursor cursor(body);
     auto layout = detail::readP2225PlayerAuthInputPrefix(cursor);
     if (!layout) { return Status::Malformed; }
+    if (!detail::isP2225ClientMode(layout->inputMode, layout->playMode, layout->interactionModel))
+        return Status::Unsupported;
     return detail::inspectPlayerMovementInputFields(cursor, *layout);
 }
 
@@ -196,27 +212,22 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
             flags[index + (index >= 53 ? 1 : 0)] = (*mask & (1ULL << index)) != 0;
         }
     }
-    std::uint32_t flagCount = 0;
-    std::size_t encodedFlagBytes = 0;
-    for (unsigned index = 0; index < flags.size(); ++index) {
-        flagCount += flags[index] ? 1U : 0U;
-        if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
-    }
     auto modesStart = cursor.offset();
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
     auto interactionStart = cursor.offset();
     auto interactionModel = cursor.var32();
     auto interactionEnd = cursor.offset();
-    if (!inputMode || *inputMode < 1 || *inputMode > 3 || !playMode || *playMode > 8
+    if (!inputMode || *inputMode < 1 || *inputMode > 4 || !playMode || *playMode > 8
         || !interactionModel || *interactionModel > 2) { return Status::Malformed; }
+    bool omitFrame = !detail::isP2225ClientMode(*inputMode, *playMode, *interactionModel);
     constexpr bool hasInteractAngles = Layout == LegacyPlayerAuthInputLayout::Modern
         || Layout == LegacyPlayerAuthInputLayout::P748;
     if constexpr (hasInteractAngles) {
         if (!cursor.floats(2)) { return Status::Malformed; }
     } else if (*playMode == 4) {
         // The old Reality gaze vector has no verified native interaction-angle mapping.
-        return cursor.floats(3) ? Status::Unsupported : Status::Malformed;
+        if (!cursor.floats(3)) { return Status::Malformed; }
     }
     if (!cursor.var64() || !cursor.floats(3)) { return Status::Malformed; }
     auto deltaEnd = cursor.offset();
@@ -254,18 +265,47 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
         auto count = cursor.var32();
         if (!count || (*count & 1U) != 0) { return Status::Malformed; }
         auto actionCount = *count >> 1;
-        if (actionCount > 512) { return Status::TooLarge; }
+        if (actionCount > kP2225PlayerBlockActionLimit) { return Status::TooLarge; }
         wire::appendVarUInt32(blockActions, actionCount);
+        std::string_view breakTarget;
+        bool ambiguous = false;
         for (std::uint32_t index = 0; index < actionCount; ++index) {
             auto start = cursor.offset();
             auto action = cursor.var32();
             if (!action) { return Status::Malformed; }
-            // Other old actions omit position/face; never invent native action coordinates.
+            // Legacy StopBreak omits the target. Bind it only to a single
+            // unambiguous block and face in this frame, never to prior ticks.
+            if (*action == 4) {
+                if (actionCount == 1) {
+                    // A solitary stop has no native target. Keep independent
+                    // item and movement input, including the rest of this tick.
+                    flags[35] = false;
+                    blockActions.clear();
+                    continue;
+                }
+                if (breakTarget.empty() || ambiguous) {
+                    omitFrame = true;
+                    continue;
+                }
+                blockActions.push_back('\4');
+                blockActions.append(breakTarget);
+                breakTarget = {};
+                continue;
+            }
             if (*action != 0 && *action != 2 && *action != 36 && *action != 52 && *action != 54) {
                 return Status::Unsupported;
             }
+            const auto targetStart = cursor.offset();
             for (unsigned field = 0; field < 4; ++field) {
                 if (!cursor.var32()) { return Status::Malformed; }
+            }
+            if (*action == 2) { // AbortBreak ends the active dig.
+                breakTarget = {};
+                ambiguous = false;
+            } else {
+                const auto target = body.substr(targetStart, cursor.offset() - targetStart);
+                if (!breakTarget.empty() && breakTarget != target) ambiguous = true;
+                breakTarget = target;
             }
             blockActions.append(body.substr(start, cursor.offset() - start));
         }
@@ -277,6 +317,13 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
     constexpr unsigned tailFloats = Layout == LegacyPlayerAuthInputLayout::Modern ? 7
         : Layout == LegacyPlayerAuthInputLayout::P748 ? 5 : 2;
     if (!cursor.floats(tailFloats) || !cursor.end()) { return Status::Malformed; }
+    if (omitFrame) return Status::OmitFrame;
+    std::uint32_t flagCount = 0;
+    std::size_t encodedFlagBytes = 0;
+    for (unsigned index = 0; index < flags.size(); ++index) {
+        flagCount += flags[index] ? 1U : 0U;
+        if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
+    }
     // Count, model and five presence bytes fit in seven bytes. Early layouts also lack camera fields.
     const auto targetSize = headerSize + flagsStart + encodedFlagBytes + 7
         + (interactionStart - modesStart) + (hasInteractAngles ? 0 : 8) + (deltaEnd - interactionEnd)

@@ -47,8 +47,12 @@ namespace magicstar::packet_adapters {
     cursor.booleans(1);
     if (!cursor.finished()) { return Status::Malformed; }
     // The old non-air user-data reader requires an actual buffer, including its empty NBT/lists.
-    if (!mapped || (itemId != 0 && extra.empty())) { return Status::Unsupported; }
+    if (itemId != 0 && extra.empty()) { return Status::Unsupported; }
     if (metadata.status != Status::Converted) { return metadata.status; }
+    if (!mapped) {
+        return itemId && source.count && detail::findP2225BlockProjectionRow(source.block_network_id)
+            ? Status::Omitted : Status::Unsupported;
+    }
     std::string converted;
     auto append = [&](std::string_view bytes) {
         if (bytes.size() > kP2225ActorDataBodyBudget - converted.size()) { return false; }

@@ -91,7 +91,8 @@ public:
     }
 };
 
-// Called only after primary 818/819 framing checks, outside the ingress lock.
+// Called outside the ingress lock. On some protocols the normal path
+// validates only the outer span, so check both member lengths here.
 // The version edit does not move the request. Never parse ClientData or any
 // signed value. A diagnostic failure cannot reject or modify a Login.
 [[nodiscard]] inline Observation observe(std::string_view frame,
@@ -107,7 +108,11 @@ public:
         const auto length = cursor.little32();
         if (!length || length > 64 * 1024) return {};
         const auto outer = cursor.readBytes(length);
-        if (!cursor.valid() || outer.find('\0') != std::string_view::npos) return {"other"};
+        const auto clientLength = cursor.little32();
+        if (!clientLength) return {};
+        cursor.skip(clientLength);
+        if (!cursor.finished()) return {};
+        if (outer.find('\0') != std::string_view::npos) return {"other"};
         Envelope shape;
         return nlohmann::json::sax_parse(outer, &shape) ? shape.result() : Observation{"other"};
     } catch (...) {

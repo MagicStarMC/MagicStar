@@ -49,6 +49,15 @@ struct P2225TransactionUseView {
   P2225ItemInstanceNewView item;
   std::string_view vector_bytes;
   std::string_view prediction_bytes;
+
+  [[nodiscard]] bool hasValidSlot() const {
+    return (slot >= 0 && slot <= 8) || (slot == -1 && item.raw_bytes == kEmptyNetworkItem);
+  }
+
+  [[nodiscard]] bool fitsLegacyMainHand(std::int32_t maxAction) const {
+    // An older writer cannot reinterpret an offhand stack as a hotbar item.
+    return hand == 0 && action >= 0 && action <= maxAction && hasValidSlot();
+  }
 };
 
 inline bool ReadTransactionUsePrefix(P2225InventoryCursor& cursor,

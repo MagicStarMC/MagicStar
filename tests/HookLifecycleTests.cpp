@@ -99,7 +99,14 @@ void testLoginFrameOwnership() {
     require(windows.protocol == 898 && SameIngressPeer(windows.peer, route.peer) &&
             !pending.take(frame, 1).peer, "898 must consume only its own prepared login");
     windows = {};
-    for (int protocol : {800, 827, 860, 897, 899, 924, 2225}) {
+    for (int protocol : packet_adapters::kP121SupportedProtocols) {
+        route.protocol = protocol;
+        pending.prepare(frame, 1, route);
+        auto captured = pending.take(frame, 1);
+        require(captured.protocol == protocol && SameIngressPeer(captured.peer, route.peer) &&
+                !pending.take(frame, 1).peer, "registered Windows login must be consumed exactly once");
+    }
+    for (int protocol : {684, 687, 799, 820, 897, 899, 924, 2225}) {
         route.protocol = protocol;
         pending.prepare(frame, 1, route);
         require(!pending.take(frame, 1).peer, "other protocols remain native");
@@ -115,12 +122,11 @@ void testLoginPlatformScope() {
     using Scope = native::LoginPlatformScope;
     int request = 0, otherRequest = 0;
     require(!packet_adapters::IsP1219xProtocol(898), "898 must keep its own framing and disconnect layout");
-    for (int protocol : packet_adapters::kP121SupportedProtocols) {
+    for (int protocol : {684, 687, 799, 820, 897, 899, 924, 2225}) {
         Scope scope(protocol);
-        require(Scope::translatesUwp(&request) == (protocol == 818 || protocol == 819 || protocol == 898),
-                "unexpected UWP platform route");
+        require(!Scope::translatesUwp(&request), "unexpected UWP platform route");
     }
-    for (int protocol : {818, 819, 898}) {
+    for (int protocol : packet_adapters::kP121SupportedProtocols) {
         Scope legacy(protocol);
         require(Scope::translatesUwp(&request), "UWP mapping missing in the 1.21 reader");
         bool leaked = false;
@@ -135,7 +141,7 @@ void testLoginPlatformScope() {
         require(Scope::translatesUwp(&request), "exception must restore the enclosing reader");
     }
     require(!Scope::translatesUwp(&request), "no mapping between decode and dispatch");
-    for (int protocol : {818, 819, 898}) {
+    for (int protocol : packet_adapters::kP121SupportedProtocols) {
         Scope handler(protocol, &request);
         require(Scope::translatesUwp(&request) && !Scope::translatesUwp(&otherRequest),
                 "second validation must match the bound request only");

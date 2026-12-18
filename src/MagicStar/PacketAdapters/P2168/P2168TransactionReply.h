@@ -93,9 +93,7 @@ class P2168TransactionReplyWriter {
     }
   }
   void WriteUse(const P2225TransactionUseView& use, std::int32_t maximum) {
-    if (use.action < 0 || use.action > maximum || use.slot < 0 ||
-        use.slot > 8 || use.hand != 0)
-      supported_ = false;
+    if (!use.fitsLegacyMainHand(maximum)) supported_ = false;
     writer_.Append(use.prefix_bytes);
     Item(use.item);
     writer_.Append(use.vector_bytes);

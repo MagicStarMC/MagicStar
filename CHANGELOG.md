@@ -5,6 +5,12 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-18
+
+- Added opt-in managed RakNet alongside native NetherNet on the same server port and level. The secondary listener supports loopback or a private IPv4 interface, with two RakNet slots. BDS retains online authentication, the allow-list and encryption.
+- Isolated reconnects by connection generation and checked recipients before publishing world, inventory, equipment and command updates. Improved cross-version shield, dimension and player synchronization.
+- Ship the matched transport DLL and license notices with the Windows x64 mod. Stop the server before upgrading. See [setup and limits](README.md#开启双入口).
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

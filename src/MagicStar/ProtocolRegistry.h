@@ -173,6 +173,19 @@ public:
         return it->second;
     }
 
+    // StartGame and its acknowledgements may precede publication of PlayerConnect.
+    // This check never authorizes gameplay or changes the state of the session.
+    [[nodiscard]] bool acceptsConnectionControl(
+        Key const& key,
+        Token const& connectionToken,
+        int expectedProtocol,
+        TimePoint now = Clock::now()
+    ) {
+        auto const session = lookup(key, now);
+        return session && session->protocol == expectedProtocol && session->connectionToken == connectionToken
+            && (session->state == SessionState::LoginForwarded || session->state == SessionState::Authenticated);
+    }
+
     [[nodiscard]] bool isAuthenticated(
         Key const& key,
         Token const& connectionToken,

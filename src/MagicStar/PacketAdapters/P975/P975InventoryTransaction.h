@@ -38,15 +38,16 @@ inline P975InventoryStatus ReadP975TransactionActions(
   }
   return cursor.valid() ? Status::Converted : Status::Malformed;
 }
-enum class LegacyItemUseLayout { WithCooldown, P924, SignedPosition, BeforePrediction, BeforePredictionSignedPosition };
+enum class LegacyItemUseLayout { WithCooldown, P924, BeforePrediction };
 
-template <LegacyItemUseLayout Layout = LegacyItemUseLayout::WithCooldown>
+template <LegacyItemUseLayout Layout = LegacyItemUseLayout::WithCooldown,
+          typename WorldProjector = decltype(&ProjectP2225TerrainBlockToP975)>
 inline P975InventoryStatus ReadP975Use(
     P2225InventoryCursor& cursor, P2225InventoryWriter& writer,
     const P975TransactionResolvers& resolve, std::uint32_t variant,
     P1001ActorInteraction& actor,
     decltype(&ProjectP2225BlockNetworkIdToP975) projectItemBlock = ProjectP2225BlockNetworkIdToP975,
-    decltype(&ProjectP2225BlockNetworkIdToP975) projectWorldBlock = ProjectP2225TerrainBlockToP975) {
+    WorldProjector projectWorldBlock = ProjectP2225TerrainBlockToP975) {
   using Status = P975InventoryStatus;
   if (variant == 3) {
     auto start = cursor.offset();
@@ -60,8 +61,7 @@ inline P975InventoryStatus ReadP975Use(
   }
   auto action = cursor.var32(); P975Signed32(writer, static_cast<std::int32_t>(action));
   std::array<std::int32_t, 3> position{};
-  constexpr bool hasPrediction = Layout != LegacyItemUseLayout::BeforePrediction
-      && Layout != LegacyItemUseLayout::BeforePredictionSignedPosition;
+  constexpr bool hasPrediction = Layout != LegacyItemUseLayout::BeforePrediction;
   if (variant == 2) {
     auto trigger = hasPrediction ? cursor.var32() : 0;
     if (trigger > 2) writer.unsupported();
@@ -219,8 +219,7 @@ class P975TransactionReplyWriter {
 
  private:
   void WriteItemAndVectors(const P2225TransactionUseView& use, std::int32_t maximum) {
-    if (use.action < 0 || use.action > maximum || use.slot < 0 || use.slot > 8 || use.hand != 0)
-      writer_.unsupported();
+    if (!use.fitsLegacyMainHand(maximum)) writer_.unsupported();
     WriteP975Item<P975LegacyItemEncoding>(use.item, writer_, resolve_);
     writer_.append(use.vector_bytes);
   }

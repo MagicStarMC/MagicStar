@@ -34,6 +34,7 @@
 #include "mc/network/packet/StructureTemplateDataResponsePacket.h"
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -57,6 +58,83 @@ bool IsP2193TerminalControl(Packet const& packet) {
 
 } // namespace
 
+void MagicStar::SendP2193CommandMetadata(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected, MinecraftPacketIds id, native::PacketSend const& origin
+) {
+    const auto catalog = [&]() -> P2193CommandCatalog* {
+        auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+        if (!record || record->protocol != 2193 || !record->p2193_resources.stackConfirmed() ||
+            !record->p2193_world.startGameForwarded()) return nullptr;
+        return &record->p2193_command_catalog;
+    };
+    P2193CommandCatalog::Ticket replacement;
+    P2193CommandCatalog::Selection update;
+    {
+        std::scoped_lock lock(mIngressMutex);
+        auto* current = catalog();
+        if (!current) return;
+        if (id == MinecraftPacketIds::AvailableCommands) {
+            replacement = current->replace();
+        } else {
+            update = current->select();
+            if (update.expired()) return;
+        }
+    }
+    BinaryStream body;
+    packet.write(body);
+    std::string target;
+    if (!packet_adapters::ConvertP2225ChatCommandNotificationToP2193(
+            static_cast<std::uint32_t>(id), body.mBuffer, target) ||
+        !IsLatestConnectionCurrent(source, selected)) return;
+    packet_adapters::P1001BodyPacket outgoing(packet, std::move(target));
+    {
+        std::scoped_lock lock(mIngressMutex);
+        auto* current = catalog();
+        if (!current) return;
+        if (replacement ? !current->beginSend(replacement) : !current->matches(update)) return;
+    }
+    if (!native::SendP2193Current(*this, source, outgoing, subId, selected, origin) || !replacement ||
+        !IsLatestConnectionCurrent(source, selected) ||
+        !origin.matchesRecipient(*this, source, outgoing, subId, selected)) return;
+    std::scoped_lock lock(mIngressMutex);
+    if (auto* current = catalog()) current->publish(replacement);
+}
+
+void MagicStar::SendP2193DimensionChange(
+    NetworkIdentifier const& source, Packet const& packet, SubClientId subId,
+    LatestConnectionSelection const& selected, P2193DimensionChange change, native::PacketSend const& origin
+) {
+    struct DimensionSend {
+        MagicStar& plugin;
+        LatestConnectionSelection const& selection;
+        P2193DimensionTransition::Ticket ticket{};
+
+        ~DimensionSend() {
+            if (!ticket) return;
+            std::scoped_lock lock(plugin.mIngressMutex);
+            if (auto* record = plugin.mIngressConnections.findExact(selection))
+                record->p2193_world.dimension().discard(ticket);
+        }
+    } send{*this, selected};
+
+    {
+        std::scoped_lock lock(mIngressMutex);
+        auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+        if (!record || record->protocol != 2193 || !record->p2193_resources.stackConfirmed() ||
+            !record->p2193_world.spawnForwarded()) return;
+        send.ticket = record->p2193_world.dimension().stage(change);
+    }
+    if (!native::SendP2193Current(*this, source, packet, subId, selected, origin) ||
+        !IsLatestConnectionCurrent(source, selected) ||
+        !origin.matchesRecipient(*this, source, packet, subId, selected)) return;
+
+    std::scoped_lock lock(mIngressMutex);
+    auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+    if (record && record->p2193_resources.stackConfirmed() && record->p2193_world.spawnForwarded() &&
+        record->p2193_world.dimension().publish(send.ticket)) send.ticket.reset();
+}
+
 void native::SendP2193Control(
     MagicStar& plugin, NetworkIdentifier const& source, Packet const& packet,
     SubClientId recipientSubId, LatestConnectionSelection const& selected,
@@ -64,7 +142,7 @@ void native::SendP2193Control(
 ) {
     try {
         if (plugin.IsLatestConnectionCurrent(source, selected))
-            origin(source, packet, recipientSubId);
+            (void)SendP2193Current(plugin, source, packet, recipientSubId, selected, origin);
     } catch (...) {
         plugin.RejectLatestIngressSelection(selected);
     }
@@ -114,7 +192,7 @@ void native::SendP2193Packet(
         if (decision != Decision::Drain) return;
         while (auto outgoing = plugin.NextP2193Sound(selected)) {
           if (!plugin.IsLatestConnectionCurrent(source, selected)) return;
-          origin(source, *outgoing, recipientSubId);
+          if (!SendP2193Current(plugin, source, *outgoing, recipientSubId, selected, origin)) return;
         }
       } catch (...) {
         plugin.RejectLatestIngressSelection(selected);
@@ -134,6 +212,10 @@ void native::SendP2193Packet(
     if (notification != BodyPolicy::Unrouted || chat_or_command || player_control ||
         inventory_feedback || dimension_transition || pack_control || world_content || data_driven_ui || camera) {
       try {
+        if (id == MinecraftPacketIds::AvailableCommands || id == MinecraftPacketIds::UpdateSoftEnum) {
+          plugin.SendP2193CommandMetadata(source, packet, recipientSubId, selected, id, origin);
+          return;
+        }
         const auto runtime = plugin.P2193PlayNotificationRuntime(selected, id);
         if (!runtime) return;
         if (notification == BodyPolicy::Preserve || data_driven_ui) {
@@ -172,11 +254,6 @@ void native::SendP2193Packet(
           std::string target;
           const auto valid = packet_adapters::ConvertP2225ChatCommandNotificationToP2193(
               wire_id, body.mBuffer, target);
-          if (id == MinecraftPacketIds::AvailableCommands) {
-            using Catalog = MagicStar::P2193CommandCatalog;
-            if (!plugin.SetP2193CommandCatalog(selected, valid ? Catalog::Published : Catalog::Pending))
-              return;
-          }
           if (!valid) return;
           body.mBuffer.swap(target);
         } else if (player_control) {
@@ -195,13 +272,19 @@ void native::SendP2193Packet(
           }
         } else if (world_content) {
           if (!packet_adapters::PrepareP2193WorldContentNotification(wire_id, body.mBuffer)) return;
+        } else if (notification == BodyPolicy::ProjectLevelSound) {
+          if (!packet_adapters::PrepareP2193LevelSoundNotification(body.mBuffer)) return;
         } else if (id == MinecraftPacketIds::ChangeDimension) {
           const auto change = ReadP2193DimensionChange(body.mBuffer);
           if (!change) {
             plugin.rejectLatestStartGame(source, recipientSubId, selected);
             return;
           }
-          if (!plugin.PublishP2193DimensionChange(selected, *change)) return;
+          if (plugin.P2193PlayNotificationRuntime(selected, id) != runtime ||
+              !plugin.IsLatestConnectionCurrent(source, selected)) return;
+          packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
+          plugin.SendP2193DimensionChange(source, validated, recipientSubId, selected, *change, origin);
+          return;
         } else if (id == MinecraftPacketIds::PlayerAction) {
           const auto action = packet_adapters::ReadP2225PlayerActionBody(body.mBuffer);
           if (!action || action->runtime_id != *runtime ||
@@ -213,7 +296,7 @@ void native::SendP2193Packet(
         if (plugin.P2193PlayNotificationRuntime(selected, id) == runtime &&
             plugin.IsLatestConnectionCurrent(source, selected)) {
           packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
-          origin(source, validated, recipientSubId);
+          if (!SendP2193Current(plugin, source, validated, recipientSubId, selected, origin)) return;
         }
       } catch (...) {
         plugin.RejectLatestIngressSelection(selected);
@@ -286,9 +369,9 @@ void native::SendP2193Packet(
           plugin.IsLatestConnectionCurrent(source, selected)) {
         if (resource) {
           packet_adapters::P1001BodyPacket validated(packet, std::move(body.mBuffer));
-          origin(source, validated, recipientSubId);
+          if (!SendP2193Current(plugin, source, validated, recipientSubId, selected, origin)) return;
         } else {
-          origin(source, packet, recipientSubId);
+          if (!SendP2193Current(plugin, source, packet, recipientSubId, selected, origin)) return;
         }
         if ((send == Send::LoginSuccess || send == Send::Info || send == Send::Stack) &&
             plugin.IsLatestConnectionCurrent(source, selected))

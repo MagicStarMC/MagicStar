@@ -108,6 +108,8 @@ void runSessionMapTests() {
     Map forwarded(1, std::chrono::seconds{10});
     require(forwarded.begin(20, 1001, "forwarded", t0) == SessionInsertResult::Inserted,
             "forwarded session not inserted");
+    require(!forwarded.acceptsConnectionControl(20, "forwarded", 1001, t0),
+            "pending negotiation accepted a player acknowledgement");
     require(!forwarded.markLoginForwarded(21, "forwarded", 1001, t0 + std::chrono::seconds{1}),
             "missing session accepted login forwarding");
     require(!forwarded.markLoginForwarded(20, "wrong", 1001, t0 + std::chrono::seconds{2}),
@@ -121,6 +123,12 @@ void runSessionMapTests() {
     auto forwardedAt = t0 + std::chrono::seconds{4};
     require(forwarded.markLoginForwarded(20, "forwarded", 1001, forwardedAt),
             "login forwarding transition failed");
+    require(forwarded.acceptsConnectionControl(20, "forwarded", 1001, forwardedAt) &&
+            !forwarded.isAuthenticated(20, "forwarded", 1001, forwardedAt) &&
+            !forwarded.acceptsConnectionControl(21, "forwarded", 1001, forwardedAt) &&
+            !forwarded.acceptsConnectionControl(20, "replacement", 1001, forwardedAt) &&
+            !forwarded.acceptsConnectionControl(20, "forwarded", 975, forwardedAt),
+            "connection control crossed a generation or granted gameplay");
     auto forwardedRecord = forwarded.lookup(20, forwardedAt);
     require(forwardedRecord.has_value() && forwardedRecord->state == SessionState::LoginForwarded
                 && forwardedRecord->lastSeen == forwardedAt,
@@ -136,7 +144,8 @@ void runSessionMapTests() {
             "repeated login forwarding changed the session");
     require(forwarded.contains(20, forwardedAt + std::chrono::seconds{9}),
             "forwarded session expired before refreshed TTL");
-    require(!forwarded.contains(20, forwardedAt + std::chrono::seconds{10}),
+    require(!forwarded.acceptsConnectionControl(20, "forwarded", 1001, forwardedAt + std::chrono::seconds{10}) &&
+            !forwarded.contains(20, forwardedAt + std::chrono::seconds{10}),
             "forwarded session survived exact TTL boundary");
 
     Map expiredAuthentication;
@@ -164,6 +173,8 @@ void runSessionMapTests() {
             "authentication session not forwarded");
     require(forwardedAuth.markAuthenticated(30, "auth", t0 + std::chrono::seconds{2}),
             "forwarded p1001 session was not authenticated");
+    require(forwardedAuth.acceptsConnectionControl(30, "auth", 1001, t0 + std::chrono::seconds{2}),
+            "authenticated session lost access to player acknowledgements");
     auto authenticatedBeforeReject = forwardedAuth.lookup(30, t0 + std::chrono::seconds{2});
     require(!forwardedAuth.markLoginForwarded(30, "auth", 1001, t0 + std::chrono::seconds{3}),
             "authenticated session accepted login forwarding");
@@ -178,6 +189,8 @@ void runSessionMapTests() {
             "closing session not inserted");
     require(closingReject.markClosing(31, "closing", t0 + std::chrono::seconds{1}),
             "closing session transition failed");
+    require(!closingReject.acceptsConnectionControl(31, "closing", 1001, t0 + std::chrono::seconds{1}),
+            "closing connection still accepted control");
     require(!closingReject.markLoginForwarded(31, "closing", 1001, t0 + std::chrono::seconds{2}),
             "closing session accepted login forwarding");
     auto closingAfterReject = closingReject.lookup(31, t0 + std::chrono::seconds{2});

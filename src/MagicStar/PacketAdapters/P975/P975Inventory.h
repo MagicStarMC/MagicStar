@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P975/P975Item.h"
+#include "MagicStar/PacketAdapters/P2225/P2225EquipmentReader.h"
 
 namespace magicstar::packet_adapters {
 using P975InventoryStatus = P2225InventoryConversionStatus;
@@ -83,8 +84,15 @@ P975InventoryStatus ConvertP975InventoryLayout(
 
 [[nodiscard]] inline P975InventoryStatus ConvertP2225InventoryToP975(
     P975InventoryPacket packet, std::string_view body, std::string& output,
-    const P975ItemResolvers& resolve = {}) {
+    const P975ItemResolvers& resolve = {}, std::uint64_t recipient = 0) {
+  const auto remote = (packet == P975InventoryPacket::MobEquipment || packet == P975InventoryPacket::ArmourEquipment) &&
+                      detail::IsRemoteEquipment(body, recipient);
   auto write = [&](const P2225ItemInstanceNewView& item, detail::P2225InventoryWriter& writer) {
+    if (remote) {
+      if (packet == P975InventoryPacket::MobEquipment)
+        return detail::WriteP975DisplayItem<detail::P975NetworkItemEncoding>(item, writer, resolve);
+      return detail::WriteP975DisplayItem<detail::P975LegacyItemEncoding>(item, writer, resolve);
+    }
     if (packet == P975InventoryPacket::Content || packet == P975InventoryPacket::ArmourEquipment)
       detail::WriteP975Item<detail::P975LegacyItemEncoding>(item, writer, resolve);
     else detail::WriteP975Item<detail::P975NetworkItemEncoding>(item, writer, resolve);
