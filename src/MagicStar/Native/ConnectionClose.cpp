@@ -2,6 +2,9 @@
 
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 #include "MagicStar/Native/NetworkIdentity.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#    include "MagicStar/Native/ManagedRakLab.h"
+#endif
 
 #include "ll/api/mod/NativeMod.h"
 #include "mc/network/connection/DisconnectFailReason.h"
@@ -102,7 +105,7 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
 
                     // Native teardown may emit its last controls before it returns.
                     record->loginState = LatestLoginState::Closing;
-                    record->p2168_recipes.close();
+                    record->p2168_p2259_recipes.close();
                     record->p975_recipes.close();
                     record->p944_recipes.close();
                     record->p2193_recipes.close();
@@ -149,13 +152,12 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
     mP2168Disconnects.push_back({selected.peer, selected.sequence, selected.connection_identity,
                                  record.disconnect_source, *p2168Route, record.protocol});
   }
-  record.loginState = LatestLoginState::Closing;
+  IngressLedger::rejectLogin(record, mSessions);
   record.pending_start_game.reset();
-  record.p2168_recipes.close();
+  record.p2168_p2259_recipes.close();
   record.p975_recipes.close();
   record.p944_recipes.close();
   record.p2193_recipes.close();
-  (void)mSessions.markClosing(record.identity.ownerKey, record.identity.connectionToken);
 }
 
 IngressIdentityStatus MagicStar::CheckP2168DisconnectLocked(
@@ -198,6 +200,14 @@ void MagicStar::DisconnectP2168Peer(P2168DisconnectRequest request) noexcept {
         if (const auto status = check(); status != IngressIdentityStatus::Unique)
             return status == IngressIdentityStatus::Collision;
         if (!matchesNativePeer) return false;
+
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        switch (lab::interceptDisconnect(*network, *request.source, expected.peer)) {
+        case lab::Disconnect::Handled: return false;
+        case lab::Disconnect::Retry: return true;
+        case lab::Disconnect::Stock: break;
+        }
+#endif
 
         if (request.route == P2168DisconnectRoute::Player) {
             if (auto handler = ll::service::getServerNetworkHandler()) {

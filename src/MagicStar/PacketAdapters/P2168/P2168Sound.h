@@ -6,13 +6,13 @@
 #include <string_view>
 
 #include "MagicStar/PacketAdapters/P2168/Data/P2168SoundCatalog.h"
+#include "MagicStar/PacketAdapters/P2168/P2168BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2225/P2225SoundReader.h"
 
 namespace magicstar::packet_adapters {
 
-[[nodiscard]] inline SoundConversionStatus InspectP2168CommonLevelSoundEvent(
-    std::string_view body) {
-  detail::P2225LevelSoundEventView view;
+[[nodiscard]] inline SoundConversionStatus ReadP2168CommonLevelSoundEvent(
+    std::string_view body, detail::P2225LevelSoundEventView& view) {
   const auto status = detail::ReadP2225LevelSoundEvent(body, view);
   if (status != SoundConversionStatus::Converted) return status;
   // Native writers collapse unnameable sounds to Undefined. There is no
@@ -21,22 +21,32 @@ namespace magicstar::packet_adapters {
   if (!detail::IsP2168CommonSoundName(view.sound_name)) {
     return SoundConversionStatus::Unsupported;
   }
-  // Only splash has evidence for opaque signed32 data. Leave out other
-  // advisory sounds when their additional data cannot be translated safely.
-  if (view.sound_name != "splash" && view.extra_data != -1 &&
-      view.extra_data != 0) {
-    return SoundConversionStatus::Omitted;
-  }
   return SoundConversionStatus::Converted;
+}
+
+[[nodiscard]] inline SoundConversionStatus InspectP2168CommonLevelSoundEvent(
+    std::string_view body,
+    decltype(&ProjectP2225BlockNetworkIdToP2168) projectBlock = ProjectP2225BlockNetworkIdToP2168) {
+  detail::P2225LevelSoundEventView view;
+  const auto status = ReadP2168CommonLevelSoundEvent(body, view);
+  if (status != SoundConversionStatus::Converted) return status;
+  if (detail::IsDefaultOrSplashSoundExtra(view)) return status;
+  return detail::IsUnboundPlayerSound(view) && detail::IsSharedBlockSound(view, projectBlock)
+      ? status : SoundConversionStatus::Omitted;
 }
 
 [[nodiscard]] inline SoundConversionStatus ConvertP2225LevelSoundEventToP2168(
     std::string_view body, std::string& output) {
-  const auto status = InspectP2168CommonLevelSoundEvent(body);
+  detail::P2225LevelSoundEventView view;
+  const auto status = ReadP2168CommonLevelSoundEvent(body, view);
   if (status != SoundConversionStatus::Converted) return status;
-  std::string converted(body);
-  output.swap(converted);
-  return SoundConversionStatus::Converted;
+  if (detail::CanPreserveLegacyLevelSoundExtra(view)) {
+    output.assign(body);
+    return SoundConversionStatus::Converted;
+  }
+  return detail::IsBlockSound(view.sound_name) &&
+         detail::ProjectLevelSoundBlockId(body, view, output, ProjectP2225BlockNetworkIdToP2168)
+      ? SoundConversionStatus::Converted : SoundConversionStatus::Omitted;
 }
 
 [[nodiscard]] inline SoundConversionStatus ConvertP2225PlaySoundToP2168(

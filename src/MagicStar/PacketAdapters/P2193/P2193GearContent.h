@@ -98,12 +98,12 @@ template <typename Binding>
 }
 
 template <typename Binding>
-[[nodiscard]] inline bool ValidateLegacyUpdateEquip(std::string_view body, const Binding& binding) {
+[[nodiscard]] inline bool SupportsLegacyMountItems(detail::P2225MountEquipLayout layout, const Binding& binding) {
     using Layout = detail::P2225MountEquipLayout;
     const auto has_item = [&binding](std::string_view name) {
         return detail::ValidateLegacyEquipItem(name, binding);
     };
-    switch (detail::ReadP2225MountEquipLayout(body)) {
+    switch (layout) {
     case Layout::Invalid:
         return false;
     case Layout::Saddle:
@@ -117,6 +117,10 @@ template <typename Binding>
         return has_item(detail::kP2225Saddle[0]) && std::ranges::all_of(detail::kP2225NautilusArmor, has_item);
     }
     return false;
+}
+
+[[nodiscard]] inline bool ValidateLegacyUpdateEquip(std::string_view body, const auto& binding) {
+    return SupportsLegacyMountItems(detail::ReadP2225MountEquipLayout(body), binding);
 }
 
 [[nodiscard]] inline bool ValidateP2193UpdateEquip(std::string_view body, const P2193ItemBinding& binding) {

@@ -5,11 +5,13 @@
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2168/P2168InventoryEgress.h"
 #include "MagicStar/PacketAdapters/P2168/P2168ItemRegistry.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
+#include "mc/network/MinecraftPacketIds.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +38,10 @@ P2168InventoryDelivery MagicStar::PrepareP2168InventoryPacket(
       return Delivery::kRejected;
 
     auto status = packet_adapters::ConvertP2168BootstrapInventory(packet_id, native, target);
+    // A binding cannot resolve an unsupported stack response. Other packets
+    // use Unsupported to wait for item IDs from the pending registry.
+    if (packet_id == static_cast<std::uint32_t>(MinecraftPacketIds::ItemStackResponse) &&
+        status != Status::Converted) return Delivery::kRejected;
     auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(native));
     std::shared_ptr<const packet_adapters::P2168ItemBinding> binding;
     const auto delivery = RouteP2168EarlyInventory(source, selected, status, saved, binding);
@@ -80,9 +86,10 @@ void MagicStar::SendP2168ItemRegistry(
       }
       // The native send runs without the ingress lock; publication rechecks
       // this generation.
-      origin(source, registry_packet, recipientSubId);
+      if (!origin.sendCurrent(*this, source, registry_packet, recipientSubId, selected)) return;
       std::size_t flushed = 0;
       for (;;) {
+        if (!origin.matchesRecipient(*this, source, registry_packet, recipientSubId, selected)) return;
         const auto step = AdvanceP2168ItemRegistrySend(source, selected, binding);
         if (std::holds_alternative<P2168InventoryState::Published>(step)) break;
         const auto* pending = std::get_if<P2168InventoryState::Batch>(&step);
@@ -103,7 +110,11 @@ void MagicStar::SendP2168ItemRegistry(
             return;
           }
           packet_adapters::P1001BodyPacket projected(*saved, std::move(target));
-          origin(source, projected, recipientSubId);
+          if (!origin.sendCurrent(*this, source, projected, recipientSubId, selected)) return;
+          if (saved->getId() == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
+            if (const auto responses = packet_adapters::ReadInventoryResponseObservation(saved->body()))
+              ObserveInventoryResponses(selected, *responses);
+          }
           ObserveInventoryUpdate(selected, saved->getId(), projected.body());
           ++flushed;
         }

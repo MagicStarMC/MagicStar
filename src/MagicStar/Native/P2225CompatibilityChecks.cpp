@@ -31,6 +31,11 @@
 #include "MagicStar/PacketAdapters/P2168/P2168ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P2168/P2168StartGame.h"
 #include "MagicStar/PacketAdapters/P2193/P2193InitialWorld.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "MagicStar/PacketAdapters/P2225/P2225CameraMotion.h"
+#include "MagicStar/PacketAdapters/P944/P944Inventory.h"
+#include "MagicStar/PacketAdapters/P944/P944Prediction.h"
+#endif
 
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
@@ -42,6 +47,9 @@
 #include "mc/network/MinecraftPackets.h"
 #include "mc/network/packet/CameraPresetsPacket.h"
 #include "mc/network/packet/ClientCacheStatusPacket.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "mc/network/packet/ClientMovementPredictionSyncPacket.h"
+#endif
 #include "mc/network/packet/InventoryContentPacket.h"
 #include "mc/network/packet/InventorySlotPacket.h"
 #include "mc/network/packet/InventoryTransactionPacket.h"
@@ -786,6 +794,40 @@ bool validateLatestInventoryAbi(ll::mod::NativeMod& mod) {
             if (!verify()) { return rejected(); }
             logger.info("MagicStar latest_inventory stage=native_factory_verified packet_id={} bytes={} target_bytes={}",
                 static_cast<int>(id), bodySize, targetSize);
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (id == MinecraftPacketIds::InventorySlot) {
+                phase = "player_storage";
+                ItemStack air;
+                auto& slot = static_cast<InventorySlotPacket&>(*native);
+                slot.mFullContainerName->reset();
+                for (const auto window : {ContainerID::Inventory, ContainerID::Offhand}) {
+                    slot.mInventoryId = window;
+                    const auto index = window == ContainerID::Inventory ? 6U : 0U;
+                    slot.mSlot = index;
+                    slot.mStorageItem->reset();
+                    std::string expected(6, '\0');
+                    expected[0] = static_cast<char>(window);
+                    expected[1] = static_cast<char>(index);
+                    for (unsigned form = 0; form < 2; ++form) {
+                        if (form) slot.mStorageItem->emplace(air);
+                        if (!verify()) return rejected();
+                        BinaryStream bytes;
+                        native->write(bytes);
+                        std::string projected;
+                        packet_adapters::P2225InventorySlotView view;
+                        if (!packet_adapters::ReadP2225InventorySlot(bytes.mBuffer, view) ||
+                            view.window_id != static_cast<std::uint8_t>(window) ||
+                            view.container || view.items().size() != 1 + form ||
+                            packet_adapters::ConvertP2225InventorySlotToP944(
+                                bytes.mBuffer, projected, nullptr, packet_adapters::Legacy924Or944::P924, 819) !=
+                                packet_adapters::P944InventoryStatus::Converted ||
+                            projected != expected) return rejected();
+                    }
+                    logger.info("MagicStar latest_inventory stage=slot_clear_verified protocol=819 window={} forms=2",
+                                static_cast<int>(window));
+                }
+            }
+#endif
             if (id == MinecraftPacketIds::InventoryContent) {
                 phase = "stone_init";
                 ItemStack item;
@@ -1044,18 +1086,22 @@ bool validateLatestInventoryTransactionAbi(ll::mod::NativeMod& mod) {
             std::string target;
             if (packet_adapters::convertP1001AnimateFrameToP2225(frame, target)
                 != packet_adapters::AnimateConversionStatus::Converted) { throw 0; }
-            auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::Animate);
-            if (!decoded) { throw 0; }
-            ReadOnlyBinaryStream input(std::string_view(target).substr(1), false);
-            if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size() - 1) { throw 0; }
-            BinaryStream written;
-            decoded->write(written);
-            std::string legacy;
-            if (written.mBuffer != std::string_view(target).substr(1)
-                || packet_adapters::convertP2225AnimateToP1001(written.mBuffer, legacy)
-                    != packet_adapters::AnimateConversionStatus::Converted || legacy != old) { throw 0; }
+            if (target.size() != frame.size() + 1 || target.back() != '\0') { throw 0; }
+            for (const char hand : {'\0', '\1'}) {
+                target.back() = hand;
+                auto decoded = MinecraftPackets::createPacket(MinecraftPacketIds::Animate);
+                if (!decoded) { throw 0; }
+                ReadOnlyBinaryStream input(std::string_view(target).substr(1), false);
+                if (!decoded->_read(input) || input.mHasOverflowed || input.mReadPointer != target.size() - 1) { throw 0; }
+                BinaryStream written;
+                decoded->write(written);
+                std::string legacy;
+                if (written.mBuffer != std::string_view(target).substr(1)
+                    || packet_adapters::ProjectP2225LegacyAnimate(written.mBuffer, legacy)
+                        != packet_adapters::AnimateConversionStatus::Converted || legacy != old) { throw 0; }
+            }
         }
-        mod.getLogger().info("MagicStar latest_animate stage=native_verified samples=3");
+        mod.getLogger().info("MagicStar latest_animate stage=native_verified samples=6");
 
         phase = "anvil_damage";
         static_assert(static_cast<int>(MinecraftPacketIds::AnvilDamage) == 141);
@@ -1101,7 +1147,63 @@ bool validateLatestInventoryTransactionAbi(ll::mod::NativeMod& mod) {
     return false;
 }
 
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+static bool validateLegacyPredictionDefaults() {
+    try {
+        constexpr auto id = MinecraftPacketIds::ClientMovementPredictionSyncPacket;
+        static_assert(static_cast<int>(id) == 322);
+        auto packet = MinecraftPackets::createPacket(id);
+        if (!packet || packet->getId() != id) return false;
+        auto& report = static_cast<ClientMovementPredictionSyncPacket&>(*packet);
+        if (report.mIsFlying) return false;
+        report.mActorDataFlag.get().mValue = {};
+        report.mActorBoundingBox.get().mValue = {1, 2, 3};
+        auto& attrs = report.mMovementAttributes.get();
+        attrs.mMovementSpeed.get() = 4;
+        attrs.mUnderwaterMovementSpeed.get() = 5;
+        attrs.mLavaMovementSpeed.get() = 6;
+        attrs.mJumpStrength.get() = 7;
+        attrs.mHealth.get() = 8;
+        attrs.mHunger.get() = 9;
+        attrs.mFrictionModifier.get().reset();
+        attrs.mBounciness.get().reset();
+        attrs.mAirDragModifier.get().reset();
+        report.mActorID.get().rawID = -7;
+        for (const int protocol : {776, 819}) {
+            report.mIsFlying = protocol != 776;
+            BinaryStream body;
+            packet->write(body);
+            if (body.mBuffer.size() != 51) return false;
+            auto old = body.mBuffer;
+            old.erase(37, 12);
+            if (protocol == 776) old.pop_back();
+            std::string projected;
+            if (!packet_adapters::ConvertLegacyPredictionToP2225(protocol, old, projected) ||
+                projected != body.mBuffer || !packet_adapters::ValidateP2225MovementPredictionSyncBody<130>(projected))
+                return false;
+            auto reconstructed = MinecraftPackets::createPacket(id);
+            ReadOnlyBinaryStream in(std::string_view(projected), false);
+            if (!reconstructed || reconstructed->getId() != id || !reconstructed->_read(in) ||
+                in.mHasOverflowed || in.mReadPointer != projected.size()) return false;
+            const auto& decoded = static_cast<const ClientMovementPredictionSyncPacket&>(*reconstructed);
+            const auto& physics = decoded.mMovementAttributes.get();
+            if (decoded.mActorID.get().rawID != -7 || decoded.mIsFlying != report.mIsFlying ||
+                physics.mFrictionModifier.get() != 1.f || physics.mBounciness.get() != 0.f ||
+                physics.mAirDragModifier.get() != 1.f) return false;
+        }
+        return true;
+    } catch (...) { return false; }
+}
+#endif
+
 bool validateLatestPlayerMovementAbi(ll::mod::NativeMod& mod) {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    if (!validateLegacyPredictionDefaults()) {
+        mod.getLogger().warn("MagicStar legacy_prediction stage=native_defaults_rejected");
+        return false;
+    }
+    mod.getLogger().info("MagicStar legacy_prediction stage=native_defaults_verified");
+#endif
     static_assert(static_cast<int>(MinecraftPacketIds::MovePlayer) == 19);
     static_assert(static_cast<int>(PlayerPositionModeComponent::PositionMode::Normal) == 0);
     static_assert(static_cast<int>(PlayerPositionModeComponent::PositionMode::Respawn) == 1);
@@ -1197,12 +1299,16 @@ bool validateLatestPlayerMovementAbi(ll::mod::NativeMod& mod) {
         fullDelta.append("\x01\x01\x01\x00\x03", 5);
         if (!verifyDelta(fullDelta, expectedDelta)) { return rejected(); }
         fullDelta[fullDelta.size() - 2] = 1;
+        if (!verifyDelta(fullDelta, expectedDelta)) { return rejected(); }
+        headDelta[headDelta.size() - 2] = 1;
+        if (!verifyDelta(headDelta, std::string("\x01\x60\x00\x40", 4))) { return rejected(); }
+        fullDelta[fullDelta.size() - 2] = 2;
         std::string unchanged = "unchanged";
         if (packet_adapters::convertP2225MoveActorDeltaToP1001(fullDelta, unchanged)
-                != packet_adapters::PlayerMovementConversionStatus::Unsupported || unchanged != "unchanged") {
+                != packet_adapters::PlayerMovementConversionStatus::Malformed || unchanged != "unchanged") {
             return rejected();
         }
-        mod.getLogger().info("MagicStar latest_move_delta stage=native_factory_verified fixtures=3");
+        mod.getLogger().info("MagicStar latest_move_delta stage=native_factory_verified fixtures=5");
         return true;
     } catch (...) { return rejected(); }
 }
@@ -1796,6 +1902,46 @@ bool validateP2225ToP1001Startup(ll::mod::NativeMod& mod) {
     if (!validateLatestResourcePacksAbi(mod) || !validateLatestPlayerAuthInputAbi(mod) || !validateLatestChunkAbi(mod)
         || !validateLatestInventoryAbi(mod) || !validateLatestPlayerMovementAbi(mod) || !validateLatestPlayerListAbi(mod)
         || !validateLatestInventoryTransactionAbi(mod) || !validateP2225LoadingEnd(mod)) { return false; }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    try {
+        using namespace std::string_view_literals;
+        // A definition has a string type and optional easing on each frame.
+        // CameraInstruction uses a different encoding, even for the same curve.
+        constexpr auto definition =
+            "\x01\x0d" "magicstar:arc" "\0\0\x80\x3f" "\x06" "linear"
+            "\x02" "\0\0\0\0\0\0\0\0\0\0\0\0" "\0\0\x80\x3f\0\0\0\x40\0\0\x40\x40"
+            "\x02" "\0\0\0\0\0\0\0\0\0" "\0\0\x80\x3f\0\0\x80\x3f\x01\x07" "in_quad"
+            "\x01" "\0\0\0\0\0\0\x34\x42\0\0\0\0\0\0\x80\x3f\x01\x06" "linear"sv;
+        constexpr auto instruction =
+            "\0\0\0\0\0\x01" "\0\0\xb4\x42\0\0\x80\x3f\x06" "linear" "\0"
+            "\x01\0\0\x80\x3f\x01\x02" "\0\0\0\0\0\0\0\0\0\0\0\0" "\0\0\x80\x3f\0\0\0\x40\0\0\x40\x40"
+            "\x01\0\0\x80\x3f\0\0\x80\x3f\x07" "in_quad"
+            "\x01\0\0\0\0\0\0\x34\x42\0\0\0\0\0\0\x80\x3f\x06" "linear"
+            "\x0d" "magicstar:arc" "\x01\x01\xd6\xff\xff\xff\xff\xff\xff\xff\x01\0"sv;
+        auto verifyCamera = [&](MinecraftPacketIds id, std::string_view fixture, auto validate) {
+            auto packet = MinecraftPackets::createPacket(id);
+            ReadOnlyBinaryStream input(fixture, false);
+            if (!packet || !packet->_read(input) || input.mHasOverflowed || input.mReadPointer != fixture.size()) {
+                mod.getLogger().warn("MagicStar camera_motion stage=read_failed id={} consumed={} bytes={}",
+                                     static_cast<int>(id), input.mReadPointer, fixture.size());
+                return false;
+            }
+            BinaryStream body;
+            packet->write(body);
+            if (body.mBuffer != fixture || !validate(body.mBuffer)) {
+                mod.getLogger().warn("MagicStar camera_motion stage=write_failed id={} bytes={}",
+                                     static_cast<int>(id), body.mBuffer.size());
+                return false;
+            }
+            mod.getLogger().info("MagicStar camera_motion stage=native_verified id={} bytes={}",
+                                 static_cast<int>(id), fixture.size());
+            return true;
+        };
+        if (!verifyCamera(MinecraftPacketIds::CameraSpline, definition, packet_adapters::ValidateCameraSplineDefinitions) ||
+            !verifyCamera(MinecraftPacketIds::CameraInstruction, instruction, packet_adapters::ValidateP2225CameraInstruction))
+            return false;
+    } catch (...) { return false; }
+#endif
     try {
         auto native = MinecraftPackets::createPacket(MinecraftPacketIds::CameraPresets);
         if (!native) { return false; }

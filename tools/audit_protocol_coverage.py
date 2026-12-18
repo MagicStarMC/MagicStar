@@ -336,10 +336,14 @@ def product_routes(repo: Path) -> dict:
     ingress_evidence = f"{ingress_file}:{ingress_line}"
     broadcast_dispatch, _ = cpp_function(egress_text, "DispatchLatestSend")
     single_dispatch, _ = cpp_function(egress_text, "native::sendSingle")
+    direct = " ".join(single_dispatch.split())
+    pinned = ("snapshot = snapshotOutboundIdentifier ( source ) ;" in direct and
+              "DispatchSelectedSend ( plugin , snapshot ? * snapshot : source , packet , recipientSubId , "
+              "selected , origin , { } ) ;" in direct)
+    original = ("DispatchSelectedSend ( plugin , source , packet , recipientSubId , selected , "
+                "PacketSend { network , sendOriginal } , { } ) ;" in direct)
     if ("DispatchSelectedSend ( plugin , source , packet , recipientSubId , selected , origin , terrain )"
-            not in broadcast_dispatch or
-            "DispatchSelectedSend ( plugin , source , packet , recipientSubId , selected ,"
-            not in single_dispatch):
+            not in broadcast_dispatch or not (pinned or original)):
         raise ValueError("single or broadcast egress no longer reaches the common packet dispatch")
     dispatch, dispatch_line = cpp_function(egress_text, "DispatchSelectedSend")
     dispatch_start = sum(map(len, egress_text.splitlines(keepends=True)[:dispatch_line - 1]))
@@ -429,7 +433,7 @@ def product_routes(repo: Path) -> dict:
                                   "evidence": source_line(egress_owner_text, "PlayerActionType::ChangeDimensionAck", egress_owner_file, target_offset)}
     sound_sources = {}
     for label, operation, outcome, status, kind in (
-        ("CameraSpline", "InspectP2168EmptyCameraSpline", "if ( success ) target = stream . mBuffer", "handled", "validated_empty_body_forwarded"),
+        ("CameraSpline", "InspectP2168CameraSpline", "if ( success ) target = stream . mBuffer", "handled", "validated_spline_definitions"),
         ("RecordStarted", "ValidateP2225RecordStartedForP2168", "omitted =", "optional_omission", "validated_record_omitted"),
     ):
         if label in routes:

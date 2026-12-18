@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "MagicStar/Common/PacketCursor.h"
@@ -29,6 +30,11 @@ inline bool readFiniteSoundFloat(P2225InventoryCursor& cursor) {
          std::isfinite(std::bit_cast<float>(wire::little32(bytes)));
 }
 
+inline constexpr bool IsBlockSound(std::string_view name) {
+  return name == "item.use.on" || name == "hit" || name == "step" ||
+         name == "break" || name == "place";
+}
+
 struct P2225LevelSoundEventView {
   std::string_view sound_name;
   std::int32_t extra_data = 0;
@@ -37,6 +43,7 @@ struct P2225LevelSoundEventView {
   bool is_baby = false;
   bool is_global = false;
   bool has_fire_at_position = false;
+  std::string_view extra_bytes;
 };
 
 [[nodiscard]] inline SoundConversionStatus ReadP2225LevelSoundEvent(
@@ -48,7 +55,9 @@ struct P2225LevelSoundEventView {
   for (unsigned index = 0; index < 3; ++index) {
     if (!readFiniteSoundFloat(cursor)) return Status::Malformed;
   }
+  const auto extra_start = cursor.offset();
   const auto extra_data = cursor.signed32();
+  const auto extra_bytes = cursor.since(extra_start);
   const auto entity_type = cursor.slice();
   const auto is_baby = cursor.boolean();
   const auto is_global = cursor.boolean();
@@ -61,8 +70,47 @@ struct P2225LevelSoundEventView {
   }
   if (!cursor.finished()) return Status::Malformed;
   output = {sound_name, extra_data, entity_type, entity_unique_id,
-            is_baby, is_global, has_fire_at_position};
+            is_baby, is_global, has_fire_at_position, extra_bytes};
   return Status::Converted;
+}
+
+[[nodiscard]] inline bool IsDefaultOrSplashSoundExtra(const P2225LevelSoundEventView& sound) {
+  return sound.sound_name == "splash" || sound.extra_data == -1 || sound.extra_data == 0;
+}
+
+[[nodiscard]] inline bool CanPreserveLegacyLevelSoundExtra(const P2225LevelSoundEventView& sound) {
+  if (IsDefaultOrSplashSoundExtra(sound)) return true;
+  // Server note events pack the instrument above the pitch byte. These
+  // numbers are shared by named sound protocols, not a block state hash.
+  const auto packed = static_cast<std::uint32_t>(sound.extra_data);
+  return sound.sound_name == "note" && (packed >> 8) < 26 && (packed & 0xffU) <= 24;
+}
+
+[[nodiscard]] inline bool IsUnboundPlayerSound(const P2225LevelSoundEventView& sound) {
+  constexpr std::string_view noEntity("\xff\xff\xff\xff\xff\xff\xff\xff", 8);
+  return sound.entity_unique_id == noEntity && !sound.is_baby && !sound.is_global &&
+         !sound.has_fire_at_position && (sound.entity_type.empty() || sound.entity_type == "minecraft:player");
+}
+
+// The client hash can be forwarded only when the exact native state retains
+// that hash on this route. A replacement for display is not an inverse map.
+[[nodiscard]] inline bool IsSharedBlockSound(const P2225LevelSoundEventView& sound, auto projectBlock) {
+  const auto block = std::bit_cast<std::uint32_t>(sound.extra_data);
+  return IsBlockSound(sound.sound_name) && projectBlock(block) == block;
+}
+
+[[nodiscard]] inline bool ProjectLevelSoundBlockId(
+    std::string_view body, const P2225LevelSoundEventView& sound,
+    std::string& output, auto mapBlock) {
+  const auto target = mapBlock(std::bit_cast<std::uint32_t>(sound.extra_data));
+  if (!target) return false;
+  const auto start = static_cast<std::size_t>(sound.extra_bytes.data() - body.data());
+  std::string mapped(body.substr(0, start));
+  wire::appendVarUInt32(mapped, (*target << 1) ^ (0U - (*target >> 31)));
+  mapped.append(body.substr(start + sound.extra_bytes.size()));
+  if (mapped.size() > kP2225SoundBodyBudget) return false;
+  output.swap(mapped);
+  return true;
 }
 
 struct P2225PlaySoundView {

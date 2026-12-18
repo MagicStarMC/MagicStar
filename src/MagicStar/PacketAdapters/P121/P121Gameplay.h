@@ -1,12 +1,15 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "MagicStar/Common/PacketCursor.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P975/P975PacketRoutes.h"
@@ -194,7 +197,7 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
 
 [[nodiscard]] inline bool ConvertP2225AnimateToP121(int protocol, std::string_view body, std::string& output) {
     std::string envelope;
-    if (convertP2225AnimateToP1001(body, envelope) != AnimateConversionStatus::Converted) return false;
+    if (ProjectP2225LegacyAnimate(body, envelope) != AnimateConversionStatus::Converted) return false;
     detail::PacketCursor cursor(envelope);
     const auto action = cursor.byte();
     cursor.var64();
@@ -206,17 +209,17 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
 }
 
 [[nodiscard]] inline bool ConvertP2225MobEffectToP121(int protocol, std::string_view body, std::string& output) {
-    if (!ValidateP975NativeGameplayBody(28, body)) return false;
+    if (!P121ReadinessBit(protocol)) return false;
+    detail::PacketCursor cursor(body);
+    const auto effect = ReadLegacyMobEffect(cursor, protocol);
+    if (!cursor.finished() || !effect.supported) return false;
     if (protocol >= 748) {
-        std::string(body.substr(0, body.size() - 1)).swap(output);
+        std::string(body.substr(0, body.size() - (protocol < 898 ? 1 : 0))).swap(output);
         return true;
     }
-    detail::PacketCursor cursor(body);
-    cursor.var64(); cursor.byte(); cursor.vars(2); cursor.boolean(); cursor.var32();
-    std::string projected(body.substr(0, cursor.offset()));
-    const auto tick = cursor.var64();
+    std::string projected(body.substr(0, effect.tickOffset));
     for (unsigned shift = 0; shift < 64; shift += 8)
-        projected.push_back(static_cast<char>(tick >> shift));
+        projected.push_back(static_cast<char>(effect.tick >> shift));
     output.swap(projected);
     return true;
 }
@@ -266,23 +269,39 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     return true;
 }
 
-[[nodiscard]] inline bool ConvertEarlyP121InventoryOptionsToP2225(std::string_view body, std::string& output) {
-    if (body.size() != 5) return false;
-    constexpr std::array<unsigned, 5> bounds{6, 3, 1, 3, 3};
-    std::string converted(body);
-    for (std::size_t i = 0; i < bounds.size(); ++i) {
-        const auto value = static_cast<std::uint8_t>(body[i]);
-        if (value > bounds[i]) return false;
-        if (i != 2) converted[i] = static_cast<char>(value * 2);
+[[nodiscard]] inline bool ConvertP2225ArmorDamageToP121(
+    int protocol, std::string_view body, std::string& output) {
+    if (!P121ReadinessBit(protocol) || protocol > 844 || body.size() > kP975GameplayBodyBudget) return false;
+    detail::PacketCursor cursor(body);
+    const auto count = cursor.count(cursor.var32(), 3);
+    std::string converted;
+    // 844 uses an unsigned list length and byte slots. Earlier clients consume
+    // damage values in mask order, regardless of the native list order.
+    if (protocol == 844) wire::appendVarUInt32(converted, count);
+    std::array<std::int16_t, 5> damage{};
+    unsigned mask = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto slot = cursor.signed32();
+        if (slot < 0 || slot > 4) return false;
+        if (protocol == 844) {
+            converted.push_back(static_cast<char>(slot));
+            converted.append(cursor.readBytes(2));
+        } else {
+            if (mask & (1U << slot)) return false;
+            mask |= 1U << slot;
+            damage[slot] = std::bit_cast<std::int16_t>(cursor.little16());
+        }
     }
-    output.swap(converted);
-    return true;
-}
-
-[[nodiscard]] inline bool ConvertP2225InventoryOptionsToEarlyP121(std::string_view body, std::string& output) {
-    if (!ValidateP2168InventoryOptions(body)) return false;
-    std::string converted(body);
-    for (const auto i : {0U, 1U, 3U, 4U}) converted[i] /= 2;
+    if (!cursor.finished()) return false;
+    if (protocol < 844) {
+        if (protocol <= 686) mask &= 0x0fU;
+        converted.push_back(static_cast<char>(mask));
+        for (unsigned slot = 0; slot < damage.size(); ++slot) {
+            if (!(mask & (1U << slot))) continue;
+            const auto bits = static_cast<std::uint32_t>(damage[slot]);
+            wire::appendVarUInt32(converted, (bits << 1) ^ (0U - (bits >> 31)));
+        }
+    }
     output.swap(converted);
     return true;
 }
@@ -320,6 +339,18 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     if (id >= 312 && id <= 315) return protocol < 712;
     if (id == 310) return protocol < 686;
     return (id == 20 || id == 57) ? protocol >= 800 : (id == 24 || id == 120) && protocol >= 786;
+}
+
+[[nodiscard]] inline bool ConvertP924AnvilDamageToP2225(std::string_view body, std::string& output) {
+    // Through 924, UBlockPos follows an obsolete damage byte. BDS decides the damage.
+    detail::PacketCursor cursor(body);
+    cursor.skip(1);
+    std::size_t copied = cursor.offset();
+    std::string converted;
+    if (!detail::RewriteP924BlockPosForNative(body, cursor, converted, copied) || !cursor.finished()) return false;
+    converted.append(body.substr(copied));
+    output.swap(converted);
+    return true;
 }
 
 // The caller validates the projected body with the native request policy before dispatch.
@@ -360,6 +391,7 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
 
 [[nodiscard]] constexpr P975ClientRoute ClassifyP121ClientPacket(int protocol, std::uint32_t id) {
     if (IsUnavailableEarlyP121Packet(protocol, id)) return P975ClientRoute::Discard;
+    if (id == 322 && P121ReadinessBit(protocol)) return P975ClientRoute::SpawnedWorld;
     return ClassifyP975ClientPacket(id);
 }
 

@@ -1,9 +1,12 @@
 #include "MagicStar/ConnectionProtocolRoutes.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
+#include "MagicStar/Runtime/MixedNativeLane.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -26,8 +29,299 @@ struct FixtureIngress {
     int protocol = 0;
     LatestLoginState loginState = LatestLoginState::None;
     P2193WorldPublication p2193World{};
+    MixedNativeLane lane = MixedNativeLane::Other;
 };
 using FixtureConnections = IngressConnections<FixturePeer, FixtureIngress>;
+
+constexpr std::array kRakProtocols{685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827,
+                                   844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2193};
+
+void checkMixedNativeLanePolicy() {
+    using Lane = MixedNativeLane;
+    using Kind = MixedNativeProtocolClass;
+    using Witness = MixedNativeWitness;
+    require(kMixedNativeRoutes.size() == kRakProtocols.size() + 1, "one route per translated protocol");
+    const auto check = [](int protocol, Lane expected, Witness witness) {
+        const auto* row = FindMixedNativeRoute(protocol);
+        require(CompatibilityPolicy::supports(protocol) && row && row->witness == witness &&
+                    OwnsLatestIngress(protocol, LatestLoginState::Forwarded),
+                "the route must identify the adapter's actual publication family");
+        require(ClassifyMixedNativeProtocol(protocol) == Kind::CheckedPrototype &&
+                    RequiredMixedNativeLane(protocol) == expected,
+                "translated protocols require their own transport");
+        require(UsesWitnessedMixedExternalRegistry(protocol) ==
+                    (UsesP944ItemBinding(protocol) && !packet_adapters::P121EmbedsItemRegistry(protocol)),
+                "only P944-family external registries share the registry and recipe tickets");
+        for (const auto lane : {Lane::Other, Lane::RakNet, Lane::NetherNet}) {
+            for (const bool primary : {false, true}) {
+                require(AllowsMixedNativeLane(false, protocol, lane, primary),
+                        "the disabled slice does not change existing admission policy");
+                require(AllowsMixedNativeLane(true, protocol, lane, primary) ==
+                            (primary && lane == expected),
+                        "only a primary client on the required transport may enter");
+                require(AllowsMixedNativeLane(true, 2225, lane, primary), "native admission remains BDS-owned");
+            }
+        }
+    };
+    for (const int protocol : kRakProtocols) {
+        switch (protocol) {
+        case 975: check(protocol, Lane::RakNet, Witness::P975Inventory); break;
+        case 1001: check(protocol, Lane::RakNet, Witness::P1001StartGame); break;
+        case 2168: check(protocol, Lane::RakNet, Witness::P2168World); break;
+        case 2193: check(protocol, Lane::RakNet, Witness::JoiningWorld); break;
+        default: check(protocol, Lane::RakNet, protocol <= 766 ? Witness::EmbeddedRegistry : Witness::ExternalRegistry);
+        }
+    }
+    check(2259, Lane::NetherNet, Witness::ModernBootstrap);
+    require(ClassifyMixedNativeProtocol(2225) == Kind::BdsOwned && !FindMixedNativeRoute(2225) &&
+                AllowsMixedNativeLane(true, 2225, Lane::Other, false),
+            "BDS-owned native clients bypass the translated prototype, including native subclients");
+    for (const int protocol : {-1, 0, 820, 899, 2194, 2258, 2260, 9999}) {
+        require(ClassifyMixedNativeProtocol(protocol) == Kind::Unknown && !FindMixedNativeRoute(protocol) &&
+                    !RequiredMixedNativeLane(protocol) && !CompatibilityPolicy::supports(protocol),
+                "unknown or adjacent protocols cannot be inferred as a guarded translated route");
+    }
+}
+
+void checkMixedNativeLaneOwnership(int rakProtocol, int replacementProtocol) {
+    using Lane = MixedNativeLane;
+    using Removal = IngressGenerationRemoval;
+    using Phase = LatestLoginState;
+    using Selection = FixtureConnections::Selection;
+    FixtureConnections ingress;
+    SessionMap<std::string> sessions;
+    const SessionMap<std::string>::TimePoint now{};
+    // Identical fixture tokens and the same numeric native identifier still
+    // belong to different transport namespaces in one ingress/session ledger.
+    const SessionIdentity rak{"raknet:42", "first-token"};
+    const SessionIdentity nether{"nethernet:0:42", "first-token"};
+    const auto rakPeer = std::make_shared<FixturePeer>();
+    const auto netherPeer = std::make_shared<FixturePeer>();
+
+    const auto bind = [&](int protocol, Lane lane, bool primary, const SessionIdentity& identity,
+                          const std::shared_ptr<FixturePeer>& peer) -> std::optional<Selection> {
+        if (!AllowsMixedNativeLane(true, protocol, lane, primary)) return std::nullopt;
+        const auto seq = ingress.bind(peer, {{}, identity, 0, protocol, Phase::AwaitingLogin, {}, lane});
+        require(seq.has_value(), "validated native peer must receive a generation");
+        require(sessions.begin(identity.ownerKey, protocol, identity.connectionToken, now) ==
+                    SessionInsertResult::Inserted, "only validated peers enter the shared session map");
+        return Selection{protocol, *seq, peer, identity};
+    };
+    require(!bind(rakProtocol, Lane::NetherNet, true, rak, rakPeer) &&
+                !bind(rakProtocol, Lane::RakNet, false, rak, rakPeer) &&
+                !bind(2259, Lane::RakNet, true, nether, netherPeer) &&
+                !bind(2259, Lane::NetherNet, false, nether, netherPeer) &&
+                !ingress.findPeer(rakPeer.get()) && !ingress.findPeer(netherPeer.get()) && sessions.size() == 0,
+            "wrong lanes and subclients must not populate either ledger in the fixture");
+
+    const auto firstRak = bind(rakProtocol, Lane::RakNet, true, rak, rakPeer);
+    const auto firstNether = bind(2259, Lane::NetherNet, true, nether, netherPeer);
+    require(firstRak && firstNether && firstRak->sequence != firstNether->sequence &&
+                ingress.findUnique(*firstRak) && ingress.findUnique(*firstNether) &&
+                sessions.size() == 2 && sessions.pendingCount() == 2,
+            "both real policy lanes can coexist as independently pending fixtures");
+
+    const auto forwarded = [&](const Selection& selected, Lane lane, bool primary) {
+        auto* record = ingress.findUnique(selected);
+        if (!record || record->loginState != Phase::AwaitingLogin || record->lane != lane ||
+            !AllowsMixedNativeLane(true, selected.protocol, lane, primary)) return false;
+        const auto& id = selected.connection_identity;
+        if (!sessions.markLoginForwarded(id.ownerKey, id.connectionToken, selected.protocol, now)) return false;
+        record->loginState = Phase::Forwarded;
+        return true;
+    };
+    const auto nativeAccepted = [&](const Selection& selected) {
+        const auto* record = ingress.findUnique(selected);
+        if (!record || record->loginState != Phase::Forwarded) return false;
+        const auto& id = selected.connection_identity;
+        return sessions.markAuthenticated(id.ownerKey, id.connectionToken, now);
+    };
+    const auto authenticated = [&](const Selection& selected) {
+        const auto& id = selected.connection_identity;
+        return sessions.isAuthenticated(id.ownerKey, id.connectionToken, selected.protocol, now);
+    };
+
+    auto crossed = *firstRak;
+    crossed.peer = netherPeer;
+    require(!forwarded(crossed, Lane::RakNet, true) &&
+                !forwarded(*firstRak, Lane::NetherNet, true) &&
+                !forwarded(*firstNether, Lane::NetherNet, false) &&
+                !nativeAccepted(*firstRak) && !nativeAccepted(*firstNether),
+            "an exact generation on the correct transport is required before native handoff");
+    require(forwarded(*firstRak, Lane::RakNet, true) &&
+                forwarded(*firstNether, Lane::NetherNet, true) &&
+                !authenticated(*firstRak) && !authenticated(*firstNether),
+            "legal ingress and a forwarded login are not native authorization");
+    require(nativeAccepted(*firstRak) && authenticated(*firstRak) && !authenticated(*firstNether) &&
+                sessions.pendingCount() == 1,
+            "one native success must not authenticate another transport's player");
+    require(nativeAccepted(*firstNether) && authenticated(*firstNether), "each lane needs its own native acceptance");
+
+    // A replacement may reach NetworkSettings before the first peer expires.
+    // Admission sees the collision before acquiring a session for the new peer.
+    for (const auto* incumbent : {&*firstNether, &*firstRak}) {
+        auto duplicate = std::make_shared<FixturePeer>();
+        const auto& id = incumbent->connection_identity;
+        const auto lane = ingress.findUnique(*incumbent)->lane;
+        const auto seq = ingress.bind(duplicate, {{}, id, 0, incumbent->protocol, Phase::None, {}, lane});
+        require(seq && ingress.findIdentity(id).status == IngressIdentityStatus::Collision &&
+                    !ingress.findUnique(*incumbent), "overlapping generations must block ambiguous routing");
+        const Selection rejected{incumbent->protocol, *seq, duplicate, id};
+        auto* record = ingress.findExact(rejected);
+        require(record && record->loginState == Phase::None, "duplicate must not acquire the existing session");
+        FixtureConnections::rejectLogin(*record, sessions);
+        FixtureConnections::rejectLogin(*record, sessions);
+        require(record->loginState == Phase::Closing && ingress.eraseExact(rejected) == Removal::IdentityRetained &&
+                    ingress.findUnique(*incumbent) && authenticated(*firstRak) && authenticated(*firstNether) &&
+                    sessions.size() == 2, "rejecting an unadmitted peer closed an authenticated session");
+    }
+
+    const auto close = [&](const Selection& selected) {
+        if (ingress.eraseExact(selected) != Removal::LastIdentityBinding) return false;
+        const auto& id = selected.connection_identity;
+        return sessions.erase(id.ownerKey, id.connectionToken);
+    };
+    require(close(*firstRak) && ingress.findUnique(*firstNether) && authenticated(*firstNether),
+            "closing one lane cannot retire the other lane");
+    const auto replacement = bind(replacementProtocol, Lane::RakNet, true,
+                                  {rak.ownerKey, "new-token"}, rakPeer);
+    require(replacement && replacement->sequence > firstRak->sequence &&
+                !close(*firstRak) && !nativeAccepted(*firstRak) && !authenticated(*replacement) &&
+                ingress.findUnique(*replacement) && ingress.findUnique(*firstNether) &&
+                authenticated(*firstNether) && sessions.size() == 2,
+            "late close or authorization cannot cross a reused peer address or another lane");
+    require(forwarded(*replacement, Lane::RakNet, true) && nativeAccepted(*replacement) &&
+                authenticated(*replacement) && close(*firstNether) && authenticated(*replacement),
+            "new generation and other transport tear down independently");
+    // Reuse even the peer handle and token so that only the generation can reject the late close.
+    const auto rejoined = bind(2259, Lane::NetherNet, true, nether, netherPeer);
+    require(rejoined && rejoined->sequence > replacement->sequence && !close(*firstNether) &&
+                !authenticated(*rejoined) && forwarded(*rejoined, Lane::NetherNet, true) &&
+                nativeAccepted(*rejoined) && authenticated(*rejoined) && authenticated(*replacement),
+            "NetherNet must authenticate again while the replacement RakNet peer remains online");
+    FixtureConnections::rejectLogin(*ingress.findUnique(*rejoined), sessions);
+    require(!authenticated(*rejoined) && authenticated(*replacement) && close(*rejoined) && close(*replacement) &&
+                sessions.size() == 0, "rejecting an admitted login must close exactly the owned session");
+}
+
+void checkConcurrentRoutePairs() {
+    using Lane = MixedNativeLane;
+    using Phase = LatestLoginState;
+    using Selection = FixtureConnections::Selection;
+    struct Endpoint { int protocol; Lane lane; };
+    std::vector<Endpoint> endpoints{{2225, Lane::RakNet}, {2225, Lane::NetherNet}, {2259, Lane::NetherNet}};
+    for (const int protocol : kRakProtocols) endpoints.push_back({protocol, Lane::RakNet});
+    for (const auto first : endpoints) for (const auto second : endpoints) {
+        FixtureConnections ingress;
+        const auto bind = [&](Endpoint endpoint, const char* number, const char* token,
+                              std::shared_ptr<FixturePeer> peer) {
+            const auto [protocol, lane] = endpoint;
+            const SessionIdentity identity{
+                std::string(lane == Lane::RakNet ? "raknet:" : "nethernet:0:") + number, token};
+            const auto phase = protocol == 2225 ? Phase::None : Phase::Forwarded;
+            require(AllowsMixedNativeLane(true, protocol, lane, true), "expected endpoint rejected");
+            const auto sequence = ingress.bind(peer, {{}, identity, 0, protocol, phase, {}, lane});
+            require(sequence.has_value(), "each endpoint must bind independently");
+            return Selection{protocol, *sequence, peer, identity};
+        };
+        const auto left = bind(first, "1", "original", std::make_shared<FixturePeer>());
+        const auto right = bind(second, "2", "original", std::make_shared<FixturePeer>());
+        const auto retained = [&](Selection const& selected, Endpoint endpoint) {
+            const auto* row = ingress.findUnique(selected);
+            return row && row->lane == endpoint.lane && row->protocol == endpoint.protocol &&
+                   OwnsLatestIngress(row->protocol, row->loginState) == (endpoint.protocol != 2225);
+        };
+        auto crossed = left;
+        crossed.peer = right.peer;
+        require(retained(left, first) && retained(right, second) && !ingress.findExact(crossed),
+                "simultaneous recipients must resolve only to their own adapter or native path");
+        require(ingress.eraseExact(left) == IngressGenerationRemoval::LastIdentityBinding &&
+                    retained(right, second), "first departure must preserve the other recipient");
+        const auto again = bind(first, "1", "reconnected", left.peer);
+        require(again.sequence > right.sequence && !ingress.findExact(left) &&
+                    retained(again, first) && retained(right, second),
+                "reusing the peer after reconnect must invalidate only the old generation");
+    }
+}
+
+void checkSpawnedPlayerBinding() {
+    struct Player { std::uint64_t runtime_id; };
+    struct Visit {
+        bool spawnForwarded;
+        bool startGameForwarded;
+        std::uint64_t startGameRuntimeId;
+        std::optional<Player> authenticated_player;
+    };
+    Visit visit{true, true, 123, {}};
+    require(!HasMatchingSpawnedPlayer(visit), "UI requires a primary player");
+    visit.authenticated_player = Player{123};
+    require(HasMatchingSpawnedPlayer(visit), "authenticated and spawned UI recipient");
+    const auto snapshot = visit;
+    visit.authenticated_player = Player{124};
+    require(!HasMatchingSpawnedPlayer(visit) && HasMatchingSpawnedPlayer(snapshot),
+            "an older UI conversion must recheck its current player");
+    require(!HasMatchingSpawnedPlayer(Visit{false, true, 123, Player{123}}) &&
+            !HasMatchingSpawnedPlayer(Visit{true, false, 123, Player{123}}) &&
+            !HasMatchingSpawnedPlayer(Visit{true, true, 0, Player{0}}),
+            "spawn and announcement must both identify a nonzero player");
+}
+
+void checkNativeBroadcastRecipients() {
+    using Selection = FixtureConnections::Selection;
+    FixtureConnections ingress;
+    const auto capture = [&](const Selection& route, const std::shared_ptr<FixturePeer>& peer) {
+        return ingress.captureNativeBroadcast(route, peer, 2225);
+    };
+    const auto guest = std::make_shared<FixturePeer>();
+    const auto resident = std::make_shared<FixturePeer>();
+    const auto alias = std::shared_ptr<FixturePeer>(guest.get(), [](FixturePeer*) {});
+    const Selection drift{0, 0, {}, {"nethernet:0:1", "ice-b"}};
+    const auto unbound = capture(drift, guest);
+    require(unbound.matches(capture(drift, guest)) && !capture(drift, {}).matches({}) &&
+                !capture(drift, alias).matches(unbound) && !capture(drift, resident).matches(unbound),
+            "a native-only broadcast must pin a live peer and its shared owner even before binding");
+
+    const SessionIdentity rak{"raknet:2", "endpoint#3"};
+    const SessionIdentity nether{"nethernet:0:1", "ice-a"};
+    const auto stay = ingress.bind(resident, {{}, rak, 0, 2225});
+    const auto join = ingress.bind(guest, {{}, nether, 0, 2225});
+    require(stay && join, "native broadcast fixtures did not bind");
+    const Selection rakRoute{2225, *stay, {}, rak};
+    const Selection guestRoute{2225, *join, {}, nether};
+    const auto original = capture(drift, guest);
+    const auto survivor = capture(rakRoute, resident);
+    require(original.matches(capture(guestRoute, guest)) && !original.matches(unbound) &&
+                !capture(drift, alias).peer && !capture(rakRoute, guest).peer &&
+                !capture({0, 0, {}, {"raknet:2", "different"}}, resident).peer &&
+                !capture({0, 0, {}, {"nethernet:0:3", "ice-b"}}, guest).peer,
+            "an ICE change may preserve only the same canonical peer and owner");
+
+    const auto concurrent = std::make_shared<FixturePeer>();
+    const auto occupied = ingress.bind(concurrent, {{}, drift.connection_identity, 0, 2259, LatestLoginState::Forwarded});
+    require(occupied && !capture(drift, guest).peer && !capture(drift, concurrent).peer &&
+                capture(guestRoute, guest).matches(original) && capture(rakRoute, resident).matches(survivor),
+            "a translated peer claiming the outbound token during roster projection invalidates the fallback only");
+    require(ingress.eraseExact({2259, *occupied, concurrent, drift.connection_identity}) ==
+                IngressGenerationRemoval::LastIdentityBinding &&
+                capture(drift, guest).matches(original) && !capture(drift, concurrent).matches(original),
+            "the original recipient must still own the peer after a conflicting token is retired");
+
+    require(ingress.eraseExact({2225, *join, guest, nether}) == IngressGenerationRemoval::LastIdentityBinding,
+            "guest did not retire");
+    require(!capture(guestRoute, guest).peer && !capture(drift, guest).matches(original),
+            "teardown cannot downgrade a captured generation into an unbound broadcast");
+    const auto rejoin = ingress.bind(guest, {{}, nether, 0, 2225});
+    require(rejoin && !capture(guestRoute, guest).peer && !capture(drift, guest).matches(original) &&
+                capture(rakRoute, resident).matches(survivor),
+            "reentry on the same peer must invalidate only the old recipient");
+    const auto duplicate = std::make_shared<FixturePeer>();
+    require(ingress.bind(duplicate, {{}, nether, 0, 2225}) && !capture(drift, guest).peer &&
+                !capture({2225, *rejoin, {}, nether}, guest).peer, "ambiguous native recipient");
+    const auto translated = std::make_shared<FixturePeer>();
+    require(ingress.bind(translated, {{}, {"nethernet:0:4", "old"}, 0, 2259, LatestLoginState::Forwarded}) &&
+                !capture({0, 0, {}, {"nethernet:0:4", "new"}}, translated).peer,
+            "endpoint drift must never bypass the 2259 adapter");
+}
 
 void checkIngressOwnership() {
     using Identity = IngressIdentityStatus;
@@ -243,6 +537,13 @@ void checkLegacyMinecartIdentity() {
 } // namespace
 
 void runConnectionProtocolRoutesTests() {
+    checkMixedNativeLanePolicy();
+    checkConcurrentRoutePairs();
+    checkSpawnedPlayerBinding();
+    checkNativeBroadcastRecipients();
+    for (const int protocol : kRakProtocols)
+        for (const int replacement : kRakProtocols)
+            checkMixedNativeLaneOwnership(protocol, replacement);
     checkIngressOwnership();
     checkIngressCapacity();
     checkExpiredIngressRetirement();

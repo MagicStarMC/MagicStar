@@ -5,6 +5,7 @@
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/Common/LegacyOffhandFeedback.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ServerNotifications.h"
@@ -73,12 +74,13 @@ void native::SendP1001Packet(
             const auto status = packet_adapters::PrepareP1001Notification(
                 wireId, stream.mBuffer, target, [](std::int16_t item) -> std::optional<std::int16_t> {
                     return native::ResolveNumericItem(item, 0) ? std::optional{item} : std::nullopt;
-                }, [](std::string_view name) { return native::ResolveNamedItem(name, 0).has_value(); });
+                }, [](std::string_view name) { return native::ResolveNamedItem(name, 0).has_value(); },
+                selected.recipientRuntimeId);
             if (!current()) return;
             if (status == Status::Converted || status == Status::Preserved) {
                 packet_adapters::P1001BodyPacket validated(packet, status == Status::Converted
                     ? std::move(target) : std::move(stream.mBuffer));
-                origin(source, validated, recipientSubId);
+                (void)origin.sendCurrent(plugin, source, validated, recipientSubId, selected);
             } else {
                 observation.note(plugin.getSelf(), 1001, wireId, status == Status::Omitted
                     ? "notification_omitted" : "notification_rejected");
@@ -108,7 +110,8 @@ void native::SendP1001Packet(
         && id != MinecraftPacketIds::SetActorData && id != MinecraftPacketIds::AddActor
         && id != MinecraftPacketIds::AddItemActor
         && id != MinecraftPacketIds::MoveDeltaActor) {
-        if (plugin.IsLatestConnectionCurrent(source, selected)) origin(source, packet, recipientSubId);
+        if (plugin.IsLatestConnectionCurrent(source, selected))
+            (void)origin.sendCurrent(plugin, source, packet, recipientSubId, selected);
         return;
     }
     std::optional<packet_adapters::P1001BodyPacket> converted;
@@ -140,7 +143,7 @@ void native::SendP1001Packet(
                 current = plugin.IsLatestConnectionCurrent(source, selected);
             } catch (...) {}
             if (!current) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
-            origin(source, group, recipientSubId);
+            if (!origin.sendCurrent(plugin, source, group, recipientSubId, selected)) return;
         }
         return;
     }
@@ -173,6 +176,7 @@ void native::SendP1001Packet(
                 success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::AddItemActor) {
                 auto conversion = packet_adapters::convertP2225AddItemActorToP1001(stream.mBuffer, target);
+                omitted = conversion == packet_adapters::P2225ActorDataConversionStatus::Omitted;
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225ActorDataConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::SetActorData) {
@@ -211,14 +215,23 @@ void native::SendP1001Packet(
                 success = conversion == packet_adapters::SoundConversionStatus::Converted;
                 omitted = conversion == packet_adapters::SoundConversionStatus::Omitted;
             } else if (id == MinecraftPacketIds::Animate) {
-                auto conversion = packet_adapters::convertP2225AnimateToP1001(stream.mBuffer, target);
+                auto conversion = packet_adapters::ProjectP2225LegacyAnimate(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::AnimateConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::PlayerEquipment) {
-                auto conversion = packet_adapters::convertP2225MobEquipmentToP1001(stream.mBuffer, target);
+                auto conversion = packet_adapters::convertP2225MobEquipmentToP1001(
+                    stream.mBuffer, target, selected.recipientRuntimeId);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
             } else if (id == MinecraftPacketIds::InventoryTransaction) {
+                if (recipientSubId == SubClientId::PrimaryClient && packet.mSenderSubId == SubClientId::PrimaryClient &&
+                    packet_adapters::OmitLegacyOffhandShieldFeedback(
+                        selected.protocol, selected.recipientRuntimeId, stream.mBuffer, native::ResolveNumericItem)) {
+                    static native::LegacyPacketObservation observation;
+                    if (plugin.IsLatestConnectionCurrent(source, selected))
+                        observation.note(plugin.getSelf(), selected.protocol, wireId, "offhand_shield_feedback_omitted");
+                    return;
+                }
                 auto conversion = packet_adapters::convertP2225InventoryTransactionToP1001(stream.mBuffer, target);
                 status = static_cast<int>(conversion);
                 success = conversion == packet_adapters::P2225InventoryConversionStatus::Converted;
@@ -284,7 +297,7 @@ void native::SendP1001Packet(
     } catch (...) { converted.reset(); omitted = false; }
     if (omitted) { return; }
     if (!converted) { plugin.rejectLatestStartGame(source, recipientSubId, selected); return; }
-    origin(source, *converted, recipientSubId);
+    if (!origin.sendCurrent(plugin, source, *converted, recipientSubId, selected)) return;
     if (id == MinecraftPacketIds::ResourcePacksInfo || id == MinecraftPacketIds::ResourcePackStack) {
         plugin.getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}", static_cast<int>(id));
     }

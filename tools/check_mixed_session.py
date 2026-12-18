@@ -12,6 +12,8 @@ both clients in the world until level-tick.mcstats appears. Verify with --tick.
 For --block X Y Z, make a controlled block change after the 2/2 list reply
 and before either client leaves. This check reports submissions to both
 protocols independently of --tick and provides no client rendering evidence.
+Use --dual-transport for the separate two-slot mixed_players rehearsal.
+It requires a same-level sample and distinct native transports, not inventory exchanges.
 """
 
 import argparse
@@ -36,6 +38,11 @@ def require(condition, reason):
 PREFIX = re.compile(r"\d{2}:\d{2}:\d{2}\.\d{3} IFO \[(Server|MagicStar)\] (.*)")
 SEQ = r"([1-9][0-9]*)"
 PROTOCOL = r"([0-9]+)"
+LANE_PROTOCOLS = {
+    "0": {"685", "686", "712", "729", "748", "766", "776", "786", "800", "818", "819",
+          "827", "844", "859", "860", "898", "924", "944", "975", "1001", "2168", "2193", "2225"},
+    "3": {"2225", "2259"},
+}
 XUID = r"([1-9][0-9]{0,19})"
 PFID = r"([a-fA-F0-9]{1,16})"
 REQUEST_ID = r"(-[1-9][0-9]*)"
@@ -54,7 +61,13 @@ NATIVE = (
     ("Stopping server", r"\.\.\.", "stop"),
 )
 PLUGIN = (
-    ("MagicStar ingress status=bind ", rf"sequence={SEQ} protocol={PROTOCOL} transport=0", "bind"),
+    ("MagicStar world_encryption ", rf"sequence={SEQ} protocol={PROTOCOL} transport=([03]) "
+     r"bedrock=(active|inactive|absent)", "encryption"),
+    ("MagicStar ingress status=bind ", rf"sequence={SEQ} protocol={PROTOCOL} transport=([03])", "bind"),
+    ("MagicStar mixed_players ", rf"tick={SEQ} raknet_sequence={SEQ} raknet_protocol={PROTOCOL} "
+     rf"nethernet_sequence={SEQ} nethernet_protocol={PROTOCOL}", "pair"),
+    ("MagicStar same_transport_players ", rf"tick={SEQ} transport=([03]) first_sequence={SEQ} "
+     rf"first_protocol={PROTOCOL} second_sequence={SEQ} second_protocol={PROTOCOL}", "same_pair"),
     ("MagicStar ingress status=close ", rf"sequence={SEQ}", "close"),
     ("MagicStar latest_login stage=native_forward ",
      rf"sequence={SEQ} protocol={PROTOCOL} native_protocol=2225", "handoff"),
@@ -104,8 +117,7 @@ def events(lines):
                 break
 
 
-def authenticated_window(lines, receipt):
-    records = list(events(lines))
+def two_player_run(records, receipt):
     require(isinstance(receipt, dict), "invalid_receipt")
     require(not ({"error", "finalVerificationError"} & receipt.keys()) and
             all(receipt.get(field) is True for field in (
@@ -117,9 +129,20 @@ def authenticated_window(lines, receipt):
             type(receipt.get("allowlistEntries")) is int and receipt["allowlistEntries"] >= 2,
             "fixture_does_not_admit_two_accounts")
     timeline = [(n, kind, values) for n, kind, values in records
-                if kind not in {"request", "response", "list", "close"}]
-    expected = ("session properties ready bind handoff connect spawn bind handoff connect spawn "
-                "leave leave stop quit").split()
+                if kind not in {"request", "response", "list", "close", "pair", "same_pair", "encryption"}]
+    bindings = [values for _, kind, values in timeline if kind == "bind"]
+    require(len(bindings) == 2 and bindings[0][0] != bindings[1][0] and
+            all(int(seq) < 2**64 for seq, _, _ in bindings), "wrong_or_reused_binding")
+    expected = ["session", "properties", "ready"]
+    clients = []
+    for _, protocol, _ in bindings:
+        start = len(expected)
+        expected.append("bind")
+        if protocol != "2225":
+            expected.append("handoff")
+        expected.extend(("connect", "spawn"))
+        clients.append(timeline[start:len(expected)])
+    expected.extend(("leave", "leave", "stop", "quit"))
     require([kind for _, kind, _ in timeline] == expected, "incomplete_or_ambiguous_lifecycle")
     props = json.loads(timeline[1][2][0])
     ports = receipt.get("ports")
@@ -128,25 +151,36 @@ def authenticated_window(lines, receipt):
             isinstance(ports, list) and len(ports) == 2 and
             [props.get("server-port"), props.get("server-portv6")] == [str(p) for p in ports] and
             props.get("online-mode") == "true" and
-            props.get("allow-list") == "true" and props.get("transport") == "raknet" and
+            props.get("allow-list") == "true" and props.get("transport") in ("raknet", "nethernet") and
             props.get("max-players") == str(receipt["maxPlayers"]), "native_settings_mismatch")
-    first, second = timeline[3:7], timeline[7:11]
-    seq_protocol = [client[0][2] for client in (first, second)]
-    require({protocol for _, protocol in seq_protocol} == {"2168", "2193"} and
-            seq_protocol[0][0] != seq_protocol[1][0], "wrong_or_reused_binding")
+    first, second = clients
+    # Match departures by native identity. Either player may leave first in
+    # transport rehearsals, while inventory windows require a specific order.
+    departures = {values[0]: (n, kind, values) for n, kind, values in timeline[-4:-2]}
+    leaves = []
+    seq_protocol = [(seq, protocol) for seq, protocol, _ in bindings]
     accounts = []
-    for client, leave in zip((first, second), timeline[11:13]):
-        bind, handoff, connect, spawn = client
-        require(bind[2] == handoff[2], "handoff_mismatch")
+    for client in clients:
+        bind, *handoffs, connect, spawn = client
+        if handoffs:
+            require(bind[2][:2] == handoffs[0][2], "handoff_mismatch")
         xuid, pfid = spawn[2]
+        require(xuid in departures, "native_identity_mismatch")
+        leave = departures[xuid]
+        leaves.append(leave)
         account = int(xuid), int(pfid, 16)
         require(account[0] < 2**64 and account[1] != 0 and connect[2] == (xuid,) and
                 leave[2][0] == xuid and int(leave[2][1], 16) == account[1], "native_identity_mismatch")
         accounts.append(account)
     require(all(a != b for a, b in zip(*accounts)), "same_native_identity")
-    require(all(receipt.get(field) == 2 for field in ("nativeConnections", "nativeSpawns", "nativeDisconnects")) and
-            receipt.get("nativeLoginHandoffs") ==
-            [{"sequence": int(seq), "protocol": int(protocol)} for seq, protocol in seq_protocol],
+    handoffs = receipt.get("nativeLoginHandoffs")
+    require(all(type(receipt.get(field)) is int and receipt[field] == 2
+                for field in ("nativeConnections", "nativeSpawns", "nativeDisconnects")) and
+            isinstance(handoffs, list) and
+            all(isinstance(h, dict) and type(h.get("sequence")) is int and type(h.get("protocol")) is int
+                for h in handoffs) and handoffs ==
+            [{"sequence": int(seq), "protocol": int(protocol)} for seq, protocol in seq_protocol
+             if protocol != "2225"],
             "receipt_lifecycle_mismatch")
     closes = {}
     for n, kind, values in records:
@@ -155,6 +189,59 @@ def authenticated_window(lines, receipt):
             require(seq in {s for s, _ in seq_protocol} and seq not in closes, "unexpected_close")
             closes[seq] = n
 
+    return props, bindings, first, second, leaves, closes
+
+
+def verify_transport_pair(lines, receipt, sample_kind):
+    records = list(events(lines))
+    props, bindings, first, second, leaves, closes = two_player_run(records, receipt)
+    require(props["max-players"] == "2" and receipt["allowlistEntries"] == 2, "expected_two_slots")
+    lanes = {lane: (seq, protocol) for seq, protocol, lane in bindings}
+    require(all(p in LANE_PROTOCOLS[lane] for _, p, lane in bindings), "unexpected_transport_protocol")
+    if sample_kind == "pair":
+        require(lanes.keys() == {"0", "3"}, "expected_distinct_transports")
+        rak, nether = lanes["0"], lanes["3"]
+        expected = rak + nether
+        detail = {"raknet": int(rak[1]), "nethernet": int(nether[1])}
+    else:
+        require(len(lanes) == 1, "expected_same_transport")
+        left, right = sorted(bindings, key=lambda row: int(row[0]))
+        expected = (left[2],) + left[:2] + right[:2]
+        detail = {"transport": int(left[2]), "protocols": [int(left[1]), int(right[1])]}
+    start, end = second[-1][0], min([leaves[0][0], leaves[1][0], *closes.values()])
+    last_tick = snapshot = sample = 0
+    encryption = {}
+    for n, kind, values in records:
+        if kind == "encryption":
+            identity, state = values[:3], values[3]
+            require(identity in bindings and identity not in encryption, "unexpected_encryption_binding")
+            client = (first, second)[bindings.index(identity)]
+            require(client[-2][0] < n < min(client[-1][0], closes.get(identity[0], n + 1)),
+                    "stale_encryption_observation")
+            encryption[identity] = state
+        if kind in {"pair", "same_pair"}:
+            tick = int(values[0])
+            require(kind == sample_kind and start < n < end and values[1:] == expected and
+                    last_tick < tick < 2**64 and tick % 20 == 0, "stale_or_ambiguous_pair")
+            last_tick, sample = tick, n
+        if kind == "list" and start < n < end and values == ("2", "2"):
+            snapshot = n
+    require(snapshot and sample, "missing_concurrent_transport_observation")
+    detail["bedrock_encryption_in_join_order"] = [encryption.get(row, "unobserved") for row in bindings]
+    return {"status": "verified", "scope": "same_level_initialized_transport_pair",
+            **detail,
+            "two_online_log_line": snapshot, "pair_log_line": sample}
+
+
+def authenticated_window(lines, receipt):
+    records = list(events(lines))
+    props, bindings, first, second, leaves, closes = two_player_run(records, receipt)
+    require(leaves[0][0] < leaves[1][0], "unexpected_inventory_departure_order")
+    require(props["transport"] == "raknet" and all(lane == "0" for _, _, lane in bindings) and
+            not any(kind == "pair" for _, kind, _ in records), "expected_raknet_only")
+    seq_protocol = [(seq, protocol) for seq, protocol, _ in bindings]
+    require({protocol for _, protocol in seq_protocol} == {"2168", "2193"}, "wrong_or_reused_binding")
+
     for n, kind, values in records:
         if kind not in {"request", "response"}:
             continue
@@ -162,13 +249,13 @@ def authenticated_window(lines, receipt):
         require((seq, protocol) in seq_protocol, "unexpected_inventory_binding")
         index = seq_protocol.index((seq, protocol))
         start = (first, second)[index][1][0]
-        end = timeline[11 + index][0]
+        end = leaves[index][0]
         require(start < n < min(end, closes.get(seq, end)), "stale_inventory_observation")
 
     # Each proof is obtained while exactly one native account is present.
     # No cross-logger timestamp or display-name matching is involved.
     for (seq, protocol), (start, end) in zip(seq_protocol, (
-        (first[-1][0], second[0][0]), (timeline[11][0], timeline[12][0]),
+        (first[-1][0], second[0][0]), (leaves[0][0], leaves[1][0]),
     )):
         requests = set()
         witnessed = False
@@ -182,7 +269,7 @@ def authenticated_window(lines, receipt):
             elif request_id in requests:
                 witnessed = True
         require(witnessed, "missing_authenticated_singleton_exchange")
-    window_end = min([timeline[11][0], *closes.values()])
+    window_end = min([leaves[0][0], *closes.values()])
     for n, kind, values in records:
         if kind == "list" and second[-1][0] < n < window_end and values == ("2", props["max-players"]):
             return second[-1][0], n, window_end
@@ -280,12 +367,18 @@ def verify_tick(run, receipt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run", type=Path)
+    parser.add_argument("--require-bedrock-encryption", action="store_true",
+                        help="require active Bedrock encryption on both observed player connections")
     evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument('--dual-transport', action='store_true', help='require a same-level RakNet and NetherNet pair')
+    evidence.add_argument('--same-transport', action='store_true', help='require two initialized players on the same transport')
     evidence.add_argument('--tick', action='store_true', help='require a native tick capture inside the 2/2 window')
     evidence.add_argument('--block', nargs=3, type=int, metavar=('X', 'Y', 'Z'),
                           help='require a mixed UpdateBlock submission at these coordinates after the 2/2 list')
     args = parser.parse_args()
     try:
+        require(not args.require_bedrock_encryption or args.dual_transport or args.same_transport,
+                "encryption_requires_transport_pair")
         run = args.run.resolve()
         receipt = json.loads((run / "server-receipt.json").read_text(encoding="utf-8-sig"))
         require(isinstance(receipt, dict) and isinstance(receipt.get("run"), str) and
@@ -294,7 +387,12 @@ def main():
             report = verify_tick(run, receipt)
         else:
             with (run / "live.log").open(encoding="utf-8-sig") as log:
-                if args.block is None:
+                if args.dual_transport or args.same_transport:
+                    report = verify_transport_pair(log, receipt, "pair" if args.dual_transport else "same_pair")
+                    if args.require_bedrock_encryption:
+                        require(report["bedrock_encryption_in_join_order"] == ["active", "active"],
+                                "both_connections_must_be_encrypted")
+                elif args.block is None:
                     report = verify(log, receipt)
                 else:
                     report = verify_block(log, receipt, tuple(args.block))

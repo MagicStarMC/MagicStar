@@ -162,6 +162,9 @@ struct P2168PreparedIngress {
       return {valid ? Commit::CurrentPlayer : Commit::Unaccepted, {}};
     }
     case 33:
+      // A client may open inventory while PlayerConnect is still being published.
+      return {primary && player.runtimeId && player.boundUuid && ValidatePlayerInteract(body, *player.runtimeId)
+                  ? Commit::BoundPlayer : Commit::Discard, {}};
     case 321:
       if (!primary) return {};
       [[fallthrough]];

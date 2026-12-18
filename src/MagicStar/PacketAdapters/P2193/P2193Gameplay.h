@@ -78,9 +78,8 @@ inline P2193InventoryStatus AppendP2193TransactionUse(
   if (variant == 2) use.hand = cursor.byte();
   if (!ReadTransactionItemAndVectors(cursor, variant, use)) return Status::Malformed;
   if (variant == 2 && !ReadTransactionUsePrediction(cursor, use)) return Status::Malformed;
-  const bool hasSlot = (use.slot >= 0 && use.slot <= 8) || (use.slot == -1 && use.item.item_id == 0);
   const bool hasFace = use.face <= 5 || use.face == 255;
-  if (!hasSlot || use.action < 0 ||
+  if (!use.hasValidSlot() || use.action < 0 ||
       use.action > (variant == 2 ? 3 : 1) ||
       (variant == 2 && (use.hand > 1 || use.trigger > 2 || (use.action != 1 && !hasFace))) ||
       (variant == 3 && !use.runtime_nonzero))
@@ -152,6 +151,8 @@ inline P2193InventoryStatus AppendP2193ItemInteraction(
   detail::PlayerAuthInputCursor cursor(body);
   const auto layout = detail::readP2225PlayerAuthInputPrefix(cursor);
   if (!layout) return Status::Malformed;
+  if (!detail::isP2225ClientMode(layout->inputMode, layout->playMode, layout->interactionModel))
+    return Status::Unsupported;
   const auto interaction = cursor.presence();
   if (!interaction) return Status::Malformed;
   std::string converted(body.substr(0, cursor.offset()));

@@ -90,6 +90,8 @@ struct P2225ItemInstanceNewView {
   std::string_view raw_bytes;
 };
 
+inline constexpr std::string_view kEmptyNetworkItem{"\0\0\0\0\0\0\0\0", 8};
+
 struct P2225ItemView {
   std::int32_t item_id = 0;
   std::uint16_t count = 0;

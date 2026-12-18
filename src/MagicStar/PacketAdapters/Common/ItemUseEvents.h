@@ -12,6 +12,7 @@ namespace magicstar::packet_adapters {
 
 namespace detail {
 
+inline constexpr std::uint8_t kHurtActorEvent = 2;
 inline constexpr std::uint8_t kFeedActorEvent = 57;
 
 struct ActorEventView {
@@ -39,7 +40,7 @@ struct ActorEventView {
 }
 
 template <typename ResolveItem>
-[[nodiscard]] inline std::optional<std::int32_t> ProjectFeedActorData(
+[[nodiscard]] inline std::optional<std::int32_t> ProjectPackedItemData(
     std::int32_t data, const ResolveItem& resolveItem) {
     if (data == 0) return 0;
     const auto packed = std::bit_cast<std::uint32_t>(data);
@@ -59,10 +60,14 @@ template <typename ResolveItem, typename ValidateSharedEvent>
     std::string_view body, std::string& output, ActorEventPosition position,
     const ResolveItem& resolveItem, const ValidateSharedEvent& validateShared) {
     const auto view = detail::ReadActorEvent(body);
-    if (!view || (position == ActorEventPosition::Omitted && view->hasPosition)) return false;
+    if (!view) return false;
+    // Older clients play Hurt at the actor. Its runtime and shared damage
+    // cause remain meaningful without the server's explicit effect location.
+    if (position == ActorEventPosition::Omitted && view->hasPosition && view->event != detail::kHurtActorEvent)
+        return false;
     std::string converted;
     if (view->event == detail::kFeedActorEvent) {
-        const auto data = detail::ProjectFeedActorData(view->data, resolveItem);
+        const auto data = detail::ProjectPackedItemData(view->data, resolveItem);
         if (!data) return false;
         const auto bits = std::bit_cast<std::uint32_t>(*data);
         converted.assign(body.substr(0, view->dataOffset));

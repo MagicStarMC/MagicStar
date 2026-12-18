@@ -71,10 +71,8 @@ inline auto LegacyTerrainProjector(int protocol) {
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225BlockUpdateToP121(
     int protocol, std::uint32_t packet_id, std::string_view body, std::string& output) {
   if (!P121ReadinessBit(protocol)) return P2225ChunkConversionStatus::Unsupported;
-  if (protocol <= 844)
-    return detail::ConvertBlockUpdate<detail::P924ChunkTarget, detail::SignedSubChunkUpdateCenter>(
-        packet_id, body, output, detail::LegacyTerrainProjector(protocol));
-  return ConvertP2225BlockUpdateToP924(packet_id, body, output);
+  return detail::ConvertBlockUpdate<detail::P924ChunkTarget>(
+      packet_id, body, output, detail::LegacyTerrainProjector(protocol));
 }
 
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertP2225LevelChunkToP121(

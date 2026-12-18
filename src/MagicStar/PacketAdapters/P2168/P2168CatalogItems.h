@@ -39,7 +39,7 @@ namespace detail {
 }
 
 [[nodiscard]] inline P2168CatalogReferenceStatus ClassifyP2168CatalogItem(
-    const P2225ItemView& item, const P2168ItemBinding& binding) {
+    const auto& item, const P2168ItemBinding& binding) {
   using Status = P2168CatalogReferenceStatus;
   // Only the Item envelope gives ID zero its empty-sentinel meaning. Plain
   // registry references in potion/container tuples still require advertisement.

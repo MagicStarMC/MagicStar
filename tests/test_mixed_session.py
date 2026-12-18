@@ -99,6 +99,23 @@ def block_submission(position=BLOCK_POSITION, *, broadcast=1, sequences=(1, 2), 
             f"sequence2168={seq2168} runtime2168={rt2168} sequence2193={seq2193} runtime2193={rt2193}")
 
 
+def dual_rehearsal(rak=898, nether=2259, nether_first=False):
+    first, second = (nether, rak) if nether_first else (rak, nether)
+    lines, receipt = rehearsal(first, second)
+    rak_seq, nether_seq = (2, 1) if nether_first else (1, 2)
+    nether_bind = 3 if nether_first else 9
+    lines[nether_bind] = lines[nether_bind].replace("transport=0", "transport=3")
+    if nether_first:
+        lines[1] = lines[1].replace('"transport": "raknet"', '"transport": "nethernet"')
+    lines.insert(14, "11:00:00.000 IFO [MagicStar] MagicStar mixed_players tick=120 "
+                 f"raknet_sequence={rak_seq} raknet_protocol={rak} "
+                 f"nethernet_sequence={nether_seq} nethernet_protocol={nether}")
+    lines = [line for line in lines if "inventory_observation" not in line and
+             not ("stage=native_forward" in line and " protocol=2225 " in line)]
+    receipt["nativeLoginHandoffs"] = [h for h in receipt["nativeLoginHandoffs"] if h["protocol"] != 2225]
+    return lines, receipt
+
+
 class MixedSessionTest(unittest.TestCase):
     def check(self, lines, receipt, verified=False):
         with TemporaryDirectory() as directory:
@@ -126,6 +143,125 @@ class MixedSessionTest(unittest.TestCase):
         for first, second in ((2168, 2193), (2193, 2168)):
             with self.subTest(first=first):
                 self.check(*rehearsal(first, second), verified=True)
+
+    def test_dual_transport_join_orders(self):
+        protocols = (685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844,
+                     859, 860, 898, 924, 944, 975, 1001, 2168, 2193, 2225)
+        for rak, nether in ((r, n) for r in protocols for n in (2225, 2259)):
+            for reverse in (False, True):
+                with self.subTest(rak=rak, nether=nether, reverse=reverse), TemporaryDirectory() as directory:
+                    lines, receipt = dual_rehearsal(rak, nether, reverse)
+                    run = Path(directory) / "two-clients"
+                    write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                    report = self.check_run(run, True, "--dual-transport")
+                    self.assertEqual((report["raknet"], report["nethernet"]), (rak, nether))
+                    self.assertEqual(report["scope"], "same_level_initialized_transport_pair")
+
+    def test_bedrock_encryption_is_scoped_to_one_join(self):
+        for scenario in ("valid", "wrong_lane", "duplicate", "late"):
+            with self.subTest(scenario=scenario), TemporaryDirectory() as directory:
+                lines, receipt = dual_rehearsal(898, 2259)
+                sample = ("11:00:00.000 IFO [MagicStar] MagicStar world_encryption "
+                          "sequence=1 protocol=898 transport=0 bedrock=active")
+                spawn = next(i for i, line in enumerate(lines) if "Player Spawned" in line)
+                if scenario == "wrong_lane":
+                    sample = sample.replace("transport=0", "transport=3")
+                lines.insert(spawn + int(scenario == "late"), sample)
+                if scenario == "duplicate":
+                    lines.insert(spawn, sample)
+                run = Path(directory) / "two-clients"
+                write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                report = self.check_run(run, scenario == "valid", "--dual-transport")
+                if scenario == "valid":
+                    self.assertEqual(report["bedrock_encryption_in_join_order"], ["active", "unobserved"])
+
+    def test_both_connections_require_active_encryption(self):
+        for state in ("active", "absent", "inactive", "missing", "early"):
+            with self.subTest(state=state), TemporaryDirectory() as directory:
+                lines, receipt = dual_rehearsal()
+                first, second = [i for i, line in enumerate(lines) if "Player Spawned" in line]
+                prefix = "11:00:00.000 IFO [MagicStar] MagicStar world_encryption "
+                if state != "missing":
+                    observed = "active" if state == "early" else state
+                    lines.insert(second - int(state == "early"), prefix +
+                                 f"sequence=2 protocol=2259 transport=3 bedrock={observed}")
+                lines.insert(first, prefix + "sequence=1 protocol=898 transport=0 bedrock=active")
+                run = Path(directory) / "two-clients"
+                write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                self.check_run(run, state == "active", "--dual-transport", "--require-bedrock-encryption")
+                if state == "active":
+                    self.check_run(run, False, "--require-bedrock-encryption")
+
+    def test_second_player_leaves_first(self):
+        for scenario in ("valid", "duplicate", "late_sample"):
+            with self.subTest(scenario=scenario), TemporaryDirectory() as directory:
+                lines, receipt = dual_rehearsal(898, 2259)
+                a, b = [i for i, line in enumerate(lines) if "Player disconnected" in line]
+                lines[a], lines[b] = lines[b], lines[a]
+                if scenario == "duplicate":
+                    lines[b] = lines[a]
+                if scenario == "late_sample":
+                    sample = next(i for i, line in enumerate(lines) if "mixed_players" in line)
+                    lines.insert(a, lines.pop(sample))
+                run = Path(directory) / "two-clients"
+                write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                self.check_run(run, scenario == "valid", "--dual-transport")
+
+    def test_same_transport_witnesses(self):
+        for a, b, lane, valid in ((685, 2193, 0, True), (2168, 2168, 0, True), (2225, 2259, 3, True),
+                                  (2259, 2193, 0, False), (685, 2259, 3, False)):
+            with self.subTest(a=a, b=b), TemporaryDirectory() as directory:
+                lines, receipt = dual_rehearsal(a, b)
+                lines = [line.replace("transport=3", f"transport={lane}").replace("transport=0", f"transport={lane}")
+                         for line in lines]
+                i = next(i for i, line in enumerate(lines) if "mixed_players" in line)
+                lines[i] = (f"11:00:00.000 IFO [MagicStar] MagicStar same_transport_players tick=120 transport={lane} "
+                            f"first_sequence=1 first_protocol={a} second_sequence=2 second_protocol={b}")
+                run = Path(directory) / "two-clients"
+                write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                self.check_run(run, valid, "--same-transport")
+                self.check_run(run, False, "--dual-transport")
+
+    def test_dual_transport_requires_same_live_generations(self):
+        for case in ("missing", "sequential", "wrong_peer", "wrong_protocol", "one_lane", "stale",
+                     "repeat_tick", "no_list", "unconfirmed", "offline", "same_account", "two_runs",
+                     "unqualified", "swapped_transports", "old_rehearsal"):
+            with self.subTest(case=case), TemporaryDirectory() as directory:
+                lines, receipt = dual_rehearsal()
+                i = next(i for i, line in enumerate(lines) if "mixed_players" in line)
+                if case == "missing":
+                    lines.pop(i)
+                elif case == "sequential":
+                    lines.insert(i + 1, lines.pop(i))
+                elif case == "wrong_peer":
+                    lines[i] = lines[i].replace("nethernet_sequence=2", "nethernet_sequence=1")
+                elif case == "wrong_protocol":
+                    lines[i] = lines[i].replace("raknet_protocol=898", "raknet_protocol=819")
+                elif case == "one_lane":
+                    lines = [line.replace("transport=3", "transport=0") for line in lines]
+                elif case == "stale":
+                    lines.insert(i, "11:00:00.000 IFO [MagicStar] MagicStar ingress status=close sequence=1")
+                elif case == "repeat_tick":
+                    lines.insert(i, lines[i])
+                elif case == "no_list":
+                    lines.pop(i - 1)
+                elif case == "unconfirmed":
+                    receipt["nativeLoginHandoffs"] = []
+                elif case == "offline":
+                    lines[1] = lines[1].replace('"online-mode": "true"', '"online-mode": "false"')
+                elif case == "same_account":
+                    lines = [line.replace("22222", "11111") for line in lines]
+                elif case == "two_runs":
+                    lines *= 2
+                elif case == "unqualified":
+                    lines, receipt = dual_rehearsal(2167, 2259)
+                elif case == "swapped_transports":
+                    lines, receipt = dual_rehearsal(2259, 2193)
+                elif case == "old_rehearsal":
+                    lines, receipt = rehearsal()
+                run = Path(directory) / "two-clients"
+                write_rehearsal(run, "\n".join(lines).encode(), receipt)
+                self.check_run(run, False, "--dual-transport")
 
     def test_failed_launcher_receipt(self):
         for fields in ({"success": False}, {"error": "unexpected exit"},

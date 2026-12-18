@@ -69,21 +69,25 @@ class P2225InventoryWriter {
   bool unsupported_ = false;
 };
 
+enum class P1001ItemUse { Authoritative, RemoteEquipment };
+
 inline void WriteP1001InventoryItem(const P2225ItemInstanceNewView& item,
-                                    P2225InventoryWriter& writer) {
+                                    P2225InventoryWriter& writer, P1001ItemUse use = P1001ItemUse::Authoritative) {
+  const auto mapped = item.block_network_id == 0
+                    ? std::optional<std::uint32_t>{0}
+                    : projectP2225BlockNetworkIdToP1001(item.block_network_id);
+  if (!mapped) {
+    if (use == P1001ItemUse::RemoteEquipment && item.item_id) writer.append(kEmptyNetworkItem);
+    else writer.unsupported();
+    return;
+  }
   writer.append(item.prefix_bytes);
   if (item.has_stack_network_id) {
     // The p1001 New grammar retains a zero tag before the signed network ID.
     writer.zero();
   }
   writer.append(item.stack_network_id_bytes);
-  auto mapped = item.block_network_id == 0
-                    ? std::optional<std::uint32_t>{0}
-                    : projectP2225BlockNetworkIdToP1001(item.block_network_id);
-  if (!mapped) {
-    writer.unsupported();
-  }
-  writer.var32(mapped.value_or(0));
+  writer.var32(*mapped);
   writer.append(item.user_data_bytes);
 }
 inline bool copyP2225InventoryItem(P2225InventoryCursor& cursor,
@@ -145,9 +149,7 @@ class P1001TransactionWriter {
 
  private:
   void WriteUse(const P2225TransactionUseView& use, std::int32_t maximum) {
-    if (use.action < 0 || use.action > maximum || use.slot < 0 ||
-        use.slot > 8 || use.hand != 0)
-      writer_.unsupported();
+    if (!use.fitsLegacyMainHand(maximum)) writer_.unsupported();
     writer_.append(use.prefix_bytes);
     WriteP1001InventoryItem(use.item, writer_);
     writer_.append(use.vector_bytes);
@@ -157,12 +159,14 @@ class P1001TransactionWriter {
 }  // namespace detail
 
 [[nodiscard]] inline P2225InventoryConversionStatus
-convertP2225MobEquipmentToP1001(std::string_view body, std::string& output) {
+convertP2225MobEquipmentToP1001(std::string_view body, std::string& output, std::uint64_t recipient = 0) {
   using Status = P2225InventoryConversionStatus;
   if (body.size() > kP2225InventoryBodyBudget) {
     return Status::TooLarge;
   }
   detail::P2225InventoryWriter writer;
+  const auto use = detail::IsRemoteEquipment(body, recipient) ? detail::P1001ItemUse::RemoteEquipment
+                                                             : detail::P1001ItemUse::Authoritative;
   const auto status = detail::VisitP2225Equipment(
       body, detail::P2225EquipmentLayout::HeldItem,
       [&](std::string_view bytes) {
@@ -170,7 +174,7 @@ convertP2225MobEquipmentToP1001(std::string_view body, std::string& output) {
         return Status::Converted;
       },
       [&](const P2225ItemInstanceNewView& item) {
-        detail::WriteP1001InventoryItem(item, writer);
+        detail::WriteP1001InventoryItem(item, writer, use);
         return Status::Converted;
       });
   if (status != Status::Converted) return status;

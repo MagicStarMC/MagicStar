@@ -34,16 +34,14 @@ void checkBootstrap() {
             "bounded pack control preserves nonnegative chunk index");
 
     constexpr auto announced = "\x0c"sv;
-    const auto init = frameFor(113, announced);
     require(ClassifyP1001Ingress(113) == Route::AnnouncedPlayer &&
-                ValidateP1001AnnouncedRequest(113, init, announced, 12) &&
-                !ValidateP1001AnnouncedRequest(113, init, announced, 0) &&
-                !ValidateP1001AnnouncedRequest(113, init, announced, 13),
+                ValidateAnnouncedPlayerRequest(113, announced, 12) &&
+                !ValidateAnnouncedPlayerRequest(113, announced, 0) &&
+                !ValidateAnnouncedPlayerRequest(113, announced, 13),
             "local player initialization must match StartGame");
     constexpr auto dimensionEnd = "\x04\x01\x78\x56\x34\x12"sv;
-    require(ValidateP1001AnnouncedRequest(312, frameFor(312, dimensionEnd), dimensionEnd, 12) &&
-                !ValidateP1001AnnouncedRequest(312, frameFor(312, "\x04\x01\x78\x56\x34"sv),
-                                               "\x04\x01\x78\x56\x34"sv, 12),
+    require(ValidateAnnouncedPlayerRequest(312, dimensionEnd, 12) &&
+                !ValidateAnnouncedPlayerRequest(312, "\x04\x01\x78\x56\x34"sv, 12),
             "loading end preserves optional dimension screen ID");
 }
 
@@ -57,6 +55,7 @@ void checkGameplay() {
         {47, "\x03\x01\0"sv},
         {56, "\0\0\0\x0a\0\0"sv},
         {101, "\x02\x01\x04null\0"sv},
+        {332, "\1s\1p\0\1\1\0\0\0\0\1\0\0\0"sv},
         {177, "\x04test\x03" "a\0b"sv},
         {190, "\x01\x04test\x03" "a\0b"sv},
         {194, "\x04\x02\x03\x01\x01\0\x02\x02\x04test"sv},
@@ -96,6 +95,10 @@ void checkUnrouted() {
     require(ConvertP1001RequestBody(343, "\1\7\0\0\0\2"sv, projected) &&
             projected == "\7\0\0\0\16clientcanceled"sv &&
             !ConvertP1001RequestBody(343, "\0\2"sv, projected), "screen close needs a real form ID");
+    constexpr auto named = "\x78\x56\x34\x12\10userbusy"sv;
+    require(ConvertP1001RequestBody(343, named, projected) && projected == named &&
+            !ConvertP1001RequestBody(343, "\x78\x56\x34\x12\10UserBusy"sv, projected) && projected == named,
+            "a named close reason must match the native reason set");
     require(ConvertP1001RequestBody(315, std::string(40, 0), projected) && projected == std::string(41, 0),
             "diagnostics adds the optional system categories bit");
     auto edit = std::string(50, 0);
@@ -123,7 +126,7 @@ void checkUnrouted() {
     require(!ConvertP1001RequestBody(343, "\1\7\0\0\0\5"sv, projected) &&
             !ConvertP1001RequestBody(343, "\1\7\0\0\0\0\0"sv, projected) && projected == expected,
             "a close must contain exactly a known reason and one form ID");
-    for (const auto id : {18U, 32U, 39U, 46U, 94U, 332U, 777U}) {
+    for (const auto id : {18U, 32U, 39U, 46U, 94U, 777U}) {
         require(ClassifyP1001Ingress(id) == Route::Discard, "unverified requests cannot fall through");
     }
     for (unsigned id = 353; id <= 360; ++id) {

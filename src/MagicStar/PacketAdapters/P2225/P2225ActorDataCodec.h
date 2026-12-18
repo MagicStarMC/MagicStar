@@ -13,7 +13,8 @@ enum class P2225ActorDataConversionStatus {
   Converted,
   Malformed,
   Unsupported,
-  TooLarge
+  TooLarge,
+  Omitted
 };
 inline constexpr std::size_t kP2225ActorDataBodyBudget = 8U * 1024U * 1024U;
 namespace detail {

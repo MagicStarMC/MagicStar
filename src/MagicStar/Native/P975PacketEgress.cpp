@@ -2,15 +2,19 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
+#include "MagicStar/Native/ItemRegistryAccess.h"
 #include "MagicStar/Native/LegacyPacketObservation.h"
 #include "MagicStar/Native/LegacyTranslation.h"
 #include "MagicStar/Native/P2225CompatibilityChecks.h"
 #include "MagicStar/Native/P975ItemAccess.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
 #include "MagicStar/Native/PacketSend.h"
+#include "MagicStar/PacketAdapters/Common/LegacyOffhandFeedback.h"
+#include "MagicStar/PacketAdapters/Common/LegacyPlayerNotices.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2168/P2168OptionalBootstrap.h"
 #include "MagicStar/PacketAdapters/P2193/P2193GearContent.h"
+#include "MagicStar/PacketAdapters/P2225/P2225LocatorBar.h"
 #include "MagicStar/PacketAdapters/P975/P975Actor.h"
 #include "MagicStar/PacketAdapters/P975/P975AvailableCommands.h"
 #include "MagicStar/PacketAdapters/P975/P975Biome.h"
@@ -75,7 +79,7 @@ bool ConvertStartGame(std::string_view body, StartGamePacket const& packet, std:
 }
 
 bool ConvertNotification(Id id, std::string_view body, std::string& target,
-                         P975InventoryState::BindingPtr const& binding) {
+                         P975InventoryState::BindingPtr const& binding, std::uint64_t recipient) {
     using Pack = ResourcePackConversionStatus;
     using Inventory = P975InventoryStatus;
     using Actor = P2225ActorDataConversionStatus;
@@ -88,10 +92,10 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::ResourcePackChunkData: return ConvertP2225ResourcePackChunkDataToP975(body, target) == Pack::Converted;
     case Id::PlayerEquipment:
         return binding && ConvertP2225InventoryToP975(P975InventoryPacket::MobEquipment,
-            body, target, native::MakeP975ItemResolvers(binding)) == Inventory::Converted;
+            body, target, native::MakeP975ItemResolvers(binding), recipient) == Inventory::Converted;
     case Id::MobArmorEquipment:
         return binding && ConvertP2225InventoryToP975(P975InventoryPacket::ArmourEquipment,
-            body, target, native::MakeP975ItemResolvers(binding)) == Inventory::Converted;
+            body, target, native::MakeP975ItemResolvers(binding), recipient) == Inventory::Converted;
     case Id::CreativeContent: return binding && ConvertP2225CreativeContentToP975(body, *binding, target) == Inventory::Converted;
     case Id::CompletedUsingItem:
         return ProjectCompletedItemUse(body, target, [&](auto item) {
@@ -109,7 +113,10 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::BiomeDefinitionList: return ConvertP2225BiomeDefinitionListToP975(body, target) == P975BiomeStatus::Converted;
     case Id::PlaySound: return ConvertP2225PlaySoundToP975(body, target) == SoundConversionStatus::Converted;
     case Id::LevelSoundEvent: return ConvertP2225LevelSoundEventToP975(body, target) == SoundConversionStatus::Converted;
-    case Id::LevelEvent: return ConvertP2225LevelEventToP975(body, target) == P975LevelEventStatus::Converted;
+    case Id::LevelEvent:
+        return ConvertP2225LevelEventForLegacy(body, target, ProjectP2225BlockNetworkIdToP975, [&](auto item) {
+            return binding ? binding->TargetId(item) : std::nullopt;
+        }) == P975LevelEventStatus::Converted;
     case Id::TileEvent: return ConvertP2225BlockEventToP975(body, target) == P975LevelEventStatus::Converted;
     case Id::LevelEventGeneric: return ConvertP2225LevelEventGenericToP975(body, target) == P975LevelEventStatus::Converted;
     case Id::BlockActorData: return ConvertP2225BlockActorDataToP975(body, target) == P975BlockActorStatus::kConverted;
@@ -117,19 +124,20 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::AddActor: return ConvertP2225AddActorToP975(body, target) == Actor::Converted;
     case Id::AddItemActor: return binding && ConvertP2225AddItemActorToP975(body, target, native::MakeP975ItemResolvers(binding)) == Actor::Converted;
     case Id::SetActorData: return ConvertP2225ActorDataToP975(body, target) == Actor::Converted;
-    case Id::Animate: return ConvertP2225AnimateToP975(body, target) == AnimateConversionStatus::Converted;
+    case Id::Animate: return ProjectP2225LegacyAnimate(body, target) == AnimateConversionStatus::Converted;
     case Id::UpdateAbilitiesPacket: return ConvertP2225UpdateAbilitiesToP975(body, target) == Actor::Converted;
     case Id::FullChunkData: return ConvertP2225LevelChunkToP975(body, target) == Terrain::Converted;
     case Id::SubChunkPacket: return ConvertP2225SubChunkToP975(body, target) == Terrain::Converted;
     case Id::UpdateBlock: case Id::UpdateBlockSynced: case Id::UpdateSubChunkBlocks:
         return ConvertP2225BlockUpdateToP975(static_cast<std::uint32_t>(id), body, target) == Terrain::Converted;
     case Id::MovePlayer: return ConvertP2225MovePlayerToP975(body, target) == Movement::Converted;
+    case Id::MoveAbsoluteActor:
+        return ConvertP2225GameplayToP975(static_cast<std::uint32_t>(id), body, target) == P975GameplayStatus::Converted;
     case Id::MoveDeltaActor: return ConvertP2225MoveActorDeltaToP975(body, target) == Movement::Converted;
     case Id::DimensionDataPacket: return ConvertP2225DimensionDataToP975(body, target) == DimensionData975Status::Converted;
-    case Id::BossEvent: return ConvertP2225BossBodyToP975(body, target) == P975EnvironmentStatus::Converted;
     case Id::GraphicsParameterOverridePacket: return ConvertP2225GraphicsBodyToP975(body, target) == P975EnvironmentStatus::Converted;
     case Id::ClientboundAttributeLayerSyncPacket: return ConvertP2225AttributeLayerBodyToP975(body, target) == P975EnvironmentStatus::Converted;
-    default: return false;
+    default: return ProjectLegacyPlayerNotice(975, static_cast<std::uint32_t>(id), body, target, recipient);
     }
 }
 
@@ -187,7 +195,10 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
     const auto wireId = static_cast<std::uint32_t>(id);
     static native::LegacyPacketObservation observation;
     const auto omit = [&] { observation.note(getSelf(), 975, wireId, "notification_omitted"); };
-    const auto reject = [&] { rejectLatestStartGame(source, subId, selected); };
+    const auto reject = [&] {
+        if (origin.matchesRecipient(*this, source, packet, subId, selected))
+            rejectLatestStartGame(source, subId, selected);
+    };
     const auto current = [&] { return IsCurrentLegacyWorldSelection(source, selected); };
     const auto recordLocked = [&] { return FindLegacyWorldRecord(selected.connection_identity, selected); };
     if (subId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
@@ -201,12 +212,12 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
             if (!current()) return false;
             if (shared) {
                 const P1001BodyPacket converted(std::move(shared), original);
-                origin(source, converted, subId);
+                if (!origin.sendCurrent(*this, source, converted, subId, selected)) return false;
             } else {
                 const P1001BodyPacket converted(original, std::move(target));
-                origin(source, converted, subId);
+                if (!origin.sendCurrent(*this, source, converted, subId, selected)) return false;
             }
-            return true;
+            return origin.matchesRecipient(*this, source, original, subId, selected);
         };
         if (id == Id::SubChunkPacket && mTranslationCache) {
             if (auto shared = native::findNativeSubChunkTranslation(*mTranslationCache, selected.protocol, packet,
@@ -223,7 +234,7 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
             const auto& binding = selected.p975_item_binding;
             if (binding && (id == Id::UpdateEquip ? ValidateLegacyUpdateEquip(body, *binding) :
                 ValidateLegacyUpdateTrade(body, *binding, ProjectP2225BlockNetworkIdToP975))) {
-                if (current()) origin(source, packet, subId);
+                if (current()) (void)origin.sendCurrent(*this, source, packet, subId, selected);
             } else omit();
             return;
         }
@@ -274,6 +285,11 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
             }
         }
         if (id == Id::InventoryContent || id == Id::InventorySlot || id == Id::InventoryTransaction) {
+            if (id == Id::InventoryTransaction && OmitLegacyOffhandShieldFeedback(
+                    selected.protocol, selected.recipientRuntimeId, body, native::ResolveNumericItem)) {
+                observation.note(getSelf(), selected.protocol, wireId, "offhand_shield_feedback_omitted");
+                return;
+            }
             auto binding = selected.p975_item_binding;
             auto status = ConvertInventory(id, body, target, native::MakeP975ItemResolvers(binding));
             if (!binding) {
@@ -364,14 +380,19 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
             const auto* fact = detail::P975CatalogName(name);
             return fact && fact->target_id != 0;
         }};
+        if (id == Id::LocatorBarPacket) {
+            if (!ValidateP2225LocatorBar(body)) { omit(); return; }
+            if (current()) (void)origin.sendCurrent(*this, source, packet, subId, selected);
+            return;
+        }
         if (ValidateP975NativeBootstrapBody(wireId, body, identifiers) || ValidateP975NativeGameplayBody(wireId, body)) {
-            if (current()) origin(source, packet, subId);
+            if (current()) (void)origin.sendCurrent(*this, source, packet, subId, selected);
             return;
         }
         const bool reuse = cache.cache && native::CacheLegacyNotification(id, !!selected.p975_item_binding);
         if (auto shared = reuse ? cache.find() : nullptr) {
             (void)send(packet, {}, std::move(shared));
-        } else if (ConvertNotification(id, body, target, selected.p975_item_binding)) {
+        } else if (ConvertNotification(id, body, target, selected.p975_item_binding, selected.recipientRuntimeId)) {
             auto converted = reuse ? cache.remember(target) : nullptr;
             (void)send(packet, std::move(target), std::move(converted));
         } else if (EssentialP975Notification(id)) reject();

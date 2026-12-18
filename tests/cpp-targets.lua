@@ -35,6 +35,19 @@ local protocol_sources = {
     path.join(suites, "TerrainChunkDeliveryTests.cpp"),
     path.join(suites, "SharedPlayPacketsTests.cpp"),
     path.join(suites, "LegacyItemUseTests.cpp"),
+    path.join(suites, "LegacyItemRequestsTests.cpp"),
+    path.join(suites, "LegacyPlayerNoticesTests.cpp"),
+    path.join(suites, "P2259PlayerRequestsTests.cpp"),
+    path.join(suites, "P2259BlockItemsTests.cpp"),
+    path.join(suites, "P2259ActorBlocksTests.cpp"),
+    path.join(suites, "P2259CreativeBlocksTests.cpp"),
+    path.join(suites, "P2259TransactionBlocksTests.cpp"),
+    path.join(suites, "P2259StackBlocksTests.cpp"),
+    path.join(suites, "P2259CraftingBlocksTests.cpp"),
+    path.join(suites, "P944MountWindowTests.cpp"),
+    path.join(suites, "P975WorldEditRequestsTests.cpp"),
+    path.join(suites, "LegacyDisplayNoticesTests.cpp"),
+    path.join(suites, "LegacyPlayControlTests.cpp"),
     path.join(suites, "P1001IngressCoverageTests.cpp"),
     path.join(suites, "P1001EgressCoverageTests.cpp"),
     path.join(suites, "P975CodecTests.cpp"),
@@ -93,3 +106,30 @@ add_test_target("magicstar_runtime_tests")
     add_files(runtime_sources)
     add_defines("MAGICSTAR_RUNTIME_TESTS_ONLY")
 target_end()
+
+-- Standalone SDK-free upstream owner contract; no native adapter is linked.
+target("magicstar_native_transport_pair_tests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("c++20")
+    add_includedirs(src)
+    add_files(path.join(suites, "NativeTransportPairTests.cpp"))
+    if is_plat("windows") then
+        add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
+    end
+target_end()
+
+-- Offline 2193 ownership fixtures. No original network hooks are linked.
+for _, fixture in ipairs({
+    {"magicstar_p2193_milestone_tests", "P2193WorldSendBarrierTests.cpp"},
+    {"magicstar_p2193_deferred_world_tests", "P2193DeferredWorldBodiesTests.cpp"}
+}) do
+    target(fixture[1])
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        set_exceptions("cxx")
+        add_includedirs(src)
+        add_files(path.join(suites, fixture[2]))
+    target_end()
+end

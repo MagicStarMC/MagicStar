@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/NetworkIdentity.h"
+#include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2168/P2168CraftingData.h"
@@ -30,7 +31,7 @@ RecipeRoute MagicStar::RouteP2168RecipeSend(
       record->p2168_inventory.binding() != expected.item_binding) {
     return RecipeRoute::Rejected;
   }
-  return record->p2168_recipes.route(traffic, packet, catalog);
+  return record->p2168_p2259_recipes.route(traffic, packet, catalog);
 }
 
 bool MagicStar::AdvanceP2168RecipeSend(
@@ -41,7 +42,7 @@ bool MagicStar::AdvanceP2168RecipeSend(
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindP2168RegistrySendRecord(identity, expected);
   if (!record || record->p2168_inventory.binding() != expected.item_binding) return false;
-  record->p2168_recipes.advance(std::move(published), next, catalog);
+  record->p2168_p2259_recipes.advance(std::move(published), next, catalog);
   return true;
 }
 
@@ -100,7 +101,8 @@ void MagicStar::SendP2168Recipes(
                 return;
             }
             const packet_adapters::P1001BodyPacket projected(*pending, std::move(target));
-            origin(source, projected, recipientSubId);
+            if (!origin.sendCurrent(*this, source, projected, recipientSubId, selected) ||
+                !origin.matchesRecipient(*this, source, projected, recipientSubId, selected)) return;
             pending.reset();
             if (!AdvanceP2168RecipeSend(source, selected, std::move(published), pending, catalog)) {
                 // An identity collision can invalidate a still-retained record.
@@ -120,7 +122,9 @@ P2193WorldPublication::Selection MagicStar::SelectP2193RecipeSend(
   std::scoped_lock lock(mIngressMutex);
   const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record) return {};
-  return record->p2193_world.select(route, record->p2193_resources.stackConfirmed());
+  const auto* world = record->p2193_world.outbound();
+  if (!world) return {};
+  return world->select(route, record->p2193_resources.stackConfirmed());
 }
 
 RecipeRoute MagicStar::RouteP2193RecipeSend(
@@ -128,7 +132,8 @@ RecipeRoute MagicStar::RouteP2193RecipeSend(
     RecipeTraffic traffic, P2193RecipeState::PendingPacket& packet, P2193RecipeState::Catalog& catalog) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->p2193_world.itemBinding() != binding) return RecipeRoute::Rejected;
+  const auto* world = record ? record->p2193_world.outbound() : nullptr;
+  if (!world || world->itemBinding() != binding) return RecipeRoute::Rejected;
   return record->p2193_recipes.route(traffic, packet, catalog);
 }
 
@@ -138,7 +143,8 @@ bool MagicStar::AdvanceP2193RecipeSend(
     P2193RecipeState::Catalog& catalog) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->p2193_world.itemBinding() != binding) return false;
+  const auto* world = record ? record->p2193_world.outbound() : nullptr;
+  if (!world || world->itemBinding() != binding) return false;
   record->p2193_recipes.advance(std::move(published), next, catalog);
   return true;
 }
@@ -177,7 +183,7 @@ void MagicStar::SendP2193Recipes(
                     if (projection.disposition == Disposition::Forward) {
                         if (!IsLatestConnectionCurrent(source, selected)) break;
                         const packet_adapters::P1001BodyPacket outgoing(*pending, std::move(projection.bytes));
-                        origin(source, outgoing, recipientSubId);
+                        if (!native::SendP2193Current(*this, source, outgoing, recipientSubId, selected, origin)) return;
                     }
                     pending.reset();
                     if (!AdvanceP2193RecipeSend(

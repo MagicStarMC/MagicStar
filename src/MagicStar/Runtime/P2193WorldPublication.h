@@ -1,11 +1,12 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
-#include "MagicStar/Runtime/MinecartIdentities.h"
+#include "MagicStar/Runtime/P2193DimensionTransition.h"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <utility>
 
 namespace magicstar {
@@ -31,6 +32,12 @@ public:
     [[nodiscard]] const Binding& itemBinding() const { return mItemBinding; }
     [[nodiscard]] bool biomesForwarded() const { return mBiomesForwarded; }
 
+    [[nodiscard]] bool allowsEarlyInventory(Route route, bool packStackConfirmed) const {
+        return packStackConfirmed && startGameForwarded() &&
+               (route.payload == Payload::ItemTransport || route.payload == Payload::InventoryTransaction ||
+                route.payload == Payload::StackResponse);
+    }
+
     [[nodiscard]] Disposition reserveSpawnSend() {
         if (mSpawnSendInFlight) return Disposition::Skip;
         mSpawnSendInFlight = true;
@@ -39,7 +46,8 @@ public:
 
     void releaseSpawnSend() { mSpawnSendInFlight = false; }
 
-    [[nodiscard]] MinecartIdentities& minecarts() { return mMinecarts; }
+    [[nodiscard]] P2193DimensionTransition& dimension() { return mDimension; }
+    [[nodiscard]] MinecartIdentities& minecarts() { return mDimension.minecarts(); }
 
     [[nodiscard]] Selection select(Route route, bool packStackConfirmed,
                                    std::optional<std::uint64_t> displayBlockActor = std::nullopt) const {
@@ -48,12 +56,44 @@ public:
         if (route.requirement == Require::BoundFeedback || observesBinding(route))
             selection.itemBinding = mItemBinding;
         if (route.payload == Payload::ActorData && displayBlockActor)
-            selection.minecart = mMinecarts.find(*displayBlockActor);
+            selection.minecart = mDimension.minecarts().find(*displayBlockActor);
         return selection;
     }
 
-    // The current generation is locked by the caller. Publication must be
-    // visible to any packet sent reentrantly by the native writer.
+    // The caller holds the ingress lock. Only the synchronous writer may see
+    // pending prerequisites. Inbound readers keep using this committed object.
+    using Draft = std::shared_ptr<P2193WorldPublication>;
+
+    [[nodiscard]] P2193WorldPublication const* outbound() const {
+        if (!mDraft) return this;
+        return mWriter == std::this_thread::get_id() ? mDraft.get() : nullptr;
+    }
+
+    [[nodiscard]] P2193WorldPublication* stage(Route route, Draft& root) {
+        if (mDraft) return mWriter == std::this_thread::get_id() ? mDraft.get() : nullptr;
+        if (route.payload != Payload::StartGame && route.payload != Payload::ItemRegistry &&
+            route.payload != Payload::Biomes) return this;
+        root = std::make_shared<P2193WorldPublication>(*this);
+        mWriter = std::this_thread::get_id();
+        mDraft = root;
+        return root.get();
+    }
+
+    bool discard(Draft const& root) noexcept {
+        if (!root || mDraft != root) return false;
+        mDraft.reset();
+        mWriter = {};
+        return true;
+    }
+
+    [[nodiscard]] bool publish(Draft const& root) noexcept {
+        if (!root || root != mDraft || mWriter != std::this_thread::get_id()) return false;
+        // The reservation belongs to the actual connection, never its draft.
+        root->mSpawnSendInFlight = mSpawnSendInFlight;
+        *this = std::move(*root);
+        return true;
+    }
+
     [[nodiscard]] Disposition commit(Route route, bool packStackConfirmed,
                                      const Selection& prepared,
                                      packet_adapters::P2193PreparedWorldPayload& projected) {
@@ -64,7 +104,7 @@ public:
             return Disposition::Reject;
         if (observesBinding(route) && mItemBinding != prepared.itemBinding)
             return Disposition::Skip;
-        if (prepared.minecart && !mMinecarts.contains(prepared.minecart))
+        if (prepared.minecart && !minecarts().contains(prepared.minecart))
             return Disposition::Skip;
         if (route.payload == Payload::StartGame) {
             if (!projected.announcedRuntimeId || *projected.announcedRuntimeId == 0) return Disposition::Reject;
@@ -85,7 +125,8 @@ private:
         return route.requirement == Require::Feedback || route.requirement == Require::BoundFeedback;
     }
     [[nodiscard]] static bool observesBinding(Route route) {
-        return route.payload == Payload::InventoryTransaction || route.payload == Payload::Telemetry;
+        return route.payload == Payload::InventoryTransaction || route.payload == Payload::Telemetry ||
+               route.payload == Payload::LevelEvent;
     }
     [[nodiscard]] Disposition admit(Route route, bool packStackConfirmed) const {
         if (route.payload == Payload::Unrouted) return Disposition::Reject;
@@ -110,11 +151,13 @@ private:
     }
 
     Binding mItemBinding;
-    MinecartIdentities mMinecarts;
+    P2193DimensionTransition mDimension;
     std::uint64_t mStartGameRuntimeId = 0;
     bool mBiomesForwarded = false;
     bool mSpawnForwarded = false;
     bool mSpawnSendInFlight = false;
+    Draft mDraft;
+    std::thread::id mWriter{};
 };
 
 } // namespace magicstar

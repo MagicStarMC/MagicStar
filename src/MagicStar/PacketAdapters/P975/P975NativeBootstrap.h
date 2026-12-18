@@ -8,6 +8,7 @@
 #include "MagicStar/PacketAdapters/Common/NetworkNbtReader.h"
 #include "MagicStar/PacketAdapters/P1001/P1001StartGameAdapter.h"
 #include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Emote.h"
 
 namespace magicstar::packet_adapters {
 
@@ -41,7 +42,6 @@ namespace magicstar::packet_adapters {
     case 302: // TrimData: requires the identifier policy below.
     case 313: // JigsawStructureData: network NBT, no numeric block palette.
     case 314: // CurrentStructureFeature: identifier string.
-    case 320: // CameraAimAssistPresets: requires the identifier policy below.
     case 337: // VoxelShapes: packet-local shape IDs, not block runtime IDs.
       return true;
     // 122 deliberately excluded: chunk-generation surface builders changed.
@@ -84,11 +84,10 @@ struct P975NativeIdentifierPolicy {
     const auto count = c.count(c.var32(), 1);
     for (std::uint32_t i = 0; i < count && c.valid(); ++i) c.string();
   };
-  const auto references = [&](P975NativeIdentifierKind kind) {
-    const auto count = c.count(c.var32(), 1);
-    for (std::uint32_t i = 0; i < count && c.valid(); ++i) reference(kind);
-  };
   switch (id) {
+    case 14:
+      c.signed64(); // RemoveActor carries a unique ID, not a runtime ID pair.
+      break;
     case 45:
       for (unsigned i = 0; i < 3; ++i) c.finiteFloat();
       supported = c.byte() <= 2; c.var64(); break;
@@ -132,39 +131,6 @@ struct P975NativeIdentifierPolicy {
         c.string(); c.string(); reference(P975NativeIdentifierKind::Item);
       }
       break;
-    }
-    case 320: {
-      const auto count = c.count(c.var32(), 7);
-      constexpr P975NativeIdentifierKind kinds[] = {P975NativeIdentifierKind::Actor,
-          P975NativeIdentifierKind::Block, P975NativeIdentifierKind::BlockTag,
-          P975NativeIdentifierKind::ActorFamily};
-      for (std::uint32_t i = 0; i < count && c.valid(); ++i) {
-        c.string();
-        for (const auto kind : kinds) {
-          const auto priorities = c.count(c.var32(), 5);
-          for (std::uint32_t j = 0; j < priorities && c.valid(); ++j) {
-            reference(kind); c.skip(4);
-          }
-        }
-        if (c.boolean()) c.skip(4);
-        if (c.boolean()) c.skip(4);
-      }
-      const auto presets = c.count(c.var32(), 9);
-      for (std::uint32_t i = 0; i < presets && c.valid(); ++i) {
-        c.string();
-        references(P975NativeIdentifierKind::Block);
-        references(P975NativeIdentifierKind::Actor);
-        references(P975NativeIdentifierKind::BlockTag);
-        references(P975NativeIdentifierKind::ActorFamily);
-        references(P975NativeIdentifierKind::Actor);
-        const auto settings = c.count(c.var32(), 2);
-        for (std::uint32_t j = 0; j < settings && c.valid(); ++j) {
-          reference(P975NativeIdentifierKind::Item); c.string();
-        }
-        if (c.boolean()) c.string();
-        if (c.boolean()) c.string();
-      }
-      supported = supported && c.byte() <= 1; break;
     }
     case 337: {
       const auto shapes = c.count(c.var32(), 7);
@@ -213,6 +179,7 @@ struct P975NativeIdentifierPolicy {
 [[nodiscard]] inline bool ValidateP975PlayerRequest(
     std::uint32_t id, std::string_view body, std::uint64_t player_runtime_id) {
   if (body.size() > 1024 * 1024 || player_runtime_id == 0) return false;
+  if (id == 138) return ValidateEmoteRequest(body, player_runtime_id);
   if (id == 36 || id == 152) {
     std::size_t offset = 0;
     const auto runtime = wire::readVarUInt<std::uint64_t>(body, offset);

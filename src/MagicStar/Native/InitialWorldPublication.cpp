@@ -8,6 +8,7 @@
 #include "MagicStar/Native/MixedBlockSubmission.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Native/PacketBodyDigest.h"
+#include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
@@ -146,7 +147,8 @@ void MagicStar::SendP2168StartGame(
         if (IsLatestConnectionCurrent(source, selected)) {
           switch (ReserveP2168StartGame(source, selected, *player)) {
             case P2168StartGameSend::Reserved:
-              origin(source, converted, recipientSubId);
+              if (!origin.sendCurrent(*this, source, converted, recipientSubId, selected) ||
+                  !origin.matchesRecipient(*this, source, converted, recipientSubId, selected)) return;
               CompleteP2168StartGame(source, selected, *player);
               break;
             case P2168StartGameSend::Rejected:
@@ -210,7 +212,8 @@ void MagicStar::SendP1001StartGame(
     rejectLatestStartGame(source, recipientSubId, selected);
     return;
   }
-  origin(source, *converted, recipientSubId);
+  if (!origin.sendCurrent(*this, source, *converted, recipientSubId, selected) ||
+      !origin.matchesRecipient(*this, source, *converted, recipientSubId, selected)) return;
   markLatestStartGameForwarded(source, selected, forwardedPlayer, recipientSubId);
   getSelf().getLogger().info("MagicStar latest_start_game stage=forwarded packet_id={}",
                             static_cast<int>(MinecraftPacketIds::StartGame));
@@ -308,18 +311,23 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       : std::nullopt;
   std::uint64_t runtimeId = 0;
   P2193WorldPublication::Selection selected;
+  bool initialInventory = false;
   rejected.stage = "record";
   {
     std::scoped_lock lock(mIngressMutex);
     const auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
     if (!record) return {};
     rejected.stage = "publication";
-    selected = record->p2193_world.select(route, record->p2193_resources.stackConfirmed(), displayBlockActor);
-    if (selected.disposition != Disposition::Forward) {
+    const auto* world = record->p2193_world.outbound();
+    if (!world) return {};
+    const bool confirmed = record->p2193_resources.stackConfirmed();
+    selected = world->select(route, confirmed, displayBlockActor);
+    initialInventory = !record->p2193_inventory.ready() && world->allowsEarlyInventory(route, confirmed);
+    if (!initialInventory && selected.disposition != Disposition::Forward) {
       if (selected.disposition == Disposition::Skip) rejected.stage = nullptr;
       return {selected.disposition, {}};
     }
-    runtimeId = record->p2193_world.startGameRuntimeId();
+    runtimeId = world->startGameRuntimeId();
   }
 
   rejected.stage = "project";
@@ -346,6 +354,32 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
       BinaryStream stream;
       packet.write(stream);
       rejected.capture(stream.mBuffer);
+      if (initialInventory) {
+        // A remote actor may disappear before its AddPlayer can be sent. Only
+        // the local player has a stable runtime ID at this point.
+        if ((route.wireId == 31 || route.wireId == 32) && !selected.itemBinding) {
+          std::size_t offset = 0;
+          if (packet_adapters::wire::readVarUInt<std::uint64_t>(stream.mBuffer, offset) != runtimeId)
+            return {Disposition::Skip, {}};
+        }
+        const auto status = packet_adapters::InspectP2193InitialInventory(route, stream.mBuffer);
+        if (route.payload == Payload::StackResponse && status == packet_adapters::P2193InventoryStatus::Unsupported)
+          return {Disposition::Skip, {}};
+        auto saved = std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(stream.mBuffer));
+        P2193InventoryState::BindingPtr binding;
+        {
+          std::scoped_lock lock(mIngressMutex);
+          auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
+          const auto* world = record ? record->p2193_world.outbound() : nullptr;
+          if (!world || !record->p2193_resources.stackConfirmed() || world->startGameRuntimeId() != runtimeId)
+            return {Disposition::Skip, {}};
+          const auto delivery = record->p2193_inventory.route(status, saved, binding);
+          if (delivery == P2168InventoryDelivery::kDeferred) return {Disposition::Skip, {}};
+          if (delivery != P2168InventoryDelivery::kImmediate || binding != world->itemBinding()) return {};
+          selected = world->select(route, true);
+        }
+        stream.mBuffer.assign(saved->body());
+      }
       projected = packet_adapters::PrepareP2193WorldPayload(
           route, std::move(stream.mBuffer),
           {runtimeId, selected.itemBinding.get(), nullptr, native::Sha256Lowercase,
@@ -363,35 +397,30 @@ P2193PreparedWorldPacket MagicStar::PrepareP2193WorldPacket(
   auto outgoing = sharedProjection
       ? std::make_unique<packet_adapters::P1001BodyPacket>(std::move(sharedProjection), packet)
       : std::make_unique<packet_adapters::P1001BodyPacket>(packet, std::move(projected.bytes));
-  rejected.stage = "commit";
-  const auto publication = CommitP2193WorldPacket(expected, route, selected, projected);
-  if (publication == Disposition::Reject) return {publication, {}};
   rejected.stage = nullptr;
-  if (publication != Disposition::Forward) return {publication, {}};
-  return {Disposition::Forward, std::move(outgoing), std::move(selected.minecart)};
+  return {Disposition::Forward, std::move(outgoing), std::move(selected), std::move(projected)};
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::CommitP2193WorldPacket(
     LatestConnectionSelection const& expected, packet_adapters::P2193WorldRoute route,
-    P2193WorldPublication::Selection const& selected,
-    packet_adapters::P2193PreparedWorldPayload& projected) {
+    Packet const& packet, P2193PreparedWorldPacket& prepared, P2193WorldPublication::Draft& root) {
   using Disposition = packet_adapters::P2193WorldSendDisposition;
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record) return Disposition::Reject;
+  auto& projected = prepared.projected;
   if (projected.announcedRuntimeId && record->authenticated_player &&
       record->authenticated_player->runtime_id != *projected.announcedRuntimeId) return Disposition::Reject;
 
-  return record->p2193_world.commit(route, record->p2193_resources.stackConfirmed(), selected, projected);
-}
-
-bool MagicStar::CommitP2193ActorSend(
-    LatestConnectionSelection const& expected, Packet const& packet, MinecraftPacketIds id,
-    MinecartIdentities::Identity const& minecart) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record) return false;
-  auto& minecarts = record->p2193_world.minecarts();
+  auto* world = record->p2193_world.stage(route, root);
+  if (!world) return Disposition::Reject;
+  const auto disposition = world->commit(
+      route, record->p2193_resources.stackConfirmed(), prepared.selection, projected);
+  if (disposition != Disposition::Forward) return disposition;
+  if (route.payload == packet_adapters::P2193WorldPayload::ItemRegistry &&
+      !record->p2193_inventory.beginRegistrySend()) return Disposition::Reject;
+  const auto id = static_cast<MinecraftPacketIds>(route.wireId);
+  auto& minecarts = world->minecarts();
   if (id == MinecraftPacketIds::AddActor) {
     const auto& actor = static_cast<const AddActorPacket&>(packet);
     // A native send can reenter with SetActorData for the actor being announced.
@@ -400,7 +429,46 @@ bool MagicStar::CommitP2193ActorSend(
     const auto& actor = static_cast<const RemoveActorPacket&>(packet);
     minecarts.remove(actor.mEntityId.get().rawID);
   }
-  return !minecart || minecarts.contains(minecart);
+  return Disposition::Forward;
+}
+
+bool MagicStar::FlushP2193Inventory(
+    NetworkIdentifier const& source, SubClientId subId, LatestConnectionSelection const& selected,
+    native::PacketSend const& origin) {
+  using Disposition = packet_adapters::P2193WorldSendDisposition;
+  for (;;) {
+    P2193InventoryState::RegistrySendStep step;
+    P2193InventoryState::BindingPtr binding;
+    std::uint64_t runtimeId = 0;
+    {
+      std::scoped_lock lock(mIngressMutex);
+      auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+      const auto* world = record ? record->p2193_world.outbound() : nullptr;
+      if (!world || !record->p2193_resources.stackConfirmed() || !world->itemBinding()) return false;
+      binding = world->itemBinding();
+      runtimeId = world->startGameRuntimeId();
+      step = record->p2193_inventory.advanceRegistrySend(binding);
+    }
+    if (std::holds_alternative<P2193InventoryState::Published>(step)) return true;
+    const auto* batch = std::get_if<P2193InventoryState::Batch>(&step);
+    if (!batch) return false;
+    for (const auto& saved : *batch) {
+      const auto id = saved->getId();
+      const auto route = packet_adapters::DescribeP2193WorldPacket(static_cast<std::uint32_t>(id));
+      auto projected = packet_adapters::PrepareP2193WorldPayload(
+          route, std::string(saved->body()), {runtimeId, binding.get()});
+      if (projected.disposition == Disposition::Skip) continue;
+      if (projected.disposition != Disposition::Forward || !IsLatestConnectionCurrent(source, selected))
+        return false;
+      packet_adapters::P1001BodyPacket outgoing(*saved, std::move(projected.bytes));
+      if (!origin.sendCurrent(*this, source, outgoing, subId, selected)) return false;
+      if (id == MinecraftPacketIds::ItemStackResponse && InventoryObservationEnabled()) {
+        if (const auto responses = packet_adapters::ReadInventoryResponseObservation(outgoing.body()))
+          ObserveInventoryResponses(selected, *responses);
+      }
+      ObserveInventoryUpdate(selected, id, outgoing.body());
+    }
+  }
 }
 
 packet_adapters::P2193WorldSendDisposition MagicStar::ReserveP2193SpawnSend(
@@ -433,21 +501,31 @@ void MagicStar::SendP2193WorldPacket(
         ShouldObserveP2193AddActorRejection(route) ? this : nullptr, selected.sequence};
     return;
   }
-  struct SpawnSendScope {
+  struct WorldSendScope {
     MagicStar& plugin;
     LatestConnectionSelection const& selection;
+    P2193WorldPublication::Draft root{};
     bool reserved = false;
-    ~SpawnSendScope() {
+    ~WorldSendScope() {
+      if (root) {
+        std::scoped_lock lock(plugin.mIngressMutex);
+        if (auto* record = plugin.mIngressConnections.findExact(selection);
+            record && record->p2193_world.discard(root) && !record->p2193_world.itemBinding()) {
+          // A nested inventory update may refer to an aborted StartGame or
+          // directory. Never replay it on a later attempt, even on this peer.
+          record->p2193_inventory = {};
+        }
+      }
       if (reserved) plugin.ReleaseP2193SpawnSend(selection);
     }
   };
   try {
-    SpawnSendScope spawn{*this, selected};
+    WorldSendScope send{*this, selected};
     auto reservation = Disposition::Forward;
     if (route.payload == packet_adapters::P2193WorldPayload::Spawn) {
       reservation = ReserveP2193SpawnSend(selected);
       if (reservation == Disposition::Skip) return;
-      spawn.reserved = reservation == Disposition::Forward;
+      send.reserved = reservation == Disposition::Forward;
     }
 
     if (reservation == Disposition::Forward) {
@@ -455,9 +533,46 @@ void MagicStar::SendP2193WorldPacket(
       if (prepared.disposition == Disposition::Skip) return;
       if (prepared.packet && IsLatestConnectionCurrent(source, selected)) {
         const auto id = static_cast<MinecraftPacketIds>(route.wireId);
-        if ((id == MinecraftPacketIds::AddActor || id == MinecraftPacketIds::RemoveActor || prepared.minecart) &&
-            !CommitP2193ActorSend(selected, packet, id, prepared.minecart)) return;
-        origin(source, *prepared.packet, recipientSubId);
+        if (!origin.matchesRecipient(*this, source, *prepared.packet, recipientSubId, selected)) return;
+        // Spawn has no dependent outbound prerequisite. Keep inbound gameplay gated
+        // until the writer returns, while the reservation coalesces nested Spawn.
+        if (send.reserved) {
+          origin(source, *prepared.packet, recipientSubId);
+          if (!IsLatestConnectionCurrent(source, selected) ||
+              !origin.matchesRecipient(*this, source, *prepared.packet, recipientSubId, selected)) return;
+        }
+        const auto publication = CommitP2193WorldPacket(selected, route, packet, prepared, send.root);
+        if (publication == Disposition::Skip) return;
+        if (publication == Disposition::Reject) {
+          P2193AddActorRejection rejected{
+              ShouldObserveP2193AddActorRejection(route) ? this : nullptr, selected.sequence, "commit"};
+          rejectLatestStartGame(source, recipientSubId, selected);
+          return;
+        }
+        if (!send.reserved) origin(source, *prepared.packet, recipientSubId);
+        if (route.payload == packet_adapters::P2193WorldPayload::ItemRegistry) {
+          if (!IsLatestConnectionCurrent(source, selected) ||
+              !origin.matchesRecipient(*this, source, *prepared.packet, recipientSubId, selected)) return;
+          if (!FlushP2193Inventory(source, recipientSubId, selected, origin)) {
+            RejectLatestIngressSelection(selected);
+            return;
+          }
+        }
+        if (send.root) {
+          if (!IsLatestConnectionCurrent(source, selected) ||
+              !origin.matchesRecipient(*this, source, *prepared.packet, recipientSubId, selected)) return;
+          std::scoped_lock lock(mIngressMutex);
+          auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
+          if (!record) return;
+          if (!record->p2193_resources.stackConfirmed() ||
+              (record->authenticated_player &&
+               record->authenticated_player->runtime_id != send.root->startGameRuntimeId()) ||
+              !record->p2193_world.publish(send.root)) {
+            MarkLatestClosing(*record, selected);
+            return;
+          }
+          send.root.reset();
+        }
         if (auto* submission = terrain.BlockSubmission(); submission &&
             prepared.packet->getId() == MinecraftPacketIds::UpdateBlock && prepared.packet->mSenderSubId == SubClientId::PrimaryClient) {
           submission->submitted2193(selected.sequence, prepared.packet->body());

@@ -55,9 +55,9 @@ void checkP898EnchantOptions() {
 void checkLoginFraming() {
     // Two opaque, LE32-sized members. Force the outer length across a VarUInt boundary.
     const auto request = "\x02\0\0\0{}\x80\0\0\0"s + std::string(128, 'x');
-    for (int protocol : {818, 819}) {
+    for (int protocol : kP121SupportedProtocols) {
         const auto frame = [protocol](std::string_view body) {
-            auto bytes = "\x01\0\0\x03"s + static_cast<char>(protocol & 0xff);
+            auto bytes = "\x01\0\0"s + static_cast<char>(protocol >> 8) + static_cast<char>(protocol & 0xff);
             wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(body.size()));
             return bytes.append(body);
         };
@@ -65,11 +65,15 @@ void checkLoginFraming() {
         const auto prefix = InspectLoginPrefix(login, protocol);
         require(prefix.status == LoginFrameStatus::Ready &&
                 InspectLoginPrefix(login, protocol == 818 ? 819 : 818).status == LoginFrameStatus::Invalid,
-                "1.21.9x login did not match the negotiated protocol");
+                "1.21 login did not match the negotiated protocol");
         const auto original = login;
         SharedWriteLoginProtocolVersion(login, prefix, ProtocolRegistry::kCanonicalProtocol);
         require(login == "\x01\0\0\x08\xb1"s + original.substr(5),
-                "1.21.9x login changed bytes outside the protocol number");
+                "1.21 login changed bytes outside the protocol number");
+        require(InspectLoginPrefix(std::string_view(original).substr(0, original.size() - 1), protocol).status ==
+                    LoginFrameStatus::Invalid && InspectLoginPrefix(original + 'x', protocol).status ==
+                    LoginFrameStatus::Invalid, "1.21 login accepted a mismatched request size");
+        if (!IsP1219xProtocol(protocol)) continue;
         for (std::size_t n = 0; n < request.size(); ++n) {
             require(InspectLoginPrefix(frame(std::string_view(request).substr(0, n)), protocol).status ==
                     LoginFrameStatus::Invalid, "truncated 1.21.9x login marked prepared");
@@ -83,6 +87,22 @@ void checkLoginFraming() {
 }
 
 void checkDisconnectReasons() {
+    std::string legacy;
+    require(ProjectP2225DisconnectToP686("\x6a\0\3bad\2ok"s, legacy) && legacy == "\x6a\0\2ok"s,
+            "single-message disconnect exposed the unfiltered string");
+    require(ProjectP2225DisconnectToP686("\xf4\1\0\3bad\0"s, legacy) && legacy == "\0\0\3bad"s,
+            "single-message disconnect lost the only message or a new reason leaked");
+    require(ProjectP2225DisconnectToP686("\x6a\1"s, legacy) && legacy == "\x6a\1"s &&
+            ProjectP2225DisconnectToP686("\0\0\0\0"s, legacy) && legacy == "\0\0\0"s,
+            "hidden and empty disconnects were conflated");
+    const auto longText = "\x82\1"s + std::string(130, 'x');
+    auto native = "\x80\1\0\3bad"s + longText;
+    require(ProjectP2225DisconnectToP686(native, native) && native == "\x80\1\0"s + longText,
+            "in-place disconnect lost a multibyte length");
+    const auto before = legacy;
+    for (auto invalid : {"\0\0\3bad\2x"s, "\0\1x"s, "\0\0\0\0x"s, "\0\2"s, "\1\1"s, "\xae\2\1"s})
+        require(!ProjectP2225DisconnectToP686(invalid, legacy) && legacy == before,
+                "invalid disconnect changed output");
     for (std::uint32_t reason = 0; reason <= 151; ++reason) {
         for (const auto& messages : {"\x01"s, "\0\x03" "bad\x02ok"s}) {
             std::string body;
@@ -103,6 +123,34 @@ void checkDisconnectReasons() {
     require(!ProjectP2225DisconnectReasonToP1219x("\xf4\x01\0\x02x"s, target) &&
             !ProjectP2225DisconnectReasonToP1219x("\xf4\x01\x01x"s, target) &&
             target == "untouched", "malformed 1.21.9x disconnect was projected");
+}
+
+void checkClientDisconnect() {
+    const auto single = "\x1c\0\3bye"s;
+    const auto dual = single + "\x02ok"s;
+    const auto hidden = "\x1c\1"s;
+    for (int protocol : {685, 686, 712, 818, 819, 844, 859, 860, 898, 924, 944, 975}) {
+        std::string output;
+        const auto& visible = protocol <= 686 ? single : dual;
+        require(ConvertLegacyDisconnectToP2225(protocol, visible, output) &&
+                output == (protocol <= 686 ? single + '\0' : dual) &&
+                detail::ValidateNativeDisconnectBody(output, 150),
+                "visible disconnect did not match the native two-string layout");
+        require(ConvertLegacyDisconnectToP2225(protocol, hidden, output) && output == hidden,
+                "hidden disconnect acquired a message");
+        const auto last = protocol < 859 ? 121U : 124U;
+        std::string boundary;
+        wire::appendVarUInt32(boundary, last * 2);
+        boundary.push_back('\1');
+        require(ConvertLegacyDisconnectToP2225(protocol, boundary, output) && output == boundary,
+                "last supported disconnect reason rejected");
+        auto unknown = boundary;
+        unknown[0] = static_cast<char>((last + 1) * 2);
+        for (const auto& invalid : {unknown, hidden + '\0', visible + '\0', visible.substr(0, visible.size()-1),
+                                    "\1\1"s, "\0\2"s, "\0\0"s, std::string(kBootstrapControlFrameBudget + 1, '\0')})
+            require(!ConvertLegacyDisconnectToP2225(protocol, invalid, output) && output == boundary,
+                    "malformed client disconnect escaped or changed the old output");
+    }
 }
 
 void checkStartGame() {
@@ -223,6 +271,7 @@ void RunP121BootstrapWave2Tests() {
     checkP898EnchantOptions();
     checkLoginFraming();
     checkDisconnectReasons();
+    checkClientDisconnect();
     checkStartGame();
     checkResourcePacks();
     checkBiomes();

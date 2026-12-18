@@ -68,7 +68,11 @@ inline constexpr std::array kP121SupportedProtocols{
 }
 
 // Platform compatibility is independent of the login envelope and disconnect layout.
-inline constexpr unsigned kP121UwpProtocols = P121ReadinessBit(818) | P121ReadinessBit(819) | P121ReadinessBit(898);
+inline constexpr unsigned kP121UwpProtocols = [] {
+    unsigned mask = 0;
+    for (const auto protocol : kP121SupportedProtocols) mask |= P121ReadinessBit(protocol);
+    return mask;
+}();
 
 [[nodiscard]] constexpr bool SupportsP121Uwp(int protocol) noexcept {
     return (kP121UwpProtocols & P121ReadinessBit(protocol)) != 0;

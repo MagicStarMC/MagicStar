@@ -1,0 +1,389 @@
+// BDS owns Bedrock login and encryption.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sandertv/go-raknet"
+)
+
+const (
+	maxFrame         = 4 << 20
+	maxPendingBytes  = 16 << 20
+	maxPendingFrames = 256
+	settingsTimeout  = 5 * time.Second
+	// RakCloseDrain may need five seconds from the first native loss
+	// observation. Leave room for the scheduler on both sides of that drain.
+	nativeClaimTimeout = 6 * time.Second
+)
+
+type rakConnection interface {
+	io.WriteCloser
+	Context() context.Context
+	ReadPacket() ([]byte, error)
+	ClientGUID() uint64
+}
+
+type peer struct {
+	id                 uint64
+	conn               rakConnection
+	claimed            bool
+	deadline           *time.Timer
+	queued             chan []byte
+	outbound           chan []byte
+	done               chan struct{}
+	pendingBytes       int
+	submitted, written int64
+}
+
+type endpoint struct {
+	sync.Mutex
+	listener      *raknet.Listener
+	advertised    uint16
+	online        int
+	owner, serial uint64
+	peers         []*peer // admission order
+	protocols     []uint16
+}
+
+var supportedProtocols = [...]uint16{685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2193, 2225}
+
+func (e *endpoint) start(port, protocol uint16) uint64 {
+	if protocol == 2225 {
+		return e.startProtocols("127.0.0.1", port, protocol, []uint16{2225})
+	}
+	return e.startProtocols("127.0.0.1", port, protocol, []uint16{2225, protocol})
+}
+
+func validProtocols(advertised uint16, protocols []uint16) bool {
+	if (advertised != 2193 && advertised != 2225) || len(protocols) > len(supportedProtocols) ||
+		!slices.Contains(protocols, 2225) || !slices.Contains(protocols, advertised) {
+		return false
+	}
+	for i, protocol := range protocols {
+		if !slices.Contains(supportedProtocols[:], protocol) || slices.Contains(protocols[:i], protocol) {
+			return false
+		}
+	}
+	return true
+}
+
+func validBindAddress(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is4() && (host == "127.0.0.1" || ip.IsPrivate())
+}
+
+func (e *endpoint) startProtocols(host string, port, protocol uint16, protocols []uint16) uint64 {
+	if !validBindAddress(host) || !validProtocols(protocol, protocols) {
+		return 0
+	}
+	e.Lock()
+	defer e.Unlock()
+	if e.listener != nil || e.serial == ^uint64(0) {
+		return 0
+	}
+	l, err := raknet.Listen(fmt.Sprintf("%s:%d", host, port))
+	if err != nil {
+		return 0
+	}
+	e.protocols = slices.Clone(protocols)
+	e.serial++
+	e.owner, e.listener = e.serial, l
+	e.advertised, e.online = protocol, -1
+	e.publishOnlineLocked(0)
+	go e.accept(l, e.owner)
+	return e.owner
+}
+
+// Only the level knows which peers have joined, including NetherNet players.
+func (e *endpoint) setOnline(owner uint64, online int) {
+	e.Lock()
+	defer e.Unlock()
+	if owner != 0 && owner == e.owner && online >= 0 && online <= 2 && online != e.online {
+		e.publishOnlineLocked(online)
+	}
+}
+
+func (e *endpoint) publishOnlineLocked(online int) {
+	version := "1.26.60"
+	if e.advertised == 2193 {
+		version = "1.26.50"
+	}
+	l := e.listener
+	bound := l.Addr().(*net.UDPAddr).Port
+	l.PongData([]byte(fmt.Sprintf("MCPE;MagicStar isolated;%d;%s;%d;2;%d;Preflight;Survival;1;%d;%d;", e.advertised, version, online, l.ID(), bound, bound)))
+	e.online = online
+}
+
+func (e *endpoint) accept(l *raknet.Listener, owner uint64) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			e.stop(owner)
+			return
+		}
+		conn, ok := c.(rakConnection)
+		remote, udp := c.RemoteAddr().(*net.UDPAddr)
+		if !ok || !udp || (!remote.IP.IsLoopback() && !remote.IP.IsPrivate()) || !e.admit(owner, conn) {
+			c.Close()
+		}
+	}
+}
+
+func (e *endpoint) admit(owner uint64, conn rakConnection) bool {
+	e.Lock()
+	defer e.Unlock()
+	guid := conn.ClientGUID()
+	if owner == 0 || e.owner != owner || guid == 0 || guid == ^uint64(0) || e.serial == ^uint64(0) {
+		return false
+	}
+	// Context cancellation may beat the reader's deferred drop. Retire only
+	// completed transports, leaving live duplicates and native ownership alone.
+	for i := len(e.peers) - 1; i >= 0; i-- {
+		active := e.peers[i]
+		if active.conn.Context().Err() != nil {
+			e.retireLocked(active)
+		} else if active.conn.ClientGUID() == guid {
+			return false
+		}
+	}
+	if len(e.peers) >= 2 {
+		return false
+	}
+	e.serial++
+	p := &peer{id: e.serial, conn: conn, queued: make(chan []byte, 8),
+		outbound: make(chan []byte, maxPendingFrames), done: make(chan struct{})}
+	e.peers = append(e.peers, p)
+	p.deadline = time.AfterFunc(settingsTimeout, func() { e.expire(p) })
+	go e.read(p, e.protocols)
+	go e.write(p)
+	return true
+}
+
+func (e *endpoint) expire(p *peer) {
+	e.Lock()
+	defer e.Unlock()
+	if slices.Contains(e.peers, p) && !p.claimed {
+		e.retireLocked(p)
+	}
+}
+
+func acceptsSettings(frame []byte, protocols []uint16) bool {
+	if len(frame) != 8 || !bytes.Equal(frame[:4], []byte{0xfe, 6, 0xc1, 1}) {
+		return false
+	}
+	protocol := binary.BigEndian.Uint32(frame[4:])
+	return protocol <= 0xffff && slices.Contains(protocols, uint16(protocol))
+}
+
+func (e *endpoint) queueSettings(p *peer, frame []byte) bool {
+	e.Lock()
+	defer e.Unlock()
+	// If the old AfterFunc is already firing, it owns expiry. Resetting a
+	// running callback could retire this peer after a successful handoff.
+	if !slices.Contains(e.peers, p) || !p.deadline.Stop() {
+		return false
+	}
+	p.deadline.Reset(nativeClaimTimeout)
+	p.queued <- frame // First and only producer, with an empty buffered queue.
+	return true
+}
+
+func (e *endpoint) read(p *peer, protocols []uint16) {
+	defer e.drop(p.id)
+	var followup *time.Timer
+	first := true
+	for {
+		frame, err := p.conn.ReadPacket()
+		if followup != nil {
+			if !followup.Stop() {
+				return
+			}
+			followup = nil
+		}
+		if err != nil || len(frame) < 2 || len(frame) > maxFrame || frame[0] != 0xfe {
+			return
+		}
+		if first {
+			if !acceptsSettings(frame, protocols) || !e.queueSettings(p, frame) {
+				return
+			}
+			first = false
+			// RakNet keepalives do not advance Bedrock login. Bound the wait
+			// for the next batch without reading login data or timing gameplay.
+			followup = time.AfterFunc(time.Minute, func() { e.drop(p.id) })
+			defer followup.Stop()
+			continue
+		}
+		select {
+		case p.queued <- frame:
+		case <-p.done:
+			return
+		case <-p.conn.Context().Done():
+			return
+		case <-time.After(5 * time.Second):
+			return
+		}
+	}
+}
+
+func (e *endpoint) claim(owner, reservedGUID uint64) *peer {
+	e.Lock()
+	defer e.Unlock()
+	if owner != e.owner {
+		return nil
+	}
+	for _, p := range e.peers {
+		// Native teardown can outlive the UDP connection. A reconnect must
+		// keep its settings and admission deadline until that route is gone.
+		if !p.claimed && p.conn.ClientGUID() != reservedGUID && len(p.queued) != 0 && p.conn.Context().Err() == nil {
+			// An expiry callback may already be waiting for this lock.
+			if !p.deadline.Stop() {
+				continue
+			}
+			p.claimed = true
+			return p
+		}
+	}
+	return nil
+}
+
+func (e *endpoint) peerLocked(id uint64) *peer {
+	for _, p := range e.peers {
+		if p.id == id {
+			return p
+		}
+	}
+	return nil
+}
+
+func (e *endpoint) claimedLocked(id uint64) *peer {
+	p := e.peerLocked(id)
+	if p == nil || !p.claimed || p.conn.Context().Err() != nil {
+		return nil
+	}
+	return p
+}
+
+func (e *endpoint) receive(id uint64, dst []byte) int {
+	e.Lock()
+	defer e.Unlock()
+	p := e.claimedLocked(id)
+	if p == nil {
+		return -1
+	}
+	select {
+	case frame := <-p.queued:
+		if len(frame) > len(dst) {
+			e.retireLocked(p)
+			return -1
+		}
+		return copy(dst, frame)
+	default:
+		return 0
+	}
+}
+
+// The caller owns frame only until this call returns. Count the in-flight
+// write against both limits, and never wait for the UDP writer on a BDS thread.
+func (e *endpoint) enqueue(id uint64, frame []byte) int64 {
+	if len(frame) < 2 || len(frame) > maxFrame || frame[0] != 0xfe {
+		return -1
+	}
+	e.Lock()
+	defer e.Unlock()
+	p := e.claimedLocked(id)
+	if p == nil {
+		return -1
+	}
+	if p.pendingBytes+len(frame) > maxPendingBytes || p.submitted-p.written >= maxPendingFrames {
+		e.retireLocked(p)
+		return -1
+	}
+	p.pendingBytes += len(frame)
+	p.submitted++
+	p.outbound <- bytes.Clone(frame)
+	return p.submitted
+}
+
+func (e *endpoint) write(p *peer) {
+	for {
+		select {
+		case <-p.done:
+			return
+		case frame := <-p.outbound:
+			if e.completed(p.id) < 0 {
+				return
+			}
+			n, err := p.conn.Write(frame)
+			e.Lock()
+			if !slices.Contains(e.peers, p) {
+				e.Unlock()
+				return
+			}
+			if err != nil || n != len(frame) {
+				e.retireLocked(p)
+				e.Unlock()
+				return
+			}
+			p.pendingBytes -= n
+			p.written++
+			e.Unlock()
+		}
+	}
+}
+
+func (e *endpoint) completed(id uint64) int64 {
+	e.Lock()
+	defer e.Unlock()
+	if p := e.claimedLocked(id); p != nil {
+		return p.written
+	}
+	return -1
+}
+
+func (e *endpoint) retireLocked(p *peer) {
+	i := slices.Index(e.peers, p)
+	e.peers = slices.Delete(e.peers, i, i+1)
+	p.deadline.Stop()
+	close(p.done)
+	// The pinned RakNet Close only sets a timestamp. Its Context stays
+	// live until teardown, so it cannot serve as our revocation signal.
+	p.conn.Close()
+}
+
+func (e *endpoint) drop(id uint64) {
+	e.Lock()
+	defer e.Unlock()
+	if p := e.peerLocked(id); p != nil {
+		e.retireLocked(p)
+	}
+}
+
+func (e *endpoint) stop(owner uint64) {
+	e.Lock()
+	if owner == 0 || owner != e.owner {
+		e.Unlock()
+		return
+	}
+	l := e.listener
+	e.listener, e.owner = nil, 0
+	for len(e.peers) != 0 {
+		e.retireLocked(e.peers[0])
+	}
+	e.Unlock()
+	if l != nil {
+		l.Close()
+	}
+}
+
+func main() {}

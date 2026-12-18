@@ -81,6 +81,21 @@ void runP924CodecTests() {
     using namespace packet_adapters;
     constexpr auto target = Legacy924Or944::P924;
     checkOnlineLoginRoute();
+    {
+        std::string shapes("\1\1\1\1\1\1", 6);
+        for (int axis = 0; axis < 3; ++axis) shapes.append("\2\0\0\0\0\0\0\200\77", 9);
+        shapes.append("\1\4cube\0\0", 8);
+        const auto native = shapes + std::string("\1\0", 2);
+        std::string output;
+        require(ConvertP2225VoxelShapesToP924(native, output) && output == shapes,
+                "924 voxel table or local name map changed");
+        for (std::size_t n = 0; n < native.size(); ++n)
+            require(!ConvertP2225VoxelShapesToP924(std::string_view(native).substr(0, n), output) && output == shapes,
+                    "924 accepted a truncated voxel table or changed output on failure");
+        require(!ConvertP2225VoxelShapesToP924(native + "x", output), "924 accepted trailing voxel data");
+        require(ConvertP2225VoxelShapesToP924(std::string(4, '\0'), output) && output == std::string(2, '\0'),
+                "924 empty voxel table");
+    }
     for (std::uint32_t id = 340; id <= 345; ++id) require(IsP944OnlyPacket(id), "missing 944-only packet");
     for (std::uint32_t id = 353; id <= 360; ++id)
         require(OmitP975ServerPacket(id) && ClassifyP975ClientPacket(id) == P975ClientRoute::Discard,
@@ -112,8 +127,37 @@ void runP924CodecTests() {
             !ConvertP2225PositionPacketToP924(43, std::string_view(unsetSpawn).substr(0, unsetSpawn.size() - 1), output),
             "924 accepted Undefined with ordinary coordinates or a truncated spawn sentinel");
     const auto playerAction = hex("2a00044006020f0a02");
-    require(ConvertP924PlayerActionToP2225(playerAction, output, 42) && output == hex("2a0004800106021e0a02") &&
-            !ConvertP924PlayerActionToP2225(playerAction, output, 43), "924 action coordinates or identity differ");
+    require(ConvertP924PlayerActionToP2225(924, playerAction, output, 42) && output == hex("2a0004800106021e0a02") &&
+            !ConvertP924PlayerActionToP2225(924, playerAction, output, 43), "924 action coordinates or identity differ");
+    const auto actionBoundary = [&](int source) {
+        for (int action : {35, 36, 37, 38}) {
+            auto request = hex("2a0004ffffffff0f06020f0a02");
+            auto expected = hex("2a00040106021e0a02");
+            request[1] = expected[1] = static_cast<char>(action * 2);
+            const bool supported = action == 35 || (action == 36 && source <= 800) ||
+                                   (action == 37 && source >= 748);
+            output = "unchanged";
+            require(ConvertP924PlayerActionToP2225(source, request, output, 42) == supported &&
+                        output == (supported ? expected : "unchanged"), "wrong PlayerAction version boundary");
+            const auto published = output;
+            for (std::size_t end = 0; end < request.size(); ++end)
+                require(!ConvertP924PlayerActionToP2225(source, std::string_view(request).substr(0, end), output, 42) &&
+                            output == published, "truncated action published a partial body");
+            require(!ConvertP924PlayerActionToP2225(source, request + '\0', output, 42) &&
+                        !ConvertP924PlayerActionToP2225(source, request, output, 43) &&
+                        !ConvertP924PlayerActionToP2225(source, request, output, 0) && output == published,
+                    "action with trailing data or wrong runtime was accepted");
+        }
+    };
+    for (int source : kP121SupportedProtocols) actionBoundary(source);
+    actionBoundary(924);
+    const auto ack = hex("2a4800000000000000");
+    require(!ValidateP975PlayerRequest(36, ack, 42) &&
+                !ConvertP924PlayerActionToP2225(799, ack, output, 42) &&
+                !ConvertP924PlayerActionToP2225(944, playerAction, output, 42) &&
+                !ConvertP924PlayerActionToP2225(800, hex("004800000000000000"), output, 0) &&
+                !ConvertP924PlayerActionToP2225(800, hex("2a480000000000008000"), output, 42),
+            "reserved action, wrong source layout, zero runtime or malformed face accepted");
     require(ConvertP2225PositionPacketToP924(36, hex("2a1c040106021e0a02"), output) &&
             output == hex("2a1c04ffffffff0f06020f0a02"),
             "924 dimension acknowledgement must translate both block position Y fields");

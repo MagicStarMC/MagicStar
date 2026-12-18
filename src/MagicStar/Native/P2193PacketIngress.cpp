@@ -240,6 +240,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
                  ? DataStatus::HasData : DataStatus::NoData;
     }
     if (record.p2193_world.biomesForwarded() && *header <= 0x3ffU) {
+      // Player input may race the outbound spawn notification. Never replay it
+      // against a later state or turn a dropped action into a failed login.
+      if (request.gate == Gate::SpawnedWorld && !record.p2193_world.spawnForwarded())
+        return DataStatus::NoData;
       const auto id = static_cast<MinecraftPacketIds>(*header);
       switch (id) {
         case MinecraftPacketIds::SubChunkRequestPacket:
@@ -252,7 +256,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           break;
         }
         case MinecraftPacketIds::PlayerAuthInputPacket: {
-          if (!record.p2193_world.spawnForwarded()) break;
           using Status = packet_adapters::PlayerMovementInputStatus;
           const auto movement = packet_adapters::inspectP2225PlayerMovementInputBody(body);
           if (movement == Status::Valid) return DataStatus::HasData;
@@ -262,7 +265,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
         case MinecraftPacketIds::InventoryTransaction:
         case MinecraftPacketIds::ItemStackRequest:
         case MinecraftPacketIds::PlayerEquipment: {
-          if (!record.p2193_world.spawnForwarded()) break;
           const auto snapshot = SelectP2193InventoryIngress(captured, record);
           if (!snapshot) return DataStatus::NoData;
           lock.unlock();
@@ -272,7 +274,6 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           return CommitP2193InventoryIngress(*snapshot, id, prepared, frame);
         }
         case MinecraftPacketIds::PlayerAction: {
-          if (!record.p2193_world.spawnForwarded()) break;
           const auto action = packet_adapters::ReadP2225PlayerActionBody(body);
           if (!action) break;
           if (action->runtime_id != record.p2193_world.startGameRuntimeId() || !action->clientAction())
@@ -280,12 +281,10 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           return DataStatus::HasData;
         }
         case MinecraftPacketIds::ClientMovementPredictionSyncPacket:
-          if (record.p2193_world.spawnForwarded() &&
-              packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
+          if (packet_adapters::ValidateP2225MovementPredictionSyncBody(body))
             return DataStatus::HasData;
           break;
         case MinecraftPacketIds::Animate: {
-          if (!record.p2193_world.spawnForwarded()) break;
           std::string converted;
           if (packet_adapters::ConvertP2168AnimateFrameToP2225(frame, converted) !=
               packet_adapters::AnimateConversionStatus::Converted) break;
@@ -296,6 +295,8 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           return DataStatus::HasData;
         }
         case MinecraftPacketIds::Interact:
+          return packet_adapters::ValidatePlayerInteract(body, record.p2193_world.startGameRuntimeId())
+              ? DataStatus::HasData : DataStatus::NoData;
         case MinecraftPacketIds::RequestChunkRadius:
         case MinecraftPacketIds::SetLocalPlayerAsInit:
         case MinecraftPacketIds::ServerboundLoadingScreenPacket: {
@@ -303,13 +304,11 @@ NetworkPeer::DataStatus MagicStar::PrepareP2193Ingress(
           if (packet_adapters::InspectBootstrapControlFrame(frame, control) !=
               packet_adapters::BootstrapControlStatus::kValidated) break;
           if (id == MinecraftPacketIds::RequestChunkRadius) return DataStatus::HasData;
-          if (id == MinecraftPacketIds::Interact && record.p2193_world.spawnForwarded())
-            return DataStatus::HasData;
           if (id == MinecraftPacketIds::SetLocalPlayerAsInit && record.p2193_world.spawnForwarded() &&
               control.player_runtime_id == record.p2193_world.startGameRuntimeId()) return DataStatus::HasData;
           if (id == MinecraftPacketIds::ServerboundLoadingScreenPacket &&
               control.loading_screen_type.value_or(0) > 0) {
-            return record.p2193_dimension_transition.acceptLoadingScreen(
+            return record.p2193_world.dimension().acceptLoadingScreen(
                 *control.loading_screen_type, control.loading_screen_id)
                 ? DataStatus::HasData : DataStatus::NoData;
           }

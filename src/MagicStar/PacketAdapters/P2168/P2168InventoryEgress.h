@@ -19,6 +19,8 @@ namespace magicstar::packet_adapters {
       return P2225InventoryContentToP2168(body, output, binding);
     case 50:  // InventorySlot
       return P2225InventorySlotToP2168(body, output, binding);
+    case 148:  // ItemStackResponse
+      return P2225ItemStackResponseToP2168(body, output);
     default:
       return P2168InventoryStatus::Unsupported;
   }
@@ -33,6 +35,8 @@ namespace magicstar::packet_adapters {
     }
     case 50:  // InventorySlot
       return P2225EmptyInventorySlotToP2168(body, output);
+    case 148:  // ItemStackResponse
+      return P2225ItemStackResponseToP2168(body, output);
     default:
       return P2168InventoryStatus::Unsupported;
   }

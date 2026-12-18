@@ -1,12 +1,14 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
+#include "MagicStar/PacketAdapters/Common/LegacyDataStore.h"
 #include "MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168/P2168BlockActorData.h"
 #include "MagicStar/PacketAdapters/P2168/P2168PlayerChat.h"
 #include "MagicStar/PacketAdapters/P2193/P2193PlayerControls.h"
 #include "MagicStar/PacketAdapters/Common/ResourcePackReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Diagnostics.h"
+#include "MagicStar/PacketAdapters/P2225/P2225BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
 
 namespace magicstar::packet_adapters {
@@ -53,7 +55,7 @@ enum class P1001IngressRoute {
     case 105: case 109: case 123: case 125: case 131: case 132:
     case 138: case 139: case 140: case 152: case 154: case 155:
     case 171: case 177: case 178: case 184: case 185: case 190:
-    case 194: case 306: case 307: case 321: case 322: case 329: case 342:
+    case 194: case 306: case 307: case 321: case 322: case 329: case 332: case 342:
     case 350:
         return Route::Gameplay;
     case 354: case 356: case 357: case 358: case 360:
@@ -82,19 +84,6 @@ enum class P1001IngressRoute {
     }
 }
 
-[[nodiscard]] inline bool ValidateP1001AnnouncedRequest(
-    std::uint32_t id, std::string_view frame, std::string_view body, std::uint64_t runtime) {
-    if (runtime == 0) return false;
-    if (id == 45) {
-        const auto respawn = ReadBootstrapRespawn(body);
-        return respawn && respawn->state == 2 && respawn->player_runtime_id == runtime;
-    }
-    BootstrapControlFrame control;
-    if (InspectBootstrapControlFrame(frame, control) != BootstrapControlStatus::kValidated) return false;
-    return id == 113 ? control.player_runtime_id == runtime
-                     : id == 312 && control.loading_screen_type.value_or(0) > 0;
-}
-
 [[nodiscard]] inline bool ValidateP1001GameplayRequest(
     std::uint32_t id, std::string_view frame, std::string_view body, std::uint64_t runtime) {
     if (runtime == 0) return false;
@@ -102,7 +91,9 @@ enum class P1001IngressRoute {
     switch (id) {
     case 9:
         return ValidateP2168PlayerChat(body);
-    case 33: case 321: {
+    case 33:
+        return ValidatePlayerInteract(body, runtime);
+    case 321: {
         BootstrapControlFrame control;
         return InspectBootstrapControlFrame(frame, control) == BootstrapControlStatus::kValidated;
     }
@@ -112,12 +103,17 @@ enum class P1001IngressRoute {
         return ValidateP2168BlockActorData(body);
     case 68:
         return ValidateP2193PlayerControlRequest(id, body, runtime);
+    case 123:
+        return InspectP2168CommonLevelSoundEvent(body, projectP2225BlockNetworkIdToP1001)
+            == SoundConversionStatus::Converted;
     case 92: case 155: case 342: case 350:
         return body.size() <= 1024 * 1024 && ValidateP2168PlayerServiceRequest(id, body);
     case 307:
         return ValidateP2168InventoryOptions(body);
     case 322:
         return ValidateP2225MovementPredictionSyncBody<130>(body);
+    case 332:
+        return ValidateLegacyDataStoreUpdate(1001, body);
     default:
         return ValidateP2168PlayerRequest(id, body, runtime);
     }
@@ -146,6 +142,10 @@ enum class P1001IngressRoute {
         target.append(body.substr(cursor.offset()));
         detail::PacketCursor projected(target);
         if (!detail::ReadStructureBlockUpdateFields(projected) || !projected.finished()) return false;
+    } else if (id == 343 && body.size() != 6) {
+        // The named-reason form is longer than any legacy byte-reason form.
+        if (!ValidateP2168PlayerRequest(id, body, 0)) return false;
+        target.assign(body);
     } else if (id == 343) {
         constexpr std::string_view reasons[]{"programmaticclose", "programmaticcloseall",
                                               "clientcanceled", "userbusy", "invalidform"};

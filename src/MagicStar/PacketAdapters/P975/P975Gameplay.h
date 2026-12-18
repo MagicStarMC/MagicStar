@@ -8,7 +8,10 @@
 #include "MagicStar/PacketAdapters/P1001/P1001StartGameAdapter.h"
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
 #include "MagicStar/PacketAdapters/Common/ItemUseEvents.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
+#include "MagicStar/PacketAdapters/P2225/P2225CameraMotion.h"
 #include "MagicStar/PacketAdapters/P2225/P2225CommandEditors.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Emote.h"
 #include "MagicStar/PacketAdapters/P2225/P2225MovementRequests.h"
 
 namespace magicstar::packet_adapters {
@@ -23,7 +26,7 @@ inline constexpr std::size_t kP975GameplayBodyBudget = 1024U * 1024U;
   switch (id) {
     case 17: case 18: case 27: case 28: case 36: case 40: case 41: case 61:
     case 66: case 73: case 79: case 96: case 105: case 149: case 151: case 157:
-    case 114: case 158: case 159: case 161: case 182: case 189: case 300:
+    case 114: case 138: case 158: case 159: case 161: case 182: case 189: case 300:
     case 303: case 307: case 344:
       return true;
     default: return false;
@@ -34,13 +37,25 @@ namespace p975_gameplay {
 inline void floats(detail::StartGameCursor& c, unsigned count) {
   for (unsigned i = 0; i < count; ++i) c.finiteFloat();
 }
+struct AbsoluteMoveFlags {
+  std::size_t offset;
+  std::uint8_t value;
+};
+inline AbsoluteMoveFlags readAbsoluteMove(detail::StartGameCursor& c) {
+  if (c.var64() == 0) c.invalidate();
+  const AbsoluteMoveFlags flags{c.offset(), c.byte()};
+  floats(c, 3);
+  c.skip(3); // Each rotation occupies the full range of one byte.
+  return flags;
+}
 inline bool gameType(std::int32_t type) {
   return (type >= 0 && type <= 2) || type == 5 || type == 6;
 }
 inline bool actorEvent(std::uint8_t event, std::int32_t data) {
   // UseItem, GroundDust and Feed can carry registry-dependent packed values.
-  // Hurt data is a damage-cause enum; newer causes require separate evidence.
-  if (event == 2) return data >= 0 && data <= 31;
+  // Campfire and SoulCampfire are shared through 33. At 34 the historical
+  // damage tables disagree between the All sentinel and MaceSmash.
+  if (event == 2) return data >= 0 && data <= 33;
   if ((event == 39 && data == 7) || (event == 63 && data == 1) ||
       (event == 64 && data == 2)) return true;
   // Both protocols use the byte-sized resulting stack count for this event.
@@ -48,17 +63,6 @@ inline bool actorEvent(std::uint8_t event, std::int32_t data) {
   return data == 0 && ((event >= 1 && event <= 8) ||
       (event >= 10 && event <= 37) || event == 39 || event == detail::kFeedActorEvent ||
       (event >= 60 && event <= 65) || (event >= 67 && event <= 81));
-}
-inline bool easing(std::string_view value) {
-  constexpr std::string_view names[] = {"linear", "spring", "in_quad", "out_quad",
-      "in_out_quad", "in_cubic", "out_cubic", "in_out_cubic", "in_quart",
-      "out_quart", "in_out_quart", "in_quint", "out_quint", "in_out_quint",
-      "in_sine", "out_sine", "in_out_sine", "in_expo", "out_expo", "in_out_expo",
-      "in_circ", "out_circ", "in_out_circ", "in_bounce", "out_bounce",
-      "in_out_bounce", "in_back", "out_back", "in_out_back", "in_elastic",
-      "out_elastic", "in_out_elastic"};
-  for (auto name : names) if (name == value) return true;
-  return false;
 }
 } // namespace p975_gameplay
 
@@ -72,29 +76,24 @@ inline bool easing(std::string_view value) {
   if (body.size() > kP975GameplayBodyBudget)
     return P975GameplayStatus::CapacityExceeded;
   if (!IsP975NativeGameplayPacket(id)) return P975GameplayStatus::Unsupported;
+  if (id == 138) return ValidateEmoteBroadcast(body) ? P975GameplayStatus::Converted : P975GameplayStatus::Invalid;
   detail::StartGameCursor c(body);
   bool supported = true;
   const auto scalars = [&](unsigned count) { p975_gameplay::floats(c, count); };
   const auto optionalScalars = [&](unsigned count) { if (c.boolean()) scalars(count); };
-  const auto optionalBool = [&]() { if (c.boolean()) c.boolean(); };
   const auto strings = [&]() {
     const auto count = c.count(c.var32(), 1);
     for (std::uint32_t i = 0; i < count && c.valid(); ++i) c.string();
   };
   switch (id) {
     case 17: c.var64(); c.var64(); break;
-    case 18:
-      c.var64(); supported = c.byte() <= 3; scalars(3); c.skip(3); break;
+    case 18: supported = p975_gameplay::readAbsoluteMove(c).value <= 3; break;
     case 27: {
       const auto actor = c.var64(); auto event = c.byte(); auto data = c.signed32();
       supported = actor != 0 && p975_gameplay::actorEvent(event, data);
       optionalScalars(3); break;
     }
-    case 28: {
-      c.var64(); const auto operation = c.byte(); const auto effect = c.signed32();
-      supported = operation >= 1 && operation <= 3 && effect >= 1 && effect <= 37;
-      c.signed32(); c.boolean(); c.signed32(); c.var64(); c.boolean(); break;
-    }
+    case 28: supported = ReadLegacyMobEffect(c, 975).supported; break;
     case 36:
       return ValidateLegacyDimensionAck(body) ? P975GameplayStatus::Converted : P975GameplayStatus::Invalid;
     case 40: c.var64(); scalars(3); c.var64(); break;
@@ -183,28 +182,8 @@ inline bool easing(std::string_view value) {
       }
       break;
     }
-    case 300: {
-      if (c.boolean()) {
-        c.skip(4);
-        if (c.boolean()) { supported = c.byte() <= 31; scalars(1); }
-        optionalScalars(3); optionalScalars(2); optionalScalars(3);
-        optionalScalars(2); optionalScalars(3); optionalBool(); c.boolean();
-      }
-      optionalBool();
-      if (c.boolean()) { optionalScalars(3); optionalScalars(3); }
-      if (c.boolean()) { optionalScalars(3); c.skip(8); }
-      optionalBool();
-      if (c.boolean()) {
-        scalars(2); const auto size = c.var32(); const auto start = c.offset(); c.skip(size);
-        if (c.valid()) supported = p975_gameplay::easing(body.substr(start, size)) && supported;
-        c.boolean();
-      }
-      // 975 uses optional spline fields; source writes plain fields. Never
-      // pass a source spline through under the common outer packet ID.
-      if (c.boolean()) return c.valid() ? P975GameplayStatus::Unsupported : P975GameplayStatus::Invalid;
-      if (c.boolean()) c.skip(8);
-      optionalBool(); break;
-    }
+    case 300:
+      return ValidateP2225CameraInstruction(body) ? P975GameplayStatus::Converted : P975GameplayStatus::Invalid;
     default: return P975GameplayStatus::Unsupported;
   }
   if (!c.finished()) return P975GameplayStatus::Invalid;
@@ -218,6 +197,19 @@ inline bool easing(std::string_view value) {
 
 [[nodiscard]] inline P975GameplayStatus ConvertP2225GameplayToP975(
     std::uint32_t id, std::string_view body, std::string& output) {
+  if (id == 18) {
+    if (body.size() > kP975GameplayBodyBudget) return P975GameplayStatus::CapacityExceeded;
+    detail::StartGameCursor c(body);
+    const auto flags = p975_gameplay::readAbsoluteMove(c);
+    if (!c.finished()) return P975GameplayStatus::Invalid;
+    if (flags.value > 15) return P975GameplayStatus::Unsupported;
+    // Through 975 only OnGround and Teleport exist. ForceMove and
+    // ForceCompletion have no legacy equivalent.
+    std::string converted(body);
+    converted[flags.offset] = static_cast<char>(flags.value & 3);
+    output.swap(converted);
+    return P975GameplayStatus::Converted;
+  }
   const auto status = InspectP975NativeGameplayBody(id, body);
   if (status != P975GameplayStatus::Converted) return status;
   std::string converted(body);

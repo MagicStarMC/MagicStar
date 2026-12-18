@@ -32,6 +32,20 @@ option("p1001_login_canary")
     set_description("Build the isolated p1001 login canary runtime path")
 option_end()
 
+option("mixed_native_lanes")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Develop witnessed RakNet/NetherNet version routes; does not create listeners.")
+option_end()
+
+option("managed_raknet_lab")
+    set_default("")
+    set_showmenu(true)
+    set_description("Dual transport: directory with loopback-tested msrak.h and msrak.dll")
+option_end()
+
+local lab = get_config("managed_raknet_lab") or ""
+
 option("latest_p1001_login_canary")
     set_default(false)
     set_showmenu(true)
@@ -56,7 +70,7 @@ target("MagicStar")
     end)
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker", {
-        modVersion = "0.3.0",
+        modVersion = lab ~= "" and has_config("mixed_native_lanes") and "0.3.1" or "0.3.1-dev",
         modPlatform = "server"
     })
     add_packages("levilamina")
@@ -103,7 +117,16 @@ target("MagicStar")
         "src/MagicStar/ProtocolRegistry.cpp"
     )
     add_includedirs("src")
+    if lab ~= "" then
+        add_includedirs(lab)
+        add_files("tools/managed_raknet/native/ManagedRakPeer.cpp")
+        add_files("src/MagicStar/Native/P2259OffhandSwap.cpp")
+        add_defines("MAGICSTAR_MANAGED_RAKNET_LAB=1")
+    end
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
+    if has_config("mixed_native_lanes") then
+        add_defines("MAGICSTAR_MIXED_NATIVE_LANES=1")
+    end
 
     if is_plat("windows") then
         add_shflags("/PDBALTPATH:MagicStar.pdb", {force = true})

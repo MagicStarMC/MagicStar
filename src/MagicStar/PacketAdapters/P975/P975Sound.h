@@ -620,12 +620,23 @@ inline std::optional<std::uint32_t> find(std::string_view name) {
         if (!names[i].empty() && names[i] == name) return static_cast<std::uint32_t>(i);
     return std::nullopt;
 }
-inline bool blockSound(std::string_view name) {
-    return name == "item.use.on" || name == "hit" || name == "step" ||
-           name == "break" || name == "place";
-}
 inline void appendSigned(std::string& bytes, std::uint32_t bits) {
     wire::appendVarUInt32(bytes, (bits << 1) ^ (0U - (bits >> 31)));
+}
+[[nodiscard]] inline std::optional<std::uint32_t> projectExtra(
+    const detail::P2225LevelSoundEventView& sound, int protocol,
+    decltype(&ProjectP2225BlockNetworkIdToP975) projectBlock) {
+    const auto bits = std::bit_cast<std::uint32_t>(sound.extra_data);
+    if (detail::CanPreserveLegacyLevelSoundExtra(sound)) {
+        // 26.10 inserted four copper trumpets before the six mob heads.
+        if (protocol < 944 && sound.sound_name == "note" && sound.extra_data >= (16 << 8)) {
+            if ((bits >> 8) < 20) return std::nullopt;
+            return bits - (4U << 8);
+        }
+        return bits;
+    }
+    if (!detail::IsBlockSound(sound.sound_name)) return std::nullopt;
+    return projectBlock(bits);
 }
 } // namespace p975_sound
 
@@ -656,28 +667,20 @@ inline void appendSigned(std::string& bytes, std::uint32_t bits) {
     auto position = cursor.take(12);
     (void)cursor.signed32();
     auto tail = body.substr(cursor.offset());
-    auto extra = std::bit_cast<std::uint32_t>(view.extra_data);
-    if (p975_sound::blockSound(view.sound_name) && view.extra_data != -1) {
-        auto projected = ProjectP2225BlockNetworkIdToP975(extra);
-        if (!projected) return Status::Unsupported;
-        extra = *projected;
-    } else if (view.sound_name != "splash" &&
-               view.extra_data != -1 && view.extra_data != 0) {
-        return Status::Unsupported;
-    }
+    const auto extra = p975_sound::projectExtra(view, 975, ProjectP2225BlockNetworkIdToP975);
+    if (!extra) return Status::Unsupported;
     std::string converted;
     wire::appendVarUInt32(converted, *target);
     converted.append(position);
-    p975_sound::appendSigned(converted, extra);
+    p975_sound::appendSigned(converted, *extra);
     converted.append(tail);
     output.swap(converted);
     return Status::Converted;
 }
 
-// Ingress block appearance IDs cannot be inverted through display aliases.
-// Only default/splash payloads are accepted; the native server remains authoritative.
 [[nodiscard]] inline SoundConversionStatus ConvertP975LevelSoundEventFrameToP2225(
-    std::string_view frame, std::string& output) {
+    std::string_view frame, std::string& output,
+    decltype(&ProjectP2225BlockNetworkIdToP975) projectBlock = ProjectP2225BlockNetworkIdToP975) {
     using Status = SoundConversionStatus;
     if (frame.size() > kP2225SoundBodyBudget) return Status::TooLarge;
     detail::P2225InventoryCursor cursor(frame);
@@ -691,9 +694,12 @@ inline void appendSigned(std::string& bytes, std::uint32_t bits) {
         return Status::Unsupported;
     auto name = p975_sound::names[id];
     (void)cursor.take(12);
-    auto extra = cursor.signed32();
-    if (name != "splash" && extra != -1 && extra != 0) return Status::Unsupported;
-    if (p975_sound::blockSound(name) && extra != -1) return Status::Unsupported;
+    const auto extra = cursor.signed32();
+    // Display aliases and lossy state projections cannot identify a native block on ingress.
+    if (name != "splash" && extra != -1 && extra != 0) {
+        const auto block = std::bit_cast<std::uint32_t>(extra);
+        if (!detail::IsBlockSound(name) || projectBlock(block) != block) return Status::Unsupported;
+    }
     std::string converted(frame.substr(0, header_end));
     wire::appendVarUInt32(converted, static_cast<std::uint32_t>(name.size()));
     converted.append(name);

@@ -1,5 +1,8 @@
 #include "fixtures/ChestMinecartAddActor.h"
 #include "fixtures/GrindstoneRequest.h"
+#include "fixtures/SeatedPlayer.h"
+#include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
 #include "MagicStar/PacketAdapters/P2168/P2168Actor.h"
 #include "MagicStar/PacketAdapters/P2168/P2168Ingress.h"
 #include "MagicStar/PacketAdapters/P2168/P2168InventoryEgress.h"
@@ -9,16 +12,20 @@
 #include "MagicStar/PacketAdapters/P2193/P2193WorldContent.h"
 #include "MagicStar/PacketAdapters/P2193/P2193WorldEgress.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
+#include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"
 #include "MagicStar/PacketAdapters/P2168/P2168Map.h"
 #include "MagicStar/PacketAdapters/P2225/P2225LegacyLevelEvent.h"
+#include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace magicstar::tests {
 namespace {
@@ -27,10 +34,38 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void checkP2193BiomeCatalogues() {
+    using namespace packet_adapters;
+    const auto route = DescribeP2193WorldPacket(122);
+    const auto digest = [](std::string_view body) -> std::optional<std::string> {
+        if (body.front() == 'a') return "6c444ef1401a2a7f0dcd1de4eb744b9235b8bd578035f626562e48f732a0fb69";
+        if (body.front() == 'b') return "c51ab95599555250169fc93ba1b62a107e2bc90b046d01efc97335ab1a200717";
+        return std::string(64, '0');
+    };
+    for (char variant : {'a', 'b'}) {
+        const std::string body(7667, variant);
+        const auto sent = PrepareP2193WorldPayload(route, body, {.digest = digest});
+        require(sent.disposition == P2193WorldSendDisposition::Forward && sent.bytes == body,
+                "known biome catalogues must retain their original bytes");
+    }
+    for (const auto& body : {std::string(7667, 'x'), std::string(7666, 'b'), std::string(7668, 'a')}) {
+        require(PrepareP2193WorldPayload(route, body, {.digest = digest}).disposition ==
+                    P2193WorldSendDisposition::Reject, "unknown or incorrectly sized biome catalogue");
+    }
+}
+
 void checkLegacyOptionalPackets() {
     using namespace packet_adapters;
     using Commit = P2168IngressCommit;
     using Gate = P2193IngressGate;
+    for (const auto id : {30U, 31U, 33U, 36U, 44U, 144U, 147U, 322U}) {
+        require(ClassifyP2193IngressRequest(id).gate == Gate::SpawnedWorld &&
+                ClassifyP2193IngressRequest(id | 0x400U).gate == Gate::Discard,
+                "2193 early gameplay cannot enter world processing before spawn");
+    }
+    for (const auto id : {45U, 69U, 113U, 175U, 312U})
+        require(ClassifyP2193IngressRequest(id).gate == Gate::World,
+                "2193 spawn controls must remain available during loading");
     constexpr P2168IngressPlayerView player{12, {}, std::string_view{"verified-player"}};
     const auto prepare = [](std::uint32_t id, std::string_view body, const P2168IngressPlayerView& sender) {
         return PrepareP2168IngressPayload(body, id, 0, sender, {}).commit;
@@ -70,6 +105,120 @@ void checkLegacyOptionalPackets() {
                     (prepare(id, {}, player) == Commit::Discard) == newRequest,
                 "source-only requests and notifications have directional policies");
     }
+}
+
+void checkLevelSoundProjection() {
+    using namespace packet_adapters;
+    using namespace std::string_view_literals;
+    using Egress = P2168SoundEgressStatus;
+    const auto sound = [](std::string_view name, std::uint32_t bits) {
+        std::string body(1, static_cast<char>(name.size()));
+        body.append(name).append("\0\0\x80\xbf\0\0\x80\x3f\0\0\0\0"sv);
+        wire::appendVarUInt32(body, (bits & 0x80000000U) ? ~(bits * 2) : bits * 2);
+        body.append("\3abc\1\0\1\2\3\4\5\6\7\10\1"sv).append(12, '\0');
+        return body;
+    };
+    require(P2193SharedPlayNotificationBody(123) == P2193NotificationBody::ProjectLevelSound,
+            "2193 must send the projected level sound body");
+    const auto projected = [](const std::string& source, const std::string& expected) {
+        std::string p2168 = "unchanged";
+        auto p2193 = source;
+        require(PrepareP2168SoundEgress(123, source, p2168) == Egress::Converted && p2168 == expected &&
+                    PrepareP2193LevelSoundNotification(p2193) && p2193 == expected,
+                "level sound must change only the signed block ID and retain the optional tail");
+    };
+    const auto omitted = [](const std::string& source, Egress expected) {
+        std::string p2168 = "unchanged";
+        auto p2193 = source;
+        require(PrepareP2168SoundEgress(123, source, p2168) == expected && p2168 == "unchanged" &&
+                    !PrepareP2193LevelSoundNotification(p2193) && p2193 == source,
+                "invalid or unsupported level sounds must leave the destination untouched");
+    };
+    constexpr auto stone = 0x80310e21U;
+    for (auto name : {"item.use.on", "hit", "step", "break", "place"}) {
+        for (auto value : {0U, 0xffffffffU, stone}) {
+            const auto shared = sound(name, value);
+            projected(shared, shared);
+        }
+        const auto source = sound(name, 608930726U);
+        require(!ValidateP2193SharedPlayNotification(123, source),
+                "validation alone cannot authorize sending an unprojected block ID");
+        projected(source, sound(name, 2740383245U));
+        projected(sound(name, 0x008b345cU), sound(name, 0xa356ee0dU)); // VarInt grows by one byte.
+        omitted(sound(name, 1U), Egress::Omitted);
+        omitted(sound(name, 0x085ac494U), Egress::Omitted); // Terrain-only alias.
+    }
+    const auto state = sound("step", 0x00d34ffbU);
+    std::string mapped;
+    auto preserved = state;
+    require(PrepareP2168SoundEgress(123, state, mapped) == Egress::Converted &&
+                mapped == sound("step", 0xf8fee146U) &&
+                PrepareP2193LevelSoundNotification(preserved) && preserved == state,
+            "the same state requires a replacement on 2168 and retains its ID on 2193");
+    const auto splash = sound("splash", stone);
+    projected(splash, splash);
+    for (auto value : {0U, 24U, 0x0f18U, 0x1000U, 0x1318U, 0x1400U, 0x1918U}) {
+        const auto note = sound("note", value);
+        projected(note, note);
+    }
+    for (auto value : {25U, 0x1319U, 0x1a00U, 0xfffffffeU, stone})
+        omitted(sound("note", value), Egress::Omitted);
+    auto truncatedNote = sound("note", 0x1418U);
+    truncatedNote.pop_back();
+    omitted(truncatedNote, Egress::Rejected);
+    omitted(sound("jump", stone), Egress::Omitted);
+    omitted(sound("undefined", 0), Egress::Omitted);
+    omitted(sound("unregistered", 0), Egress::Omitted);
+    for (auto name : {"dash_ready", "step_sand"}) {
+        auto restricted = sound(name, 0);
+        std::string p2168;
+        require(!PrepareP2193LevelSoundNotification(restricted) &&
+                    PrepareP2168SoundEgress(123, restricted, p2168) == Egress::Converted && p2168 == restricted,
+                "per-version sound name exclusions must remain independent");
+    }
+    auto invalid = sound("step", stone);
+    omitted(invalid + '\0', Egress::Rejected);
+    invalid.pop_back();
+    omitted(invalid, Egress::Rejected);
+
+    const auto step = std::string("\4step"sv) + std::string(12, '\0');
+    const auto tail = std::string(3, '\0') + std::string(8, '\xff') + '\0';
+    const auto unbound = step + '\1' + tail;
+    const auto clientSound = [&](std::string_view name, std::uint32_t bits) {
+        std::string request(1, static_cast<char>(name.size()));
+        request.append(name).append(12, '\0');
+        wire::appendVarUInt32(request, (bits & 0x80000000U) ? ~(bits * 2) : bits * 2);
+        return request + tail;
+    };
+    const auto accepted = [](const std::string& request, bool expected) {
+        require(ValidateP1001GameplayRequest(123, std::string(1, 123) + request, request, 12) == expected &&
+                ValidateP2168PlayerRequest(123, request, 12) == expected &&
+                ValidateP2193SharedPlayRequest(123, request) == expected,
+                "unexpected client sound status for shared, substituted or actor-bound state");
+    };
+    accepted(unbound, true);
+    accepted(clientSound("note", 0x1418U), false);
+    accepted(clientSound("note", 12U), false);
+    for (auto name : {"item.use.on", "hit", "step", "break", "place"}) {
+        auto request = clientSound(name, stone);
+        accepted(request, true);
+        accepted(request + '\0', false);
+        request[request.size() - 9] = 12;
+        accepted(request, false);
+        accepted(clientSound(name, 1U), false);
+        accepted(clientSound(name, 608930726U), false);
+        accepted(clientSound(name, 0x085ac494U), false);
+    }
+    accepted(clientSound("jump", stone), false);
+    const auto only2193 = clientSound("step", 0x00d34ffbU);
+    require(ValidateP2193SharedPlayRequest(123, only2193) && !ValidateP2168PlayerRequest(123, only2193, 12),
+            "state is unchanged on 2193 but has a different hash on 2168");
+
+    auto full = step + "\xb8\xd1\xd9\x08"; // 0x008b345c grows to a five-byte VarInt.
+    const auto entitySize = static_cast<std::uint32_t>(kP2225SoundBodyBudget - full.size() - 3 - 11);
+    wire::appendVarUInt32(full, entitySize);
+    full.append(entitySize, 'a').append(11, '\0');
+    omitted(full, Egress::Omitted);
 }
 
 void checkLegacyMinecartProjection() {
@@ -230,9 +379,72 @@ packet_adapters::P2168PreparedItemRegistry makeP2168EquipmentRegistry() {
     return registry;
 }
 
-void checkP2168InventoryEgress(const packet_adapters::P2168ItemBinding& binding) {
+void checkDroppedItems(const packet_adapters::P2168ItemBinding& binding) {
+    using namespace packet_adapters;
+    using Status = P2225ActorDataConversionStatus;
+    const auto drop = [](int id, std::uint32_t block = 0) {
+        auto item = fixtures::equipmentItem(id);
+        std::string code;
+        wire::appendVarUInt32(code, block);
+        item.replace(7, 1, code);
+        return std::string("\2\3", 2) + item + std::string(24, '\0') + std::string("\1\2\2\2\x0a\1", 6);
+    };
+    const auto to2168 = [&](std::string_view body, std::string& target) {
+        return ConvertP2225AddItemActorToP2168(body, target, binding);
+    };
+    const auto check = [&](auto convert, const std::string& hidden) {
+        std::string output = "unchanged";
+        require(convert(hidden, output) == Status::Omitted && output == "unchanged",
+                "a valid unavailable drop must not be sent as air or reject the recipient");
+        for (std::size_t n = 0; n < hidden.size(); ++n)
+            require(convert(std::string_view(hidden).substr(0, n), output) == Status::Malformed &&
+                        output == "unchanged", "incomplete drop reported as an omission");
+        for (const auto& invalid : {hidden + 'x', hidden.substr(0, hidden.size() - 1) + '\2'})
+            require(convert(invalid, output) == Status::Malformed && output == "unchanged",
+                    "invalid fishing trailer accepted for an unavailable drop");
+        auto zeroCount = hidden;
+        zeroCount[4] = 0;
+        require(convert(zeroCount, output) == Status::Unsupported &&
+                    convert(drop(791, 0xffffffffU), output) == Status::Unsupported && output == "unchanged",
+                "unknown block or invalid stack was hidden by the drop fallback");
+        require(convert(drop(883), output) == Status::Converted && output != "unchanged",
+                "visible drop lost after an unavailable one");
+    };
+    check(to2168, drop(791));
+    check(to2168, drop(-1251, 0x1afbb42cU));
+    check(convertP2225AddItemActorToP1001, drop(1, 0x002ddf5eU));
+    std::string output = "unchanged";
+    require(to2168(drop(32767, 0x1afbb42cU), output) == Status::Unsupported &&
+                to2168(drop(32767), output) == Status::Unsupported && output == "unchanged",
+            "unknown item hidden by an unavailable block state");
+    require(convertP2225AddItemActorToP1001(drop(791), output) == Status::Converted,
+            "one observer's registry must not filter a drop for another");
+    const auto exactBlock = drop(1, 0x002ddf5eU);
+    require(to2168(exactBlock, output) == Status::Converted && output == exactBlock,
+            "block omitted for 1001 should remain visible to 2168");
+
+    // Leave the block ID unset so every registry decision is tested in isolation.
+    std::size_t omitted = 0;
+    for (const auto& fact : detail::kP2168ItemRegistryFacts) {
+        const auto body = drop(fact.source_id);
+        output = "unchanged";
+        const auto status = to2168(body, output);
+        if (fact.target_id) {
+            require(status == Status::Converted && output == body,
+                    "an advertised drop must use its published network ID");
+        } else {
+            require(status == Status::Omitted && output == "unchanged",
+                    "an unavailable drop escaped the receiving registry");
+            ++omitted;
+        }
+    }
+    require(omitted == detail::kP2168ItemRegistrySourceOnlyCount, "incomplete dropped item catalogue");
+}
+
+void checkP2168InventoryEgress(const packet_adapters::P2168PreparedItemRegistry& registry) {
     using namespace packet_adapters;
     using Status = P2168InventoryStatus;
+    const auto& binding = *registry.binding;
     const std::string emptyInventory(12, '\0');
     const std::string transaction(4, '\0');
     const std::string_view targetTransaction("\0\0\x01\0\x01\0", 6);
@@ -258,12 +470,47 @@ void checkP2168InventoryEgress(const packet_adapters::P2168ItemBinding& binding)
     // The server's error for request -7 and success for -8 carry no item changes.
     constexpr std::string_view decisions("\2\1\15\0\0\17\1\0", 8);
     constexpr std::string_view expected("\2\1\15\1\0\0\17\1\1\0", 10);
-    require(P2225ItemStackResponseToP2168(decisions, body) == Status::Converted && body == expected,
-            "preserve the stack status and request ID when adding 2168 optional markers");
-    require(P2225ItemStackResponseToP2168(decisions.substr(0, 7), body) == Status::Malformed &&
-                P2225ItemStackResponseToP2168(std::string_view("\1\104\15\0", 4), body) == Status::Unsupported &&
-                body == expected,
-            "invalid stack decisions must leave the output unchanged");
+    struct SavedInventory {
+        std::uint32_t id;
+        std::string native;
+        std::string_view body() const noexcept { return native; }
+    };
+    using Bootstrap = P2168InventoryBootstrap<SavedInventory, P2168ItemBinding>;
+    using Delivery = P2168InventoryDelivery;
+    Bootstrap bootstrap;
+    Bootstrap::BindingPtr selected;
+    const auto route = [&](std::uint32_t id, std::string_view native) {
+        auto saved = std::make_unique<SavedInventory>(id, std::string(native));
+        return bootstrap.route(ConvertP2168BootstrapInventory(id, native, body), saved, selected);
+    };
+    require(route(148, decisions) == Delivery::kImmediate && body == expected && !selected,
+            "stack responses can add 2168 markers before the registry arrives");
+    constexpr std::string_view unsupported("\1\104\15\0", 4);
+    require(route(148, decisions.substr(0, 7)) == Delivery::kRejected &&
+                ConvertP2168BootstrapInventory(148, unsupported, body) == Status::Unsupported &&
+                ConvertP2168BoundInventory(148, unsupported, body, binding) == Status::Unsupported && body == expected,
+            "truncated and unsupported stack responses must leave the output unchanged");
+    require(route(49, emptyInventory) == Delivery::kDeferred && route(148, decisions) == Delivery::kDeferred &&
+                bootstrap.beginRegistrySend(), "a stack response must wait behind pending content");
+    const auto batch = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(registry.binding));
+    const auto project = [&](const SavedInventory& saved, std::string_view expectedBody) {
+        std::string target;
+        return ConvertP2168BoundInventory(saved.id, saved.body(), target, binding) == Status::Converted &&
+               target == expectedBody;
+    };
+    require(batch.size() == 2 && batch[0]->id == 49 && project(*batch[0], emptyInventory) &&
+                batch[1]->id == 148 && project(*batch[1], expected) && batch[1]->body() == decisions,
+            "drain the original content and response in order and project each body exactly once");
+    const auto observed = ReadInventoryResponseObservation(batch[1]->body());
+    require(observed && observed->captured == 2 && observed->entries[0].request_id == -7 &&
+                observed->entries[0].status == 1 && observed->entries[1].request_id == -8 &&
+                observed->entries[1].status == 0, "observe the original 2225 decisions after projection");
+    require(route(148, decisions) == Delivery::kDeferred && !selected,
+            "a response arriving while the registry drains cannot overtake that batch");
+    const auto tail = std::get<Bootstrap::Batch>(bootstrap.advanceRegistrySend(registry.binding));
+    require(tail.size() == 1 && project(*tail[0], expected) &&
+                std::holds_alternative<Bootstrap::Published>(bootstrap.advanceRegistrySend(registry.binding)),
+            "reentrant responses must project before publication");
 
     const auto emptyContent = std::string("\7\1", 2) + std::string(18, '\0');
     const auto clearedSlot = std::string("\7\4", 2) + std::string(10, '\0');
@@ -291,6 +538,15 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
             "the handshake uses the current binding gate and preserves the original frame");
     require(prepare(4, "trailing", {}).commit == Commit::Unaccepted,
             "a malformed handshake must use the failure policy");
+    const auto open = std::string_view("\6\0\0", 3);
+    require(prepare(33, open, {}).commit == Commit::Discard &&
+                prepare(33, open, {12, {}, {}}).commit == Commit::Discard &&
+                prepare(33 | 0x400U, open, player).commit == Commit::Discard &&
+                prepare(33, std::string_view("\6\15\0", 3), player).commit == Commit::Discard &&
+                prepare(33, open, player).commit == Commit::BoundPlayer &&
+                prepare(33, std::string_view("\6\14\0", 3), player).commit == Commit::BoundPlayer &&
+                prepare(33, std::string_view("\4\15\0", 3), player).commit == Commit::BoundPlayer,
+            "2168 Interact must wait for the bound player without rejecting a pending login");
     const auto cache = prepare(129, std::string_view("\x01", 1), {});
     require(cache.commit == Commit::CurrentBinding &&
                 cache.replacement == std::string("\x81\x01\0", 3),
@@ -464,11 +720,33 @@ void checkP2168IngressPreparation(const packet_adapters::P2168ItemBinding& bindi
 
 void runSharedPlayPacketsTests() {
     using namespace packet_adapters;
+    checkP2193BiomeCatalogues();
     checkLegacyOptionalPackets();
+    checkLevelSoundProjection();
     checkLegacyMinecartProjection();
     const auto registry = makeP2168EquipmentRegistry();
+    {
+        using fixtures::equipmentItem;
+        using Status = P2168InventoryStatus;
+        const auto& binding = *registry.binding;
+        std::string target;
+        const auto held = '\5' + equipmentItem(791) + std::string("\3\3\0", 3);
+        require(P2225MobEquipmentToP2168(held, target, binding, 42) == Status::Converted &&
+                target == '\5' + equipmentItem(0) + held.substr(20) &&
+                P2225MobEquipmentToP2168(held, target, binding, 5) == Status::Unsupported &&
+                P2225MobEquipmentToP2168(held, target, binding) == Status::Unsupported &&
+                P2225MobEquipmentToP2168(held + 'x', target, binding, 42) == Status::Malformed,
+                "2168 may clear only a remote unsupported held item");
+        const auto armor = '\5' + equipmentItem(883) + equipmentItem(791) + std::string(24, '\0');
+        require(P2225MobArmourEquipmentToP2168(armor, target, binding, 42) == Status::Converted &&
+                target == '\5' + equipmentItem(883) + std::string(32, '\0'), "2168 lost adjacent equipment");
+        require(ConvertP2225AddPlayerToP2168(fixtures::playerWithBlockSeat(fixtures::blockSeat(1), 791),
+                    target, binding) == P2225ActorDataConversionStatus::Converted &&
+                target == fixtures::playerWithBlockSeat({}, 0), "2168 must keep the player with a newer item");
+    }
     checkP2168IngressPreparation(*registry.binding);
-    checkP2168InventoryEgress(*registry.binding);
+    checkP2168InventoryEgress(registry);
+    checkDroppedItems(*registry.binding);
     const auto is_notification = [](std::uint32_t id) {
         return P2193SharedPlayNotificationBody(id) != P2193NotificationBody::Unrouted;
     };
@@ -528,6 +806,12 @@ void runSharedPlayPacketsTests() {
     effect[2] = '\x02';
     effect[1] = '\x04';
     require(!ValidateP2193SharedPlayNotification(28, effect), "unknown effect operations should be omitted");
+    require(P2193SharedPlayNotificationBody(130) == P2193NotificationBody::Validate &&
+                ValidateP2193SharedPlayNotification(130, std::string_view("\x25\0\0\0", 4)) &&
+                !ValidateP2193SharedPlayNotification(130, std::string_view("\x26\0\0\0", 4)) &&
+                !ValidateP2193SharedPlayNotification(130, std::string_view("\x25\0\0", 3)) &&
+                !ValidateP2193SharedPlayNotification(130, std::string_view("\x25\0\0\0\0", 5)),
+            "screen animations must match the same effect table and exact width as native play permits");
 
     auto sound = std::string("\x04step", 5) + std::string(12, '\0') +
         std::string("\x01\0\0\0", 4) + std::string(8, '\xff') + '\0';

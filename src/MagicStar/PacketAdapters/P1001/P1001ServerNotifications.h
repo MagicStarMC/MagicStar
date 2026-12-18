@@ -2,6 +2,7 @@
 
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
 #include "MagicStar/PacketAdapters/Common/ItemUseEvents.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
 #include "MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168/P2168BlockActorData.h"
 #include "MagicStar/PacketAdapters/P2168/P2168BossEvent.h"
@@ -14,6 +15,7 @@
 #include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
 #include "MagicStar/PacketAdapters/P2225/P2225DimensionDataReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225LegacyLevelEvent.h"
+#include "MagicStar/PacketAdapters/P2225/P2225LocatorBar.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Roster.h"
 #include "MagicStar/PacketAdapters/P2225/P2225TransferReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225UpdateEquipReader.h"
@@ -32,10 +34,10 @@ enum class P1001NotificationStatus { Converted, Preserved, Omitted, Rejected };
     using Route = P1001NotificationRoute;
     if (IsLegacySourceOnlyNotification(id)) return Route::Omit;
     switch (id) {
-    case 82: case 83: case 180: case 338:
+    case 82: case 83: case 180: case 338: case 341:
         return Route::Bootstrap;
     case 12: case 25: case 27: case 28: case 32: case 46: case 47: case 56: case 74:
-    case 38: case 80: case 164: case 325: case 326:
+    case 38: case 80: case 130: case 138: case 164: case 300: case 325: case 326:
     case 81: case 85: case 93: case 123: case 124: case 142: case 177: case 190:
         return Route::Play;
     case 76:
@@ -69,7 +71,8 @@ namespace detail {
     ReadP2225AbilityData(cursor);
     ReadP2225ActorLinks(cursor);
     const auto passenger_start = cursor.offset();
-    const auto passenger = ReadP2225PassengerOfBlock(cursor);
+    // 1001 has no block seat field. Preserve the player at the supplied world position.
+    ReadP2225PassengerOfBlock(cursor);
     const auto passenger_end = cursor.offset();
     cursor.string();
     cursor.skip(4);
@@ -77,15 +80,15 @@ namespace detail {
     const auto& item = view.item;
     const auto block = item.block_network_id == 0 ? std::optional<std::uint32_t>{0}
         : projectP2225BlockNetworkIdToP1001(item.block_network_id);
-    if (passenger || projection.status != P2225ActorDataConversionStatus::Converted || !block ||
+    if (projection.status != P2225ActorDataConversionStatus::Converted || (!block && item.item_id == 0) ||
         game_type < 0 || game_type > 6 || (item.item_id != 0 && item.user_data.empty()))
         return Status::Omitted;
 
     P2225InventoryWriter writer;
     writer.append(body.substr(0, view.item_offset));
     const auto zigzag = [](std::uint32_t bits) { return (bits << 1) ^ (0U - (bits >> 31)); };
-    writer.var32(zigzag(static_cast<std::uint32_t>(item.item_id)));
-    if (item.item_id != 0) {
+    writer.var32(block ? zigzag(static_cast<std::uint32_t>(item.item_id)) : 0);
+    if (item.item_id != 0 && block) {
         writer.append(item.count_bytes);
         writer.append(item.metadata_bytes);
         if (item.has_stack_network_id) writer.one();
@@ -102,15 +105,16 @@ namespace detail {
 }
 
 [[nodiscard]] inline P1001NotificationStatus ProjectP1001Armor(
-    std::string_view body, std::string& output) {
+    std::string_view body, std::string& output, std::uint64_t recipient) {
     using Status = P1001NotificationStatus;
     using Inventory = P2225InventoryConversionStatus;
     if (body.size() > kP2225InventoryBodyBudget) return Status::Rejected;
     P2225InventoryWriter writer;
+    const auto use = IsRemoteEquipment(body, recipient) ? P1001ItemUse::RemoteEquipment : P1001ItemUse::Authoritative;
     const auto read = VisitP2225Equipment(body, P2225EquipmentLayout::Armor,
         [&](std::string_view bytes) { writer.append(bytes); return Inventory::Converted; },
         [&](const P2225ItemInstanceNewView& item) {
-            WriteP1001InventoryItem(item, writer);
+            WriteP1001InventoryItem(item, writer, use);
             return Inventory::Converted;
         });
     if (read != Inventory::Converted) return Status::Rejected;
@@ -181,7 +185,7 @@ namespace detail {
 [[nodiscard]] inline P1001NotificationStatus PrepareP1001Notification(
     std::uint32_t id, std::string_view body, std::string& output,
     std::optional<std::int16_t> (*resolveItem)(std::int16_t) = nullptr,
-    bool (*hasItem)(std::string_view) = nullptr) {
+    bool (*hasItem)(std::string_view) = nullptr, std::uint64_t recipient = 0) {
     using Status = P1001NotificationStatus;
     const auto preserve = [](bool valid) { return valid ? Status::Preserved : Status::Rejected; };
     switch (id) {
@@ -189,7 +193,8 @@ namespace detail {
         return detail::ProjectP1001AddPlayer(body, output);
     case 25: {
         using Event = LegacyLevelEventStatus;
-        const auto status = detail::ConvertP2225LevelEventBody<projectP2225BlockNetworkIdToP1001>(body, output);
+        const auto status = detail::ConvertP2225LevelEventBody(body, output, projectP2225BlockNetworkIdToP1001,
+            [&](auto item) { return resolveItem ? resolveItem(item) : std::nullopt; });
         if (status == Event::kUnsupported || status == Event::kOmitted) return Status::Omitted;
         return status == Event::kValidated ? Status::Converted : Status::Rejected;
     }
@@ -197,7 +202,7 @@ namespace detail {
         const auto event = detail::ReadActorEvent(body);
         if (!event) return Status::Rejected;
         if (event->event == detail::kFeedActorEvent) {
-            return detail::ProjectFeedActorData(event->data, [&](auto item) {
+            return detail::ProjectPackedItemData(event->data, [&](auto item) {
                 return resolveItem ? resolveItem(item) : std::nullopt;
             }) ? Status::Preserved : Status::Omitted;
         }
@@ -206,10 +211,12 @@ namespace detail {
                  IsP2168ActorEvent(event->event, event->data)
             ? Status::Preserved : Status::Omitted;
     }
-    case 28:
+    case 28: case 130:
+        return ValidateLegacyEffectNotification(1001, id, body) ? Status::Preserved : Status::Omitted;
+    case 138:
         return ValidateP975NativeGameplayBody(id, body) ? Status::Preserved : Status::Omitted;
     case 32:
-        return detail::ProjectP1001Armor(body, output);
+        return detail::ProjectP1001Armor(body, output, recipient);
     case 38: {
         detail::PacketCursor cursor(body);
         cursor.vars(2);
@@ -276,11 +283,13 @@ namespace detail {
         detail::P2225LevelSoundEventView view;
         if (detail::ReadP2225LevelSoundEvent(body, view) != SoundConversionStatus::Converted)
             return Status::Rejected;
-        return view.sound_name != "undefined" && view.sound_name != "mount" &&
-               view.sound_name != "dismount" && view.sound_name != "straw_bed.break_leave" &&
-               detail::IsP2168CommonSoundName(view.sound_name) &&
-               (view.sound_name == "splash" || view.extra_data == -1 || view.extra_data == 0)
-            ? Status::Preserved : Status::Omitted;
+        if (view.sound_name == "undefined" || view.sound_name == "mount" ||
+            view.sound_name == "dismount" || view.sound_name == "straw_bed.break_leave" ||
+            !detail::IsP2168CommonSoundName(view.sound_name)) return Status::Omitted;
+        if (detail::CanPreserveLegacyLevelSoundExtra(view)) return Status::Preserved;
+        return detail::IsBlockSound(view.sound_name) &&
+               detail::ProjectLevelSoundBlockId(body, view, output, projectP2225BlockNetworkIdToP1001)
+            ? Status::Converted : Status::Omitted;
     }
     case 124: {
         const auto status = InspectP2225LegacyLevelEventGeneric(body);
@@ -361,8 +370,12 @@ namespace detail {
     }
     case 190:
         return preserve(ValidateLegacyEditorNetwork(body));
+    case 300:
+        return ValidateP2225CameraInstruction(body) ? Status::Preserved : Status::Omitted;
+    case 341:
+        return preserve(ValidateP2225LocatorBar(body));
     case 338: {
-        const auto status = InspectP2168EmptyCameraSpline(body);
+        const auto status = InspectP2168CameraSpline(body);
         return status == P2168OptionalBootstrapStatus::kValidated ? Status::Preserved
             : status == P2168OptionalBootstrapStatus::kUnsupported ? Status::Omitted : Status::Rejected;
     }

@@ -160,7 +160,6 @@ inline P2225ActorDataConversionStatus WriteP2193ActorEnvelope(
     std::string_view body, const P2225ActorEnvelope& view, std::string& output,
     const P2193ItemBinding* binding = nullptr) {
   using Status = P2225ActorDataConversionStatus;
-  if (view.passenger_present) return Status::Unsupported;
   std::string converted;
   auto append = [&](std::string_view bytes) {
     if (bytes.size() > kP2225ActorDataBodyBudget - converted.size())
@@ -172,6 +171,7 @@ inline P2225ActorDataConversionStatus WriteP2193ActorEnvelope(
   if (view.item_end != 0) {
     if (!binding) return Status::Unsupported;
     auto item = WriteP2193ItemInstanceNew(view.item, *binding);
+    if (!item && view.hasPlayerEquipment() && view.item.item_id) item.emplace(kEmptyNetworkItem);
     if (!item) return Status::Unsupported;
     if (!append(body.substr(0, view.item_offset)) || !append(*item)) return Status::TooLarge;
     copied = view.item_end;
@@ -220,6 +220,9 @@ inline P2225ActorDataConversionStatus WriteP2193ActorEnvelope(
   detail::P2225ActorEnvelope view;
   auto status = detail::ReadP2225AddActor(body, view);
   if (status != Status::Converted) return status;
+  // AddPlayer may omit a block seat while retaining the visible player. Keep
+  // generic actor attachments strict because they can define the actor's role.
+  if (view.passenger_present) return Status::Unsupported;
   if (!std::binary_search(detail::kP2193ActorTypes.begin(),
                           detail::kP2193ActorTypes.end(), view.actor_type))
     return Status::Unsupported;

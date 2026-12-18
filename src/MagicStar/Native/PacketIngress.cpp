@@ -104,6 +104,12 @@ NetworkPeer::DataStatus native::receiveIngress(
     if (timepointPtr) *timepointPtr = std::chrono::steady_clock::now();
     return NetworkPeer::DataStatus::HasData;
   }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+  if (captured.protocol == 2259 && native::offhandTrialEnabled() && plugin.TakeP2259OffhandTransaction(captured, outData)) {
+    if (timepointPtr) *timepointPtr = std::chrono::steady_clock::now();
+    return NetworkPeer::DataStatus::HasData;
+  }
+#endif
   const bool legacyInventory = captured.protocol == 2168 || captured.protocol == 2193;
   const bool observeInventory = legacyInventory && plugin.InventoryObservationEnabled();
   const bool observeBodies = plugin.InventoryRequestBodyObservationEnabled();
@@ -176,6 +182,11 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       return DataStatus::NoData;
     }
     auto& record = *bound;
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    if ((record.protocol == 2193 && record.transport != NetworkIdentifier::Type::RakNet) ||
+        (record.protocol == 2259 && record.transport != NetworkIdentifier::Type::NetherNet))
+      return DataStatus::NoData;
+#endif
     auto retained = record.peer.lock();
     std::size_t offset = 0;
     auto header =
@@ -198,8 +209,7 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
                 "MagicStar latest_login stage=prepared sequence={} protocol={} "
                 "native_protocol={}",
                 captured.sequence, captured.protocol, ProtocolRegistry::kCanonicalProtocol);
-            if (packet_adapters::IsP1219xProtocol(captured.protocol) &&
-                native::P1219xLoginObservationEnabled()) {
+            if (native::ObserveP121Login(captured.protocol)) {
               const auto observed = native::login_shape::observe(frame, prefix);
               getSelf().getLogger().info(
                   "MagicStar latest_login stage=outer_shape sequence={} protocol={} shape={} layout={}",
@@ -218,27 +228,76 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       if (!header || *header > 0x3ff || *header == 1 || *header == 193) return DataStatus::NoData;
       auto selected = captured;
       selected.disposition = LatestStartGameDisposition::Convert;
+      const auto playerRuntime = record.startGameRuntimeId;
       const auto current = [&] {
         const auto* active = FindLegacyWorldRecord(selected.connection_identity, selected);
         if (!active) return false;
         if (BootstrapRequest(*header)) return true;
-        return active->startGameForwarded && active->authenticated_player &&
+        if (*header == 5 || packet_adapters::IsAnnouncedPlayerRequest(*header)) {
+          if (*header != 5 && (!playerRuntime || !active->startGameForwarded ||
+                              active->startGameRuntimeId != playerRuntime)) return false;
+          return mSessions.acceptsConnectionControl(active->identity.ownerKey, active->identity.connectionToken, 2259);
+        }
+        return active->startGameForwarded && active->authenticated_player && active->startGameRuntimeId == playerRuntime &&
                active->authenticated_player->runtime_id == active->startGameRuntimeId &&
                mSessions.isAuthenticated(active->identity.ownerKey, active->identity.connectionToken, 2259);
       };
       if (!current()) return DataStatus::NoData;
       lock.unlock();
       std::string target;
-      const auto route = ProjectRequest(*header, std::string_view(frame).substr(offset), target);
+      static const bool observeShield = native::DiagnosticRequested("MAGICSTAR_SHIELD_OBSERVATION");
+      SwapOffhandObservation swap;
+      const auto source = std::string_view(frame).substr(offset);
+      const auto route = ProjectRequest(*header, source, target, playerRuntime, *header == 144 ? &swap : nullptr);
       if (route == Ingress::Discard) {
         static native::LegacyPacketObservation observation2259;
         observation2259.note(getSelf(), 2259, *header, "request_discarded");
         return DataStatus::NoData;
       }
       if (route == Ingress::Projected) target.insert(0, frame, 0, offset);
+      std::string_view capture = "disabled";
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+      std::optional<std::uint64_t> clientTick;
+      if (*header == 144 && native::offhandTrialEnabled()) {
+        packet_adapters::detail::PlayerAuthInputCursor cursor(source);
+        if (auto input = packet_adapters::detail::readPlayerAuthInputPrefix(cursor)) clientTick = input->clientTick;
+      }
+#endif
       lock.lock();
       if (!current()) return DataStatus::NoData;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+      if (clientTick) {
+        auto* active = FindLegacyWorldRecord(selected.connection_identity, selected);
+        std::optional<P2259OffhandSwap::Hands> hands;
+        capture = "ineligible";
+        if (swap.removed && !swap.itemInteraction && !swap.stackRequest &&
+            std::this_thread::get_id() == mLatestLevelThread && active->authenticated_player) {
+          const auto expected = *active->authenticated_player;
+          lock.unlock();
+          hands = CaptureP2259Hands(expected, selected.connection_identity);
+          capture = hands ? "ready" : "unsupported_hands";
+          lock.lock();
+          if (!current()) return DataStatus::NoData;
+          active = FindLegacyWorldRecord(selected.connection_identity, selected);
+          if (active->authenticated_player != expected) return DataStatus::NoData;
+        }
+        active->offhandSwap.observe(*clientTick, mLatestPositionTick.load(std::memory_order_relaxed), hands);
+      }
+#endif
       if (route == Ingress::Projected) frame.swap(target);
+      if (observeShield && swap.removed) {
+        lock.unlock();
+        static std::atomic<unsigned> observations{};
+        if (observations.load(std::memory_order_relaxed) < 32 &&
+            observations.fetch_add(1, std::memory_order_relaxed) < 32) {
+          try {
+            getSelf().getLogger().info(
+                "MagicStar swap_offhand sequence={} protocol=2259 packet_id=144 disposition=removed "
+                "item_interaction={} stack_request={} capture={}",
+                captured.sequence, swap.itemInteraction, swap.stackRequest, capture);
+          } catch (...) {} // A failed observation must not discard an accepted movement packet.
+        }
+      }
       return DataStatus::HasData;
     }
     if (record.protocol == 2193) {

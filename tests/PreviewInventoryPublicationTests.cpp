@@ -16,17 +16,18 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-void checkSharedPublications() {
-    constexpr auto container = "\x42\x01\0\0\0\0"sv;
+void checkSharedPublications(char name) {
+    const std::string container{name, 1, 0, 0, 0, 0};
     const auto item = std::string(8, '\0');
     struct Fixture {
         PublicationPacket packet;
         std::string bytes;
     };
     const std::array fixtures{
-        Fixture{PublicationPacket::InventoryContent, "\0\0"s + std::string(container) + item},
-        Fixture{PublicationPacket::InventorySlot, "\0\0\1"s + std::string(container) + '\0' + item},
-        Fixture{PublicationPacket::StackResponse, "\1\0\0\1\1"s + std::string(container) + '\0'},
+        Fixture{PublicationPacket::InventoryContent, "\0\0"s + container + item},
+        Fixture{PublicationPacket::InventorySlot, "\0\0\1"s + container + '\0' + item},
+        Fixture{PublicationPacket::StackResponse, "\1\0\0\1\1"s + container + '\0'},
+        Fixture{PublicationPacket::ContainerCleanup, '\1' + container},
     };
     for (const auto& fixture : fixtures) {
         PublicationSummary summary;
@@ -35,7 +36,7 @@ void checkSharedPublications() {
                                    WireModel::P2259, output, summary) &&
                     output == fixture.bytes && summary.container_count == 1 &&
                     summary.dynamic_id_count == 1 && summary.zero_dynamic_id_count == 1 &&
-                    summary.names[66],
+                    summary.names[name],
                 "shared publication preserves a present zero dynamic ID and all body bytes");
         require(ProjectPublication(output, fixture.packet, WireModel::P2259, WireModel::P2225, output, summary) &&
                     output == fixture.bytes,
@@ -44,10 +45,12 @@ void checkSharedPublications() {
         const auto invalid = fixture.bytes + '\0';
         require(ProjectPublication(invalid, fixture.packet, WireModel::P2225, WireModel::P2259,
                                    output, summary).disposition == BodyDisposition::InvalidBody &&
-                    output == fixture.bytes && summary.container_count == 1 && summary.names[66],
+                    output == fixture.bytes && summary.container_count == 1 && summary.names[name],
                 "a trailing byte must preserve both projected body and summary");
     }
+}
 
+void checkStackDecision() {
     constexpr auto decision = "\1\x09\1\0"sv;
     constexpr auto unsupported = "\1\x44\1\0"sv;
     PublicationSummary summary;
@@ -107,11 +110,11 @@ void checkCleanupPublication() {
                                    output, summary).disposition == BodyDisposition::CapacityExceeded &&
                 output == atLimit && summary.container_count == 1000,
             "the preview cleanup cap applies to either preview side and preserves outputs on refusal");
-    const auto renamed = cleanup(1001, 67);
-    require(ProjectPublication(renamed, packet, WireModel::P2225, WireModel::P2259,
-                               output, summary).disposition == BodyDisposition::CannotRepresent,
-            "preserve the container refusal precedence when both model constraints fail");
-    require(ProjectPublication(renamed.substr(0, renamed.size() - 1), packet, WireModel::P2225,
+    const auto disc = cleanup(1001, 67);
+    require(ProjectPublication(disc, packet, WireModel::P2225, WireModel::P2259,
+                               output, summary).disposition == BodyDisposition::CapacityExceeded,
+            "disc press cleanup must observe the preview capacity limit");
+    require(ProjectPublication(disc.substr(0, disc.size() - 1), packet, WireModel::P2225,
                                WireModel::P2259, output, summary).disposition == BodyDisposition::InvalidBody,
             "consume the full body before interpreting container semantics");
     require(ProjectPublication(std::string(packet_adapters::kP2225InventoryBodyBudget + 1, '\0'),
@@ -123,7 +126,8 @@ void checkCleanupPublication() {
 } // namespace
 
 void runPreviewInventoryPublicationTests() {
-    checkSharedPublications();
+    for (char name = 66; name <= 70; ++name) checkSharedPublications(name);
+    checkStackDecision();
     checkCleanupPublication();
 }
 

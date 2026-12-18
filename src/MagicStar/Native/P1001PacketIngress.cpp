@@ -67,7 +67,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001Ingress(
   const auto authenticated = session->state == SessionState::Authenticated;
   const auto runtime = record.startGameForwarded ? record.startGameRuntimeId : 0;
   if (route == Route::AnnouncedPlayer) {
-    if (!worldReady || !packet_adapters::ValidateP1001AnnouncedRequest(packetId, frame, body, runtime))
+    if (!worldReady || !packet_adapters::ValidateAnnouncedPlayerRequest(packetId, body, runtime))
       return discard();
     if (packetId == 312 && authenticated && !record.loadingEndTick &&
         body == std::string_view{"\x04\0", 2}) {
@@ -102,6 +102,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001Ingress(
   }
 
   if (!worldReady || !authenticated || runtime == 0) return DataStatus::NoData;
+  if ((packetId == 332 || packetId == 343) && !HasMatchingSpawnedPlayer(record)) return DataStatus::NoData;
   if (route == Route::BodyConversion) {
     // Diagnostics may span a MiB. Parse outside the shared lock and reselect the
     // same authenticated world before publishing; record may no longer exist.
@@ -113,6 +114,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001Ingress(
     const auto* active = FindLatestLoginRecord(captured, LatestLoginState::Forwarded);
     if (!active || !mLatestStartGameReady.load(std::memory_order_acquire) ||
         !active->startGameForwarded || active->startGameRuntimeId != runtime ||
+        (packetId == 343 && !HasMatchingSpawnedPlayer(*active)) ||
         !mSessions.isAuthenticated(active->identity.ownerKey, active->identity.connectionToken, 1001))
       return DataStatus::NoData;
     frame.swap(converted);
@@ -250,6 +252,7 @@ NetworkPeer::DataStatus MagicStar::PrepareP1001InputFrame(
       if (staleWorldSelection || !record || !authenticatedLocked(*record)) {
         return DataStatus::NoData;
       }
+      if (packetId == 144 && movementStatus == MovementStatus::OmitFrame) return DataStatus::NoData;
       if ((packetId == 30 || packetId == 147) && record->inventoryObservations < 16) {
         ++record->inventoryObservations;
         inventoryObserved = true;

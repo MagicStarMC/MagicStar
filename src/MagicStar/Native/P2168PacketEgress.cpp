@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/LegacyPacketObservation.h"
+#include "MagicStar/Native/ItemRegistryAccess.h"
 #include "MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/LegacyLocatorBar.h"
@@ -9,6 +10,8 @@
 #include "MagicStar/Native/PacketEgress.h"
 #include "MagicStar/Native/PacketSend.h"
 #include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
+#include "MagicStar/PacketAdapters/Common/LegacyOffhandFeedback.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
@@ -38,7 +41,6 @@
 #include "MagicStar/PacketAdapters/P2168/P2168TerrainEgress.h"
 #include "MagicStar/PacketAdapters/P2168/P2168UpdateEquip.h"
 #include "MagicStar/PacketAdapters/P2168/P2168UpdateTrade.h"
-#include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "ll/api/mod/NativeMod.h"
 #include "mc/deps/core/utility/BinaryStream.h"
 #include "mc/network/MinecraftPacketIds.h"
@@ -63,7 +65,6 @@
 #include "mc/network/packet/SetLastHurtByPacket.h"
 #include "mc/network/packet/ShowStoreOfferPacket.h"
 #include "mc/network/packet/StructureTemplateDataResponsePacket.h"
-#include "mc/world/actor/DataItem.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -127,7 +128,7 @@ void native::SendP2168Packet(
         }
         if (plugin.CanSendP2168EditorNetwork(selected) && plugin.IsLatestConnectionCurrent(source, selected)) {
           packet_adapters::P1001BodyPacket validated(packet, std::move(stream.mBuffer));
-          origin(source, validated, recipientSubId);
+          (void)origin.sendCurrent(plugin, source, validated, recipientSubId, selected);
         }
         return;
       }
@@ -150,7 +151,7 @@ void native::SendP2168Packet(
           plugin.rejectLatestStartGame(source, recipientSubId, selected);
           return;
         }
-        origin(source, packet, recipientSubId);
+        (void)origin.sendCurrent(plugin, source, packet, recipientSubId, selected);
         return;
       }
       if (packet_adapters::IsP2168NativeBootstrapPacket(
@@ -184,10 +185,11 @@ void native::SendP2168Packet(
                 PlayerActionType::ChangeDimensionAck) {
           return;
         }
-        if (id == MinecraftPacketIds::MobEffect) {
+        if (id == MinecraftPacketIds::MobEffect || id == MinecraftPacketIds::OnScreenTextureAnimation) {
           BinaryStream body;
           packet.write(body);
-          if (!packet_adapters::ValidateP975NativeGameplayBody(28, body.mBuffer)) return;
+          if (!packet_adapters::ValidateLegacyEffectNotification(
+                  2168, static_cast<std::uint32_t>(id), body.mBuffer)) return;
         }
         if (id == MinecraftPacketIds::SetLastHurtBy) {
           const auto& hurt = static_cast<const SetLastHurtByPacket&>(packet);
@@ -298,11 +300,11 @@ void native::SendP2168Packet(
         }
         if (id == MinecraftPacketIds::RemoveActor) {
           const auto& removal = static_cast<const RemoveActorPacket&>(packet);
-          plugin.RemoveP2168Minecart(selected, removal.mEntityId.get().rawID);
+          plugin.RemoveDisplayMinecart(selected, removal.mEntityId.get().rawID);
         } else if (id == MinecraftPacketIds::ChangeDimension) {
-          plugin.ClearP2168Minecarts(selected);
+          plugin.ClearDisplayMinecarts(selected);
         }
-        origin(source, packet, recipientSubId);
+        (void)origin.sendCurrent(plugin, source, packet, recipientSubId, selected);
         return;
       }
       if (id == MinecraftPacketIds::SetPlayerFurnaceOptions) {
@@ -423,7 +425,8 @@ void native::SendP2168Packet(
               break;
             }
             using Status = packet_adapters::LegacyLevelEventStatus;
-            const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(nativeBody(), target);
+            const auto event_status = packet_adapters::ConvertP2225LevelEventToP2168(
+                nativeBody(), target, selected.item_binding.get());
             success = event_status == Status::kValidated;
             // A valid presentation effect may have no verified 2168 mapping.
             omitted = event_status == Status::kOmitted || event_status == Status::kUnsupported;
@@ -444,9 +447,9 @@ void native::SendP2168Packet(
           case MinecraftPacketIds::CameraSpline: {
             using Status = packet_adapters::P2168OptionalBootstrapStatus;
             if (primary) {
-              const auto status = packet_adapters::InspectP2168EmptyCameraSpline(nativeBody());
+              const auto status = packet_adapters::InspectP2168CameraSpline(nativeBody());
               success = status == Status::kValidated;
-              if (status == Status::kUnsupported) {
+              if (status == Status::kUnsupported || status == Status::kTooLarge) {
                 if (plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
                 return;
               }
@@ -548,36 +551,39 @@ void native::SendP2168Packet(
           case MinecraftPacketIds::PlayerEquipment:
             success = selected.item_binding &&
                       packet_adapters::P2225MobEquipmentToP2168(
-                          nativeBody(), target, *selected.item_binding) ==
+                          nativeBody(), target, *selected.item_binding, selected.recipientRuntimeId) ==
                           packet_adapters::P2168InventoryStatus::Converted;
             break;
           case MinecraftPacketIds::MobArmorEquipment:
             success = selected.item_binding &&
                       packet_adapters::P2225MobArmourEquipmentToP2168(
-                          nativeBody(), target, *selected.item_binding) ==
+                          nativeBody(), target, *selected.item_binding, selected.recipientRuntimeId) ==
                           packet_adapters::P2168InventoryStatus::Converted;
             break;
           case MinecraftPacketIds::InventoryContent:
           case MinecraftPacketIds::InventoryTransaction:
+          case MinecraftPacketIds::ItemStackResponse:
           case MinecraftPacketIds::InventorySlot: {
-            if (recipientSubId != SubClientId::PrimaryClient ||
-                packet.mSenderSubId != SubClientId::PrimaryClient) return;
+            if (!primary) return;
+            auto& native = nativeBody();
+            if (id == MinecraftPacketIds::InventoryTransaction &&
+                packet_adapters::OmitLegacyOffhandShieldFeedback(
+                    selected.protocol, selected.recipientRuntimeId, native, native::ResolveNumericItem)) {
+              static native::LegacyPacketObservation observation;
+              if (plugin.IsLatestConnectionCurrent(source, selected))
+                observation.note(plugin.getSelf(), selected.protocol, wireId, "offhand_shield_feedback_omitted");
+              return;
+            }
+            if (id == MinecraftPacketIds::ItemStackResponse && plugin.InventoryObservationEnabled() &&
+                native.size() <= packet_adapters::kP2168InventoryBodyBudget) {
+              inventoryResponses = packet_adapters::ReadInventoryResponseObservation(native);
+            }
             const auto delivery = plugin.PrepareP2168InventoryPacket(
-                source, packet, selected, static_cast<std::uint32_t>(id), std::move(nativeBody()), target);
+                source, packet, selected, wireId, std::move(native), target);
             if (delivery == P2168InventoryDelivery::kDeferred) return;
             success = delivery == P2168InventoryDelivery::kImmediate;
             break;
           }
-          case MinecraftPacketIds::ItemStackResponse:
-            if (recipientSubId != SubClientId::PrimaryClient ||
-                packet.mSenderSubId != SubClientId::PrimaryClient) return;
-            success = selected.item_binding &&
-                      packet_adapters::P2225ItemStackResponseToP2168(
-                          nativeBody(), target) ==
-                          packet_adapters::P2168InventoryStatus::Converted;
-            if (success && plugin.InventoryObservationEnabled())
-              inventoryResponses = packet_adapters::ReadInventoryResponseObservation(nativeBody());
-            break;
           case MinecraftPacketIds::CreativeContent:
             success = selected.item_binding &&
                       packet_adapters::ConvertP2225CreativeContentToP2168(
@@ -598,28 +604,26 @@ void native::SendP2168Packet(
                                                              target) ==
                 packet_adapters::P2225ActorDataConversionStatus::Converted;
             break;
-          case MinecraftPacketIds::AddItemActor:
-            success = selected.item_binding &&
-                      packet_adapters::ConvertP2225AddItemActorToP2168(
-                          nativeBody(), target, *selected.item_binding) ==
-                          packet_adapters::P2225ActorDataConversionStatus::
-                              Converted;
+          case MinecraftPacketIds::AddItemActor: {
+            if (!selected.item_binding) break;
+            using Status = packet_adapters::P2225ActorDataConversionStatus;
+            const auto status = packet_adapters::ConvertP2225AddItemActorToP2168(
+                nativeBody(), target, *selected.item_binding);
+            success = status == Status::Converted;
+            omitted = status == Status::Omitted;
+            if (omitted && primary && plugin.IsLatestConnectionCurrent(source, selected)) observeOmission();
             break;
+          }
           case MinecraftPacketIds::SetActorData: {
             const auto& update = static_cast<const SetActorDataPacket&>(packet);
-            if (primary && std::ranges::any_of(*update.mPackedItems, [](const auto& item) {
-                  return item && item->getId() == static_cast<DataItem::ID>(ActorDataIDs::DisplayTileRuntimeId) &&
-                         item->getType() == DataItemType::Int;
-                })) {
-              minecartUpdate = plugin.CaptureP2168Minecart(selected, update.mId.get().rawID);
-            }
+            if (primary) minecartUpdate = plugin.CaptureDisplayMinecart(selected, update);
             success = packet_adapters::ConvertP2225ActorDataToP2168(
                           nativeBody(), target, minecartUpdate ? &minecartUpdate->display : nullptr) ==
                       packet_adapters::P2225ActorDataConversionStatus::Converted;
             break;
           }
           case MinecraftPacketIds::Animate:
-            success = packet_adapters::ConvertP2225AnimateToP2168(
+            success = packet_adapters::ProjectP2225LegacyAnimate(
                           nativeBody(), target) ==
                       packet_adapters::AnimateConversionStatus::Converted;
             break;
@@ -696,11 +700,11 @@ void native::SendP2168Packet(
       }
       if (id == MinecraftPacketIds::AddActor && primary) {
         const auto& spawn = static_cast<const AddActorPacket&>(packet);
-        if (!plugin.PublishP2168ActorIdentity(selected, spawn.mEntityId.get().rawID,
-                                              spawn.mRuntimeId.get().rawID, spawn.mActorType.get())) return;
+        if (!plugin.PublishDisplayActor(selected, spawn.mEntityId.get().rawID,
+                                       spawn.mRuntimeId.get().rawID, spawn.mActorType.get())) return;
       }
-      if (minecartUpdate && !plugin.IsP2168MinecartCurrent(selected, minecartUpdate)) return;
-      origin(source, *converted, recipientSubId);
+      if (minecartUpdate && !plugin.IsDisplayMinecartCurrent(selected, minecartUpdate)) return;
+      if (!origin.sendCurrent(plugin, source, *converted, recipientSubId, selected)) return;
       if (auto* submission = terrain.BlockSubmission(); submission &&
           converted->getId() == MinecraftPacketIds::UpdateBlock && converted->mSenderSubId == SubClientId::PrimaryClient) {
         submission->submitted2168(selected.sequence, converted->body());
@@ -714,45 +718,6 @@ void native::SendP2168Packet(
       plugin.rejectLatestStartGame(source, recipientSubId, selected);
     }
     return;
-}
-
-bool MagicStar::PublishP2168ActorIdentity(LatestConnectionSelection const& expected,
-                                         std::int64_t unique_id, std::uint64_t runtime_id,
-                                         std::string_view actor_type) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
-  if (!record) return false;
-  // Native send can reenter with the first SetActorData for this actor.
-  record->p2168_minecarts.publish(unique_id, runtime_id, actor_type);
-  return true;
-}
-
-MinecartIdentities::Identity MagicStar::CaptureP2168Minecart(
-    LatestConnectionSelection const& expected, std::uint64_t runtime_id) {
-  std::scoped_lock lock(mIngressMutex);
-  const auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
-  return record ? record->p2168_minecarts.find(runtime_id) : nullptr;
-}
-
-bool MagicStar::IsP2168MinecartCurrent(
-    LatestConnectionSelection const& expected, MinecartIdentities::Identity const& minecart) {
-  std::scoped_lock lock(mIngressMutex);
-  const auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected);
-  return record && record->p2168_minecarts.contains(minecart);
-}
-
-void MagicStar::RemoveP2168Minecart(LatestConnectionSelection const& expected, std::int64_t unique_id) {
-  std::scoped_lock lock(mIngressMutex);
-  if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
-    record->p2168_minecarts.remove(unique_id);
-  }
-}
-
-void MagicStar::ClearP2168Minecarts(LatestConnectionSelection const& expected) {
-  std::scoped_lock lock(mIngressMutex);
-  if (auto* record = FindP2168RegistrySendRecord(expected.connection_identity, expected)) {
-    record->p2168_minecarts.clear();
-  }
 }
 
 } // namespace magicstar

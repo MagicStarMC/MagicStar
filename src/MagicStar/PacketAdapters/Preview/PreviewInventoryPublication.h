@@ -106,7 +106,7 @@ struct StackContainers : detail::P2225StackResponseValidation {
     if (UsesNameAbove(parsed, LastSourceContainer(source)))
         return {BodyDisposition::InvalidBody, "container name is outside the source release"};
     if (source != target && UsesNameAbove(parsed, kLastSharedContainer))
-        return {BodyDisposition::CannotRepresent, "container name is outside the shared range 0..66"};
+        return {BodyDisposition::CannotRepresent, "container name has no native counterpart"};
     if (packet == PublicationPacket::ContainerCleanup && parsed.container_count > preview_cleanup_limit &&
         (source == WireModel::P2259 || target == WireModel::P2259))
         return {BodyDisposition::CapacityExceeded, "container cleanup exceeds the preview limit of 1000 entries"};

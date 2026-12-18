@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <span>
 #include "MagicStar/PacketAdapters/P2225/P2225Roster.h"
+#include "MagicStar/PacketAdapters/P2225/P2225TextReader.h"
 
 namespace magicstar::packet_adapters {
 
@@ -226,45 +227,16 @@ inline std::uint32_t P975SkinPieceType(std::string_view text) {
   return Status::kConverted;
 }
 
-// Both verified SDKs use category-prefixed Text. Unknown types are rejected;
-// apply the stricter 2225 limits in both directions before preserving bytes.
-[[nodiscard]] inline P975PresentationStatus ConvertP975TextBody(
+// Server notifications share the category-prefixed 2225 layout. Translation
+// parameters are bounded by the packet budget, not the message field limit.
+[[nodiscard]] inline P975PresentationStatus ConvertP2225TextToP975(
     std::string_view body, std::string& output) {
   using Status = P975PresentationStatus;
   if (body.size() > 512U * 1024U) return Status::kTooLarge;
-  detail::P2225RosterCursor cursor(body);
-  (void)cursor.boolean();
-  auto category = cursor.byte();
-  auto type = cursor.byte();
-  if (type > 11) return Status::kUnsupported;
-  const auto expected = (type == 1 || type == 7 || type == 8) ? 1 :
-                        (type == 2 || type == 3 || type == 4) ? 2 : 0;
-  if (category != expected) return Status::kMalformed;
-  if (category == 1 && cursor.slice().size() > 256) return Status::kTooLarge;
-  auto message = cursor.slice();
-  if (message.empty() || message.size() > 65536) return Status::kMalformed;
-  if (category == 2) {
-    auto count = cursor.var32();
-    if (!cursor.valid() || count > 4) return Status::kMalformed;
-    for (std::uint32_t i = 0; i < count; ++i)
-      if (cursor.slice().size() > 65536) return Status::kTooLarge;
-  }
-  if (cursor.slice().size() > 64) return Status::kTooLarge;
-  if (cursor.slice().size() > 256) return Status::kTooLarge;
-  if (cursor.boolean() && cursor.slice().size() > 65536) return Status::kTooLarge;
-  if (!cursor.finished()) return Status::kMalformed;
+  if (!detail::ReadText(body, detail::TextLayout::Fixed2225)) return Status::kMalformed;
   std::string converted(body);
   output.swap(converted);
   return Status::kConverted;
-}
-
-[[nodiscard]] inline P975PresentationStatus ConvertP2225TextToP975(
-    std::string_view body, std::string& output) {
-  return ConvertP975TextBody(body, output);
-}
-[[nodiscard]] inline P975PresentationStatus ConvertP975TextToP2225(
-    std::string_view body, std::string& output) {
-  return ConvertP975TextBody(body, output);
 }
 
 } // namespace magicstar::packet_adapters

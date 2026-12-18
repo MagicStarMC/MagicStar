@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+
 #include <string_view>
 
 #if defined(_WIN32)
@@ -22,6 +24,12 @@ inline bool DiagnosticRequested(const char* variable) noexcept {
 inline bool P1219xLoginObservationEnabled() noexcept {
     static const bool enabled = DiagnosticRequested("MAGICSTAR_P1219X_LOGIN_OBSERVATION");
     return enabled;
+}
+
+inline bool ObserveP121Login(int protocol) noexcept {
+    static const bool all = DiagnosticRequested("MAGICSTAR_P121_LOGIN_OBSERVATION");
+    return (all && packet_adapters::P121ReadinessBit(protocol)) ||
+           (packet_adapters::IsP1219xProtocol(protocol) && P1219xLoginObservationEnabled());
 }
 
 } // namespace magicstar::native

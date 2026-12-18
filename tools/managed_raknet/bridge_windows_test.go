@@ -1,0 +1,221 @@
+//go:build windows && managedrak
+
+package main
+
+import (
+	"bytes"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/sandertv/go-raknet"
+)
+
+// Cross the actual C ABI. The TCP control socket is not a NetherNet client.
+func TestLoopbackDLL(t *testing.T) {
+	path := os.Getenv("MSRAK_DLL")
+	if path == "" {
+		t.Skip("set MSRAK_DLL to the absolute path of the built transport")
+	}
+	if !filepath.IsAbs(path) {
+		t.Fatal("expected absolute DLL path")
+	}
+	dll, err := syscall.LoadDLL(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go shared libraries must remain loaded until process exit.
+	call := func(name string, args ...uintptr) uintptr {
+		v, _, _ := dll.MustFindProc(name).Call(args...)
+		return v
+	}
+	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	addr := tcp.Addr().String()
+	port := uintptr(tcp.Addr().(*net.TCPAddr).Port)
+	busy, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if call("MSListenProtocol", port, 2225) != 0 {
+		t.Fatal("occupied port accepted")
+	}
+	busy.Close()
+	var stale, oldOwner uintptr
+	for round := 0; round < 2; round++ {
+		if call("MSListenProtocol", port, 2259) != 0 {
+			t.Fatal("NetherNet protocol advertised on RakNet")
+		}
+		var owner uintptr
+		if round == 0 {
+			owner = call("MSListenProtocol", port, 2225)
+		} else {
+			allowed := supportedProtocols
+			var pin runtime.Pinner
+			pin.Pin(&allowed[0])
+			ptr := uintptr(unsafe.Pointer(&allowed[0]))
+			host := []byte("127.0.0.1")
+			pin.Pin(&host[0])
+			listen := func(p, count uintptr) uintptr {
+				return call("MSListenIPv4", port, 2193, p, count, uintptr(unsafe.Pointer(&host[0])), uintptr(len(host)))
+			}
+			if listen(ptr, 1) != 0 || listen(0, 1) != 0 {
+				t.Fatal("invalid protocol set")
+			}
+			owner = listen(ptr, uintptr(len(allowed)))
+			clear(allowed[:])
+			pin.Unpin()
+		}
+		if owner == 0 || owner == oldOwner || call("MSListenProtocol", port, 2225) != 0 {
+			t.Fatal("listener ownership")
+		}
+		defer call("MSStop", owner)
+		call("MSStop", oldOwner)
+		checkOnline := func(want byte) {
+			t.Helper()
+			pong, err := raknet.PingTimeout(addr, 3*time.Second)
+			fields := bytes.Split(pong, []byte(";"))
+			if err != nil || len(fields) < 6 || !bytes.Equal(fields[4], []byte{want}) || string(fields[5]) != "2" {
+				t.Fatalf("expected %c/2 players, got %q (%v)", want, pong, err)
+			}
+		}
+		checkOnline('0')
+		call("MSSetOnline", owner, 1)
+		call("MSSetOnline", oldOwner, 2)
+		call("MSSetOnline", owner, 3)
+		checkOnline('1')
+		call("MSSetOnline", owner, 2)
+		checkOnline('2')
+		call("MSSetOnline", owner, 0)
+		checkOnline('0')
+		for i := -1; i < 2; i++ {
+			c, err := raknet.DialTimeout(addr, 4*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			var guid uint64
+			var pinned runtime.Pinner
+			pinned.Pin(&guid)
+			defer pinned.Unpin()
+			claim := func(o uintptr) uintptr { return call("MSClaim", o, uintptr(unsafe.Pointer(&guid))) }
+			if claim(owner) != 0 {
+				t.Fatal("claim before settings")
+			}
+			settings := []byte{0xfe, 6, 0xc1, 1, 0, 0, 8, 0xb1}
+			if round == 1 && i < 0 {
+				settings[7] = 0xd3
+			} else if i < 0 || (round == 1 && i == 0) {
+				settings[7] = 0x91
+			}
+			if _, err = c.Write(settings); err != nil {
+				t.Fatal(err)
+			}
+			if i < 0 {
+				select {
+				case <-c.Context().Done():
+				case <-time.After(5 * time.Second):
+					t.Fatal("unexpected protocol retained")
+				}
+				if claim(owner) != 0 {
+					t.Fatal("wrong protocol admitted")
+				}
+				continue
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			var id uintptr
+			for id == 0 && time.Now().Before(deadline) {
+				if claim(oldOwner) != 0 {
+					t.Fatal("stale claim")
+				}
+				if call("MSClaimExcept", owner, uintptr(c.ClientGUID()), uintptr(unsafe.Pointer(&guid))) != 0 || guid != 0 {
+					t.Fatal("reserved GUID was consumed during native drain")
+				}
+				if i == 0 {
+					id = claim(owner)
+				} else {
+					id = call("MSClaimExcept", owner, uintptr(c.ClientGUID()^1), uintptr(unsafe.Pointer(&guid)))
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if id == 0 || id == stale || claim(owner) != 0 || guid == 0 || guid != c.ClientGUID() {
+				t.Fatal("wrong peer")
+			}
+			call("MSDrop", stale)
+			if int64(call("MSCompleted", stale)) != -1 || call("MSCompleted", id) != 0 {
+				t.Fatal("stale ownership")
+			}
+			buf := make([]byte, 65536)
+			pinned.Pin(&buf[0])
+			ptr := uintptr(unsafe.Pointer(&buf[0]))
+			if int32(call("MSRead", stale, ptr, uintptr(len(buf)))) != -1 {
+				t.Fatal("stale read")
+			}
+			for index, packet := range [][]byte{settings, append([]byte{0xfe}, bytes.Repeat([]byte{0, 0xff, 17}, 8000)...)} {
+				if index > 0 {
+					if _, err = c.Write(packet); err != nil {
+						t.Fatal(err)
+					}
+				}
+				deadline = time.Now().Add(3 * time.Second)
+				var n int32
+				for n == 0 && time.Now().Before(deadline) {
+					n = int32(call("MSRead", id, ptr, uintptr(len(buf))))
+					time.Sleep(time.Millisecond)
+				}
+				if int(n) != len(packet) || !bytes.Equal(buf[:n], packet) {
+					t.Fatalf("inbound length %d", n)
+				}
+				if index == 0 {
+					n = int32(copy(buf, []byte{0xfe, 12, 0x8f, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0}))
+				} else {
+					buf[1] ^= 0x55
+				}
+				ticket := uintptr(index + 1)
+				if int64(call("MSEnqueue", stale, ptr, uintptr(n))) != -1 || call("MSEnqueue", id, ptr, uintptr(n)) != ticket {
+					t.Fatal("write routing")
+				}
+				want := bytes.Clone(buf[:n])
+				clear(buf[:n])
+				got, err := c.ReadPacket()
+				if err != nil || !bytes.Equal(want, got) || (index == 0 && !validSettingsReply(got)) {
+					t.Fatal("return path")
+				}
+				deadline = time.Now().Add(time.Second)
+				for call("MSCompleted", id) != ticket {
+					if time.Now().After(deadline) {
+						t.Fatal("write completion missing")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			if i == 0 {
+				call("MSDrop", id)
+			}
+			c.Close()
+			deadline = time.Now().Add(5 * time.Second)
+			for int64(call("MSCompleted", id)) >= 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if int64(call("MSCompleted", id)) != -1 {
+				t.Fatal("peer not retired")
+			}
+			stale = id
+		}
+		call("MSStop", owner)
+		oldOwner = owner
+	}
+	control, err := net.DialTimeout("tcp4", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control.Close()
+}

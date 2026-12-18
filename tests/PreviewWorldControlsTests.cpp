@@ -1,5 +1,6 @@
 #include "MagicStar/PacketAdapters/Preview/PreviewBlockPassenger.h"
 #include "MagicStar/PacketAdapters/Preview/PreviewConnectionControls.h"
+#include "fixtures/SeatedPlayer.h"
 
 #include <stdexcept>
 #include <string>
@@ -67,6 +68,23 @@ void checkAction() {
             "reject unnamed actions and incomplete layouts at their respective boundaries");
 }
 
+void checkSeatedPlayer() {
+    constexpr auto packet = seats::PassengerPacket::AddPlayer;
+    const auto expected = fixtures::playerWithBlockSeat("\0"sv);
+    seats::PassengerLayout layout;
+    for (char pose : {0, 1, 2}) {
+        auto player = fixtures::playerWithBlockSeat(fixtures::blockSeat(pose));
+        require(seats::ProjectBlockPassenger(player, packet, WireModel::P2225, WireModel::P2259, player, layout) &&
+                    player == expected && layout.pose == pose, "2259 lost seated player or device suffix");
+        require(seats::InspectBlockPassenger(player, packet, WireModel::P2259, layout) && !layout.pose,
+                "2259 must read the converted player with no invented block or pack identity");
+    }
+    auto invalid = fixtures::playerWithBlockSeat(fixtures::blockSeat(3));
+    std::string output = "unchanged";
+    require(!seats::ProjectBlockPassenger(invalid, packet, WireModel::P2225, WireModel::P2259, output, layout) &&
+                output == "unchanged", "2259 accepted an invalid pose");
+}
+
 void checkPassenger() {
     constexpr auto packet = seats::PassengerPacket::SetPassengerOfBlock;
     const auto clear = "\x53\0"s;
@@ -110,6 +128,7 @@ void checkPassenger() {
 void runPreviewWorldControlsTests() {
     checkDisconnect();
     checkAction();
+    checkSeatedPlayer();
     checkPassenger();
 }
 

@@ -71,8 +71,6 @@ struct PassengerLayout {
     default:
         return {BodyDisposition::InvalidBody, "expected packet ID 12, 13 or 357"};
     }
-    if (layout.pose && *layout.pose > 2)
-        return {BodyDisposition::InvalidBody, "passenger pose is outside the public enum"};
     result = layout;
     return {};
 }
@@ -83,6 +81,17 @@ struct PassengerLayout {
     PassengerLayout parsed;
     const auto check = InspectBlockPassenger(body, packet, source, parsed);
     if (!check) return check;
+    if (packet == PassengerPacket::AddPlayer && source == WireModel::P2225 &&
+        target == WireModel::P2259 && parsed.pose) {
+        // The server does not supply 2259's block identity and pack UUID.
+        // Publish the player without the optional seat, keeping the device suffix.
+        std::string player(body.substr(0, parsed.offset));
+        player.push_back('\0');
+        player.append(body.substr(parsed.end));
+        output.swap(player);
+        result = parsed;
+        return {};
+    }
     if (source != target && parsed.pose)
         return {BodyDisposition::CannotRepresent, "present passenger state requires verified block and pack identity"};
     output = std::string(body);

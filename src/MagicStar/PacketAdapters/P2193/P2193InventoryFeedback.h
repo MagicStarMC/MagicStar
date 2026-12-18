@@ -2,6 +2,7 @@
 #define MAGICSTAR_PACKET_ADAPTERS_P2193_INVENTORY_FEEDBACK_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -18,10 +19,14 @@ class P2193TransactionReplyWriter {
   explicit P2193TransactionReplyWriter(const P2193ItemBinding& binding) : binding_(binding) {}
 
   void Header(const P2225TransactionHeaderView& header) {
-    // Native 2193 server replies use request zero. The populated replies are
-    // Normal; a Mismatch carries no slot mutations.
-    supported_ = header.request == 0 && !header.has_legacy && header.variant <= 1 &&
-                 (header.variant == 0 || header.action_count_bytes == std::string_view("\0", 1));
+    // Normal and Mismatch are server corrections. Interaction packets carry
+    // their own request ID and an optional legacy slot list.
+    if (header.variant <= 1) {
+      supported_ = header.request == 0 && !header.has_legacy &&
+                   (header.variant == 0 || header.action_count_bytes == std::string_view("\0", 1));
+    } else {
+      supported_ = header.has_legacy == (header.request < -1 && header.request % 2 == 0);
+    }
     converted_.append(header.request_bytes);
     converted_.append(header.variant_bytes);
     converted_.append(header.action_count_bytes);
@@ -50,9 +55,28 @@ class P2193TransactionReplyWriter {
     converted_.append(*new_item);
   }
 
-  void UseItem(const P2225TransactionUseView&) {}
-  void UseItemOnActor(const P2225TransactionUseView&) {}
-  void ReleaseItem(const P2225TransactionUseView&) {}
+  void UseItem(const P2225TransactionUseView& use) {
+    if (!supported_) return;
+    const auto block = use.block == 0 ? std::optional<std::uint32_t>{0}
+                                      : ProjectP2225TerrainBlockToP2193(use.block);
+    if (!use.hasValidSlot() || use.action < 0 || use.action > 3 || use.trigger > 2 ||
+        use.hand > 1 || (use.face > 5 && use.face != 255) || !block) {
+      supported_ = false;
+      return;
+    }
+    converted_.append(use.prefix_bytes);
+    converted_.push_back(static_cast<char>(use.hand));
+    AppendHeldItem(use);
+    wire::appendVarUInt32(converted_, *block);
+    converted_.append(use.prediction_bytes);
+  }
+
+  void UseItemOnActor(const P2225TransactionUseView& use) {
+    if (!use.runtime_nonzero) supported_ = false;
+    AppendMainHandUse(use);
+  }
+
+  void ReleaseItem(const P2225TransactionUseView& use) { AppendMainHandUse(use); }
 
   [[nodiscard]] P2193InventoryStatus Finish(std::string& output) {
     using Status = P2193InventoryStatus;
@@ -63,6 +87,25 @@ class P2193TransactionReplyWriter {
   }
 
  private:
+  void AppendMainHandUse(const P2225TransactionUseView& use) {
+    if (!supported_ || !use.fitsLegacyMainHand(1)) {
+      supported_ = false;
+      return;
+    }
+    converted_.append(use.prefix_bytes);
+    AppendHeldItem(use);
+  }
+
+  void AppendHeldItem(const P2225TransactionUseView& use) {
+    const auto item = WriteP2193ItemInstanceNew(use.item, binding_);
+    if (!item) {
+      supported_ = false;
+      return;
+    }
+    converted_.append(*item);
+    converted_.append(use.vector_bytes);
+  }
+
   const P2193ItemBinding& binding_;
   bool supported_ = false;
   std::string converted_;

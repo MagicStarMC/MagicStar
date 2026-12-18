@@ -72,9 +72,13 @@ class P2168InputWriter {
 inline bool CopyP2168TransactionItem(P2225InventoryCursor& cursor,
                                      P2168InputWriter& writer,
                                      const P2168ItemAccess& access,
-                                     bool& supported) {
+                                     bool& supported,
+                                     std::optional<std::int32_t> hotbar_slot = std::nullopt) {
   P2225ItemInstanceNewView item;
   if (!ReadP2225ItemInstanceNew(cursor, item)) return false;
+  if (hotbar_slot && (*hotbar_slot < 0 || *hotbar_slot > 8) &&
+      !(*hotbar_slot == -1 && item.raw_bytes == kEmptyNetworkItem))
+    supported = false;
   auto encoded = WriteP2225ItemInstanceNewFromP2168(item, access);
   if (encoded) {
     writer.Append(*encoded);
@@ -177,11 +181,8 @@ inline P2168TransactionStatus CopyP2168UseItemTail(
   const auto faceOffset = cursor.offset();
   const auto face = cursor.byte();
   const auto slot = cursor.signed32();
-  auto itemPrefix = cursor;
-  const bool emptyHand = ReadP2225ItemFixed16(itemPrefix) == 0;
   const bool hasFace = face <= 5 || face == 255;
-  if (action < 0 || action > 3 || trigger > 2 || (action != 1 && !hasFace) ||
-      ((slot < 0 || slot > 8) && !(slot == -1 && emptyHand)))
+  if (action < 0 || action > 3 || trigger > 2 || (action != 1 && !hasFace))
     supported = false;
   const auto prefix = cursor.since(start);
   if (action == 1 && !hasFace) {
@@ -192,7 +193,7 @@ inline P2168TransactionStatus CopyP2168UseItemTail(
     writer.Append(prefix);
   }
   writer.Byte(0);
-  if (!CopyP2168TransactionItem(cursor, writer, resolvers.item, supported) ||
+  if (!CopyP2168TransactionItem(cursor, writer, resolvers.item, supported, slot) ||
       !CopyP2168FiniteFloats(cursor, writer, 6))
     return Status::Malformed;
   const auto block = cursor.var32();
@@ -292,13 +293,10 @@ ConvertP2168InventoryTransactionBodyToP2225(
       supported = false;
     }
     const auto slot = cursor.signed32();
-    auto itemPrefix = cursor;
-    const bool emptyHand = ReadP2225ItemFixed16(itemPrefix) == 0;
-    if ((slot < 0 || slot > 8) && !(slot == -1 && emptyHand)) supported = false;
     writer.Append(cursor.since(start));
     if (variant != 4) writer.Byte(0);
     if (!detail::CopyP2168TransactionItem(cursor, writer, resolvers.item,
-                                          supported) ||
+                                          supported, slot) ||
         !detail::CopyP2168FiniteFloats(cursor, writer, variant == 4 ? 3 : 6))
       return Status::Malformed;
     if (variant == 3) {

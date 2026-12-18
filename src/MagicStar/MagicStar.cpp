@@ -1,5 +1,8 @@
 #include "MagicStar/MagicStar.h"
 #include "MagicStar/Native/DiagnosticEnvironment.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#    include "MagicStar/Native/ManagedRakLab.h"
+#endif
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
@@ -37,12 +40,17 @@
 #    include "MagicStar/PacketAdapters/P2193/P2193PackControls.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225StartGameReader.h"
 #    include "MagicStar/Runtime/TranslationCache.h"
+#    if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+#        include "MagicStar/Runtime/MixedNativeLane.h"
+#    endif
 #    include "MagicStar/Native/LegacyTranslation.h"
 #    include "MagicStar/Native/RuntimeConfig.h"
 #    include "ll/api/event/player/PlayerAttackEvent.h"
 #    include "mc/deps/core/string/HashedString.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/legacy/ActorRuntimeID.h"
+#    include "mc/network/packet/SetActorDataPacket.h"
+#    include "mc/world/actor/DataItem.h"
 #    include "mc/legacy/ActorUniqueID.h"
 #    include "mc/network/MinecraftPacketIds.h"
 #    include "mc/network/NetworkIdentifierWithSubId.h"
@@ -99,6 +107,7 @@
 #    include "mc/world/level/chunk/SubChunk.h"
 #    include "mc/platform/threading/SpinLockImpl.h"
 #    include "mc/world/level/Level.h"
+#    include "mc/world/actor/ActorFlags.h"
 #    include "mc/world/actor/player/Player.h"
 #    include "mc/world/level/BlockPalette.h"
 #    include "mc/deps/nbt/CompoundTagVariant.h"
@@ -330,6 +339,12 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     for (auto& request : disconnects) DisconnectP2168Peer(std::move(request));
     auto tick = mLatestPositionTick.fetch_add(1, std::memory_order_relaxed) + 1;
     sampleLatestPositions(event.level(), tick);
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    if (tick % 20 == 0 && lab::ownsListener()) lab::publishOnline(event.level().getActivePlayerCount());
+#endif
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+    sampleMixedPlayers(event.level(), tick);
+#endif
 #elif !MAGICSTAR_P1001_LOGIN_CANARY_BUILD
     (void)event;
 #endif
@@ -468,6 +483,9 @@ void MagicStar::stopRuntimeAdmission(CallbackGate::Generation registration) noex
             count = mIngressConnections.clear();
 #endif
         }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        lab::seal();
+#endif
         getSelf().getLogger().info("MagicStar ingress status=stop count={}", count);
     } catch (...) {}
 }
@@ -590,9 +608,6 @@ std::optional<std::uint64_t> MagicStar::P2193PlayNotificationRuntime(
     case MinecraftPacketIds::PlayerAction:
       if (!record->p2193_world.spawnForwarded()) return std::nullopt;
       break;
-    case MinecraftPacketIds::UpdateSoftEnum:
-      if (record->p2193_command_catalog != P2193CommandCatalog::Published) return std::nullopt;
-      break;
     default:
       break;
   }
@@ -615,27 +630,6 @@ P2193SoundDelivery::PacketPtr MagicStar::NextP2193Sound(LatestConnectionSelectio
   auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
   if (!record || !record->p2193_sound_outbox) return {};
   return record->p2193_sound_outbox->next();
-}
-
-bool MagicStar::PublishP2193DimensionChange(
-    LatestConnectionSelection const& expected, const P2193DimensionChange& change) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->p2193_world.spawnForwarded()) return false;
-  record->p2193_dimension_transition.publish(change);
-  record->p2193_world.minecarts().clear();
-  return true;
-}
-
-bool MagicStar::SetP2193CommandCatalog(
-    LatestConnectionSelection const& expected, P2193CommandCatalog publication) {
-  std::scoped_lock lock(mIngressMutex);
-  auto* record = FindLatestLoginRecord(expected, LatestLoginState::Forwarded);
-  if (!record || record->protocol != 2193 || !record->p2193_world.startGameForwarded() ||
-      !record->p2193_resources.stackConfirmed()) return false;
-  // The send callback can reenter with dependent enum updates.
-  record->p2193_command_catalog = publication;
-  return true;
 }
 
 LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
@@ -718,6 +712,7 @@ LatestConnectionSelection MagicStar::SelectLatestConnection(
   }
   selected.p975_item_binding = match->p975_inventory.binding();
   selected.p944_item_binding = match->p944_inventory.binding();
+  if (match->startGameForwarded) selected.recipientRuntimeId = match->startGameRuntimeId;
   if (selected.protocol == 2193 && IsLatestLoginProtocolReady(2193) &&
       match->loginState == LatestLoginState::Forwarded &&
       mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active) {
@@ -745,6 +740,49 @@ bool MagicStar::IsCurrentLegacyWorldSelection(NetworkIdentifier const& source, L
     if (!native::matchesSessionIdentity(source, expected.connection_identity)) return false;
     std::scoped_lock lock(mIngressMutex);
     return FindLegacyWorldRecord(expected.connection_identity, expected) != nullptr;
+}
+
+bool MagicStar::PublishDisplayActor(LatestConnectionSelection const& expected,
+                                    std::int64_t unique_id, std::uint64_t runtime_id,
+                                    std::string_view actor_type) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = FindLegacyWorldRecord(expected.connection_identity, expected);
+  if (!record) return false;
+  // Native send can reenter with the first SetActorData for this actor.
+  record->display_minecarts.publish(unique_id, runtime_id, actor_type);
+  return true;
+}
+
+MinecartIdentities::Identity MagicStar::CaptureDisplayMinecart(
+    LatestConnectionSelection const& expected, SetActorDataPacket const& update) {
+  if (std::ranges::none_of(*update.mPackedItems, [](const auto& item) {
+        return item && item->getId() == static_cast<DataItem::ID>(ActorDataIDs::DisplayTileRuntimeId) &&
+               item->getType() == DataItemType::Int;
+      })) return nullptr;
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindLegacyWorldRecord(expected.connection_identity, expected);
+  return record ? record->display_minecarts.find(update.mId.get().rawID) : nullptr;
+}
+
+bool MagicStar::IsDisplayMinecartCurrent(
+    LatestConnectionSelection const& expected, MinecartIdentities::Identity const& minecart) {
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = FindLegacyWorldRecord(expected.connection_identity, expected);
+  return record && record->display_minecarts.contains(minecart);
+}
+
+void MagicStar::RemoveDisplayMinecart(LatestConnectionSelection const& expected, std::int64_t unique_id) {
+  std::scoped_lock lock(mIngressMutex);
+  if (auto* record = FindLegacyWorldRecord(expected.connection_identity, expected)) {
+    record->display_minecarts.remove(unique_id);
+  }
+}
+
+void MagicStar::ClearDisplayMinecarts(LatestConnectionSelection const& expected) {
+  std::scoped_lock lock(mIngressMutex);
+  if (auto* record = FindLegacyWorldRecord(expected.connection_identity, expected)) {
+    record->display_minecarts.clear();
+  }
 }
 
 MagicStar::IngressRecord* MagicStar::FindP2168RegistrySendRecord(
@@ -879,13 +917,22 @@ void MagicStar::ObserveP2168FilteredLevelEvent(
   } catch (...) {}
 }
 
-void MagicStar::MarkP2168SpawnForwarded(LatestConnectionSelection const& selected) noexcept {
+void MagicStar::MarkLegacySpawnForwarded(LatestConnectionSelection const& selected) noexcept {
   try {
     std::scoped_lock lock(mIngressMutex);
-    if (auto* record = FindP2168RegistrySendRecord(selected.connection_identity, selected)) {
-      record->spawnForwarded = true;
-    }
+    auto* record = selected.protocol == 1001 ? FindLatestLoginRecord(selected, LatestLoginState::Forwarded)
+                                             : FindLegacyWorldRecord(selected.connection_identity, selected);
+    if (record) record->spawnForwarded = true;
   } catch (...) {}
+}
+
+bool MagicStar::CanSendLegacyDataDrivenUi(LatestConnectionSelection const& selected) {
+  if (selected.disposition != LatestStartGameDisposition::Convert) return false;
+  std::scoped_lock lock(mIngressMutex);
+  const auto* record = selected.protocol == 1001 ? FindLatestLoginRecord(selected, LatestLoginState::Forwarded)
+                                                 : FindLegacyWorldRecord(selected.connection_identity, selected);
+  return record && HasMatchingSpawnedPlayer(*record) &&
+         mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken, selected.protocol);
 }
 
 bool MagicStar::CanSendP2168EditorNetwork(LatestConnectionSelection const& selected) {
@@ -1046,11 +1093,10 @@ void MagicStar::rejectLatestStartGame(
             std::scoped_lock lock(mIngressMutex);
             auto* record = mIngressConnections.findExact(expected);
             if (record && record->identity == identity && record->loginState != LatestLoginState::Closing) {
-                record->loginState = LatestLoginState::Closing;
+                IngressLedger::rejectLogin(*record, mSessions);
                 record->p2193_recipes.close();
                 matched = true;
             }
-            if (matched) { (void)mSessions.markClosing(identity.ownerKey, identity.connectionToken); }
         }
         // A close during serialization can remove the original route. Never
         // disconnect a later connection merely because its identifier matches.
@@ -1135,6 +1181,127 @@ void MagicStar::observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcep
     } catch (...) {}
 }
 
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
+void MagicStar::sampleMixedPlayers(Level& level, std::uint64_t tick) noexcept {
+    static const bool observePair = native::DiagnosticRequested("MAGICSTAR_MIXED_PLAYER_OBSERVATION");
+    static const bool observeShield = native::DiagnosticRequested("MAGICSTAR_SHIELD_OBSERVATION");
+    static std::atomic<unsigned> shieldReceipts{0};
+    constexpr unsigned receiptLimit = 12000;
+    const bool pairTick = observePair && tick % 20 == 0;
+    const bool shieldTick = observeShield && shieldReceipts.load(std::memory_order_relaxed) < receiptLimit;
+    if (!pairTick && !shieldTick) return;
+    // Never combine samples from different ticks or retain a Player across a tick.
+    try {
+        using Type = NetworkIdentifier::Type;
+        struct Candidate {
+            std::unique_ptr<NetworkIdentifier> source;
+            SessionIdentity identity;
+            std::uint64_t runtimeId = 0;
+            std::shared_ptr<BatchedNetworkPeer> peer;
+            std::uint64_t sequence = 0;
+            int protocol = 0;
+            bool mainShield = false, offhandShield = false;
+            bool raising = false, blocking = false, blocked = false, damaged = false;
+        };
+        Candidate first, second;
+        unsigned count = 0;
+        level.forEachPlayer([&](Player& player) {
+            if (++count > 2) return false;
+            if (player.getClientSubId() != SubClientId::PrimaryClient || !player.isPlayerInitialized()) return true;
+            const auto& id = player.getNetworkIdentifier();
+            if (id.mType != Type::RakNet && id.mType != Type::NetherNet) return true;
+            auto& target = count == 1 ? first : second;
+            target.source = snapshotOutboundIdentifier(id);
+            target.identity = sessionIdentity(id);
+            target.runtimeId = player.getRuntimeID().rawID;
+            if (shieldTick) {
+                const auto shield = [](const ItemStack& item) {
+                    return item && item.getTypeName() == "minecraft:shield";
+                };
+                target.mainShield = shield(player.getSelectedItem());
+                target.offhandShield = shield(player.getOffhandSlot());
+                target.raising = player.getStatusFlag(ActorFlags::TransitionBlocking);
+                target.blocking = player.getStatusFlag(ActorFlags::Blocking);
+                target.blocked = player.getStatusFlag(ActorFlags::BlockedUsingShield);
+                target.damaged = player.getStatusFlag(ActorFlags::BlockedUsingDamagedShield);
+            }
+            return true;
+        });
+        if (!count || count > 2 || (count == 1 && !shieldTick) || !first.source || !first.runtimeId) return;
+        if (count == 2 && (!second.source || !second.runtimeId || first.runtimeId == second.runtimeId)) return;
+        Candidate* candidates[]{&first, &second};
+        const auto players = std::span(candidates).first(count);
+        auto network = ll::service::getNetworkSystem();
+        if (!network) return;
+        {
+            std::scoped_lock lock(*network->mConnectionsMutex);
+            for (auto* target : players) {
+                auto* connection = network->getConnectionFromId(*target->source);
+                if (!connection || !(target->peer = connection->mBatchedPeer.lock())) return;
+            }
+        }
+        if (count == 2 && (first.peer.get() == second.peer.get() ||
+            (!first.peer.owner_before(second.peer) && !second.peer.owner_before(first.peer)))) return;
+        {
+            std::scoped_lock lock(mIngressMutex);
+            if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return;
+            for (auto* target : players) {
+                const auto match = mIngressConnections.findIdentity(target->identity);
+                const auto* record = match.record;
+                if (!record || !record->sequence || record->transport != target->source->mType ||
+                    !SameIngressPeer(IngressLedger::retain(match.address, *record), target->peer)) return;
+                const auto session = mSessions.lookup(target->identity.ownerKey);
+                if (!session || session->state != SessionState::Authenticated ||
+                    session->connectionToken != target->identity.connectionToken ||
+                    session->protocol != record->protocol) return;
+                if (record->protocol != kCanonicalProtocol) {
+                    const auto lane = record->transport == Type::RakNet ? MixedNativeLane::RakNet : MixedNativeLane::NetherNet;
+                    if (RequiredMixedNativeLane(record->protocol) != lane ||
+                        record->loginState != LatestLoginState::Forwarded || !record->authenticated_player ||
+                        record->authenticated_player->runtime_id != target->runtimeId) return;
+                    if (record->protocol == 2193 &&
+                        (!record->p2193_resources.stackConfirmed() || !record->p2193_world.spawnForwarded() ||
+                         record->p2193_world.startGameRuntimeId() != target->runtimeId)) return;
+                } else if (record->loginState != LatestLoginState::None) return;
+                target->sequence = record->sequence;
+                target->protocol = record->protocol;
+            }
+        }
+        if (count == 2 && first.sequence == second.sequence) return;
+        if (shieldTick) {
+            for (const auto* player : players) {
+                // Keep every blocking tick, including short hit flags, with an idle heartbeat.
+                if (tick % 20 && !player->raising && !player->blocking && !player->blocked && !player->damaged)
+                    continue;
+                if (shieldReceipts.fetch_add(1, std::memory_order_relaxed) >= receiptLimit) break;
+                getSelf().getLogger().info(
+                    "MagicStar shield_state tick={} sequence={} protocol={} transport={} main={} offhand={} "
+                    "raising={} blocking={} blocked={} damaged={}",
+                    tick, player->sequence, player->protocol, static_cast<int>(player->source->mType),
+                    player->mainShield, player->offhandShield, player->raising, player->blocking,
+                    player->blocked, player->damaged);
+            }
+        }
+        if (!pairTick || count != 2) return;
+        if (first.source->mType == second.source->mType) {
+            const auto& earlier = first.sequence < second.sequence ? first : second;
+            const auto& later = first.sequence < second.sequence ? second : first;
+            getSelf().getLogger().info(
+                "MagicStar same_transport_players tick={} transport={} first_sequence={} first_protocol={} second_sequence={} second_protocol={}",
+                tick, static_cast<int>(first.source->mType), earlier.sequence, earlier.protocol, later.sequence, later.protocol);
+            return;
+        }
+        const auto& rak = first.source->mType == Type::RakNet ? first : second;
+        const auto& nether = first.source->mType == Type::NetherNet ? first : second;
+        getSelf().getLogger().info(
+            "MagicStar mixed_players tick={} raknet_sequence={} raknet_protocol={} nethernet_sequence={} nethernet_protocol={}",
+            tick, rak.sequence, rak.protocol, nether.sequence, nether.protocol);
+    } catch (...) {
+        // An unavailable observation must never change admission or disconnect either player.
+    }
+}
+#endif
+
 void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept {
     try {
         auto ready = [&] {
@@ -1142,12 +1309,23 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
                 && mLatestLoginReady.load(std::memory_order_acquire)
                 && mLatestStartGameReady.load(std::memory_order_acquire);
         };
-        if (!ready()) { return; }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        const bool refreshOffhand = native::offhandTrialEnabled() &&
+            mP2259BootstrapReady.load(std::memory_order_acquire) &&
+            mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active;
+#else
+        constexpr bool refreshOffhand = false;
+#endif
+        if (!ready() && !refreshOffhand) return;
         auto pending = mLatestMovementProbeEnabled.load(std::memory_order_acquire)
             ? mLatestMovementProbe.pending(tick) : std::vector<MovementPositionProbe::Pending>{};
         level.forEachPlayer([&](Player& player) {
             if (player.getClientSubId() != SubClientId::PrimaryClient) { return true; }
             auto identity = sessionIdentity(player.getNetworkIdentifier());
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (refreshOffhand && player.getNetworkIdentifier().mType == NetworkIdentifier::Type::NetherNet)
+                refreshP2259Inventory(identity, tick);
+#endif
             bool hasPending = false;
             for (auto const& sample : pending) {
                 if (sample.ownerKey == identity.ownerKey && sample.connectionToken == identity.connectionToken) {
@@ -3514,6 +3692,15 @@ bool MagicStar::installHooks() {
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto settings = native::loadRuntimeConfig(getSelf().getConfigDir() / "config.json", logger);
+    if (settings.dualTransportRequested) {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        logger.info("MagicStar dual_transport status=requested protocol=2225");
+#else
+        logger.warn("MagicStar dual_transport status=unavailable reason=no_native_owner primary=unchanged");
+#endif
+    } else {
+        logger.info("MagicStar dual_transport status=disabled");
+    }
     const auto& policy = settings.compatibility;
     logger.info("MagicStar compatibility configured_1.21={} configured_1.26={} exclusions={}",
                 policy.enable121, policy.enable126, policy.disabledProtocols.size());
@@ -3542,6 +3729,9 @@ bool MagicStar::installHooks() {
             p2168_bootstrap_verified = policy.allows(2168) && native::validateP2225ToP2168Bootstrap(getSelf());
             p2193_bootstrap_verified = policy.allows(2193) && native::validateP2225ToP2193Startup(getSelf());
             p2259_bootstrap_verified = policy.allows(2259) && native::validateP2225ToP2259Startup();
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (p2259_bootstrap_verified) native::checkP2259OffhandExchange(getSelf());
+#endif
         }
         p975_bootstrap_verified = policy.allows(975) && native::validateP2225ToP975Bootstrap(getSelf());
         p944_bootstrap_verified = policy.allows(944) && native::validateP2225ToP944Bootstrap(getSelf());
@@ -3581,6 +3771,10 @@ bool MagicStar::installHooks() {
         mP924BootstrapReady.store(shared_hooks_ready && p924_bootstrap_verified, std::memory_order_release);
         mP121BootstrapReady.store(shared_hooks_ready ? p121_bootstrap_verified : 0, std::memory_order_release);
     }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    // The listener snapshots enabled protocols once on its first network tick.
+    if (settings.dualTransportRequested) lab::arm();
+#endif
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto stage = [&](int protocol, bool ready) {
@@ -4110,6 +4304,12 @@ bool MagicStar::enable() {
 bool MagicStar::disable() {
     native::HookControlOperation operation(mHookControlBusy);
     if (!operation) return false;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    if (!isStopping() && lab::ownsListener()) {
+        getSelf().getLogger().warn("MagicStar dual_transport status=disable_requires_restart");
+        return false;
+    }
+#endif
 
     bool latestConnectionsActive = false;
     bool historicalConnectionsActive = false;

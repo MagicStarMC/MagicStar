@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
+#include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
 #include "MagicStar/PacketAdapters/Common/LegacyOptionalPackets.h"
 #include "MagicStar/PacketAdapters/P2168/P2168PlayerRequests.h"
 #include "MagicStar/PacketAdapters/P2193/P2193EducationContent.h"
@@ -49,18 +50,20 @@ namespace magicstar::packet_adapters {
     return IsP2193SharedPlayRequest(id) && ValidateP2168PlayerRequest(id, body, 0);
 }
 
-enum class P2193NotificationBody { Unrouted, Preserve, Validate };
+enum class P2193NotificationBody { Unrouted, Preserve, Validate, ProjectLevelSound };
 
 [[nodiscard]] inline P2193NotificationBody P2193SharedPlayNotificationBody(std::uint32_t id) {
     switch (id) {
+    case 123: // LevelSoundEvent
+        return P2193NotificationBody::ProjectLevelSound;
     case 190: // EditorNetwork
     case 28:  // MobEffect
+    case 130: // OnScreenTextureAnimation
     case 46:  // ContainerOpen
     case 47:  // ContainerClose
     case 62:  // SetPlayerGameType
     case 105: // SetDefaultGameType
     case 307: // SetPlayerInventoryOptions
-    case 123: // LevelSoundEvent
     case 153: // PositionTrackingDBServerBroadcast
     case 326: // PlayerLocation
     case 151: // UpdatePlayerGameType
@@ -112,7 +115,6 @@ enum class P2193NotificationBody { Unrouted, Preserve, Validate };
     case 138: // Emote
     case 152: // EmoteList
     case 308: // SetHud
-    case 130: // OnScreenTextureAnimation
     case 168: // SimulationType
         return P2193NotificationBody::Preserve;
     default:
@@ -126,20 +128,8 @@ enum class P2193NotificationBody { Unrouted, Preserve, Validate };
     switch (id) {
     case 190:
         return ValidateLegacyEditorNetwork(body);
-    case 28: {
-        detail::PacketCursor cursor(body);
-        cursor.var64(); // Actor runtime ID
-        const auto operation = cursor.byte();
-        const auto effect = cursor.signed32();
-        cursor.var32(); // Amplifier
-        cursor.boolean(); // Particles
-        cursor.var32(); // Duration
-        cursor.var64(); // Tick
-        cursor.boolean(); // Ambient
-        // Freezing was added in 26.60 and has no equivalent in 26.50.
-        return cursor.finished() && operation >= 1 && operation <= 3 &&
-               effect >= 1 && effect <= 37;
-    }
+    case 28: case 130:
+        return ValidateLegacyEffectNotification(2193, id, body);
     case 46: {
         detail::PacketCursor cursor(body);
         cursor.byte(); // Window ID

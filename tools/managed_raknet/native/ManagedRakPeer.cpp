@@ -1,0 +1,451 @@
+// The standalone link probe has no hooks. Only the dual-transport build can
+// load the secondary transport into the pinned server process.
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "MagicStar/MagicStar.h"
+#include <Windows.h>
+#include "MagicStar/Native/ManagedRakLab.h"
+#include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
+#include "ll/api/service/Bedrock.h"
+#include "mc/network/RemoteConnector.h"
+#include <fstream>
+#include <thread>
+#endif
+#include "mc/deps/certificates/WebKey.h"
+#include "mc/deps/json/Value.h"
+#include "mc/network/NetworkConnection.h"
+#include "mc/network/NetworkSystem.h"
+#include "RakFlushQueue.h"
+#include "MagicStar/Native/RakLabAdmission.h"
+#include "msrak.h"
+
+#include <array>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace magicstar::lab {
+
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+// No import dependency on the Go DLL. Missing exports must leave the stock
+// server usable, including when the secondary transport is disabled.
+static decltype(&::MSListenIPv4) MSListenIPv4;
+static decltype(&::MSStop) MSStop;
+static decltype(&::MSSetOnline) MSSetOnline;
+static decltype(&::MSClaimExcept) MSClaimExcept;
+static decltype(&::MSCompleted) MSCompleted;
+static decltype(&::MSDrop) MSDrop;
+static decltype(&::MSRead) MSRead;
+static decltype(&::MSEnqueue) MSEnqueue;
+
+static bool loadTransport(std::filesystem::path const& path) {
+    // Go owns runtime threads for process lifetime. Do not call FreeLibrary.
+    const auto dll = LoadLibraryExW(path.c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll) return false;
+#define MS_RESOLVE(name) if (!(name = reinterpret_cast<decltype(name)>(GetProcAddress(dll, #name)))) return false
+    MS_RESOLVE(MSListenIPv4);
+    MS_RESOLVE(MSStop);
+    MS_RESOLVE(MSSetOnline);
+    MS_RESOLVE(MSClaimExcept);
+    MS_RESOLVE(MSCompleted);
+    MS_RESOLVE(MSDrop);
+    MS_RESOLVE(MSRead);
+    MS_RESOLVE(MSEnqueue);
+#undef MS_RESOLVE
+    return true;
+}
+static ListenerLifetime lifetime;
+#endif
+
+// Only this leaf handles the RakNet game-packet marker. All inner bytes,
+// including encrypted batches, belong to the BDS peer chain.
+class ManagedRakPeer final : public NetworkPeer {
+    static constexpr int MaxFrame = 4 << 20;
+    const uint64_t generation;
+    std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(MaxFrame);
+    std::mutex reader;
+    RakFlushQueue writes;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    std::atomic_flag received{}, sent{};
+
+    void observe(std::atomic_flag& once, const char* stage) noexcept {
+        if (once.test_and_set(std::memory_order_relaxed)) return;
+        try {
+            MagicStar::getInstance().getSelf().getLogger().info(
+                "MagicStar dual_transport status={} generation={}", stage, generation);
+        } catch (...) {}
+    }
+#endif
+
+public:
+    explicit ManagedRakPeer(uint64_t id) : generation(id) {}
+    ~ManagedRakPeer() override { MSDrop(generation); }
+
+    void sendPacket(std::string const& batch, Reliability, Compressibility) override {
+        if (batch.empty() || batch.size() >= MaxFrame) {
+            MSDrop(generation);
+            return;
+        }
+        std::string frame;
+        frame.reserve(batch.size() + 1);
+        frame.push_back(static_cast<char>(0xfe));
+        frame.append(batch);
+        if (!writes.submit([&] { return MSEnqueue(generation, frame.data(), static_cast<int>(frame.size())); })) {
+            MSDrop(generation);
+        }
+    }
+
+    void completeWrites(int64_t completed, auto stillCurrent) {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (completed > 0) observe(sent, "first_raknet_write");
+#endif
+        writes.pump(completed, stillCurrent);
+    }
+
+    DataStatus _receivePacket(std::string& batch, PacketRecvTimepointPtr const& timestamp) override {
+        std::scoped_lock lock(reader);
+        const auto count = MSRead(generation, buffer.get(), MaxFrame);
+        if (count == 0) return DataStatus::NoData;
+        if (count < 2 || static_cast<unsigned char>(buffer[0]) != 0xfe) return DataStatus::BrokenData;
+        batch.assign(buffer.get() + 1, count - 1);
+        if (timestamp) *timestamp = std::chrono::steady_clock::now();
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        observe(received, "first_native_read");
+#endif
+        return DataStatus::HasData;
+    }
+
+    NetworkStatus getNetworkStatus() const override { return {}; }
+    bool isLocal() const override { return false; }
+    bool isLan() const override { return false; }
+    bool isEncrypted() const override { return false; }
+    void update() override {}
+    void flush(std::function<void()>&& callback) override {
+        if (!writes.schedule(std::move(callback))) MSDrop(generation);
+    }
+};
+
+enum class State { Idle, Attached, Retired, Unconfirmed, Busy, Draining };
+
+// Construct, pump and stop on one BDS network scheduler before owner teardown.
+// A slot borrows the listener. A stale close never goes to mRemoteConnector.
+class RakNetSlot final {
+    NetworkIdentifier id{NetworkIdentifier::INVALID_ID()};
+    NetworkSystem& network;
+    uint64_t generation{};
+    std::weak_ptr<ManagedRakPeer> leaf;
+    std::weak_ptr<BatchedNetworkPeer> batch;
+    bool busy{};
+    bool quarantined{};
+    RakCloseDrain drain;
+
+    enum class Route { Gone, Exact, Unknown };
+
+    Route route() {
+        auto expected = leaf.lock();
+        std::scoped_lock lock(*network.mConnectionsMutex);
+        const auto* connection = network.getConnectionFromId(id);
+        if (!connection) return Route::Gone;
+        if (!expected) return Route::Unknown;
+        auto batched = connection->mBatchedPeer.lock();
+        if (!batched) return Route::Unknown;
+        bool sawBatch = false;
+        auto peer = connection->mPeer;
+        for (int depth = 0; peer && depth < 16; ++depth, peer = peer->mPeer) {
+            if (peer.get() == batched.get() &&
+                !peer.owner_before(batched) && !batched.owner_before(peer)) sawBatch = true;
+            if (sawBatch && peer.get() == expected.get() &&
+                !peer.owner_before(expected) && !expected.owner_before(peer)) {
+                if (batch.owner_before(batched) || batched.owner_before(batch)) return Route::Unknown;
+                return Route::Exact;
+            }
+        }
+        return Route::Unknown;
+    }
+
+    State retire() {
+        MSDrop(generation);
+        generation = 0;
+        quarantined = false;
+        drain = {};
+        leaf.reset();
+        batch.reset();
+        return State::Retired;
+    }
+
+    State quarantine() noexcept {
+        if (!quarantined && generation) MSDrop(generation);
+        quarantined = true;
+        return State::Unconfirmed;
+    }
+
+public:
+    explicit RakNetSlot(NetworkSystem& owner) : network(owner) {}
+    RakNetSlot(RakNetSlot const&) = delete;
+    RakNetSlot& operator=(RakNetSlot const&) = delete;
+
+    void disconnect(NetworkSystem& owner, NetworkIdentifier const& source,
+                    std::shared_ptr<BatchedNetworkPeer> const& expected) noexcept try {
+        if (&owner != &network || !generation || !expected || source.mGuid.g != id.mGuid.g ||
+            source.mGuid.systemIndex != id.mGuid.systemIndex) return;
+        auto current = batch.lock();
+        if (current.get() == expected.get() && !current.owner_before(expected) &&
+            !expected.owner_before(current) && route() == Route::Exact) MSDrop(generation);
+    } catch (...) { quarantine(); }
+
+    State pump(uint64_t listener, RakNetSlot const& sibling) noexcept try {
+        if (busy) return State::Busy;
+        busy = true;
+        struct Reset { bool& flag; ~Reset() { flag = false; } } reset{busy};
+        if (generation) {
+            const auto current = route();
+            if (current == Route::Gone) return retire();
+            if (current != Route::Exact || quarantined) return quarantine();
+            const auto completed = MSCompleted(generation);
+            if (completed >= 0) {
+                auto active = leaf.lock();
+                if (!active) return quarantine();
+                active->completeWrites(completed, [&] {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+                    if (lifetime.closed()) return false;
+#endif
+                    return route() == Route::Exact && MSCompleted(generation) >= 0;
+                });
+                return State::Attached;
+            }
+            switch (drain.advance(std::chrono::steady_clock::now())) {
+            case RakCloseDrain::Action::Wait: return State::Draining;
+            case RakCloseDrain::Action::Quarantine: return quarantine();
+            case RakCloseDrain::Action::Notify: break;
+            }
+            // This is a transport-loss notification, never a player kick or
+            // an application handshake. Native teardown may re-enter pump().
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (lifetime.closed()) return State::Draining;
+#endif
+            network.onConnectionClosed(id, Connection::DisconnectFailReason::ConnectionLost,
+                                       {}, {}, true, Json::Value{});
+            switch (route()) {
+            case Route::Gone: return retire();
+            case Route::Exact: return State::Draining;
+            case Route::Unknown: return quarantine();
+            }
+            return quarantine();
+        }
+        uint64_t guid{};
+        generation = MSClaimExcept(listener, sibling.generation ? sibling.id.mGuid.g : 0, &guid);
+        if (!generation) return State::Idle;
+        if (!guid || guid == UINT64_MAX || (sibling.generation && sibling.id.mGuid.g == guid)) return retire();
+        id.mType = NetworkIdentifier::Type::RakNet;
+        id.mGuid = RakNet::RakNetGUID(guid, 0);
+        if (route() != Route::Gone) return retire();
+        auto accepted = std::make_shared<ManagedRakPeer>(generation);
+        leaf = accepted;
+        if (MSCompleted(generation) < 0) return retire();
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (lifetime.closed()) return retire();
+#endif
+        if (!network.onNewIncomingConnection(id, std::shared_ptr<NetworkPeer>(accepted), std::nullopt))
+            return route() == Route::Gone ? retire() : quarantine();
+        {
+            std::scoped_lock lock(*network.mConnectionsMutex);
+            if (const auto* connection = network.getConnectionFromId(id)) batch = connection->mBatchedPeer;
+        }
+        return route() == Route::Exact ? State::Attached : quarantine();
+    } catch (...) {
+        // A throwing flush callback still needs a normal loss notification
+        // if the next tick can prove ownership. The drain guards repeats.
+        if (generation) MSDrop(generation);
+        return State::Unconfirmed;
+    }
+};
+
+class RakNetSlots final {
+    RakNetSlot peers[2];
+    const uint64_t listener;
+
+public:
+    __declspec(dllexport) RakNetSlots(NetworkSystem& owner, uint16_t port, uint16_t advertised,
+                                    uint16_t* protocols, int count, std::string host)
+        : peers{RakNetSlot(owner), RakNetSlot(owner)},
+          listener(MSListenIPv4(port, advertised, protocols, count, host.data(), static_cast<int>(host.size()))) {}
+#if !MAGICSTAR_MANAGED_RAKNET_LAB
+    // In the resident DLL only ListenerLifetime stops Go, outside loader lock.
+    __declspec(dllexport) ~RakNetSlots() { if (listener) MSStop(listener); }
+#endif
+    uint64_t token() const noexcept { return listener; }
+
+    State pumpSlot(size_t i) noexcept {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (lifetime.closed()) return State::Idle;
+#endif
+        return peers[i].pump(listener, peers[1 - i]);
+    }
+
+    __declspec(dllexport) std::array<State, 2> pump() noexcept {
+        return {pumpSlot(0), pumpSlot(1)};
+    }
+
+    void disconnect(NetworkSystem& owner, NetworkIdentifier const& source,
+                    std::shared_ptr<BatchedNetworkPeer> const& expected) noexcept {
+        for (auto& peer : peers) peer.disconnect(owner, source, expected);
+    }
+};
+
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+namespace {
+std::atomic<bool> armed{};
+// Written before armed is published. No live port changes while a listener exists.
+std::uint16_t serverPort{};
+std::atomic_flag pumping{};
+std::optional<RakNetSlots> slots;
+std::atomic<NetworkSystem*> boundOwner{};
+RemoteConnector* primary{};
+std::thread::id scheduler;
+std::array<State, 2> previous{};
+
+struct PumpGuard {
+    ~PumpGuard() { pumping.clear(); }
+};
+
+void runSlots(NetworkSystem& network) noexcept {
+    if (!armed || lifetime.closed() || pumping.test_and_set()) return;
+    PumpGuard release;
+    try {
+        auto& plugin = MagicStar::getInstance();
+        auto callback = plugin.enterNativeCallback();
+        if (!callback || lifetime.closed()) return;
+        const auto active = ll::service::getNetworkSystem();
+        if (!active || &*active != &network) return;
+        auto& logger = plugin.getSelf().getLogger();
+        auto* connector = network.mRemoteConnector.get();
+        if (!slots) {
+            if (!connector || !connector->isServer()) return;
+            if (connector->getNetworkIdentifier().mType != NetworkIdentifier::Type::NetherNet) {
+                seal();
+                logger.warn("MagicStar dual_transport status=unavailable reason=primary_not_nethernet");
+                return;
+            }
+            boundOwner = &network;
+            primary = connector;
+            scheduler = std::this_thread::get_id();
+            constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193};
+            std::array<uint16_t, 1 + packet_adapters::kP121SupportedProtocols.size() + legacy126.size()> protocols{2225};
+            int count = 1;
+            uint16_t advertised = 2225;
+            auto includeReady = [&](int protocol) {
+                if (!plugin.IsLatestLoginProtocolReady(protocol)) return;
+                protocols[count++] = static_cast<uint16_t>(protocol);
+                if (protocol == 2193) advertised = 2193;
+            };
+            for (int protocol : packet_adapters::kP121SupportedProtocols) includeReady(protocol);
+            for (int protocol : legacy126) includeReady(protocol);
+            char address[16]{};
+            const auto length = GetEnvironmentVariableA("MAGICSTAR_RAKNET_IPV4", address, sizeof(address));
+            std::string host = "127.0.0.1";
+            if (length >= sizeof(address) || (!length && GetLastError() != ERROR_ENVVAR_NOT_FOUND)) {
+                seal();
+                logger.warn("MagicStar dual_transport status=unavailable reason=invalid_bind_address");
+                return;
+            }
+            if (length) host.assign(address, length);
+            slots.emplace(network, serverPort, advertised, protocols.data(), count, host);
+            if (!lifetime.publish(slots->token(), MSStop)) {
+                logger.warn("MagicStar dual_transport status=unavailable reason=secondary_start primary=unchanged");
+                return;
+            }
+            logger.info("MagicStar dual_transport status={} port={} advertised={} protocols={} slots=2",
+                        host == "127.0.0.1" ? "loopback_bound" : "lan_bound", serverPort, advertised, count);
+        }
+        if (boundOwner != &network || primary != connector || scheduler != std::this_thread::get_id()) {
+            seal();
+            logger.warn("MagicStar dual_transport status=cleanup_pending reason=owner_changed");
+            return;
+        }
+        if (lifetime.closed()) return;
+        const auto observe = [&](size_t i, State state) {
+            if (state == previous[i]) return;
+            previous[i] = state;
+            if (state == State::Attached) logger.info("MagicStar dual_transport status=peer_attached slot={}", i);
+            if (state == State::Draining) logger.info("MagicStar dual_transport status=peer_draining slot={}", i);
+            if (state == State::Retired) logger.info("MagicStar dual_transport status=peer_retired slot={}", i);
+            if (state == State::Unconfirmed)
+                logger.warn("MagicStar dual_transport status=cleanup_pending reason=route_unconfirmed slot={}", i);
+        };
+        const auto states = slots->pump();
+        for (size_t i = 0; i < states.size(); ++i) observe(i, states[i]);
+        // Report both retirements before reusing a GUID. Try exactly once
+        // without pumping a survivor's writes or re-entering a draining route.
+        for (size_t i = 0; i < states.size(); ++i)
+            if (states[i] == State::Retired) observe(i, slots->pumpSlot(i));
+    } catch (...) {
+        seal();
+        try {
+            MagicStar::getInstance().getSelf().getLogger().warn(
+                "MagicStar dual_transport status=cleanup_pending reason=network_callback_exception");
+        } catch (...) {}
+    }
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    ManagedNetworkEvents, ll::memory::HookPriority::Normal, NetworkSystem,
+    &NetworkSystem::runEvents, void, bool critical
+) {
+    origin(critical);
+    runSlots(*this);
+}
+} // namespace
+
+void arm() noexcept {
+    if (armed || lifetime.closed()) return;
+    try {
+        auto& mod = MagicStar::getInstance().getSelf();
+        std::ifstream properties("server.properties");
+        const auto port = labServerPort(properties);
+        if (!port) {
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_properties");
+            return;
+        }
+        if (!loadTransport(std::filesystem::absolute(mod.getModDir() / "msrak.dll")) ||
+            ManagedNetworkEvents::hook() != 0) {
+            seal();
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=transport_dependency");
+            return;
+        }
+        serverPort = *port;
+        armed = true;
+#ifdef MAGICSTAR_TESTED_RAKNET_PAIR
+        mod.getLogger().info("MagicStar managed_raknet {}", MAGICSTAR_TESTED_RAKNET_PAIR);
+#endif
+        mod.getLogger().info("MagicStar dual_transport status=awaiting_native_events");
+    } catch (...) {
+        seal();
+    }
+}
+
+void seal() noexcept {
+    // The stopping event may run outside the network scheduler. Close only
+    // our UDP listener here. BDS owns leaveGameSync and the native table.
+    lifetime.seal([](uint64_t token) { MSStop(token); });
+}
+
+bool ownsListener() noexcept { return armed.load(); }
+
+void publishOnline(int count) noexcept {
+    if (auto token = lifetime.token()) MSSetOnline(token, count);
+}
+
+Disconnect interceptDisconnect(NetworkSystem& network, NetworkIdentifier const& source,
+                         std::shared_ptr<BatchedNetworkPeer> const& expected) noexcept {
+    if (boundOwner != &network || source.mType != NetworkIdentifier::Type::RakNet) return Disconnect::Stock;
+    if (lifetime.closed()) return Disconnect::Handled;
+    if (pumping.test_and_set()) return Disconnect::Retry;
+    PumpGuard release;
+    if (slots) slots->disconnect(network, source, expected);
+    return Disconnect::Handled;
+}
+#endif
+} // namespace magicstar::lab

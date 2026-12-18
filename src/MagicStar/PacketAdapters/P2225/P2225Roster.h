@@ -227,9 +227,8 @@ class P1001SkinWriter {
     bytes_.text(arm == 0 ? "slim" : "wide");
   }
   void Colour(std::string_view colour) {
-    auto alpha = static_cast<std::uint8_t>(colour[3]);
-    if (alpha != 0 && alpha != 255) unsupported_ = true;
-    bytes_.text(alpha == 0 ? "#0" : p2225RosterColour(colour.substr(0, 3)));
+    // Legacy base colours use RGB or the absent marker. Only piece tints carry alpha.
+    bytes_.text(colour[3] == 0 ? "#0" : p2225RosterColour(colour.substr(0, 3)));
   }
   void Piece(std::string_view id, std::uint32_t type, std::string_view uuid,
              bool is_default, std::string_view product) {
