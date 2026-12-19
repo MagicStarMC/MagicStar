@@ -307,15 +307,23 @@ struct P944ComponentField {
   return true;
 }
 
-// Invoked only for 818/819/898 in the P924 layout after the exact alternate wire
-// digest and the original reader have verified complete unique raw entries.
-// Reorder views, never edit or reconstruct a record's fields or components.
+// The permutation describes only the 2225 input. Verify the reconstructed
+// bytes before any protocol-specific filtering, ID mapping or NBT edits.
 template <typename Digest>
-[[nodiscard]] inline bool RestoreP819PinnedRegistryOrder(
-    std::string_view source, Digest& sha256,
-    std::vector<P2225ItemRegistryEntryView>& entries) {
+[[nodiscard]] inline ItemRegistryStatus ReadPinnedLegacyRegistry(
+    std::string_view source, Digest&& sha256,
+    std::vector<P2225ItemRegistryEntryView>& output) {
+  std::vector<P2225ItemRegistryEntryView> entries;
+  const auto status = ReadP2225ItemRegistry(source, entries);
+  if (status != ItemRegistryStatus::Converted) return status;
   if (source.size() != kP819AlternateNativeRegistryBytes ||
-      entries.size() != kP819AlternateRecordInCanonicalOrder.size()) return false;
+      entries.size() != kP819AlternateRecordInCanonicalOrder.size()) return ItemRegistryStatus::Unsupported;
+  const auto digest = sha256(source);
+  if (digest == kP944NativeItemRegistrySha256) {
+    output.swap(entries);
+    return ItemRegistryStatus::Converted;
+  }
+  if (digest != kP819AlternateNativeRegistrySha256) return ItemRegistryStatus::Unsupported;
   std::string canonical;
   canonical.reserve(source.size());
   wire::appendVarUInt32(canonical, static_cast<std::uint32_t>(entries.size()));
@@ -327,9 +335,9 @@ template <typename Digest>
     ordered.push_back(entry);
   }
   if (canonical.size() != source.size() || sha256(canonical) != kP944NativeItemRegistrySha256)
-    return false;
-  entries.swap(ordered);
-  return true;
+    return ItemRegistryStatus::Unsupported;
+  output.swap(ordered);
+  return ItemRegistryStatus::Converted;
 }
 
 }  // namespace detail
@@ -339,19 +347,8 @@ template <typename Digest>
     std::string_view body, Digest&& sha256, P944PreparedItemRegistry& output,
     Legacy924Or944 target, int requestedProtocol) {
   std::vector<detail::P2225ItemRegistryEntryView> entries;
-  const auto status = detail::ReadP2225ItemRegistry(body, entries);
+  const auto status = detail::ReadPinnedLegacyRegistry(body, sha256, entries);
   if (status != P944RegistryStatus::Converted) return status;
-  const auto digest = sha256(body);
-  if (!digest) return P944RegistryStatus::Unsupported;
-  // The reviewed permutation attests only the native source order. Conversion
-  // below still uses the requested protocol's own registry delta and binding.
-  const bool acceptsReviewedSourceOrder =
-      target == Legacy924Or944::P924 &&
-      (requestedProtocol == 818 || requestedProtocol == 819 || requestedProtocol == 898);
-  if (*digest != detail::kP944NativeItemRegistrySha256 &&
-      (!acceptsReviewedSourceOrder || *digest != detail::kP819AlternateNativeRegistrySha256 ||
-       !detail::RestoreP819PinnedRegistryOrder(body, sha256, entries)))
-    return P944RegistryStatus::Unsupported;
 
   const int layoutProtocol = target == Legacy924Or944::P924 ? 924 : 944;
   const int targetProtocol = requestedProtocol != 0 ? requestedProtocol : layoutProtocol;

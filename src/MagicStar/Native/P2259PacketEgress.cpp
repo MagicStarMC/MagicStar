@@ -210,16 +210,6 @@ void MagicStar::SendP2259Packet(NetworkIdentifier const& source, Packet const& p
         origin(source, outgoing, subId);
         return P2259SendResult::NativeOriginReturned;
     };
-    const auto cancelOwnStartGame = [&](P2168StartGameIdentity player) noexcept {
-        try {
-            std::scoped_lock lock(mIngressMutex);
-            if (auto* record = mIngressConnections.findExact(selected);
-                record && record->pending_start_game && record->pending_start_game->player == player) {
-                record->pending_start_game.reset();
-            }
-        } catch (...) {
-        }
-    };
     const auto reject = [&] {
         if (control) return;
         if constexpr (kMixedNativeLanes) {
@@ -293,34 +283,14 @@ void MagicStar::SendP2259Packet(NetworkIdentifier const& source, Packet const& p
                 reject();
                 return;
             }
-            const P2168StartGameIdentity player{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID};
-            if constexpr (kMixedNativeLanes) {
-                const native::OwnedBodyPacket outgoing(packet, std::move(target));
-                // Reserve can reject by queuing a close. Do not reserve for an
-                // already-stale native witness, even if the ledger still looks current.
-                if (!nativePeerCurrent()) return;
-                const auto reserved = ReserveP2168StartGame(source, selected, player);
-                if (reserved == P2168StartGameSend::Rejected) { reject(); return; }
-                if (reserved == P2168StartGameSend::Coalesced) return;
-                try {
-                    if (send(outgoing) == P2259SendResult::NativeOriginReturned && nativePeerCurrent()) {
-                        // Completes only the exact, still-unique active ingress generation.
-                        CompleteP2168StartGame(source, selected, player);
-                    } else {
-                        cancelOwnStartGame(player);
-                    }
-                } catch (...) {
-                    // A throwing native call is neither a skip nor successful return.
-                    cancelOwnStartGame(player);
-                    reject();
-                }
-            } else {
-                const auto reserved = ReserveP2168StartGame(source, selected, player);
-                if (reserved == P2168StartGameSend::Rejected) { reject(); return; }
-                if (reserved == P2168StartGameSend::Coalesced || !current()) return;
-                origin(source, native::OwnedBodyPacket(packet, std::move(target)), subId);
-                CompleteP2168StartGame(source, selected, player);
-            }
+            const native::OwnedBodyPacket outgoing(packet, std::move(target));
+            if (!nativePeerCurrent()) return;
+            P2168StartGameReservation attempt{{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID}};
+            const auto reserved = ReserveP2168StartGame(source, selected, attempt);
+            if (reserved == P2168StartGameSend::Rejected) { reject(); return; }
+            if (reserved == P2168StartGameSend::Coalesced) return;
+            CompleteP2168StartGame(source, selected, attempt, InvokeStartGame(
+                [&] { return send(outgoing) == P2259SendResult::NativeOriginReturned; }, nativePeerCurrent));
             return;
         }
         MinecartIdentities::Identity display;

@@ -312,6 +312,77 @@ void checkLegacySubChunkEnvelope() {
   }
 }
 
+void checkLegacyLevelChunkEnvelope() {
+  const auto legacy = [](unsigned count, const std::string& payload) {
+    auto expected = "\x01\x04\x02"s;
+    wire::appendVarUInt32(expected, count);
+    expected.push_back('\0');
+    wire::appendVarUInt32(expected, static_cast<std::uint32_t>(payload.size()));
+    return expected + payload;
+  };
+  unsigned cases = 0;
+  const auto first = uniformSubChunk(0xdbf44120U);
+  auto second = first;
+  second[2] = static_cast<char>(-3);
+  for (const unsigned count : {0U, 1U, 2U}) {
+    const auto blocks = count == 0 ? std::string{} : count == 1 ? first : first + second;
+    for (const std::size_t size : {127U, 128U}) {
+      const std::string tail(size - blocks.size(), '\x7e');
+      const auto source = levelChunk(count, blocks + tail);
+      const auto expected = legacy(count, blocks + tail);
+      const auto check = [&](auto convert) {
+        auto output = source;
+        require(convert(output, output) == Status::Converted &&
+                    validateUncachedLevelChunkBody(output) == P1001ChunkDeliveryStatus::Uncached &&
+                    output == expected,
+                "legacy LevelChunk must encode the target header and preserve the biome tail");
+        ++cases;
+      };
+      for (const int protocol : kP121SupportedProtocols) {
+        check([protocol](std::string_view input, std::string& output) {
+          return ConvertP2225LevelChunkToP121(protocol, input, output);
+        });
+      }
+      check(ConvertP2225LevelChunkToP924);
+      check(ConvertP2225LevelChunkToP944);
+      check(ConvertP2225LevelChunkToP975);
+    }
+  }
+  require(cases == 114, "exercise all legacy LevelChunk targets and both length widths");
+  const auto remap = [&](std::uint32_t from, std::uint32_t to, std::size_t size) {
+    const auto storage = uniformSubChunk(from);
+    const std::string tail(size - storage.size(), '\x7e');
+    const auto expected = legacy(1, uniformSubChunk(to) + tail);
+    for (auto convert : {ConvertP2225LevelChunkToP924, ConvertP2225LevelChunkToP944, ConvertP2225LevelChunkToP975}) {
+      auto frame = levelChunk(1, storage + tail);
+      require(convert(frame, frame) == Status::Converted && frame == expected,
+              "legacy length and palette must reflect the mapped storage across a VarUInt boundary");
+    }
+  };
+  for (const std::size_t boundary : {128U, 16384U}) {
+    remap(0x0012287bU, 0xe31b2e5cU, boundary - 1);
+    remap(0xa1c6a004U, 0x07bf7ea2U, boundary);
+  }
+
+  // Four expanding palettes add one more byte than the legacy envelope saves.
+  std::string payload;
+  for (int y = -4; y < 0; ++y) {
+    auto storage = uniformSubChunk(0x0012287bU);
+    storage[2] = static_cast<char>(y);
+    payload += storage;
+  }
+  payload.resize(kP2225ChunkBodyBudget - 12, '\0');
+  auto frame = levelChunk(4, payload);
+  require(ConvertP2225LevelChunkToP944(frame, frame) == Status::TooLarge && frame == levelChunk(4, payload),
+          "oversized legacy output must not overwrite its input");
+  payload.pop_back();
+  frame = levelChunk(4, payload);
+  require(ConvertP2225LevelChunkToP944(frame, frame) == Status::Converted &&
+              frame.size() == kP2225ChunkBodyBudget &&
+              validateUncachedLevelChunkBody(frame) == P1001ChunkDeliveryStatus::Uncached,
+          "legacy target header must permit the exact byte budget");
+}
+
 void checkCachedTerrainProjection() {
   const auto storage = uniformSubChunk(0xdbf44120U);
   auto subchunk = subChunk(storage);
@@ -330,6 +401,9 @@ void checkCachedTerrainProjection() {
     const TranslationCacheAccess cached{&cache, protocol, id, source};
     const auto expected = project(direct, convert);
     require(expected && !cached.find(), "new terrain packet must be converted before caching");
+    if (id == 58)
+      require(validateUncachedLevelChunkBody(*expected) == P1001ChunkDeliveryStatus::Uncached,
+              "cached and direct LevelChunk bodies must also match the client grammar");
     require(project(cached, convert) == expected, "cold cache changed terrain wire bytes");
     require(cached.find() && project(cached, convert) == expected, "hot cache changed terrain wire bytes");
 
@@ -394,6 +468,7 @@ void runTerrainChunkDeliveryTests() {
   checkFourBitPaletteIndices();
   checkPaletteTargetScratch();
   checkLegacySubChunkEnvelope();
+  checkLegacyLevelChunkEnvelope();
   checkCachedTerrainProjection();
   checkSubChunkLookupBody();
   checkMixedBlockSubmission();

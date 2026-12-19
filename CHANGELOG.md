@@ -5,6 +5,16 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-19
+
+- Correct legacy inline LevelChunk headers, restore enchantment options and accept both verified vanilla item registry orders. Validate eight-bit palette indices with an unsigned maximum.
+- Resolve failed StartGame reservations without disturbing replacement connections.
+- Show the BDS roster and capacity in RakNet discovery while retaining two managed slots. Check for the companion DLL when dual transport is enabled and clarify single-transport requirements.
+- Package older backends using their own pinned release versions.
+
+- Accept public IPv4 RakNet peers behind port forwarding and allow explicitly selected local public IPv4 interfaces. Keep loopback as the default, with online authentication and the allow-list required.
+- Avoid a timer allocation on each incoming batch when the native reader has capacity. Preserve the five-second backpressure timeout. Reduce repeated connection identity lookups for two-player sessions.
+
 ## [0.3.1] - 2026-12-18
 
 - Added opt-in managed RakNet alongside native NetherNet on the same server port and level. The secondary listener supports loopback or a private IPv4 interface, with two RakNet slots. BDS retains online authentication, the allow-list and encryption.

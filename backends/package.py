@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,20 @@ def read_regular(path: Path, parent: Path, limit: int) -> bytes:
             or not path.is_file() or not 0 < path.stat().st_size <= limit):
         raise ValueError(f"Not a regular build input of the expected size: {path.name}")
     return path.read_bytes()
+
+
+def profile_version(project: Path) -> str:
+    # Legacy backends have their own release cadence and manifest template.
+    version = read_json((project / "tooth.json").read_bytes()).get("version")
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise ValueError("Invalid backend version")
+    script = (project / "xmake.lua").read_text(encoding="utf-8")
+    pins = re.findall(r"^[ \t]*modVersion[ \t]*=(.*)$", script, re.M)
+    if len(pins) != 1 or not re.fullmatch(rf'\s*"{re.escape(version)}"\s*,?\s*', pins[0]):
+        raise ValueError("Expected a single modVersion matching backend tooth.json")
+    if read_json((project / "manifest.json").read_bytes()).get("version") != "${modVersion}":
+        raise ValueError("Unexpected backend manifest version template")
+    return version
 
 
 def collect(project: Path, loader: str, version: str) -> dict[str, bytes]:
@@ -89,11 +104,11 @@ def verify(archive: Path, payload: dict[str, bytes], version: str) -> None:
 
 def package(loader: str, output: Path, build: bool) -> dict:
     project = ROOT / PROFILES[loader]
+    release = profile_version(project)
     if build:
         subprocess.run(["xmake", "f", "-P", str(project), "-p", "windows", "-a", "x64",
                         "-m", "release", "-y"], cwd=project, check=True)
         subprocess.run(["xmake", "build", "-P", str(project), "MagicStar"], cwd=project, check=True)
-    release = checkout_version()
     payload = collect(project, loader, release)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"MagicStar-{release}-LL-{loader}-windows-x64.zip"

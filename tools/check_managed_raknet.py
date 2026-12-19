@@ -168,6 +168,12 @@ def main():
         dll = work / "msrak.dll"
         build = patched_module(work)
         check_listener(work / "raknet", offline=args.offline)
+        if not args.offline:
+            # Limit -probe-lab to the self-contained loopback listener. Other
+            # lab tests with that flag require a running isolated BDS.
+            run_raknet_tests(build, timeout="15s", expected=["TestForwardedClientSettings"],
+                             arguments=["-test.run=^TestForwardedClientSettings$", "-probe-lab"],
+                             env=dict(os.environ, CGO_ENABLED="0"))
         subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                         "-tags=managedrak", "-buildmode=c-shared", "-o", dll, "."], cwd=build,
                        env=dict(os.environ, CGO_ENABLED="1", CC="zig cc -target x86_64-windows-gnu"), check=True)

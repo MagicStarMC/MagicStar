@@ -5,20 +5,34 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestBindAddress(t *testing.T) {
-	for _, host := range []string{"127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.1.5"} {
+	for _, host := range []string{"127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.1.5", "192.0.2.1", "100.64.1.1"} {
 		if !validBindAddress(host) {
 			t.Fatal(host)
 		}
 	}
-	for _, host := range []string{"", "0.0.0.0", "localhost", "127.0.0.2", "172.32.0.1", "192.0.2.1", "::", "::ffff:127.0.0.1", "10.0.0.1:19132", "10.0.0.1\x00"} {
+	for _, host := range []string{"", "0.0.0.0", "localhost", "127.0.0.2", "169.254.1.2", "224.0.0.1", "255.255.255.255", "::", "::ffff:127.0.0.1", "10.0.0.1:19132", "10.0.0.1\x00"} {
 		if validBindAddress(host) {
 			t.Fatal(host)
+		}
+	}
+}
+
+func TestClientIPv4(t *testing.T) {
+	for _, ip := range []string{"127.0.0.1", "192.168.0.2", "100.64.0.3", "203.0.113.7", "::ffff:198.51.100.2"} {
+		if !validClientIPv4(net.ParseIP(ip)) {
+			t.Fatal(ip)
+		}
+	}
+	for _, ip := range []string{"", "0.0.0.0", "169.254.9.9", "224.0.0.1", "255.255.255.255", "::1", "2001:db8::1"} {
+		if validClientIPv4(net.ParseIP(ip)) {
+			t.Fatal(ip)
 		}
 	}
 }
@@ -131,6 +145,7 @@ func TestProtocolSet(t *testing.T) {
 
 func TestTwoPeers(t *testing.T) {
 	e := testEndpoint()
+	e.status = serverStatus{online: 2, capacity: 10}
 	p, c := pending(t, e)
 	if e.admit(1, &testConn{guid: 42}) {
 		t.Fatal("duplicate GUID")
@@ -138,6 +153,9 @@ func TestTwoPeers(t *testing.T) {
 	q, d := pendingGUID(t, e, 43)
 	if e.admit(1, &testConn{guid: 44}) || e.claim(1, 0) != p || e.claim(1, 0) != q || e.claim(1, 0) != nil {
 		t.Fatal("capacity or FIFO")
+	}
+	if e.status.online != 2 || e.status.capacity != 10 {
+		t.Fatal("transport admission changed the BDS roster")
 	}
 	if e.enqueue(p.id, settings) != 1 || e.enqueue(q.id, settings) != 1 {
 		t.Fatal("independent tickets")

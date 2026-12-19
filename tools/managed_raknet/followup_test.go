@@ -118,6 +118,41 @@ func TestClaimSkipsExpiryAlreadyInFlight(t *testing.T) {
 	})
 }
 
+func TestReceiveQueuePressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := testEndpoint()
+		p, client := connected(t, e)
+		if e.receive(p.id, make([]byte, 16)) != len(settings) {
+			t.Fatal("settings")
+		}
+		for i := 0; i <= cap(p.queued); i++ {
+			client.in <- []byte{0xfe, byte(i)}
+		}
+		synctest.Wait()
+		time.Sleep(4 * time.Second)
+		buf := make([]byte, 2)
+		for i := 0; i <= cap(p.queued); i++ {
+			synctest.Wait()
+			if e.receive(p.id, buf) != len(buf) || buf[1] != byte(i) {
+				t.Fatal("lost or reordered a queued batch", i)
+			}
+		}
+		time.Sleep(2 * time.Second)
+		if e.completed(p.id) < 0 {
+			t.Fatal("drained queue was retired")
+		}
+		for i := 0; i <= cap(p.queued); i++ {
+			client.in <- []byte{0xfe, byte(i)}
+		}
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if e.completed(p.id) != -1 || client.closed.Load() != 1 {
+			t.Fatal("stalled queue must close once")
+		}
+	})
+}
+
 func TestSettingsOnlyTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := testEndpoint()

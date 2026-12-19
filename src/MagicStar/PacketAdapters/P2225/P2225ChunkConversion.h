@@ -40,7 +40,7 @@ struct P1001ChunkTarget {
   static bool HasSource(std::uint32_t source_id) {
     return findP2225BlockProjectionRow(source_id) != nullptr;
   }
-  static void WriteLevel(const P2225LevelChunkView& view, std::string& output) {
+  static void WriteLevelHeader(const P2225LevelChunkView& view, std::string& output) {
     output.append(view.position);
     wire::appendVarUInt32(output, !view.limit         ? view.count
                                   : *view.limit == -1 ? 0xffffffffU
@@ -50,6 +50,9 @@ struct P1001ChunkTarget {
       output.push_back('\0');
     }
     output.push_back('\0');
+  }
+  static void WriteLevel(const P2225LevelChunkView& view, std::string& output) {
+    WriteLevelHeader(view, output);
     wire::appendVarUInt32(output,
                           static_cast<std::uint32_t>(view.payload.size()));
     output.append(view.payload);
@@ -218,6 +221,13 @@ P2225ChunkConversionStatus ConvertLevelChunk(std::string_view body,
   } else if constexpr (std::is_same_v<Target, P1001ChunkTarget>) {
     return Status::Unsupported;
   } else {
+    // Legacy clients expect only the cache flag between count and length.
+    // Keep the replacement header alive while the inline writer maps the payload.
+    std::string legacyHeader;
+    if constexpr (std::is_base_of_v<P1001ChunkTarget, Target>) {
+      Target::WriteLevelHeader(*view, legacyHeader);
+      view->payload_header = legacyHeader;
+    }
     auto status = WriteInlineLevelChunk(*view, converted, project);
     if (status != Status::Converted) return status;
   }

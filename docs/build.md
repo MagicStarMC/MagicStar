@@ -41,6 +41,10 @@ python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/Mag
 
 只有检查通过才向标准输出写报告。报告包含版本、ZIP 和 DLL 的大小及 SHA-256，以及是否比对过构建产物，不写入本机路径。检查失败时返回非零退出码。
 
+### 双入口实服性能对照
+
+使用[隔离 BDS 负载说明](dual-server-performance.md)准备全新的平坦世界。该测试仅连接回环地址，会执行方块填充并正常停服。开发版的实际测试结果和限制也见该页。
+
 ### 安装自检
 
 如果插件没加载，或者启动时提示 BDS 版本不对，先从源码目录运行：
@@ -49,7 +53,9 @@ python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/Mag
 python tools/check_server_setup.py "你的 BDS 目录"
 ```
 
-工具只读文件，不启动服务器，也不修改配置。它检查官方 BDS 文件是否与当前项目固定的小版本一致、LeviLamina 是否是所需版本，以及运行时数据和 MagicStar 是否放在正确的位置。它不检查运行时数据的小版本，也不测试客户端是否能进服。
+工具只读文件，不启动服务器、不加载 DLL，也不修改配置。它检查官方 BDS 文件是否与当前项目固定的小版本一致、LeviLamina 是否是所需版本，以及运行时数据和 MagicStar 是否放在正确的位置。它不检查运行时数据的小版本，也不测试客户端是否能进服。显式启用双入口时，同一模组目录缺失 `msrak.dll`、文件为空或不是普通文件会令检查返回非零。关闭双入口或旧配置未请求副入口时不要求该库。遇到配置损坏或错误类型，先修复警告再核对实际启动日志。
+
+0.3.2 正式包编译时的 `mixed_native_lanes` 约束传输路由，运行时的 `dualTransport.enabled` 默认关闭，只控制托管副入口。单 RakNet 无法服务 2259。单 NetherNet 无法服务已登记的 1.21 和 26.00 至 26.51，包括 898、2193。2225 由 BDS 处理。混服须保留 NetherNet 主入口和可达的 RakNet 副入口。副入口默认绑定回环地址，最多两个托管连接。`ready` 只表示适配器自检通过，库是否加载、监听是否成功请按[入口配置](../README.md#开启双入口)核对日志。
 
 标准构建包含六个 26.x 旧协议、[26.70 协议](p2259-compatibility.md) 和 16 个 [1.21 协议](bedrock-1.21-protocol-plan.md)。默认配置下，它们在启动自检通过后自动启用。`latest_p1001_login_canary` 仍可用于调用旧脚本，设置值不会改变本版的构建或启用行为。`p1001_login_canary` 对应另一套 SDK，当前后端不支持。
 

@@ -87,6 +87,14 @@ public:
                     const auto odd = ((word >> 4) & low) + bias;
                     if ((even | odd) & overflow) return std::nullopt;
                 }
+            } else if (bits == 8 && layer.paletteSize < 256) {
+                // Each byte is a voxel, with no padding. An unsigned maximum
+                // lets the compiler validate the whole layer in vector lanes.
+                unsigned char largest = 0;
+                for (unsigned char index : layer.words) {
+                    largest = std::max(largest, index);
+                }
+                if (largest >= layer.paletteSize) { return std::nullopt; }
             } else if (bits != 0 && layer.paletteSize < (1U << bits)) {
                 unsigned remaining = 4096;
                 auto mask = (1U << bits) - 1U;

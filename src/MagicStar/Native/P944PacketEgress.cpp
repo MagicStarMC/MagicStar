@@ -315,7 +315,6 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
     case Id::ItemStackResponse:
         return (P121EmbedsItemRegistry(protocol) ? ConvertP2225ItemStackResponseToEarlyP121(protocol, body, target)
             : convertP2225ItemStackResponseToP1001(body, target, is924 ? 63 : 66)) == Inventory::Converted;
-    case Id::PlayerEnchantOptions: return ConvertP2225EnchantOptionsToP898(protocol, body, target);
     case Id::AvailableCommands:
         return (p121 ? ConvertP2225AvailableCommandsToP121(protocol, body, target) :
             ConvertP2225AvailableCommandsToP944(body, target)) == P975AvailableCommandsConversionStatus::Converted;
@@ -664,6 +663,11 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         }
         packet.write(stream);
         const auto body = std::string_view(stream.mBuffer);
+        if (id == Id::PlayerEnchantOptions) {
+            if (!DispatchLegacyEnchantOptions(selected.protocol, body,
+                    [&](std::string target) { return send(packet, std::move(target)); })) omit();
+            return;
+        }
         const TranslationCacheAccess cache{mTranslationCache.get(), selected.protocol, wireId, body};
         std::string target;
         if (selected.protocol == 924 && id == Id::VoxelShapesPacket) {
@@ -697,65 +701,50 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                 }
             }
             if (!ConvertStartGame(body, start, target, selected.protocol, embeddedItems)) { reject(); return; }
-            const P2168StartGameIdentity identity{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID};
-#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
-            static_assert(!P121EmbedsItemRegistry(819) && !P121EmbedsItemRegistry(898) &&
-                          !P121EmbedsItemRegistry(924));
-            const bool witnessedStartGame = witnessedExternal && !embedsItemRegistry;
+            if (embedsItemRegistry && !embeddedBinding) { reject(); return; }
+            const P1001BodyPacket outgoing(packet, std::move(target));
             const auto stillLive = [&] {
+#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
                 // SendP944Packet has already checked both subclient IDs.
                 return CanInvokeWitnessedP944Send(origin.network, source, selected, true, current);
+#else
+                return current();
+#endif
             };
             if (!stillLive()) return;
-#endif
-            switch (ReserveP2168StartGame(source, selected, identity)) {
-            case P2168StartGameSend::Reserved: {
-#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
-                if (witnessedStartGame) {
-                    try {
-                        const bool invoked = send(packet, std::move(target));
-                        if (invoked && stillLive()) {
-                            CompleteP2168StartGame(source, selected, identity);
-                            return;
-                        }
-                    } catch (...) {
-                        // A throwing origin may have run native callbacks. Do not retry or publish.
-                    }
-                    // Release only this reservation. Do not schedule an address-based disconnect.
-                    try {
-                        std::scoped_lock lock(mIngressMutex);
-                        if (auto* exact = mIngressConnections.findExact(selected);
-                            exact && exact->pending_start_game && exact->pending_start_game->player == identity) {
-                            exact->pending_start_game.reset();
-                        }
-                    } catch (...) {}
-                    return;
-                }
-#endif
-                bool publishEmbedded = false;
+            P2168StartGameReservation attempt{{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID}};
+            const auto reserved = ReserveP2168StartGame(source, selected, attempt);
+            if (reserved == P2168StartGameSend::Rejected) { reject(); return; }
+            if (reserved == P2168StartGameSend::Coalesced) return;
+            bool publishEmbedded = false;
+            const auto delivery = InvokeStartGame([&] {
+                if (!stillLive()) return false;
+                // Do not put the embedded registry into Sending until the last
+                // recipient check passes. Reentrant inventory must then queue.
                 if (embeddedBinding) {
                     std::scoped_lock lock(mIngressMutex);
-                    const auto record = recordLocked();
-                    if (!record) return;
-                    if (!record->p944_inventory.ready())
-                        publishEmbedded = record->p944_inventory.beginRegistrySend();
-                    if (!publishEmbedded && !record->p944_inventory.ready()) embeddedBinding.reset();
+                    auto* record = recordLocked();
+                    if (!record) return false;
+                    if (!record->p944_inventory.ready()) {
+                        if (!record->p944_inventory.beginRegistrySend()) {
+                            MarkLatestClosing(*record, selected);
+                            return false;
+                        }
+                        publishEmbedded = true;
+                    }
                 }
-                if ((embedsItemRegistry && !embeddedBinding) || !send(packet, std::move(target)) ||
-                    (publishEmbedded && !publishRegistry(embeddedBinding))) { reject(); return; }
-                if (origin.matchesRecipient(*this, source, packet, subId, selected))
-                    CompleteP2168StartGame(source, selected, identity);
-                break;
-            }
-            case P2168StartGameSend::Rejected: reject(); break;
-            case P2168StartGameSend::Coalesced: break;
-            }
+                origin(source, outgoing, subId);
+                return true;
+            }, [&] { return (!publishEmbedded || publishRegistry(embeddedBinding)) && stillLive(); });
+            CompleteP2168StartGame(source, selected, attempt, delivery);
             return;
         }
         if (id == Id::ItemRegistryPacket) {
             if (embedsItemRegistry) {
                 // These clients received the list in StartGame; ID 162 was an optional component packet.
-                if (native::Sha256Lowercase(body) != detail::kP944NativeItemRegistrySha256) reject();
+                std::vector<detail::P2225ItemRegistryEntryView> entries;
+                if (detail::ReadPinnedLegacyRegistry(body, native::Sha256Lowercase, entries) !=
+                    ItemRegistryStatus::Converted) reject();
                 return;
             }
             P944PreparedItemRegistry prepared;

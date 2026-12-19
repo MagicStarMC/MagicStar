@@ -79,23 +79,44 @@ func TestLoopbackDLL(t *testing.T) {
 		}
 		defer call("MSStop", owner)
 		call("MSStop", oldOwner)
-		checkOnline := func(want byte) {
+		setStatus := func(token, online, capacity, mode uintptr) {
+			server, level := []byte("Test;世界"), []byte("Map\nOne")
+			var pin runtime.Pinner
+			pin.Pin(&server[0])
+			pin.Pin(&level[0])
+			defer pin.Unpin()
+			call("MSSetServerStatus", token, online, capacity, mode,
+				uintptr(unsafe.Pointer(&server[0])), uintptr(len(server)),
+				uintptr(unsafe.Pointer(&level[0])), uintptr(len(level)))
+			clear(server)
+			clear(level)
+		}
+		checkOnline := func(want, capacity, mode string) {
 			t.Helper()
 			pong, err := raknet.PingTimeout(addr, 3*time.Second)
 			fields := bytes.Split(pong, []byte(";"))
-			if err != nil || len(fields) < 6 || !bytes.Equal(fields[4], []byte{want}) || string(fields[5]) != "2" {
-				t.Fatalf("expected %c/2 players, got %q (%v)", want, pong, err)
+			if err != nil || len(fields) != 13 || string(fields[1]) != "Test 世界" ||
+				string(fields[4]) != want || string(fields[5]) != capacity || string(fields[7]) != "Map One" ||
+				string(fields[8]) != mode || string(fields[9]) != "1" {
+				t.Fatalf("expected %s/%s %s, got %q (%v)", want, capacity, mode, pong, err)
 			}
 		}
-		checkOnline('0')
-		call("MSSetOnline", owner, 1)
+		// Both active players can be on NetherNet. No RakNet slot has been claimed.
+		setStatus(owner, 2, 10, 1)
+		checkOnline("2", "10", "Creative")
+		setStatus(owner, 1, 10, 2)
+		checkOnline("1", "10", "Adventure")
+		setStatus(owner, 3, 10, 2)
+		setStatus(oldOwner, 0, 5, 0)
 		call("MSSetOnline", oldOwner, 2)
-		call("MSSetOnline", owner, 3)
-		checkOnline('1')
-		call("MSSetOnline", owner, 2)
-		checkOnline('2')
+		setStatus(owner, 0, 0, 1)
+		checkOnline("3", "10", "Adventure")
 		call("MSSetOnline", owner, 0)
-		checkOnline('0')
+		checkOnline("0", "10", "Adventure")
+		call("MSSetOnline", owner, 4)
+		checkOnline("4", "10", "Adventure")
+		setStatus(owner, 4, 12, 0)
+		checkOnline("4", "12", "Survival")
 		for i := -1; i < 2; i++ {
 			c, err := raknet.DialTimeout(addr, 4*time.Second)
 			if err != nil {
@@ -149,6 +170,7 @@ func TestLoopbackDLL(t *testing.T) {
 			if id == 0 || id == stale || claim(owner) != 0 || guid == 0 || guid != c.ClientGUID() {
 				t.Fatal("wrong peer")
 			}
+			checkOnline("4", "12", "Survival")
 			call("MSDrop", stale)
 			if int64(call("MSCompleted", stale)) != -1 || call("MSCompleted", id) != 0 {
 				t.Fatal("stale ownership")

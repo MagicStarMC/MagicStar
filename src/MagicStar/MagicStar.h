@@ -45,6 +45,7 @@
 #        include "MagicStar/Runtime/P2259OffhandSwap.h"
 #    endif
 #    include "MagicStar/Runtime/RecipeDelivery.h"
+#    include "MagicStar/Runtime/StartGameDelivery.h"
 #    include "mc/network/NetworkPeer.h"
 #    include <thread>
 #endif
@@ -204,19 +205,6 @@ struct AuthenticatedPlayerIdentity {
   std::uint64_t runtime_id;
   bool operator==(AuthenticatedPlayerIdentity const&) const = default;
 };
-
-struct P2168StartGameIdentity {
-  std::uint64_t runtime_id;
-  std::int64_t unique_id;
-  bool operator==(P2168StartGameIdentity const&) const = default;
-};
-
-struct P2168StartGameReservation {
-  P2168StartGameIdentity player;
-  bool cancelled = false;
-};
-
-enum class P2168StartGameSend { Reserved, Coalesced, Rejected };
 
 struct P2168IngressSelection {
   LatestConnectionSelection connection;
@@ -486,6 +474,8 @@ private:
         std::uint64_t startGameRuntimeId = 0;
         std::optional<std::int64_t> startGamePlayerUniqueId;
         std::optional<P2168StartGameReservation> pending_start_game;
+        std::uint64_t startGameTicket = 0;
+        bool startGameFailed = false;
         std::optional<AuthenticatedPlayerIdentity> authenticated_player;
         std::optional<std::uint64_t> loadingEndTick;
         bool initialPositionReported = false;
@@ -582,9 +572,10 @@ private:
     void ReleaseP2193SpawnSend(LatestConnectionSelection const&) noexcept;
     P2168StartGameSend ReserveP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
-        P2168StartGameIdentity);
+        P2168StartGameReservation&);
     void CompleteP2168StartGame(
-        NetworkIdentifier const&, LatestConnectionSelection const&, P2168StartGameIdentity) noexcept;
+        NetworkIdentifier const&, LatestConnectionSelection const&,
+        P2168StartGameReservation const&, StartGameDelivery) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, LatestConnectionSelection const& expected,
         P2168StartGameIdentity player, SubClientId recipientSubId

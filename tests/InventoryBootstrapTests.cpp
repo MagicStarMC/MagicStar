@@ -3,6 +3,7 @@
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/Runtime/P2168InventoryBootstrap.h"
 #include "MagicStar/Runtime/RecipeDelivery.h"
+#include "MagicStar/Runtime/StartGameDelivery.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,124 @@ using Status = packet_adapters::P2168InventoryStatus;
 void require(bool condition, char const* message) {
     if (!condition) {
         throw std::runtime_error(message);
+    }
+}
+
+void testStartGameDelivery() {
+    using Send = P2168StartGameSend;
+    using Delivery = StartGameDelivery;
+    struct Peer {};
+    struct Record {
+        std::weak_ptr<Peer> peer;
+        SessionIdentity identity;
+        std::uint64_t sequence{};
+        int protocol{};
+        bool startGameForwarded{};
+        std::uint64_t startGameRuntimeId{};
+        std::optional<std::int64_t> startGamePlayerUniqueId;
+        std::optional<P2168StartGameIdentity> authenticated_player;
+        std::optional<P2168StartGameReservation> pending_start_game;
+        std::uint64_t startGameTicket{};
+        bool startGameFailed{};
+    };
+    using Ledger = IngressConnections<Peer, Record>;
+    const SessionIdentity identity{"fixture", "same-address"};
+    const P2168StartGameIdentity player{42, -7};
+    for (int protocol : {2168, 975, 685, 819, 2259}) {
+        Ledger ledger;
+        auto peer = std::make_shared<Peer>();
+        auto bind = [&] {
+            auto seq = ledger.bind(peer, {{}, identity, 0, protocol});
+            return Ledger::Selection{protocol, seq.value(), peer, identity};
+        };
+        auto route = bind();
+        auto* record = ledger.findUnique(route);
+        int calls = 0, closes = 0;
+        auto finish = [&](const Ledger::Selection& expected, const P2168StartGameReservation& attempt,
+                          Delivery delivery) {
+            FinishStartGame(ledger, expected, attempt, delivery, [&] { return ledger.findUnique(expected); },
+                            [&](Record&) { ++closes; });
+        };
+        P2168StartGameReservation first{player};
+        require(ReserveStartGame(*record, first) == Send::Reserved, "first publication");
+        auto skipped = InvokeStartGame([] { return false; }, [&] { ++calls; return true; });
+        finish(route, first, skipped);
+        require(!record->pending_start_game && !record->startGameForwarded && !record->startGameFailed &&
+                    !calls && !closes, "a skipped send must release without committing or closing");
+
+        P2168StartGameReservation retry{player};
+        require(ReserveStartGame(*record, retry) == Send::Reserved && retry.ticket != first.ticket, "retry ticket");
+        finish(route, first, Delivery::Failed);
+        auto wrongPlayer = retry;
+        ++wrongPlayer.player.unique_id;
+        finish(route, wrongPlayer, Delivery::Confirmed);
+        require(record->pending_start_game && record->pending_start_game->ticket == retry.ticket &&
+                    !record->startGameForwarded && !closes, "late or mismatched settlement touched retry");
+        const auto sent = InvokeStartGame([&] {
+            ++calls;
+            P2168StartGameReservation nested{player};
+            return ReserveStartGame(*record, nested) == Send::Coalesced && !nested.ticket;
+        }, [] { return true; });
+        finish(route, retry, sent);
+        finish(route, retry, Delivery::Failed);
+        P2168StartGameReservation duplicate{player};
+        require(calls == 1 && !closes && !record->pending_start_game && record->startGameForwarded &&
+                    record->startGameRuntimeId == 42 && record->startGamePlayerUniqueId == -7 &&
+                    ReserveStartGame(*record, duplicate) == Send::Coalesced,
+                "publish the exact player once, including reentrant sends");
+
+        for (int failure : {0, 1, 2}) {
+            require(ledger.eraseExact(route) == IngressGenerationRemoval::LastIdentityBinding, "remove route");
+            route = bind();
+            record = ledger.findUnique(route);
+            P2168StartGameReservation attempt{player};
+            require(ReserveStartGame(*record, attempt) == Send::Reserved, "reserve failure");
+            const auto outcome = InvokeStartGame([&] {
+                ++calls;
+                if (failure == 0) throw std::runtime_error("native send threw");
+                if (failure == 2) record->authenticated_player = P2168StartGameIdentity{43, -7};
+                return true;
+            }, [&] { return failure != 1; });
+            finish(route, attempt, outcome);
+            finish(route, attempt, outcome);
+            P2168StartGameReservation again{player};
+            require(calls == failure + 2 && closes == failure + 1 && !record->pending_start_game &&
+                        !record->startGameForwarded && record->startGameFailed &&
+                        ReserveStartGame(*record, again) == Send::Rejected,
+                    "uncertain send must not publish, retry or close twice");
+        }
+        require(ledger.eraseExact(route) == IngressGenerationRemoval::LastIdentityBinding, "remove failed route");
+        const auto old = bind();
+        P2168StartGameReservation stale{player}, fresh{player};
+        require(ReserveStartGame(*ledger.findUnique(old), stale) == Send::Reserved, "old attempt");
+        const auto replaced = InvokeStartGame([&] {
+            ++calls;
+            if (ledger.eraseExact(old) != IngressGenerationRemoval::LastIdentityBinding) return false;
+            route = bind();
+            record = ledger.findUnique(route);
+            return ReserveStartGame(*record, fresh) == Send::Reserved;
+        }, [] { return false; });
+        finish(old, stale, replaced);
+        finish(old, stale, Delivery::Confirmed);
+        auto alias = route;
+        alias.peer = std::shared_ptr<Peer>(peer.get(), [](Peer*) {});
+        finish(alias, fresh, Delivery::Failed);
+        require(calls == 5 && closes == 3 && record->pending_start_game && !record->startGameForwarded &&
+                    !record->startGameFailed, "a late old owner cannot clear a reused address or ticket");
+        record->pending_start_game->cancelled = true;
+        finish(route, fresh, Delivery::Confirmed);
+        require(!record->pending_start_game && !record->startGameForwarded, "cancelled reservation cannot commit");
+        require(ledger.eraseExact(route) == IngressGenerationRemoval::LastIdentityBinding, "remove cancelled route");
+        route = bind();
+        record = ledger.findUnique(route);
+        P2168StartGameReservation overlap{player};
+        require(ReserveStartGame(*record, overlap) == Send::Reserved, "reserve before peer collision");
+        auto sibling = std::make_shared<Peer>();
+        require(ledger.bind(sibling, {{}, identity, 0, 2225}).has_value(), "bind overlapping peer");
+        finish(route, overlap, Delivery::Confirmed);
+        require(closes == 3 && !record->startGameForwarded && !record->pending_start_game &&
+                    record->startGameFailed && !ledger.findPeer(sibling.get())->startGameFailed,
+                "an ambiguous identity blocks publication without closing another peer");
     }
 }
 
@@ -735,6 +854,7 @@ void testOwnedRecipeDrainBudgets() {
 } // namespace
 
 void runInventoryBootstrapTests() {
+    testStartGameDelivery();
     testImmediateAndInvalidRoutes();
     testReentrantDrainOrder();
     testPacketBudgetAcrossBatches();

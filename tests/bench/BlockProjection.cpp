@@ -87,17 +87,42 @@ void MeasureLookups(const char* name, const std::vector<Id>& ids) {
           [&] { return batch(ProjectP2225TerrainBlockToP2168); });
 }
 
-// One v9 storage per uncached packet. Fill each 4-bit voxel index with a
+void VerifyByteIndices() {
+  for (unsigned count = 1; count <= 256; ++count) {
+    auto storage = "\x09\x01\0\x11"s;
+    storage.append(4096, static_cast<char>(count - 1));
+    wire::appendVarUInt32(storage, count << 1);
+    storage.append(count, '\0');
+    if (!NetworkSubChunkView::readPrefix(storage))
+      throw std::runtime_error("valid byte index rejected");
+    if (count == 256) continue;
+    for (unsigned position : {0U, 15U, 16U, 2048U, 4095U}) {
+      for (unsigned invalid : {count, 255U}) {
+        storage[4 + position] = static_cast<char>(invalid);
+        if (NetworkSubChunkView::readPrefix(storage))
+          throw std::runtime_error("out-of-range byte index accepted");
+      }
+      storage[4 + position] = static_cast<char>(count - 1);
+    }
+  }
+}
+
+// One v9 storage per uncached packet. Fill each voxel index with a
 // valid entry so validation, parsing, palette rewriting and framing all run.
 void MeasureSubChunks(const char* name, unsigned count, const std::vector<Id>& palette) {
   std::vector<std::string> input(512);
   std::size_t next = 0;
   for (auto& bytes : input) {
     auto storage = "\x09\x01\0"s;
-    storage.push_back(count == 1 ? 1 : 9);
+    storage.push_back(count == 1 ? 1 : count <= 16 ? 9 : 17);
     if (count > 1) {
-      for (unsigned i = 0; i < 4096; i += 2)
-        storage.push_back(static_cast<char>((i % count) | (((i + 1) % count) << 4)));
+      if (count <= 16) {
+        for (unsigned i = 0; i < 4096; i += 2)
+          storage.push_back(static_cast<char>((i % count) | (((i + 1) % count) << 4)));
+      } else {
+        for (unsigned i = 0; i < 4096; ++i)
+          storage.push_back(static_cast<char>(i % count));
+      }
       wire::appendVarUInt32(storage, count << 1);
     }
     for (unsigned i = 0; i < count; ++i) {
@@ -145,6 +170,7 @@ void MeasureSubChunks(const char* name, unsigned count, const std::vector<Id>& p
 
 int main() {
   using namespace magicstar::packet_adapters;
+  VerifyByteIndices();
   Verify("944", detail::kP944BlockProjectionRows, detail::kP944TerrainAliases,
          ProjectP2225BlockToP944, ProjectP2225TerrainToP944, true);
   Verify("975", detail::kP975BlockProjectionRows, detail::kP975TerrainAliasRows,
@@ -165,4 +191,6 @@ int main() {
   MeasureSubChunks("2168 / uniform air", 1, {0xdbf44120U});
   MeasureSubChunks("2168 / 9 entries, hot IDs", 9, hot);
   MeasureSubChunks("2168 / 16 entries, shuffled IDs", 16, shuffled);
+  MeasureSubChunks("2168 / 65 entries, hot IDs", 65, hot);
+  MeasureSubChunks("2168 / 193 entries, shuffled IDs", 193, shuffled);
 }

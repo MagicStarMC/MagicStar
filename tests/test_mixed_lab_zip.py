@@ -35,7 +35,7 @@ class MixedLabZipTests(unittest.TestCase):
         self.header = self.plugin / "msrak.h"
         self.header.write_bytes(header)
         self.dll = self.plugin / "MagicStar.dll"
-        self.dll.write_bytes(pe_image(b"MSClaimExcept\0MagicStar dual_transport status=requested protocol=2225\0"
+        self.dll.write_bytes(pe_image(b"MSClaimExcept\0MSSetServerStatus\0MagicStar dual_transport status=requested protocol=2225\0"
                                       b"MagicStar mixed_players tick=\0" + stamp))
         self.metadata = dict(name="MagicStar", entry="MagicStar.dll", type="native",
                              platform="server", version=release.checkout_version())
@@ -133,6 +133,14 @@ class MixedLabZipTests(unittest.TestCase):
         self.exports.remove("MSClaimExcept")
         with self.assertRaisesRegex(ValueError, "Missing managed RakNet exports: MSClaimExcept"):
             lab.build_inputs(self.plugin, self.transport)
+
+    def test_require_server_status_on_both_sides(self):
+        self.dll.write_bytes(self.dll.read_bytes().replace(b"MSSetServerStatus", b"MSSetOnline"))
+        with self.assertRaisesRegex(ValueError, "mixed_native_lanes"):
+            lab.build_inputs(self.plugin, self.transport)
+        self.exports.remove("MSSetServerStatus")
+        with self.assertRaisesRegex(ValueError, "Missing managed RakNet exports: MSSetServerStatus"):
+            lab.check_transport(self.transport)
 
     def test_skipped_or_cached_loopback_cannot_stamp_the_header(self):
         success = b"--- PASS: TestLoopbackDLL (1.23s)\r\n"

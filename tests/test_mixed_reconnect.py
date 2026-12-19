@@ -296,6 +296,9 @@ class MixedReconnectTests(unittest.TestCase):
         self.assertEqual(report["spawns"], 2)
         self.assertEqual(report["overlapping_probe_bindings"], 0)
         self.assertEqual(report["scope"], "nethernet_reconnect_after_secondary_failure")
+        for status in ("ipv4_bound", "lan_bound"):
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "conflicting_secondary_state"):
+                verify(log + [bound.replace("loopback_bound", status)], fallback_nethernet=2259)
         for invalid in (base, log[:3] + [bound] + log[3:], log + [bound], log + [warning],
                         log + [warning.replace("unavailable", "cleanup_pending")],
                         [line for line in log if "world_encryption sequence=2 " not in line],
