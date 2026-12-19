@@ -2,12 +2,15 @@
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import stat
 import tomllib
 
 from check_release_zip import ROOT, read_json
+from raknet_settings_log import PROTOCOLS as RAKNET_PROTOCOLS
+
+
+TRANSLATED_PROTOCOLS = set(RAKNET_PROTOCOLS).difference({2225}) | {2259}
 
 
 def read_small(path, limit=64 * 1024):
@@ -75,6 +78,42 @@ def transport(root):
     return configured[0] if len(configured) == 1 else ("default" if not configured else "duplicate")
 
 
+def dual_requested(mod):
+    try:
+        config = read_json(read_small(mod / "config" / "config.json").decode("utf-8-sig"))
+    except FileNotFoundError:
+        return False
+    # RuntimeConfig rejects a broken compatibility policy before reading dualTransport.
+    policy = config.get("compatibility", {})
+    if not isinstance(policy, dict) or policy.keys() - {"1.21", "1.26", "disabledProtocols"}:
+        raise ValueError("invalid compatibility object")
+    if any(not isinstance(policy.get(key, True), bool) for key in ("1.21", "1.26")):
+        raise ValueError("invalid compatibility switch")
+    disabled = policy.get("disabledProtocols", [])
+    if not isinstance(disabled, list) or any(type(p) is not int or p not in TRANSLATED_PROTOCOLS for p in disabled):
+        raise ValueError("invalid disabledProtocols")
+    if "dualTransport" not in config:
+        return False
+    dual = config["dualTransport"]
+    if not isinstance(dual, dict) or dual.keys() != {"enabled"} or not isinstance(dual["enabled"], bool):
+        raise ValueError("invalid dualTransport")
+    return dual["enabled"]
+
+
+def transport_library(mod):
+    try:
+        info = (mod / "msrak.dll").stat()
+    except FileNotFoundError:
+        return "msrak.dll missing"
+    except OSError:
+        return "msrak.dll inaccessible"
+    if not stat.S_ISREG(info.st_mode):
+        return "msrak.dll must be a regular file"
+    if not info.st_size:
+        return "msrak.dll empty"
+    return None
+
+
 def check(root, out):
     root = root.resolve()
     if not root.is_dir():
@@ -116,15 +155,44 @@ def check(root, out):
         ]
     for passed, good, bad in checks:
         out("OK" if passed else "FAIL", good if passed else bad)
+    primary = all(passed for passed, _, _ in checks)
+    requested = False
+    missing = None
+    if mods is not None:
+        mod = mods / "MagicStar"
+        try:
+            requested = dual_requested(mod)
+        except (OSError, ValueError, RecursionError):
+            out("WARN", "Invalid or unreadable MagicStar/config/config.json. Check compatibility and "
+                        "dualTransport (only a boolean enabled field). No secondary assumed.")
+        if requested:
+            missing = transport_library(mod)
+            if missing:
+                out("FAIL", f"{missing} in the MagicStar directory. Managed RakNet unavailable. "
+                            "Install the matching transport DLL from the same package.")
+            else:
+                out("OK", "msrak.dll present. Confirm DLL loading and the secondary listener in the startup logs.")
     try:
         mode = transport(root)
         if mode == "raknet":
-            out("WARN", "RakNet selected; use NetherNet for the supported BDS 26.60 connection path.")
-        elif mode not in ("default", "nethernet"):
+            out("WARN", "RakNet only. 26.70 (2259) requires NetherNet. Keep RakNet reachable for legacy clients.")
+            if requested:
+                out("WARN", "Managed RakNet requires transport=nethernet for the primary listener.")
+        elif mode == "nethernet":
+            if requested and not missing:
+                out("INFO", "NetherNet primary and managed RakNet requested. Check online-mode, allow-list, "
+                            "server-port and the bound status in the logs.")
+            else:
+                out("WARN", "NetherNet only. Registered 1.21 (including 898) and 26.00-26.51 (including 2193) "
+                            "require RakNet in the dual-capable build.")
+        elif mode == "default":
+            out("WARN", "No explicit transport in server.properties. Confirm the primary listener in the logs.")
+        else:
             out("WARN", "Unknown or repeated transport setting in server.properties.")
     except (OSError, ValueError):
         out("WARN", "Could not read server.properties; transport not checked.")
-    return all(passed for passed, _, _ in checks)
+    out("INFO", "Protocol 2225 is handled by BDS. Adapter readiness does not confirm a listening port.")
+    return primary and missing is None
 
 
 def main():

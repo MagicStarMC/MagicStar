@@ -35,6 +35,8 @@ class LegacyPackageTests(unittest.TestCase):
         tooth = {"version": self.release, "variants": [{"dependencies": {
             "github.com/LiteLDev/LeviLamina": self.loader}}]}
         (self.project / "tooth.json").write_text(json.dumps(tooth))
+        (self.project / "xmake.lua").write_text(f'    modVersion = "{self.release}",\n')
+        (self.project / "manifest.json").write_text('{"version":"${modVersion}"}')
         manifest = {"name": "MagicStar", "entry": "MagicStar.dll", "version": self.release,
                     "type": "native", "platform": "server"}
         self.manifest = self.mod / "manifest.json"
@@ -47,7 +49,6 @@ class LegacyPackageTests(unittest.TestCase):
         struct.pack_into("<4sHHIIIHHH", data, 128, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x2000, 0x20B)
         self.dll.write_bytes(data + b"26.40.6\0" + b"1.26.40.8\0" + b"A" * 64)
         self.enterContext(patch.object(pkg, "ROOT", self.root))
-        self.enterContext(patch.object(pkg, "checkout_version", return_value=self.release))
         self.enterContext(patch.dict(pkg.RUNTIME, {self.loader: {
             "config/p2168-start-game.definitions": (7, pkg.digest(b"fixture"))}}))
 
@@ -58,6 +59,9 @@ class LegacyPackageTests(unittest.TestCase):
         (self.assets / "config.json").write_text('{"private":true}')
         (self.mod / "MagicStar.pdb").write_bytes(b"debug")
         report = self.build()
+        self.assertNotEqual(pkg.checkout_version(), self.release)
+        self.assertEqual(report["version"], self.release)
+        self.assertEqual(report["file"], f"MagicStar-{self.release}-LL-{self.loader}-windows-x64.zip")
         self.assertEqual(self.build(), report)
         self.assertEqual(sorted(report["members"]), sorted([
             pkg.DLL, pkg.MANIFEST, "MagicStar/config/p2168-start-game.definitions"]))
@@ -71,6 +75,36 @@ class LegacyPackageTests(unittest.TestCase):
         self.manifest.write_text('{"version":"0.2.5"}')
         with self.assertRaisesRegex(ValueError, "manifest"):
             self.build()
+
+    def test_child_version_must_match_xmake(self):
+        for text in ('modVersion = "9.9.9",', '-- modVersion = "0.3.0-rc.1",',
+                     'modVersion = "0.3.0-rc.1",\nmodVersion = "0.3.0-rc.1",'):
+            with self.subTest(text=text):
+                (self.project / "xmake.lua").write_text(text)
+                with self.assertRaisesRegex(ValueError, "modVersion"):
+                    self.build()
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_loader_dependency(self):
+        tooth = self.project / "tooth.json"
+        tooth.write_text(tooth.read_text().replace(self.loader, "26.60.9"))
+        with self.assertRaisesRegex(ValueError, "package pins"):
+            self.build()
+
+    def test_parent_version_in_child_binary_rejected(self):
+        manifest = json.loads(self.manifest.read_text())
+        manifest["version"] = pkg.checkout_version()
+        self.manifest.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "built manifest"):
+            self.build()
+
+    def test_invalid_profile_version(self):
+        tooth = self.project / "tooth.json"
+        for version in (None, "", "1.2", "../1.2.3", 3):
+            with self.subTest(version=version):
+                tooth.write_text(json.dumps({"version": version}))
+                with self.assertRaisesRegex(ValueError, "version"):
+                    self.build()
 
     def test_missing_and_modified_runtime_never_replace_good_package(self):
         report = self.build()

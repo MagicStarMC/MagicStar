@@ -4,6 +4,7 @@ EXPORTS
  MSListenIPv4
  MSStop
  MSSetOnline
+ MSSetServerStatus
  MSClaim
  MSClaimExcept
  MSDrop

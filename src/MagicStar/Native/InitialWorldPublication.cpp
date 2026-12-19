@@ -145,11 +145,12 @@ void MagicStar::SendP2168StartGame(
       if (player) {
         const packet_adapters::P1001BodyPacket converted(packet, std::move(target));
         if (IsLatestConnectionCurrent(source, selected)) {
-          switch (ReserveP2168StartGame(source, selected, *player)) {
+          P2168StartGameReservation attempt{*player};
+          switch (ReserveP2168StartGame(source, selected, attempt)) {
             case P2168StartGameSend::Reserved:
-              if (!origin.sendCurrent(*this, source, converted, recipientSubId, selected) ||
-                  !origin.matchesRecipient(*this, source, converted, recipientSubId, selected)) return;
-              CompleteP2168StartGame(source, selected, *player);
+              CompleteP2168StartGame(source, selected, attempt, InvokeStartGame(
+                  [&] { return origin.sendCurrent(*this, source, converted, recipientSubId, selected); },
+                  [&] { return origin.matchesRecipient(*this, source, converted, recipientSubId, selected); }));
               break;
             case P2168StartGameSend::Rejected:
               rejectLatestStartGame(source, recipientSubId, selected);
@@ -245,44 +246,32 @@ void MagicStar::markLatestStartGameForwarded(
 
 P2168StartGameSend MagicStar::ReserveP2168StartGame(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,
-    P2168StartGameIdentity player) {
+    P2168StartGameReservation& attempt) {
   const auto identity = native::sessionIdentity(source);
   std::scoped_lock lock(mIngressMutex);
   auto* record = FindLegacyWorldRecord(identity, selected);
   if (!record) return P2168StartGameSend::Rejected;
 
-  auto& reserved = record->pending_start_game;
-  if (player.runtime_id == 0 ||
-      (record->startGameForwarded &&
-       (record->startGameRuntimeId != player.runtime_id ||
-        record->startGamePlayerUniqueId != player.unique_id)) ||
-      (record->authenticated_player && record->authenticated_player->runtime_id != player.runtime_id) ||
-      (reserved && (reserved->cancelled || reserved->player != player))) {
-    MarkLatestClosing(*record, selected);
-    return P2168StartGameSend::Rejected;
-  }
-  if (reserved) return P2168StartGameSend::Coalesced;
-  reserved = P2168StartGameReservation{player};
-  return P2168StartGameSend::Reserved;
+  const auto status = ReserveStartGame(*record, attempt);
+  if (status == P2168StartGameSend::Rejected) MarkLatestClosing(*record, selected);
+  return status;
 }
 
 void MagicStar::CompleteP2168StartGame(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,
-    P2168StartGameIdentity player) noexcept {
+    P2168StartGameReservation const& attempt, StartGameDelivery delivery) noexcept {
+  if (delivery == StartGameDelivery::Confirmed) {
+    try {
+      if (!native::matchesSessionIdentity(source, selected.connection_identity)) delivery = StartGameDelivery::Failed;
+    } catch (...) {
+      delivery = StartGameDelivery::Failed;
+    }
+  }
   try {
-    const auto identity = native::sessionIdentity(source);
     std::scoped_lock lock(mIngressMutex);
-    auto* exact = mIngressConnections.findExact(selected);
-    if (!exact || exact->identity != identity ||
-        !exact->pending_start_game || exact->pending_start_game->player != player) return;
-
-    // Release the original reservation even if a second generation now owns
-    // the same address. Publication still requires a unique retained peer.
-    const auto reserved = std::exchange(exact->pending_start_game, std::nullopt);
-    if (reserved->cancelled || !FindLegacyWorldRecord(identity, selected)) return;
-    exact->startGameForwarded = true;
-    exact->startGameRuntimeId = player.runtime_id;
-    exact->startGamePlayerUniqueId = player.unique_id;
+    FinishStartGame(mIngressConnections, selected, attempt, delivery,
+        [&] { return FindLegacyWorldRecord(selected.connection_identity, selected); },
+        [&](IngressRecord& record) { MarkLatestClosing(record, selected); });
   } catch (...) {
   }
 }

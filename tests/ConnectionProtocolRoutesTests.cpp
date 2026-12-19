@@ -396,6 +396,43 @@ void checkIngressOwnership() {
             "closing generations retire independently without admitting passive peers");
 }
 
+void checkPairedIdentityLookup() {
+    using Status = IngressIdentityStatus;
+    const SessionIdentity shared{"raknet:1", "endpoint#1"};
+    const SessionIdentity other{"raknet:1", "endpoint#2"};
+    FixtureConnections connections;
+    auto owner = std::make_shared<FixturePeer>();
+    auto witness = std::make_shared<FixturePeer>();
+    auto third = std::make_shared<FixturePeer>();
+    const auto sequence = connections.bind(owner, {{}, shared, 0, 2193});
+    require(sequence && connections.bind(witness, {{}, shared, 0, 2225}), "bind colliding pair");
+    const FixtureConnections::Selection route{2193, *sequence, owner, shared};
+    auto checkCollision = [&] {
+        const auto found = connections.findIdentity(shared);
+        require(found.status == Status::Collision && !found.address && !found.record &&
+                    !connections.findUnique(route) && connections.findExact(route),
+                "a collision cannot expose either route or block exact teardown");
+    };
+    checkCollision();
+    require(connections.findIdentity(other).status == Status::Missing, "different token must miss");
+    require(connections.bind(third, {{}, other, 0, 2259}).has_value(), "add distinct third route");
+    checkCollision();
+    require(connections.findIdentity(other).address == third.get() && connections.eraseIdentity(other).count == 1,
+            "indexed lookup and retirement must agree");
+    witness.reset();
+    checkCollision();
+    connections.purgeExpired([](const SessionIdentity&) { require(false, "owner is still live"); });
+    require(connections.findUnique(route) && connections.bind(third, {{}, other, 0, 2259}),
+            "purging the expired witness must restore uniqueness");
+    auto stale = route;
+    stale.connection_identity = other;
+    require(!connections.findUnique(stale) && !connections.findExact(stale),
+            "an unrelated identity cannot select the live owner");
+    stale = route;
+    stale.peer = std::shared_ptr<FixturePeer>(owner.get(), [](FixturePeer*) {});
+    require(!connections.findUnique(stale), "same address with a different owner is stale");
+}
+
 void checkIngressCapacity() {
     FixtureConnections connections;
     std::vector<std::shared_ptr<FixturePeer>> live;
@@ -545,6 +582,7 @@ void runConnectionProtocolRoutesTests() {
         for (const int replacement : kRakProtocols)
             checkMixedNativeLaneOwnership(protocol, replacement);
     checkIngressOwnership();
+    checkPairedIdentityLookup();
     checkIngressCapacity();
     checkExpiredIngressRetirement();
     checkLegacyMinecartIdentity();

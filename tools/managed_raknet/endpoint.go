@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,7 +50,7 @@ type endpoint struct {
 	sync.Mutex
 	listener      *raknet.Listener
 	advertised    uint16
-	online        int
+	status        serverStatus
 	owner, serial uint64
 	peers         []*peer // admission order
 	protocols     []uint16
@@ -79,7 +80,14 @@ func validProtocols(advertised uint16, protocols []uint16) bool {
 
 func validBindAddress(host string) bool {
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.Is4() && (host == "127.0.0.1" || ip.IsPrivate())
+	return err == nil && ip.Is4() && (host == "127.0.0.1" || ip.IsGlobalUnicast())
+}
+
+// NAT can forward a public client to a private listener. Authentication and
+// allow-list checks belong to BDS, independent of the client's address range.
+func validClientIPv4(ip net.IP) bool {
+	v4 := ip.To4()
+	return v4 != nil && (v4.IsLoopback() || v4.IsGlobalUnicast())
 }
 
 func (e *endpoint) startProtocols(host string, port, protocol uint16, protocols []uint16) uint64 {
@@ -98,30 +106,58 @@ func (e *endpoint) startProtocols(host string, port, protocol uint16, protocols 
 	e.protocols = slices.Clone(protocols)
 	e.serial++
 	e.owner, e.listener = e.serial, l
-	e.advertised, e.online = protocol, -1
-	e.publishOnlineLocked(0)
+	// Wait for the level's first snapshot instead of announcing slot capacity.
+	e.advertised, e.status = protocol, serverStatus{}
 	go e.accept(l, e.owner)
 	return e.owner
 }
 
-// Only the level knows which peers have joined, including NetherNet players.
+type serverStatus struct {
+	online, capacity  int
+	name, world, mode string
+}
+
+func listField(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r == ';' || r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, value)
+}
+
+// The roster is level-wide. The two managed peer slots only limit admission.
+func (e *endpoint) setServerStatus(owner uint64, next serverStatus) {
+	e.Lock()
+	defer e.Unlock()
+	if owner == 0 || owner != e.owner || next.online < 0 || next.capacity <= 0 || next == e.status {
+		return
+	}
+	e.publishStatusLocked(next)
+}
+
 func (e *endpoint) setOnline(owner uint64, online int) {
 	e.Lock()
 	defer e.Unlock()
-	if owner != 0 && owner == e.owner && online >= 0 && online <= 2 && online != e.online {
-		e.publishOnlineLocked(online)
+	if owner != 0 && owner == e.owner && online >= 0 && online != e.status.online {
+		next := e.status
+		next.online = online
+		e.publishStatusLocked(next)
 	}
 }
 
-func (e *endpoint) publishOnlineLocked(online int) {
+func (e *endpoint) publishStatusLocked(next serverStatus) {
 	version := "1.26.60"
 	if e.advertised == 2193 {
 		version = "1.26.50"
 	}
 	l := e.listener
 	bound := l.Addr().(*net.UDPAddr).Port
-	l.PongData([]byte(fmt.Sprintf("MCPE;MagicStar isolated;%d;%s;%d;2;%d;Preflight;Survival;1;%d;%d;", e.advertised, version, online, l.ID(), bound, bound)))
-	e.online = online
+	// The field after the mode is the discovery flag, not a numeric game type.
+	l.PongData([]byte(fmt.Sprintf("MCPE;%s;%d;%s;%d;%d;%d;%s;%s;1;%d;%d;",
+		listField(next.name), e.advertised, version, next.online, next.capacity, l.ID(),
+		listField(next.world), next.mode, bound, bound)))
+	e.status = next
 }
 
 func (e *endpoint) accept(l *raknet.Listener, owner uint64) {
@@ -133,7 +169,7 @@ func (e *endpoint) accept(l *raknet.Listener, owner uint64) {
 		}
 		conn, ok := c.(rakConnection)
 		remote, udp := c.RemoteAddr().(*net.UDPAddr)
-		if !ok || !udp || (!remote.IP.IsLoopback() && !remote.IP.IsPrivate()) || !e.admit(owner, conn) {
+		if !ok || !udp || !validClientIPv4(remote.IP) || !e.admit(owner, conn) {
 			c.Close()
 		}
 	}
@@ -224,16 +260,35 @@ func (e *endpoint) read(p *peer, protocols []uint16) {
 			defer followup.Stop()
 			continue
 		}
-		select {
-		case p.queued <- frame:
-		case <-p.done:
-			return
-		case <-p.conn.Context().Done():
-			return
-		case <-time.After(5 * time.Second):
+		if !p.queueBatch(frame) {
 			return
 		}
 	}
+}
+
+func (p *peer) queueBatch(frame []byte) bool {
+	cancelled := p.conn.Context().Done()
+	select {
+	case <-p.done:
+		return false
+	case <-cancelled:
+		return false
+	case p.queued <- frame:
+		return true
+	default:
+	}
+	// Only a backed-up native reader needs a timer. Stop it immediately when
+	// the queue drains, even on runtimes with asynchronous timer channels.
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	select {
+	case p.queued <- frame:
+		return true
+	case <-p.done:
+	case <-cancelled:
+	case <-timeout.C:
+	}
+	return false
 }
 
 func (e *endpoint) claim(owner, reservedGUID uint64) *peer {

@@ -137,6 +137,7 @@ def timeline(lines, *, require_kick=False, shield=None, exchange=None):
                 continue
             require("cleanup_pending" not in message, "unfinished_cleanup")
             if message.startswith(("MagicStar dual_transport status=loopback_bound ",
+                                   "MagicStar dual_transport status=ipv4_bound ",
                                    "MagicStar dual_transport status=lan_bound ")):
                 require(not unavailable, "conflicting_secondary_state")
                 bound = True

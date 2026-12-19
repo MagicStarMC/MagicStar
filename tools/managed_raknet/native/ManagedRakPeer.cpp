@@ -9,6 +9,10 @@
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/RemoteConnector.h"
+#include "mc/network/ServerNetworkHandler.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/storage/LevelData.h"
+#include <algorithm>
 #include <fstream>
 #include <thread>
 #endif
@@ -33,7 +37,7 @@ namespace magicstar::lab {
 // server usable, including when the secondary transport is disabled.
 static decltype(&::MSListenIPv4) MSListenIPv4;
 static decltype(&::MSStop) MSStop;
-static decltype(&::MSSetOnline) MSSetOnline;
+static decltype(&::MSSetServerStatus) MSSetServerStatus;
 static decltype(&::MSClaimExcept) MSClaimExcept;
 static decltype(&::MSCompleted) MSCompleted;
 static decltype(&::MSDrop) MSDrop;
@@ -48,7 +52,7 @@ static bool loadTransport(std::filesystem::path const& path) {
 #define MS_RESOLVE(name) if (!(name = reinterpret_cast<decltype(name)>(GetProcAddress(dll, #name)))) return false
     MS_RESOLVE(MSListenIPv4);
     MS_RESOLVE(MSStop);
-    MS_RESOLVE(MSSetOnline);
+    MS_RESOLVE(MSSetServerStatus);
     MS_RESOLVE(MSClaimExcept);
     MS_RESOLVE(MSCompleted);
     MS_RESOLVE(MSDrop);
@@ -358,7 +362,7 @@ void runSlots(NetworkSystem& network) noexcept {
                 return;
             }
             logger.info("MagicStar dual_transport status={} port={} advertised={} protocols={} slots=2",
-                        host == "127.0.0.1" ? "loopback_bound" : "lan_bound", serverPort, advertised, count);
+                        host == "127.0.0.1" ? "loopback_bound" : "ipv4_bound", serverPort, advertised, count);
         }
         if (boundOwner != &network || primary != connector || scheduler != std::this_thread::get_id()) {
             seal();
@@ -434,8 +438,18 @@ void seal() noexcept {
 
 bool ownsListener() noexcept { return armed.load(); }
 
-void publishOnline(int count) noexcept {
-    if (auto token = lifetime.token()) MSSetOnline(token, count);
+void publishServerStatus(Level& level) noexcept {
+    const auto token = lifetime.token();
+    if (!token) return;
+    if (auto handler = ll::service::getServerNetworkHandler()) {
+        auto& name = handler->mServerName.get();
+        auto& world = level.getLevelData().mLevelName.get();
+        // Go copies the bounded text while the server thread owns this snapshot.
+        MSSetServerStatus(token, level.getActivePlayerCount(), handler->mMaxNumPlayers,
+                          static_cast<int>(level.getDefaultGameType()),
+                          name.data(), static_cast<int>(std::min<std::size_t>(name.size(), 256)),
+                          world.data(), static_cast<int>(std::min<std::size_t>(world.size(), 256)));
+    }
 }
 
 Disconnect interceptDisconnect(NetworkSystem& network, NetworkIdentifier const& source,

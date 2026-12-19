@@ -340,7 +340,7 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
     auto tick = mLatestPositionTick.fetch_add(1, std::memory_order_relaxed) + 1;
     sampleLatestPositions(event.level(), tick);
 #if MAGICSTAR_MANAGED_RAKNET_LAB
-    if (tick % 20 == 0 && lab::ownsListener()) lab::publishOnline(event.level().getActivePlayerCount());
+    if (tick % 20 == 0 && lab::ownsListener()) lab::publishServerStatus(event.level());
 #endif
 #if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
     sampleMixedPlayers(event.level(), tick);

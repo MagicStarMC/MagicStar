@@ -241,11 +241,13 @@ void MagicStar::SendP975Packet(NetworkIdentifier const& source, Packet const& pa
         if (id == Id::StartGame) {
             const auto& start = static_cast<StartGamePacket const&>(packet);
             if (!ConvertStartGame(body, start, target)) { reject(); return; }
-            const P2168StartGameIdentity identity{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID};
-            switch (ReserveP2168StartGame(source, selected, identity)) {
+            const P1001BodyPacket outgoing(packet, std::move(target));
+            P2168StartGameReservation attempt{{start.mRuntimeId.get().rawID, start.mEntityId.get().rawID}};
+            switch (ReserveP2168StartGame(source, selected, attempt)) {
             case P2168StartGameSend::Reserved:
-                if (send(packet, std::move(target))) CompleteP2168StartGame(source, selected, identity);
-                else reject();
+                CompleteP2168StartGame(source, selected, attempt, InvokeStartGame(
+                    [&] { return current() && origin.sendCurrent(*this, source, outgoing, subId, selected); },
+                    [&] { return origin.matchesRecipient(*this, source, outgoing, subId, selected); }));
                 break;
             case P2168StartGameSend::Rejected: reject(); break;
             case P2168StartGameSend::Coalesced: break;

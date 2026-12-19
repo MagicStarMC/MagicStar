@@ -108,6 +108,17 @@ public:
             if (record.identity == identity) return {IngressIdentityStatus::Unique, address, &record};
             return {};
         }
+        // For a pair, checking both records costs less than hashing both strings
+        // and looking up the peer again. Expired peers still witness collisions.
+        if (mByPeer.size() == 2) {
+            IdentityLookup found;
+            for (auto& [address, record] : mByPeer) {
+                if (record.identity != identity) continue;
+                if (found.record) return {IngressIdentityStatus::Collision};
+                found = {IngressIdentityStatus::Unique, address, &record};
+            }
+            return found;
+        }
         const auto [first, last] = mByIdentity.equal_range(identity);
         if (first == last) return {};
         auto next = first;
@@ -122,10 +133,7 @@ public:
 
     [[nodiscard]] static bool matches(const Peer* address, const Record& record,
                                       const Selection& expected) {
-        const auto peer = retain(address, record);
-        return peer && SameIngressPeer(peer, expected.peer) &&
-               record.sequence == expected.sequence && record.protocol == expected.protocol &&
-               record.identity == expected.connection_identity;
+        return record.identity == expected.connection_identity && matchesGeneration(address, record, expected);
     }
 
     [[nodiscard]] Record* findExact(const Selection& expected) {
@@ -135,7 +143,7 @@ public:
 
     [[nodiscard]] Record* findUnique(const Selection& expected) {
         const auto match = findIdentity(expected.connection_identity);
-        return match.record && matches(match.address, *match.record, expected) ? match.record : nullptr;
+        return match.record && matchesGeneration(match.address, *match.record, expected) ? match.record : nullptr;
     }
 
     // A pass-through route may have no ingress token match. A native peer is
@@ -244,6 +252,13 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool matchesGeneration(const Peer* address, const Record& record,
+                                                const Selection& expected) {
+        if (record.sequence != expected.sequence || record.protocol != expected.protocol) return false;
+        const auto peer = retain(address, record);
+        return peer && SameIngressPeer(peer, expected.peer);
+    }
+
     struct IdentityHash {
         std::size_t operator()(const SessionIdentity& identity) const noexcept {
             const auto owner = std::hash<std::string>{}(identity.ownerKey);

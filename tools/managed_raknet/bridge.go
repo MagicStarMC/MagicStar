@@ -37,6 +37,30 @@ func MSStop(owner C.uint64_t) { loopback.stop(uint64(owner)) }
 //export MSSetOnline
 func MSSetOnline(owner C.uint64_t, online C.int) { loopback.setOnline(uint64(owner), int(online)) }
 
+//export MSSetServerStatus
+func MSSetServerStatus(owner C.uint64_t, online, capacity, gameType C.int, name *C.char, nameLen C.int, world *C.char, worldLen C.int) {
+	if name == nil || nameLen <= 0 || nameLen > 256 || world == nil || worldLen < 0 || worldLen > 256 {
+		return
+	}
+	var mode string
+	switch gameType {
+	case 0:
+		mode = "Survival"
+	case 1:
+		mode = "Creative"
+	case 2:
+		mode = "Adventure"
+	case 6:
+		mode = "Spectator"
+	default:
+		return
+	}
+	loopback.setServerStatus(uint64(owner), serverStatus{
+		online: int(online), capacity: int(capacity), mode: mode,
+		name: C.GoStringN(name, nameLen), world: C.GoStringN(world, worldLen),
+	})
+}
+
 //export MSClaim
 func MSClaim(owner C.uint64_t, guid *C.uint64_t) C.uint64_t {
 	return MSClaimExcept(owner, 0, guid)

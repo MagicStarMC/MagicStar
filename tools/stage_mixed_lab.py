@@ -44,7 +44,8 @@ def build_inputs(plugin, transport):
     if version != checkout_version() or set(metadata) != {"name", "entry", "version", "type", "platform"}:
         raise ValueError("Expected a dual-transport release manifest")
     image = paths[DLL].read_bytes()
-    if not all(marker in image for marker in (b"MSClaimExcept", b"MagicStar dual_transport status=requested",
+    if not all(marker in image for marker in (b"MSClaimExcept", b"MSSetServerStatus",
+                                               b"MagicStar dual_transport status=requested",
                                                b"MagicStar mixed_players tick=")):
         raise ValueError("Build MagicStar with both managed_raknet_lab and mixed_native_lanes")
     check_transport(transport)

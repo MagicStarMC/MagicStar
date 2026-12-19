@@ -1,5 +1,6 @@
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
 #include "MagicStar/PacketAdapters/P121/P898EnchantOptions.h"
+#include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "MagicStar/PacketAdapters/P944/P944Input.h"
@@ -50,6 +51,66 @@ void checkP898EnchantOptions() {
     require(ConvertP121ItemStackRequestBodyToP2225(898, craft, output, {}, ProjectP2225BlockToP924) ==
             ItemStackRequestConversionStatus::Converted && output == submitted,
             "898 CraftRecipe did not submit the original enchantment network ID");
+}
+
+void checkLegacyEnchantDispatch() {
+    const auto check = [](int protocol) {
+        const bool p121 = P121ReadinessBit(protocol) != 0;
+        const unsigned maximum = protocol < 898 ? 40 : 41;
+        const auto option = [](unsigned type, std::uint32_t recipe) {
+            auto bytes = "\x02\0\0\0\1\x09\2\1"s;
+            bytes.push_back(static_cast<char>(type));
+            bytes += "\x03\1\x0f\1\x03sky"s;
+            wire::appendVarUInt32(bytes, recipe);
+            return bytes;
+        };
+        const auto first = option(9, 129);
+        const auto second = option(maximum, 0xffffffffU);
+        const auto third = option(0, 16384);
+        const auto one = "\1\x1e"s + first;
+        const auto three = "\3\x1e"s + first + '\x80' + second + '\xff' + third;
+        const auto projected = "\3\x1e"s + first + "\x80\1"s + second + "\xff\1"s + third;
+        require(!OmitP975ServerPacket(146) && !IsP944OnlyPacket(146) &&
+                    !IsUnavailableEarlyP121Packet(protocol, 146) &&
+                    !ValidateP975NativeBootstrapBody(146, one) && !ValidateP975NativeGameplayBody(146, one),
+                "enchantment options must reach the dedicated target dispatcher");
+        unsigned sends = 0;
+        std::string captured;
+        auto send = [&](std::string body) { ++sends; captured = std::move(body); return true; };
+        require(DispatchLegacyEnchantOptions(protocol, "\0"s, send) && captured == "\0"s &&
+                    DispatchLegacyEnchantOptions(protocol, one, send) && captured == one &&
+                    DispatchLegacyEnchantOptions(protocol, three, send) && captured == projected && sends == 3,
+                "clear, one and three options must reach the validated send with matching IDs");
+        for (std::size_t len = 0; len < three.size(); ++len)
+            require(!DispatchLegacyEnchantOptions(protocol, std::string_view(three).substr(0, len), send),
+                    "truncated options must not reach the sender");
+        require(!DispatchLegacyEnchantOptions(protocol, "\1\1"s + option(maximum + 1, 129), send) &&
+                    !DispatchLegacyEnchantOptions(protocol, three + '\0', send) && sends == 3 &&
+                    !DispatchLegacyEnchantOptions(protocol, one, [](std::string) { return false; }),
+                "unknown enchantments, trailing bytes or an unavailable recipient cannot succeed");
+
+        const auto route = p121 ? ClassifyP121ClientPacket(protocol, 147) : ClassifyP975ClientPacket(protocol, 147);
+        require(route == P975ClientRoute::World, "enchantment selections must reach the item request converter");
+        for (std::uint32_t id : {129U, 16384U, 0xffffffffU}) {
+            std::string recipe, submitted;
+            wire::appendVarUInt32(recipe, id);
+            const auto craft = "\1\1\1\x0c"s + recipe + (protocol <= 686 ? ""s : "\1"s) + std::string(5, '\0');
+            const auto expected = "\1\1\1\x0a\x0c"s + recipe + "\1\0\0\0\0\0"s;
+            const auto header = "\x93\1"s;
+            const auto status = p121
+                ? ConvertP121ItemStackRequestBodyToP2225(protocol, craft, submitted, {}, ProjectP2225BlockToP924)
+                : convertP1001ItemStackRequestFrameToP2225(header + craft, submitted, nullptr, {},
+                    protocol == 924 ? ProjectP2225BlockToP924 : ProjectP2225BlockToP944, protocol == 924 ? 63 : 66);
+            require(status == ItemStackRequestConversionStatus::Converted && submitted == (p121 ? expected : header + expected),
+                    "CraftRecipe must preserve the selected network ID on the BDS path");
+        }
+    };
+    for (const int protocol : kP121SupportedProtocols) check(protocol);
+    check(924);
+    check(944);
+    for (const int protocol : {0, 820, 899, 975, 1001, 2225, 2259})
+        require(!DispatchLegacyEnchantOptions(protocol, "\0"s, [](std::string) { return true; }),
+                "only explicitly supported legacy targets can dispatch options");
 }
 
 void checkLoginFraming() {
@@ -269,6 +330,7 @@ void checkBiomes() {
 
 void RunP121BootstrapWave2Tests() {
     checkP898EnchantOptions();
+    checkLegacyEnchantDispatch();
     checkLoginFraming();
     checkDisconnectReasons();
     checkClientDisconnect();

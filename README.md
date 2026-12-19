@@ -15,11 +15,13 @@
 
 MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60，玩家已经更新到了 26.70，装上 MagicStar 就能让他们继续进服。插件只装在服务端，玩家照常填地址和端口就行。
 
-> **0.3.1** 支持在同一个 26.60 世界里同时接入 RakNet 和 NetherNet 玩家。双入口默认关闭，目前适用于本机和局域网，最多同时接入两个托管 RakNet 连接。旧服务端请查阅[独立后端说明](docs/backend-candidates.md)。
+> **0.3.2** 支持在同一个 26.60 世界里同时接入 RakNet 和 NetherNet 玩家。双入口默认关闭，最多同时接入两个托管 RakNet 连接。旧服务端请查阅[独立后端说明](docs/backend-candidates.md)。
+
+> 0.3.2 修复了 RakNet 误拒公网来源的问题。服务器列表显示全服在线人数和容量，托管 RakNet 仍限两个连接。公网接入需自行验证实际网络环境。
 
 ## 安装
 
-MagicStar v0.3.1 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
+MagicStar v0.3.2 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
 
 用 lip 0.40 或更高版本，在服务端目录运行这条命令就能安装。
 
@@ -27,7 +29,7 @@ MagicStar v0.3.1 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9
 lip install github.com/MagicStarMC/MagicStar
 ```
 
-也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.3.1/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。`mods/MagicStar/` 下应同时有 `MagicStar.dll`、`msrak.dll` 和 `manifest.json`。请成套更新，保留已有配置。
+也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.3.2/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。`mods/MagicStar/` 下应同时有 `MagicStar.dll`、`msrak.dll` 和 `manifest.json`。请成套更新，保留已有配置。
 
 ## 开启双入口
 
@@ -42,14 +44,28 @@ lip install github.com/MagicStarMC/MagicStar
    ```
 
 2. 将 `mods/MagicStar/config/config.json` 顶层的 `"dualTransport": {"enabled": false}` 改为 `"dualTransport": {"enabled": true}`。旧配置没有这一项时手动添加。保留所需的兼容组。
-3. 默认 RakNet 只监听 `127.0.0.1`。供局域网设备加入时，在启动 BDS 的同一 PowerShell 中设置 `$env:MAGICSTAR_RAKNET_IPV4 = "192.168.1.20"`，替换为服务器网卡实际使用的私有 IPv4 地址。副入口不接受通配地址和公网地址。确认主入口也能从该地址访问。
-4. 启动后检查 `dual_transport status=lan_bound` 或 `loopback_bound`。玩家在“服务器”页手动保存同一个地址和端口。26.70 走 NetherNet，26.50 等旧客户端走 RakNet。若显示 `unavailable`，先检查上述配置、端口和两个 DLL 的版本。
+3. 默认 RakNet 只监听 `127.0.0.1`。允许其他设备加入时，在启动 BDS 的同一 PowerShell 中设置 `$env:MAGICSTAR_RAKNET_IPV4 = "192.168.1.20"`，替换为服务器网卡实际拥有的 IPv4 地址。0.3.2 也支持直接分配给网卡的公网单播地址。若服务器位于 NAT 后，仍填内网网卡地址，公网玩家使用外部加入地址。副入口不接受通配地址或主机名。
+4. 启动后检查 `dual_transport status=ipv4_bound`（0.3.1 为 `lan_bound`）或 `loopback_bound`。玩家在“服务器”页手动保存同一个地址和端口。26.70 走 NetherNet，26.50 等旧客户端走 RakNet。若显示 `unavailable`，先检查上述配置、端口和两个 DLL 的版本。
+
+公网接入还取决于部署环境能否分别到达 RakNet UDP、原生 NetherNet 信令和 WebRTC 数据端口。插件不配置路由器、防火墙或端口转发，也不改变 BDS 的允许名单和登录验证。
 
 关闭双入口时将 `enabled` 设回 `false` 并重启。升级或回退前用 `stop` 等待进程退出，禁止热卸载传输库。
 
 ### 26.70 怎么进服
 
-26.70 客户端要用 NetherNet。如果你的服还在用 RakNet，先确认其他玩家的客户端也支持 NetherNet，再把 `server.properties` 里的 `transport` 改成下面这样，保存后重启服务器。
+先按玩家版本选择入口。**只把 RakNet 改为 NetherNet 会让旧协议玩家失去所需入口。** 即使旧客户端支持其他传输，正式包仍检查实际使用的路由。
+
+| 客户端 | 0.3.2 正式包的路由要求 | 仅开 NetherNet 时 |
+| --- | --- | --- |
+| 已登记 1.21、26.00 至 26.51 | RakNet | 无法通过该单入口接入 |
+| 26.60 / 26.65，协议 2225 | 交由 BDS 处理 | 取决于原生支持与配置 |
+| 26.70，协议 2259 | NetherNet | 具备所需传输，仍需通过正常登录 |
+
+正式包编译时启用了 `mixed_native_lanes`，它检查协议和传输是否匹配。运行时 `dualTransport.enabled` 控制是否请求托管 RakNet 监听，默认关闭。日志中的适配器 `ready` 只证明该版本通过了启动自检。实际监听结果请看 BDS 和副入口的启动日志。
+
+- **单 RakNet** 保持 `transport=raknet` 和 `dualTransport.enabled=false`。需确认 BDS 和客户端支持该传输，26.70 无法从该入口加入。
+- **混服** 按[开启双入口](#开启双入口)配置 NetherNet 主入口，并启用托管 RakNet，让旧客户端仍可达。托管副入口最多两个 RakNet 连接。
+- **单 NetherNet** 若只需 26.70 和受原生支持的客户端，保留 `dualTransport.enabled=false`，将 `server.properties` 的传输设置为以下值，保存并重启。
 
 ```properties
 transport=nethernet

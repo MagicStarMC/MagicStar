@@ -18,6 +18,10 @@ var probeIdle = flag.Bool("probe-idle", false, "wait for the local server to rel
 var probeProtocol = flag.Int("probe-protocol", 2225, "Bedrock protocol for the local RakNet settings request")
 var probePairs = flag.Bool("probe-pairs", false, "exercise all ordered pairs of local RakNet settings exchanges")
 var probeOnline = flag.Int("probe-online", -1, "expected active BDS players in the local RakNet server list")
+var probeCapacity = flag.Int("probe-capacity", 2, "expected BDS player capacity")
+var probeName = flag.String("probe-name", "", "expected BDS server name")
+var probeWorld = flag.String("probe-world", "", "expected BDS world name")
+var probeMode = flag.String("probe-mode", "", "expected BDS game mode")
 
 // Before compression negotiation the batch has one primary-client packet,
 // ID 143, with the ten-byte body accepted by PreviewStartup.h for P2225.
@@ -68,22 +72,27 @@ func TestLabOnline(t *testing.T) {
 	if !*probeLab || *probeOnline == -1 {
 		t.Skip("requires an isolated server and the expected BDS roster size")
 	}
-	if *probeOnline < 0 || *probeOnline > 2 {
-		t.Fatal("invalid two-player lab roster")
+	if *probeOnline < 0 || *probeCapacity < 1 {
+		t.Fatal("invalid BDS roster")
 	}
 	pong, err := raknet.PingTimeout(labAddress(t), 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fields := bytes.Split(pong, []byte(";"))
-	if len(fields) < 12 || string(fields[1]) != "MagicStar isolated" ||
-		string(fields[4]) != fmt.Sprint(*probeOnline) || string(fields[5]) != "2" {
-		t.Fatalf("expected %d/2 active players in MagicStar isolated", *probeOnline)
+	if len(fields) < 12 || len(fields[1]) == 0 || string(fields[4]) != fmt.Sprint(*probeOnline) ||
+		string(fields[5]) != fmt.Sprint(*probeCapacity) {
+		t.Fatalf("expected %d/%d active BDS players", *probeOnline, *probeCapacity)
+	}
+	for index, want := range map[int]string{1: *probeName, 7: *probeWorld, 8: *probeMode, 9: "1"} {
+		if want != "" && string(fields[index]) != want {
+			t.Fatalf("RakNet list field %d differs from BDS", index)
+		}
 	}
 	if string(fields[10]) != fmt.Sprint(*probePort) || string(fields[11]) != fmt.Sprint(*probePort) {
 		t.Fatal("RakNet discovery advertised another port")
 	}
-	t.Logf("RakNet server list reports %d/2 players", *probeOnline)
+	t.Logf("RakNet server list reports %d/%d players", *probeOnline, *probeCapacity)
 }
 
 func TestLabSettings(t *testing.T) {

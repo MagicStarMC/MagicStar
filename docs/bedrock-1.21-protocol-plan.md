@@ -115,9 +115,23 @@ The development DLL passed four separate runs with strict packet decoding:
 
 These are protocol tests. The 1.21.131 retail UI and mouse input still need an in-game check on the updated build.
 
-### 818, 819 and 898 item registry
+### Enchantment options and selections
 
-These clients receive the item registry after login. The same 2,080 vanilla entries can appear in two different orders on 26.60.6. For the second known packet, the adapter reorders the original record views and verifies the whole reconstructed packet against the original SHA-256 before converting it. The two input orders produced byte-identical output for each target, with 1,804 entries for 818, 1,805 for 819 and 1,895 for 898. Changed components and unrecognized packets still fail the pin check.
+The 16 pinned stable 1.21 codecs and 924/944 (gophertunnel v1.54.0/v1.55.0) read the cost in packet 146 as VarUInt32. The 2225 sender uses one byte. All targets preserve the LE32 slot, three groups of byte pairs, display string and VarUInt32 recipe network ID. Stable clients before 898 support the mace enchantments through Breach (40). 898 and later include Lunge (41). See the [1.21.130 stable release](https://www.minecraft.net/en-us/article/minecraft-1-21-130-bedrock-changelog) and [Bedrock numeric enchantment table](https://minecraft.wiki/w/Bedrock_Edition_data_values#Enchantment_IDs). An unsupported enchantment rejects the complete option list. The server still owns the recipe and the resulting inventory transaction.
+
+The independent codecs decoded and re-encoded the projected empty, single and three-option bodies, plus three CraftRecipe selections per target. The 2225 codec also consumed the source and converted requests. This checks wire identity and complete consumption, not the retail UI.
+
+### Legacy item registry order
+
+The same 2,080 vanilla entries can appear in two known 113,566-byte orders on 26.60.6. Before applying any target-specific mapping, the adapter validates the input digest, reorders the alternate packet's original record views and verifies the whole reconstructed packet against the canonical SHA-256. This covers both embedded StartGame tables and the separate inventory registry. Both inputs produced byte-identical outputs per target on all 16 stable 1.21 protocols and 924/944. Examples include 1,804 entries for 818, 1,805 for 819, 1,878 for 860, 1,895 for 898 and 924, and 1,896 for 944. Equal counts do not imply equal wire bodies across targets.
+
+For a local replay, use the two raw bodies without packet IDs. Keep them outside version control. The checker compares raw records, both output bodies, signed forward/reverse ID lookups, embedded tables and failed conversions with an existing binding.
+
+```powershell
+clang++ -std=c++20 -O2 -DNOMINMAX -Isrc -fconstexpr-steps=20000000 tools/protocol_codegen/CheckLegacyRegistry.cpp -o build/CheckLegacyRegistry.exe
+if ($LASTEXITCODE) { throw "Registry checker build failed" }
+./build/CheckLegacyRegistry.exe $original $alternate
+```
 
 To reproduce the order table, compile `tools/generate_p819_native_registry_order.cpp` with C++20, the `src` include directory and Windows CNG. Run it with the two raw item-registry bodies in the order recorded in `P819NativeRegistryOrder.h`. It checks all names, IDs and raw records before emitting the header.
 
