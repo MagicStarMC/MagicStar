@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/Runtime/IngressConnections.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 
 #include <memory>
 #include <string_view>
@@ -9,6 +10,12 @@
 class BatchedNetworkPeer;
 
 namespace magicstar::native {
+
+// BDS still checks the signed Login request. This projection only gives its
+// legacy Windows platform compatibility check the modern desktop enum.
+[[nodiscard]] constexpr bool SupportsLegacyLoginUwp(int protocol) noexcept {
+    return P120ReadinessBit(protocol) != 0 || packet_adapters::SupportsP121Uwp(protocol);
+}
 
 // The pinned reader borrows the exact frame returned by the peer, with the
 // packet header already consumed. Never copy or dereference a saved buffer.
@@ -27,7 +34,7 @@ public:
 
     void prepare(std::string_view frame, std::size_t offset, IngressSelection<Peer> const& route) {
         clear();
-        if (!packet_adapters::SupportsP121Uwp(route.protocol)) return;
+        if (!SupportsLegacyLoginUwp(route.protocol)) return;
         route_ = {route.protocol, route.sequence, {}, route.connection_identity};
         peer_ = route.peer;
         size_ = frame.size();
@@ -64,7 +71,7 @@ public:
     ~LoginPlatformScope() { active_ = previous_; }
 
     [[nodiscard]] static bool translatesUwp(void const* request) noexcept {
-        return active_ && packet_adapters::SupportsP121Uwp(active_->protocol_) &&
+        return active_ && SupportsLegacyLoginUwp(active_->protocol_) &&
                (!active_->request_ || active_->request_ == request);
     }
 };

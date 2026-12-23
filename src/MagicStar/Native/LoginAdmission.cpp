@@ -1,4 +1,7 @@
 #include "MagicStar/MagicStar.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "MagicStar/Native/ManagedRakLab.h"
+#endif
 
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Runtime/MixedNativeLane.h"
@@ -31,17 +34,10 @@ constexpr bool kMixedNativeLanes = false;
 
 [[nodiscard]] std::shared_ptr<BatchedNetworkPeer> RetainNativeBootstrapPeer(
     NetworkSystem& network, NetworkIdentifier const& source, int protocol) {
-#if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
-    if (RequiredMixedNativeLane(protocol)) {
-        // Native owns the raw table entry; retain only its shared peer while
-        // under this lock. Do not call admission, native handlers or sends here.
-        std::scoped_lock lock(*network.mConnectionsMutex);
-        const auto* connection = network.getConnectionFromId(source);
-        return connection ? connection->mBatchedPeer.lock() : nullptr;
-    }
-#else
     (void)protocol;
-#endif
+    // Native owns the raw table entry. Retain only its shared peer while the
+    // connection table is locked, then release the lock before admission.
+    std::scoped_lock lock(*network.mConnectionsMutex);
     const auto* connection = network.getConnectionFromId(source);
     return connection ? connection->mBatchedPeer.lock() : nullptr;
 }
@@ -95,6 +91,10 @@ RequestDisposition MagicStar::processRequest(
   }
 
   // A mismatched route cannot even become a passive witness in the ledger.
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+  if (P120ReadinessBit(protocol) && !lab::hasActiveListener())
+    return RequestDisposition::NativeVersionReject;
+#endif
   if (!AllowsMixedNativeLane(kMixedNativeLanes, protocol, ObserveNativeLane(source.mType),
                               header.senderSubId == SubClientId::PrimaryClient)) {
     return RequestDisposition::NativeVersionReject;

@@ -59,7 +59,7 @@ void native::closeConnection(
         IngressSelection<BatchedNetworkPeer> const& selection;
         ~FinishClose() { if (selection.peer) plugin.FinishNativeClose(selection); }
     } finish{plugin, closing};
-    if (closing.peer && packet_adapters::IsP1219xProtocol(closing.protocol)) {
+    if (closing.peer && (P120ReadinessBit(closing.protocol) || packet_adapters::IsP1219xProtocol(closing.protocol))) {
         try {
             plugin.getSelf().getLogger().info(
                 "MagicStar latest_login stage=connection_closed sequence={} protocol={} reason={}",
@@ -109,6 +109,7 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
                     record->p975_recipes.close();
                     record->p944_recipes.close();
                     record->p2193_recipes.close();
+                    record->p671_recipes.close();
                     (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
                     return closing;
                 }
@@ -157,6 +158,7 @@ void MagicStar::MarkLatestClosing(IngressRecord& record,
   record.p2168_p2259_recipes.close();
   record.p975_recipes.close();
   record.p944_recipes.close();
+  record.p671_recipes.close();
   record.p2193_recipes.close();
 }
 

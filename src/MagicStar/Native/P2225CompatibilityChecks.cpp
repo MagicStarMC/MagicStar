@@ -7,7 +7,7 @@
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
 #include "MagicStar/PacketAdapters/P1001/P1001ItemStackRequest.h"
-#include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
+#include "MagicStar/PacketAdapters/Common/LegacyInitialLoading.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ActorData.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddActor.h"
 #include "MagicStar/PacketAdapters/P2225/P2225AddItemActor.h"

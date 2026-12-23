@@ -292,9 +292,9 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         if (closingWindow && !body.empty() && static_cast<std::uint8_t>(body.front()) == closingWindow->id())
             record->p944_window.reset();
     }
-    if (P121NeedsInitialLoadingEnd(selected.protocol)) {
-        if (id == 113) record->p121_initial_loading.confirmInitialization();
-        if (id == 45) record->p121_initial_loading.confirmRespawn();
+    if (NeedsLegacyInitialLoadingEnd(selected.protocol)) {
+        if (id == 113) record->initialLoading.confirmInitialization();
+        if (id == 45) record->initialLoading.confirmRespawn();
     }
     if (!preserve) frame.swap(converted);
     return Status::HasData;

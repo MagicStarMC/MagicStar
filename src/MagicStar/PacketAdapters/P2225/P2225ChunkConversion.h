@@ -260,6 +260,17 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
   if (!cursor.Valid() || header.count > cursor.Remaining() / 10)
     return finish(Status::Malformed, P2225ChunkFailure::Malformed);
   constexpr bool legacyEnvelope = std::is_base_of_v<P1001ChunkTarget, Target>;
+  constexpr bool targetChecksStorage = requires(const P2225SubChunkEntryView& entry,
+                                                const NetworkSubChunkView* storage) {
+    Target::RejectionReasons(entry, storage);
+  };
+  constexpr bool targetReviewsTail = requires(const P2225SubChunkHeaderView& header,
+                                               const P2225SubChunkEntryView& entry,
+                                               const NetworkSubChunkView& storage,
+                                               std::string_view tail) {
+    Target::ProjectReviewedTail(header, entry, storage, tail);
+  };
+  static_assert(!targetReviewsTail || targetChecksStorage);
   const auto centerY = legacyEnvelope
       ? std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4))) : 0;
   bool mismatchedY = false;
@@ -275,12 +286,39 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
     auto payload = entry->payload.value_or(std::string_view{});
     const auto sourcePayloadSize = payload.size();
     details.payloadBytes = sourcePayloadSize;
-    reasons |= Target::RejectionReasons(*entry);
+    if constexpr (!targetChecksStorage)
+      reasons |= Target::RejectionReasons(*entry);
+    const bool hasStorage = entry->result == 1 && entry->payload.has_value();
+    // Old strict targets check the storage extent (and sometimes section Y).
+    // Use the same validated view for those checks and the palette rewrite:
+    // a second read would revalidate the same packed indices and palette.
+    const auto view = hasStorage ? NetworkSubChunkView::readPrefix(payload) : std::nullopt;
+    std::optional<std::string> reviewedTail;
+    if constexpr (targetReviewsTail) {
+      if (view && view->consumedBytes() < payload.size()) {
+        const auto sourceTail = payload.substr(view->consumedBytes());
+        reviewedTail = Target::ProjectReviewedTail(header, *entry, *view, sourceTail);
+        // A verified projection retains the real entity. An empty result
+        // cannot convert an otherwise unsupported tail into no entity.
+        if (reviewedTail && (reviewedTail->empty() || reviewedTail->size() > sourceTail.size()))
+          reviewedTail.reset();
+      }
+    }
+    if constexpr (targetChecksStorage) {
+      if (reviewedTail) {
+        // The target's existing no-opaque-tail rule still applies unless
+        // the entire original tail was verified and has a replacement.
+        auto storageOnly = *entry;
+        storageOnly.payload = payload.substr(0, view->consumedBytes());
+        reasons |= Target::RejectionReasons(storageOnly, &*view);
+      } else {
+        reasons |= Target::RejectionReasons(*entry, view ? &*view : nullptr);
+      }
+    }
     if (!entry->payload && entry->result == 1) reasons |= 4U;
     if (entry->blob) reasons |= 32U;
     std::string mapped_payload;
-    if (entry->result == 1 && entry->payload) {
-      auto view = NetworkSubChunkView::readPrefix(payload);
+    if (hasStorage) {
       if (!view) return finish(Status::Malformed, P2225ChunkFailure::Malformed);
       if constexpr (legacyEnvelope) {
         // The legacy reader also checks the envelope's coordinate against
@@ -298,6 +336,17 @@ P2225ChunkConversionStatus ConvertSubChunk(std::string_view body,
                       Target::HasSource(details.rewrite.sourceId)
                           ? P2225ChunkFailure::UnrepresentableTarget
                           : P2225ChunkFailure::MissingSource);
+      }
+      if constexpr (targetReviewsTail) {
+        if (reviewedTail) {
+          // The palette writer preserved the original tail byte-for-byte.
+          // Replace only that exact suffix, never the packed block prefix.
+          const auto sourceTail = payload.substr(view->consumedBytes());
+          if (!mapped_payload.ends_with(sourceTail))
+            return finish(Status::Malformed, P2225ChunkFailure::Malformed);
+          mapped_payload.resize(mapped_payload.size() - sourceTail.size());
+          mapped_payload.append(*reviewedTail); // Cannot grow beyond the checked budget.
+        }
       }
       payload = mapped_payload;
     }

@@ -3,7 +3,7 @@
 #include "MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h"
 #include "MagicStar/PacketAdapters/P121/P121ActorDirectory.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
-#include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
+#include "MagicStar/PacketAdapters/Common/LegacyInitialLoading.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/Common/StartGameSnapshot.h"
 #include "MagicStar/PacketAdapters/P1001/P1001Ingress.h"
@@ -682,10 +682,10 @@ void runP121CodecTests() {
                     (protocol <= 686 ? Route::Discard : Route::AnnouncedPlayer) &&
                 ClassifyP121ClientPacket(protocol, 31) == Route::World,
                 "1.21 controls must not depend on a fully bound player or loosen gameplay");
-        require(P121NeedsInitialLoadingEnd(protocol) == (protocol <= 686),
+        require(NeedsLegacyInitialLoadingEnd(protocol) == (protocol <= 686),
                 "native loading completion crossed the old client boundary");
     }
-    P121InitialLoading loading;
+    LegacyInitialLoading loading;
     for (const auto protocol : {924, 944, 975}) {
         using Route = P975ClientRoute;
         require(ClassifyP975ClientPacket(protocol, 5) == Route::Bootstrap &&
@@ -719,7 +719,7 @@ void runP121CodecTests() {
     loading.finish();
     loading.confirmRespawn();
     loading.confirmInitialization();
-    require(!loading.pendingEnd() && !P121InitialLoading{}.pendingEnd(),
+    require(!loading.pendingEnd() && !LegacyInitialLoading{}.pendingEnd(),
             "initial completion must be at most once per connection");
     const auto spawnInNether = hex("02") + std::string(12, '\0') + hex("01");
     std::string dimension;

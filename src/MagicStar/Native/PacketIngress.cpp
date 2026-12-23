@@ -4,10 +4,22 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/PacketAdapters/P120/P618ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P120/P622ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P120/P630ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P120/P649ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P120/P120OlderChat.h"
+#    include "MagicStar/PacketAdapters/P120/P120Pre662Movement.h"
+#    include "MagicStar/PacketAdapters/P120/P662ChunkDelivery.h"
+#    include "MagicStar/PacketAdapters/P120/P662Movement.h"
+#    include "MagicStar/PacketAdapters/P120/P671Chat.h"
+#    include "MagicStar/PacketAdapters/P120/P671Movement.h"
+#    include "MagicStar/PacketAdapters/P120/P671PostPackControl.h"
 #    include "MagicStar/Native/P121WindowsLogin.h"
 #    include "MagicStar/Native/P1219xLoginShape.h"
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
+#    include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #    include "MagicStar/PacketAdapters/P2259/P2259Routes.h"
 #    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -221,6 +233,321 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       }
       lock.unlock();
       RejectLatestIngressSelection(captured);
+      return DataStatus::BrokenData;
+    }
+    if (P120ReadinessBit(record.protocol) && header) {
+      const auto id = *header & 0x3ffU;
+      if (id == 1 || id == 193) {
+        lock.unlock();
+        RejectLatestIngressSelection(captured);
+        return DataStatus::BrokenData;
+      }
+      if (id == 45) {
+        if (*header != id || FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record ||
+            !HasP120InitialRespawnWorldLocked(record) ||
+            !packet_adapters::AcceptP120InitialRespawn(record.initialLoading, frame, record.startGameRuntimeId))
+          return DataStatus::NoData;
+        return DataStatus::HasData;
+      }
+      if (id == 5) {
+        if (*header != id || FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record ||
+            !mSessions.acceptsConnectionControl(record.identity.ownerKey, record.identity.connectionToken, record.protocol))
+          return DataStatus::NoData;
+        std::string body;
+        if (!packet_adapters::ConvertLegacyDisconnectToP2225(record.protocol, std::string_view(frame).substr(offset), body))
+          return DataStatus::NoData;
+        frame.replace(offset, std::string::npos, body);
+        return DataStatus::HasData;
+      }
+    }
+    const auto pre671PlainChat = [&](IngressRecord& current) -> std::optional<DataStatus> {
+      using namespace packet_adapters;
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::Text) == kP120OlderChatPacketId);
+      if (!header || (*header & 0x3ffU) != kP120OlderChatPacketId) return std::nullopt;
+      if (*header != kP120OlderChatPacketId || frame.size() > kP120OlderChatFrameBudget ||
+          !HasP120OlderNativeChatWorldLocked(current) || !current.p120OlderChatIdentity) return DataStatus::NoData;
+      const auto now = std::chrono::steady_clock::now();
+      if (now < current.p120OlderNextChat) return DataStatus::NoData;
+      current.p120OlderNextChat = now + std::chrono::milliseconds(500);
+      std::string projected;
+      if (!ProjectP120OlderChatToP2225(current.protocol, frame, *current.p120OlderChatIdentity, projected))
+        return DataStatus::NoData;
+      frame.swap(projected);
+      return DataStatus::HasData; // Normal BDS chat routing, permissions and native filters.
+    };
+    const auto pre662Movement = [&](IngressRecord& current) -> std::optional<DataStatus> {
+      using namespace packet_adapters;
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::PlayerAuthInputPacket) ==
+                    kP120Pre662MovementInputPacketId);
+      if (!header || (*header & 0x3ffU) != kP120Pre662MovementInputPacketId) return std::nullopt;
+      if (*header != kP120Pre662MovementInputPacketId || frame.size() > kP120Pre662MovementFrameBudget ||
+          !HasP120Pre662NativeMovementLocked(current) ||
+          !current.p120Pre662MovementBudget.take(std::chrono::steady_clock::now())) return DataStatus::NoData;
+      std::string movement;
+      if (ProjectP120Pre662OrdinaryMovementToP2225(static_cast<std::uint32_t>(current.protocol), frame, movement) !=
+          PlayerAuthInputConversionStatus::Converted) return DataStatus::NoData;
+      frame.swap(movement);
+      return DataStatus::HasData; // Original BDS movement and native anti-cheat.
+    };
+    const auto pre662AcknowledgeSpawn = [&](IngressRecord& current) {
+      auto& stage = current.p120Pre662Spawn;
+      if (!packet_adapters::IsP120Pre662InitialisedFrame(static_cast<std::uint32_t>(current.protocol), frame,
+          current.startGameRuntimeId, stage.spawnSubmitted(), stage.acknowledgementForwarded()) ||
+          !stage.forwardClientAcknowledgement()) return false;
+      current.initialLoading.confirmInitialization();
+      return true;
+    };
+    if (UsesP618Or622Bootstrap(record.protocol)) {
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      auto* current = FindP618Or622PackRecordLocked(selected);
+      if (current != &record || !header) return DataStatus::NoData;
+      if (current->p120ShortReadOnlyTerrain.enabled() && !current->p120ShortReadOnlyTerrain.acceptsIngress(*header))
+        return DataStatus::NoData;
+      if (const auto chat = pre671PlainChat(*current)) return *chat;
+      if (const auto movement = pre662Movement(*current)) return *movement;
+
+      const bool p618 = UsesP618Bootstrap(record.protocol);
+      if (p618 ? current->p618ResourcePacks.acceptClientHandshakeReply(frame)
+               : current->p622ResourcePacks.acceptClientHandshakeReply(frame))
+        return DataStatus::HasData; // Exact encrypted #4; BDS still owns authentication.
+      std::string projected;
+      if (p618 ? current->p618ResourcePacks.forwardClientReply(frame, projected)
+               : current->p622ResourcePacks.forwardClientReply(frame, projected)) {
+        frame.swap(projected);
+        return DataStatus::HasData; // Only the verified empty packs and uncached profile.
+      }
+      if (HasP618Or622AuthenticatedWorldLocked(*current)) {
+        if (*header == 113U && pre662AcknowledgeSpawn(*current))
+          return DataStatus::HasData; // Genuine exact old ack; BDS still runs its initializer.
+        using namespace packet_adapters;
+        if (p618 ? IsP618PrimaryChunkRadiusRequest(frame) : IsP622PrimaryChunkRadiusRequest(frame))
+          return DataStatus::HasData; // Exact old/native #69; BDS owns radius limits.
+        using Phase = IngressRecord::P618Or622DirectoryPhase;
+        const auto requestId = p618 ? kP618SubChunkRequestPacketId : kP622SubChunkRequestPacketId;
+        if (*header == requestId && current->p618Or622RequestColumnSubmitted &&
+            current->p618Or622ActorDirectory == Phase::Submitted &&
+            current->p618Or622BiomeDirectory == Phase::Submitted &&
+            (p618 ? ProjectP618SubChunkRequestToP2225(frame, projected)
+                  : ProjectP622SubChunkRequestToP2225(frame, projected))) {
+          current->p618Or622SubChunkRequestForwarded = true;
+          current->p120Pre662Spawn.subChunkRequestForwarded();
+          frame.swap(projected);
+          return DataStatus::HasData; // Original BDS still checks the live level and bounds.
+        }
+      }
+      // No inventory writes or generic fallback.
+      const auto id = *header & 0x3ffU;
+      if (id != 4 && id != 8 && id != 129) return DataStatus::NoData;
+      lock.unlock();
+      RejectLatestIngressSelection(selected);
+      return DataStatus::BrokenData;
+    }
+    if (UsesP630Bootstrap(record.protocol)) {
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      auto* current = FindP630PackRecordLocked(selected);
+      if (current != &record || !header) return DataStatus::NoData;
+      if (current->p120ShortReadOnlyTerrain.enabled() && !current->p120ShortReadOnlyTerrain.acceptsIngress(*header))
+        return DataStatus::NoData;
+      if (const auto chat = pre671PlainChat(*current)) return *chat;
+      if (const auto movement = pre662Movement(*current)) return *movement;
+
+      if (current->p630ResourcePacks.acceptClientHandshakeReply(frame))
+        return DataStatus::HasData; // Real unchanged encrypted #4; BDS owns verification.
+      std::string projected;
+      if (current->p630ResourcePacks.forwardClientReply(frame, projected)) {
+        frame.swap(projected);
+        return DataStatus::HasData;
+      }
+      if (HasP630AuthenticatedWorldLocked(*current)) {
+        if (*header == 113U && pre662AcknowledgeSpawn(*current))
+          return DataStatus::HasData; // Genuine exact old ack; BDS still runs its initializer.
+        if (packet_adapters::InspectP671PostPackControl(frame, current->startGameRuntimeId, false, false) ==
+            packet_adapters::P671PostPackControl::Radius)
+          return DataStatus::HasData; // Exact 630 signed radius and raw U8 cap.
+        if (*header == packet_adapters::kP630SubChunkRequestPacketId && current->p630RequestColumnSubmitted &&
+            packet_adapters::ProjectP630SubChunkRequestToP2225(frame, projected)) {
+          current->p630SubChunkRequestForwarded = true;
+          current->p120Pre662Spawn.subChunkRequestForwarded();
+          frame.swap(projected);
+          return DataStatus::HasData; // BDS still owns range checks and the actual reply.
+        }
+      }
+      const auto id = *header & 0x3ffU;
+      if (id != 4 && id != 8 && id != 129) return DataStatus::NoData;
+      lock.unlock();
+      RejectLatestIngressSelection(selected);
+      return DataStatus::BrokenData;
+    }
+    if (UsesP649Bootstrap(record.protocol)) {
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      auto* current = FindP649PackRecordLocked(selected);
+      if (current != &record || !header) return DataStatus::NoData;
+      if (current->p649ReadOnlyTerrain.enabled() &&
+          (!current->p649ReadOnlyTerrain.acceptsIngress(*header) || *header == 144U)) return DataStatus::NoData;
+      if (const auto chat = pre671PlainChat(*current)) return *chat;
+
+      if (current->p649ResourcePacks.acceptClientHandshakeReply(frame)) {
+        return DataStatus::HasData; // Exact, unchanged #4 for the native verifier.
+      }
+      std::string projected;
+      if (current->p649ResourcePacks.forwardClientReply(frame, projected)) {
+        frame.swap(projected);
+        return DataStatus::HasData;
+      }
+      if (HasP649AuthenticatedWorldLocked(*current)) {
+        if (*header == 113U && pre662AcknowledgeSpawn(*current))
+          return DataStatus::HasData; // Genuine exact old ack; BDS still runs its initializer.
+        const auto control = packet_adapters::InspectP671PostPackControl(
+            frame, current->startGameRuntimeId, false, false);
+        if (control == packet_adapters::P671PostPackControl::Radius)
+          return DataStatus::HasData; // Exact 649 #69; BDS still owns radius limits.
+        if (*header == packet_adapters::kP649SubChunkRequestPacketId && current->p649LevelChunkSubmitted &&
+            packet_adapters::ProjectP649SubChunkRequestToP2225(frame, projected)) {
+          current->p120Pre662Spawn.subChunkRequestForwarded();
+          frame.swap(projected);
+          return DataStatus::HasData;
+        }
+      }
+      // No ordinary movement until the 649 correction format is independently resolved.
+      const auto id = *header & 0x3ffU;
+      if (id != 4 && id != 8 && id != 129) return DataStatus::NoData;
+      lock.unlock();
+      RejectLatestIngressSelection(selected);
+      return DataStatus::BrokenData;
+    }
+    if (UsesP662Bootstrap(record.protocol)) {
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      auto* current = FindP662PackRecordLocked(selected);
+      if (current != &record || !header) return DataStatus::NoData;
+      if (current->p662ReadOnlyTerrain.enabled() && !current->p662ReadOnlyTerrain.acceptsIngress(*header))
+        return DataStatus::NoData;
+      if (const auto chat = pre671PlainChat(*current)) return *chat;
+
+      using namespace packet_adapters;
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::PlayerAuthInputPacket) == kP662MovementInputPacketId);
+      if ((*header & 0x3ffU) == kP662MovementInputPacketId) {
+        // Don't buffer early input or forward part of a mixed action.
+        if (*header != kP662MovementInputPacketId || frame.size() > kP662MovementFrameBudget ||
+            !HasP662NativeMovementLocked(*current) ||
+            !current->p662MovementBudget.take(std::chrono::steady_clock::now())) return DataStatus::NoData;
+        std::string movement;
+        if (ProjectP662OrdinaryMovementToP2225(frame, movement) != PlayerAuthInputConversionStatus::Converted)
+          return DataStatus::NoData;
+        frame.swap(movement);
+        return DataStatus::HasData; // BDS still owns movement, world access and anti-cheat.
+      }
+      if (current->p662ResourcePacks.acceptClientHandshakeReply(frame)) {
+        return DataStatus::HasData; // Real #4, unchanged; only BDS authenticates it.
+      }
+      std::string projected;
+      if (current->p662ResourcePacks.forwardClientReply(frame, projected)) {
+        frame.swap(projected);
+        return DataStatus::HasData;
+      }
+      if (HasP662AuthenticatedWorldLocked(*current)) {
+        auto& phase = current->p662Bootstrap;
+        if (const auto control = packet_adapters::InspectP671PostPackControl(
+              frame, current->startGameRuntimeId, phase.spawnForwarded, phase.localInitialisationForwarded)) {
+          // Pinned 662 #69 (ZigZag32 and raw U8) and #113 (VarUInt64) match.
+          if (*control == packet_adapters::P671PostPackControl::Initialised) {
+            phase.localInitialisationForwarded = true;
+            current->initialLoading.confirmInitialization();
+          }
+          return DataStatus::HasData;
+        }
+        if (*header == packet_adapters::kP662SubChunkRequestPacketId && phase.levelChunkForwarded &&
+            packet_adapters::ProjectP662SubChunkRequestToP2225(frame, projected)) {
+          // This is only a preview phase witness after the matching
+          // request-mode #58 submission, not a receipt or a spawn shortcut.
+          if (current->p662ReadOnlyTerrain.enabled()) {
+            packet_adapters::detail::ChunkCursor request(frame);
+            if (request.Var32() == 175 && request.Signed32() == 0 && request.Valid())
+              current->p120Pre662Spawn.subChunkRequestForwarded();
+          }
+          frame.swap(projected);
+          return DataStatus::HasData;
+        }
+      }
+      // No other gameplay or inventory writes. A malformed/out-of-order
+      // handshake is terminal to this peer.
+      const auto id = *header & 0x3ffU;
+      if (id != 4 && id != 8 && id != 129) return DataStatus::NoData;
+      lock.unlock();
+      RejectLatestIngressSelection(selected);
+      return DataStatus::BrokenData;
+    }
+    if (record.protocol == 671) {
+      auto selected = captured;
+      selected.disposition = LatestStartGameDisposition::Convert;
+      auto* current = FindP671PackRecordLocked(selected);
+      if (current != &record) return DataStatus::NoData;
+      if (current->p671ReadOnlyTerrain.enabled() &&
+          (!header || !current->p671ReadOnlyTerrain.acceptsIngress(*header))) return DataStatus::NoData;
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::Text) == packet_adapters::kP671ChatPacketId);
+      if (header && (*header & 0x3ffU) == packet_adapters::kP671ChatPacketId) {
+        if (*header != packet_adapters::kP671ChatPacketId || !HasP671NativeMovementLocked(*current) ||
+            !current->p671ChatIdentity) return DataStatus::NoData;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < current->p671NextChat) return DataStatus::NoData;
+        current->p671NextChat = now + std::chrono::milliseconds(500);
+        std::string message;
+        if (!packet_adapters::ProjectP671SelfChatToP2225(frame, *current->p671ChatIdentity, message))
+          return DataStatus::NoData;
+        frame.swap(message);
+        return DataStatus::HasData; // BDS still handles native chat, filters and permissions.
+      }
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::PlayerAuthInputPacket) ==
+                    packet_adapters::kP671MovementInputPacketId);
+      if (header && (*header & 0x3ffU) == packet_adapters::kP671MovementInputPacketId) {
+        // Old clients may start sending inputs before they are initialized.
+        // Do not queue or replay them, and do not strip the unsupported
+        // capabilities of a mixed movement/action packet to make it pass.
+        if (*header != packet_adapters::kP671MovementInputPacketId ||
+            frame.size() > packet_adapters::kP671MovementFrameBudget ||
+            !HasP671NativeMovementLocked(*current) ||
+            !current->p671MovementBudget.take(std::chrono::steady_clock::now())) return DataStatus::NoData;
+        std::string movement;
+        if (packet_adapters::ProjectP671OrdinaryMovementToP2225(frame, movement) !=
+            packet_adapters::PlayerAuthInputConversionStatus::Converted) return DataStatus::NoData;
+        frame.swap(movement);
+        return DataStatus::HasData; // Original native movement handler and anti-cheat still run.
+      }
+      static_assert(static_cast<std::uint32_t>(MinecraftPacketIds::ClientToServerHandshake) == 4);
+      if (current->p671ResourcePacks.acceptClientHandshakeReply(frame))
+        return DataStatus::HasData; // Preserve the genuine no-body reply for native verification.
+      std::string projected;
+      if (current->p671ResourcePacks.forwardClientReply(frame, projected)) {
+        frame.swap(projected);
+        return DataStatus::HasData; // BDS still decides the outcome of the genuine reply.
+      }
+      if (HasP671AuthenticatedWorldLocked(*current)) {
+        if (const auto control = packet_adapters::InspectP671PostPackControl(
+              frame, current->startGameRuntimeId,
+              current->p671PlayerSpawnSent, current->p671InitialisedForwarded)) {
+          if (*control == packet_adapters::P671PostPackControl::Initialised) {
+            current->p671InitialisedForwarded = true;
+            current->initialLoading.confirmInitialization();
+          }
+          return DataStatus::HasData; // Exact old #69/#113 body; retain the client's frame.
+        }
+        if (header == 175 && current->p671LevelChunkSent &&
+            packet_adapters::ProjectP671SubChunkRequestToP2225(frame, projected)) {
+          if (current->p671ReadOnlyTerrain.enabled() &&
+              (current->p671ExplicitRenderPrimaryPreview || current->p671ExactWaterOverlayPreview)) {
+            packet_adapters::detail::ChunkCursor request(frame);
+            if (request.Var32() == 175 && request.Signed32() == 0 && request.Valid())
+              current->p671TerrainWitness.subChunkRequestForwarded();
+          }
+          frame.swap(projected);
+          return DataStatus::HasData;
+        }
+      }
+      lock.unlock();
+      RejectLatestIngressSelection(selected);
       return DataStatus::BrokenData;
     }
     if (record.protocol == 2259) {

@@ -129,6 +129,18 @@ func pendingGUID(t *testing.T, e *endpoint, guid uint64) (*peer, *testConn) {
 
 func TestProtocolSet(t *testing.T) {
 	all := supportedProtocols[:]
+	lab := append([]uint16{622, 630, 649, 662, 671}, all...)
+	for _, protocol := range experimental120 {
+		request := bytes.Clone(settings)
+		binary.BigEndian.PutUint32(request[4:], uint32(protocol))
+		if !validProtocols(2193, lab) || !acceptsSettings(request, lab) || acceptsSettings(request, all) ||
+			validProtocols(protocol, lab) || validProtocols(2225, []uint16{2225, protocol, protocol}) {
+			t.Fatalf("%d must be explicitly selected and never advertised", protocol)
+		}
+	}
+	if validProtocols(2225, []uint16{2225, 618}) {
+		t.Fatal("unexpected 1.20.30 admission")
+	}
 	if !validProtocols(2193, all) || !validProtocols(2225, all) || validProtocols(819, all) ||
 		validProtocols(2193, []uint16{2225}) || validProtocols(2193, []uint16{2193}) ||
 		validProtocols(2225, []uint16{2225, 2259}) || validProtocols(2225, []uint16{2225, 2225}) {

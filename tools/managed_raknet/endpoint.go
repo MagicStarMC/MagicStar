@@ -65,13 +65,21 @@ func (e *endpoint) start(port, protocol uint16) uint64 {
 	return e.startProtocols("127.0.0.1", port, protocol, []uint16{2225, protocol})
 }
 
+var experimental120 = [...]uint16{622, 630, 649, 662, 671}
+
+const maxListenerProtocols = len(supportedProtocols) + len(experimental120)
+
+func isExperimental120(protocol uint16) bool {
+	return slices.Contains(experimental120[:], protocol)
+}
+
 func validProtocols(advertised uint16, protocols []uint16) bool {
-	if (advertised != 2193 && advertised != 2225) || len(protocols) > len(supportedProtocols) ||
+	if (advertised != 2193 && advertised != 2225) || len(protocols) > maxListenerProtocols ||
 		!slices.Contains(protocols, 2225) || !slices.Contains(protocols, advertised) {
 		return false
 	}
 	for i, protocol := range protocols {
-		if !slices.Contains(supportedProtocols[:], protocol) || slices.Contains(protocols[:i], protocol) {
+		if (!isExperimental120(protocol) && !slices.Contains(supportedProtocols[:], protocol)) || slices.Contains(protocols[:i], protocol) {
 			return false
 		}
 	}
@@ -91,7 +99,8 @@ func validClientIPv4(ip net.IP) bool {
 }
 
 func (e *endpoint) startProtocols(host string, port, protocol uint16, protocols []uint16) uint64 {
-	if !validBindAddress(host) || !validProtocols(protocol, protocols) {
+	if !validBindAddress(host) || !validProtocols(protocol, protocols) ||
+		(host != "127.0.0.1" && slices.ContainsFunc(protocols, isExperimental120)) {
 		return 0
 	}
 	e.Lock()

@@ -1,3 +1,4 @@
+#    include "MagicStar/PacketAdapters/P120/P120OlderChat.h"
 #include "MagicStar/MagicStar.h"
 #include "MagicStar/Native/DiagnosticEnvironment.h"
 #if MAGICSTAR_MANAGED_RAKNET_LAB
@@ -334,6 +335,12 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
         mLatestLevelThread = std::this_thread::get_id();
         // Retire idle peers without sweeping the ledger for every inbound packet.
         PurgeExpiredIngressLocked();
+        if (mP120BootstrapReady.load(std::memory_order_acquire) && !isStopping()) {
+            mIngressConnections.visitExpiredP120Logins(mSessions, std::chrono::steady_clock::now(),
+                [this](IngressRecord& record, IngressLedger::Selection route) {
+                    MarkLatestClosing(record, LatestConnectionSelection{std::move(route)}, P2168DisconnectRoute::Transport);
+                });
+        }
         disconnects.swap(mP2168Disconnects);
     }
     for (auto& request : disconnects) DisconnectP2168Peer(std::move(request));
@@ -461,6 +468,7 @@ void MagicStar::revokeAdmissionsLocked() noexcept {
     mP975BootstrapReady.store(false, std::memory_order_release);
     mP944BootstrapReady.store(false, std::memory_order_release);
     mP924BootstrapReady.store(false, std::memory_order_release);
+    mP120BootstrapReady.store(0, std::memory_order_release);
     mP121BootstrapReady.store(0, std::memory_order_release);
 #endif
 }
@@ -525,6 +533,8 @@ bool MagicStar::IsLatestLoginProtocolReady(int protocol) const {
 }
 
 bool MagicStar::IsLatestWorldProtocolReady(int protocol) const {
+  if (const auto bit = P120ReadinessBit(protocol))
+    return (mP120BootstrapReady.load(std::memory_order_acquire) & bit) != 0;
   switch (protocol) {
     case 2259:
       return mP2259BootstrapReady.load(std::memory_order_acquire);
@@ -647,14 +657,15 @@ LatestConnectionSelection MagicStar::CaptureLatestIngressSelection(
   captured.connection_identity = record->identity;
   captured.peer = std::move(retained);
   captured.disposition = LatestStartGameDisposition::Reject;
-  if (packet_adapters::P121NeedsInitialLoadingEnd(record->protocol) && record->p121_initial_loading.pendingEnd() &&
-      record->loginState == LatestLoginState::Forwarded && record->startGameForwarded &&
+  if (record->initialLoading.pendingEnd() && packet_adapters::NeedsLegacyInitialLoadingEnd(record->protocol) &&
+      record->loginState == LatestLoginState::Forwarded && record->startGameForwarded && record->startGameRuntimeId &&
+      mIngressConnections.findUnique(captured) == record &&
       record->authenticated_player && record->authenticated_player->runtime_id == record->startGameRuntimeId &&
       mHookLifecycle.load(std::memory_order_acquire) == NativeHookLifecycle::Active &&
       IsLatestWorldProtocolReady(record->protocol) &&
       mSessions.isAuthenticated(record->identity.ownerKey, record->identity.connectionToken, record->protocol)) {
     pendingLoadingEnd = packet_adapters::kP2225InitialLoadingEndFrame;
-    record->p121_initial_loading.finish();
+    record->initialLoading.finish();
   }
   return captured;
 }
@@ -1095,6 +1106,7 @@ void MagicStar::rejectLatestStartGame(
             if (record && record->identity == identity && record->loginState != LatestLoginState::Closing) {
                 IngressLedger::rejectLogin(*record, mSessions);
                 record->p2193_recipes.close();
+                record->p671_recipes.close();
                 matched = true;
             }
         }
@@ -1316,7 +1328,8 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
 #else
         constexpr bool refreshOffhand = false;
 #endif
-        if (!ready() && !refreshOffhand) return;
+        const bool observe120 = mP120BootstrapReady.load(std::memory_order_acquire) != 0;
+        if (!ready() && !refreshOffhand && !observe120) return;
         auto pending = mLatestMovementProbeEnabled.load(std::memory_order_acquire)
             ? mLatestMovementProbe.pending(tick) : std::vector<MovementPositionProbe::Pending>{};
         level.forEachPlayer([&](Player& player) {
@@ -1326,6 +1339,70 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
             if (refreshOffhand && player.getNetworkIdentifier().mType == NetworkIdentifier::Type::NetherNet)
                 refreshP2259Inventory(identity, tick);
 #endif
+            if (observe120) {
+                const auto session = mSessions.lookup(identity.ownerKey);
+                if (session && session->connectionToken == identity.connectionToken &&
+                    session->state == SessionState::Authenticated && P120ReadinessBit(session->protocol)) {
+                    // #113 reaching the native receive queue does not prove BDS
+                    // initialized the player. Only read the native actor on its
+                    // level thread, and bind the result to the same StartGame.
+                    const auto runtime = player.getRuntimeID().rawID;
+                    const auto unique = player.hasUniqueID()
+                        ? std::optional<std::int64_t>{player.getOrCreateUniqueID().rawID} : std::nullopt;
+                    const bool initialized = player.isInWorld() && player.isPlayerInitialized();
+                    std::uint64_t chatSequence = 0;
+                    {
+                        std::scoped_lock lock(mIngressMutex);
+                        const auto match = mIngressConnections.findIdentity(identity);
+                        if (auto* record = match.record;
+                            IsLatestWorldProtocolReady(session->protocol) && record && IngressLedger::retain(match.address, *record) &&
+                            record->protocol == session->protocol && record->loginState == LatestLoginState::Forwarded) {
+                            const bool sameNativePlayer = initialized && unique &&
+                                record->startGameRuntimeId == runtime && record->startGamePlayerUniqueId == unique;
+                            if (sameNativePlayer) record->initialLoading.observeNativeInitialization();
+                            if (UsesP662Bootstrap(record->protocol)) {
+                                auto& phase = record->p662Bootstrap;
+                                phase.nativeInitialized = sameNativePlayer && phase.spawnForwarded &&
+                                    phase.localInitialisationForwarded && HasP662AuthenticatedWorldLocked(*record);
+                            } else if (UsesP618Or622Bootstrap(record->protocol) ||
+                                       UsesP630Bootstrap(record->protocol) || UsesP649Bootstrap(record->protocol)) {
+                                record->p120Pre662Spawn.observeNativeInitialisation(
+                                    sameNativePlayer && HasP120Pre662AuthenticatedWorldLocked(*record));
+                            } else if (record->protocol == 671) {
+                                record->p671NativeInitialized = sameNativePlayer && record->p671PlayerSpawnSent &&
+                                    record->p671InitialisedForwarded && HasP671AuthenticatedWorldLocked(*record);
+                            }
+                            if (sameNativePlayer && !record->p120OlderChatIdentityObserved &&
+                                HasP120OlderNativeChatWorldLocked(*record)) {
+                                record->p120OlderChatIdentityObserved = true;
+                                chatSequence = record->sequence;
+                            }
+                        }
+                    }
+                    // Read just this authenticated Player's native display
+                    // claims on the level thread, not while holding ingress.
+                    if (chatSequence != 0 && !player.isSimulated()) {
+                        const auto& entity = player.getUserEntityIdentifier();
+                        if (entity.mAuthenticationType != PlayerAuthenticationType::Full) return true;
+                        const auto& trust = entity.mTrustedPlayerInfo.get();
+                        auto chat = packet_adapters::MakeP120OlderChatIdentity(trust.XboxLiveName.get(), trust.Xuid.get());
+                        if (!chat) return true;
+                        const auto uuid = player.getUuid().asString();
+                        std::scoped_lock lock(mIngressMutex);
+                        const auto match = mIngressConnections.findIdentity(identity);
+                        if (auto* record = match.record;
+                            IsLatestWorldProtocolReady(session->protocol) && record && IngressLedger::retain(match.address, *record) &&
+                            record->sequence == chatSequence && record->protocol == session->protocol &&
+                            record->loginState == LatestLoginState::Forwarded &&
+                            record->startGameRuntimeId == runtime && record->startGamePlayerUniqueId == unique &&
+                            HasP120OlderNativeChatWorldLocked(*record) &&
+                            record->authenticated_player && record->authenticated_player->uuid == uuid) {
+                            record->p120OlderChatIdentity = std::move(chat);
+                        }
+                    }
+                    return true;
+                }
+            }
             bool hasPending = false;
             for (auto const& sample : pending) {
                 if (sample.ownerKey == identity.ownerKey && sample.connectionToken == identity.connectionToken) {
@@ -3679,6 +3756,7 @@ bool MagicStar::installHooks() {
         mP975BootstrapReady.store(false, std::memory_order_release);
         mP944BootstrapReady.store(false, std::memory_order_release);
         mP924BootstrapReady.store(false, std::memory_order_release);
+        mP120BootstrapReady.store(0, std::memory_order_release);
         mP121BootstrapReady.store(0, std::memory_order_release);
         mLatestMovementProbeEnabled.store(false, std::memory_order_release);
         mLatestMovementProbe.clear();
@@ -3712,6 +3790,7 @@ bool MagicStar::installHooks() {
     bool p975_bootstrap_verified = false;
     bool p944_bootstrap_verified = false;
     bool p924_bootstrap_verified = false;
+    unsigned p120_bootstrap_verified = 0;
     unsigned p121_bootstrap_verified = 0;
 #endif
     try {
@@ -3736,14 +3815,30 @@ bool MagicStar::installHooks() {
         p975_bootstrap_verified = policy.allows(975) && native::validateP2225ToP975Bootstrap(getSelf());
         p944_bootstrap_verified = policy.allows(944) && native::validateP2225ToP944Bootstrap(getSelf());
         p924_bootstrap_verified = policy.allows(924) && native::validateP2225ToP924Bootstrap(getSelf());
+#if MAGICSTAR_MANAGED_RAKNET_LAB && MAGICSTAR_MIXED_NATIVE_LANES
+        const bool all120 = native::DiagnosticRequested("MAGICSTAR_P120_LOOPBACK");
+        if (settings.dualTransportRequested && (all120 || native::DiagnosticRequested("MAGICSTAR_P671_LOOPBACK")) &&
+            !GetEnvironmentVariableA("MAGICSTAR_RAKNET_IPV4", nullptr, 0) && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+            const bool loadingReady = native::validateP2225LoadingEnd(getSelf());
+            for (int protocol : kP120Protocols) {
+                if (!all120 && protocol != 671) continue;
+                const bool verified = loadingReady && native::probeP2225ToP120InitialWorld(getSelf(), protocol);
+                if (verified) p120_bootstrap_verified |= P120ReadinessBit(protocol);
+                logger.info("MagicStar p{}_bootstrap stage={}", protocol, verified ? "verified" : "rejected");
+            }
+        }
+#endif
         if (const auto allowed = policy.allowed121Mask()) {
             p121_bootstrap_verified = native::validateP2225ToP121Bootstrap(getSelf()) & allowed;
         }
-        if ((p121_bootstrap_verified & packet_adapters::kP121UwpProtocols) && !mNativeHooks.installP121WindowsLogin(logger)) {
+        if ((p120_bootstrap_verified || (p121_bootstrap_verified & packet_adapters::kP121UwpProtocols)) &&
+            !mNativeHooks.installLegacyWindowsLogin(logger)) {
+            p120_bootstrap_verified = 0;
             p121_bootstrap_verified &= ~packet_adapters::kP121UwpProtocols;
         }
         if (latest_world_verified || p2168_bootstrap_verified || p2193_bootstrap_verified || p2259_bootstrap_verified ||
-            p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified || p121_bootstrap_verified) {
+            p975_bootstrap_verified || p944_bootstrap_verified || p924_bootstrap_verified || p121_bootstrap_verified ||
+            p120_bootstrap_verified) {
             if (!mNativeHooks.installLegacyLogin(logger) || !mNativeHooks.installLegacyWorld(logger)) return false;
         }
 #endif
@@ -3769,6 +3864,7 @@ bool MagicStar::installHooks() {
         mP975BootstrapReady.store(shared_hooks_ready && p975_bootstrap_verified, std::memory_order_release);
         mP944BootstrapReady.store(shared_hooks_ready && p944_bootstrap_verified, std::memory_order_release);
         mP924BootstrapReady.store(shared_hooks_ready && p924_bootstrap_verified, std::memory_order_release);
+        mP120BootstrapReady.store(shared_hooks_ready ? p120_bootstrap_verified : 0, std::memory_order_release);
         mP121BootstrapReady.store(shared_hooks_ready ? p121_bootstrap_verified : 0, std::memory_order_release);
     }
 #if MAGICSTAR_MANAGED_RAKNET_LAB

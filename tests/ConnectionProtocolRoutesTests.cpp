@@ -1,7 +1,25 @@
 #include "MagicStar/ConnectionProtocolRoutes.h"
+#include "MagicStar/PacketAdapters/Common/LoginFrame.h"
+#include "MagicStar/PacketAdapters/Common/LegacyInitialLoading.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "MagicStar/ProtocolRegistry.h"
+#include "MagicStar/PacketAdapters/P120/P622ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P120/P630ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P120/P649ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P120/P662ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P120/P671ResourcePacks.h"
+#include "MagicStar/PacketAdapters/P120/P120Pre662Movement.h"
+#include "MagicStar/PacketAdapters/P120/P622ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P120/P630ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P120/P649ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P120/P662ChunkDelivery.h"
+#include "MagicStar/PacketAdapters/P120/P671PostPackControl.h"
+#include "MagicStar/PacketAdapters/P120/P671LevelChunk.h"
+#include "MagicStar/PacketAdapters/P120/P671BiomeDefinitions.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/Runtime/MixedNativeLane.h"
+#include "MagicStar/Runtime/P120NativeSpawnStage.h"
+#include "MagicStar/Runtime/P120ReadOnlyTerrainSession.h"
 #include "MagicStar/Runtime/P2193WorldPublication.h"
 
 #include <array>
@@ -30,11 +48,250 @@ struct FixtureIngress {
     LatestLoginState loginState = LatestLoginState::None;
     P2193WorldPublication p2193World{};
     MixedNativeLane lane = MixedNativeLane::Other;
+    packet_adapters::LegacyInitialLoading initialLoading{};
+    std::optional<std::uint64_t> authenticated_player{};
 };
 using FixtureConnections = IngressConnections<FixturePeer, FixtureIngress>;
 
 constexpr std::array kRakProtocols{685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827,
                                    844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2193};
+
+template<class Exchange>
+void checkP120Packs(int protocol, std::string version, std::size_t offerBytes, std::size_t tailBytes) {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    using Lane = MixedNativeLane;
+    ProtocolRegistry registry;
+    require(registry.isKnown(protocol) && !registry.isEnabled(protocol) && !CompatibilityPolicy{}.allows(protocol) &&
+            !UsesP944ItemBinding(protocol) && OwnsLatestIngress(protocol, LatestLoginState::Forwarded) &&
+            AllowsMixedNativeLane(true, protocol, Lane::RakNet, true) &&
+            !AllowsMixedNativeLane(true, protocol, Lane::NetherNet, true) &&
+            !AllowsMixedNativeLane(true, protocol, Lane::RakNet, false), "1.20 requires its own primary RakNet route");
+    Exchange packs;
+    using Kind = P671PackServerPacket;
+    std::string out = "unchanged";
+    const std::string offer(22, '\0'), stack(9, '\0'), success(4, '\0');
+    const auto factoryOffer = std::string(20, '\0') + "\x05" "0.0.0\0"s;
+    auto nonemptyVersion = factoryOffer;
+    nonemptyVersion[21] = '1';
+    auto nonemptyTemplate = factoryOffer;
+    nonemptyTemplate[4] = 1;
+    require(!packs.prepareNativeSend(Kind::LoginSuccess, success, out) &&
+            !packs.acceptClientHandshakeReply("\x04") && !packs.forwardClientReply("\x81\x01\0"s, out) &&
+            !packs.prepareNativeSend(Kind::Info, offer, out) && packs.beginNativeHandshakeSend() &&
+            !packs.beginNativeHandshakeSend() && !packs.prepareNativeSend(Kind::LoginSuccess, success, out) &&
+            !packs.acceptClientHandshakeReply("\x04\0"s) && packs.acceptClientHandshakeReply("\x04") &&
+            !packs.acceptClientHandshakeReply("\x04") && !packs.stackConfirmed() && out == "unchanged",
+            "handshake must not grant login or replay");
+    require(!packs.prepareNativeSend(Kind::LoginSuccess, "\0\0\0\1"s, out) && out == "unchanged" &&
+            packs.prepareNativeSend(Kind::LoginSuccess, success, out) && out == success &&
+            !packs.prepareNativeSend(Kind::LoginSuccess, success, out) &&
+            packs.forwardClientReply("\x81\x01\x01"s, out) && out == "\x81\x01\0"s &&
+            !packs.forwardClientReply("\x81\x01\0"s, out) &&
+            !packs.prepareNativeSend(Kind::Info, "\1"s + offer.substr(1), out) &&
+            !packs.prepareNativeSend(Kind::Info, nonemptyVersion, out) &&
+            !packs.prepareNativeSend(Kind::Info, nonemptyTemplate, out) &&
+            packs.prepareNativeSend(Kind::Info, factoryOffer, out) && out == std::string(offerBytes, '\0') &&
+            !packs.forwardClientReply("\x08\x04\0\0"s, out) &&
+            packs.forwardClientReply("\x08\x03\0\0"s, out) &&
+            packs.prepareNativeSend(Kind::Stack, stack, out) && out == "\0\0\0\x07"s + version + std::string(tailBytes, '\0') &&
+            packs.forwardClientReply("\x08\x04\0\0"s, out) && packs.stackConfirmed() &&
+            !packs.forwardClientReply("\x08\x04\0\0"s, out), "1.20 must acknowledge the genuine vanilla stack once");
+}
+
+void checkP120InitialLoading() {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    const std::string position(12, '\0');
+    const auto ready = position + "\x01\xac\x02"s;
+    const auto reply = "\x2d"s + position + "\x02\xac\x02"s;
+    const auto init = "\x71\xac\x02"s;
+    require(IsP120ServerRespawn(position + "\0\0"s, 300) && IsP120ServerRespawn(ready, 300) &&
+            IsP120ServerRespawn(position + "\1\0"s, 300) && !IsP120ServerRespawn(ready, 301) &&
+            !IsP120ServerRespawn(ready, 0) && !IsP120ServerRespawn(reply.substr(1), 300) &&
+            !IsP120ServerRespawn(ready + 'x', 300), "server respawn must be searching or ready for this actor");
+    LegacyInitialLoading invalid;
+    auto nonFinite = reply;
+    nonFinite[3] = static_cast<char>(0x80);
+    nonFinite[4] = 0x7f;
+    for (const auto& bad : {"\x2d"s + ready, "\x2d"s + position + "\2\0"s, reply + 'x', nonFinite,
+                            "\xad\x08"s + reply.substr(1), "\xad\0"s + reply.substr(1), init,
+                            std::string(kP2225InitialLoadingEndFrame)})
+        require(!AcceptP120InitialRespawn(invalid, bad, 300), "invalid client respawn changed loading");
+    for (std::size_t n = 0; n < reply.size(); ++n)
+        require(!AcceptP120InitialRespawn(invalid, reply.substr(0, n), 300), "truncated respawn accepted");
+    require(!AcceptP120InitialRespawn(invalid, reply, 301) && !AcceptP120InitialRespawn(invalid, reply, 0) &&
+            invalid.awaitingRespawn(), "foreign or unbound respawn consumed the confirmation");
+    P120ReadOnlyTerrainSession preview;
+    preview.arm();
+    require(!preview.acceptsIngress(45) && !preview.acceptsIngress(312) && preview.acceptsIngress(113),
+            "read-only terrain must keep its world reset restriction");
+    LegacyInitialLoading initOnly;
+    initOnly.confirmInitialization();
+    require(!initOnly.pendingEnd(), "initialization alone must not synthesize a loading end");
+    initOnly.observeNativeInitialization();
+    require(!AcceptP120InitialRespawn(initOnly, reply, 300) && !initOnly.pendingEnd(),
+            "a later death must not finish the initial join");
+    require(!NeedsLegacyInitialLoadingEnd(618) && !NeedsLegacyInitialLoadingEnd(623) &&
+            !NeedsLegacyInitialLoadingEnd(712) && !NeedsLegacyInitialLoadingEnd(2225),
+            "loading completion escaped its protocol set");
+
+    for (int protocol : kP120Protocols) {
+        for (bool initFirst : {false, true}) {
+            FixtureConnections connections;
+            SessionMap<std::string> sessions;
+            const SessionIdentity identity{"raknet:120", "connection"};
+            auto peer = std::make_shared<FixturePeer>();
+            const auto bind = [&] {
+                const auto sequence = connections.bind(peer, {{}, identity, 0, protocol, LatestLoginState::Forwarded});
+                require(sequence && sessions.begin(identity.ownerKey, protocol, identity.connectionToken) ==
+                            SessionInsertResult::Inserted && sessions.markLoginForwarded(
+                                identity.ownerKey, identity.connectionToken, protocol), "fixture login failed");
+                return FixtureConnections::Selection{protocol, *sequence, peer, identity};
+            };
+            const auto route = bind();
+            auto& loading = connections.findUnique(route)->initialLoading;
+            const auto accept = [&](const auto& selected) {
+                auto* record = connections.findUnique(selected);
+                return record && sessions.isAuthenticated(identity.ownerKey, identity.connectionToken, protocol) &&
+                       AcceptP120InitialRespawn(record->initialLoading, reply, 300);
+            };
+            require(!accept(route) && sessions.markAuthenticated(identity.ownerKey, identity.connectionToken),
+                    "forwarded login alone admitted respawn");
+            if (!initFirst) require(accept(route) && !loading.pendingEnd(), "respawn alone completed loading");
+            if (protocol < 662) {
+                P120NativeSpawnStage spawn;
+                require(!IsP120Pre662InitialisedFrame(protocol, init, 300, spawn.spawnSubmitted(), false) &&
+                        !spawn.forwardClientAcknowledgement(), "early init before PlayerSpawn");
+                spawn.publisherSubmitted();
+                spawn.columnSubmitted(false);
+                require(spawn.reserveActualSpawn(true) == P120SpawnReservation::Reserved, "spawn not reserved");
+                spawn.finishActualSpawn(true);
+                require(IsP120Pre662InitialisedFrame(protocol, init, 300, spawn.spawnSubmitted(), false) &&
+                        spawn.forwardClientAcknowledgement() && !spawn.forwardClientAcknowledgement(),
+                        "early protocol must acknowledge actual spawn once");
+            } else {
+                require(!InspectP671PostPackControl(init, 300, false, false) &&
+                        !InspectP671PostPackControl(init, 301, true, false) &&
+                        !InspectP671PostPackControl(init, 300, true, true) &&
+                        InspectP671PostPackControl(init, 300, true, false) == P671PostPackControl::Initialised,
+                        "662/671 require the current spawned actor exactly once");
+            }
+            loading.confirmInitialization();
+            if (initFirst) require(!loading.pendingEnd() && accept(route), "init-first join lost respawn");
+            loading.observeNativeInitialization();
+            require(!accept(route) && loading.pendingEnd(), "double confirmation must survive the next tick");
+            loading.finish();
+            require(!loading.pendingEnd() && !accept(route), "loading end replayed");
+            require(connections.eraseExact(route) == IngressGenerationRemoval::LastIdentityBinding &&
+                    sessions.erase(identity.ownerKey, identity.connectionToken), "old connection not released");
+            const auto fresh = bind();
+            require(sessions.markAuthenticated(identity.ownerKey, identity.connectionToken) && !accept(route) &&
+                    accept(fresh) && !connections.findUnique(fresh)->initialLoading.pendingEnd(),
+                    "reused peer inherited loading state or accepted the old generation");
+        }
+    }
+}
+
+void checkP120Bootstrap() {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    checkP120Packs<P622PackExchange>(622, "1.20.40", 8, 5);
+    checkP120Packs<P630PackExchange>(630, "1.20.50", 8, 5);
+    checkP120Packs<P649PackExchange>(649, "1.20.60", 8, 5);
+    checkP120Packs<P662PackExchange>(662, "1.20.70", 9, 5);
+    checkP120Packs<P671PackExchange>(671, "1.20.80", 9, 6);
+    static_assert(HasP120Pre662ProvenPlayerCorrection(622) && HasP120Pre662ProvenPlayerCorrection(630) &&
+                  !HasP120Pre662ProvenPlayerCorrection(649));
+    static_assert(!P120ReadinessBit(618) && !P120ReadinessBit(623) && !P120ReadinessBit(685));
+    require(!UsesLegacyWorldIdentity(618) && !ProtocolRegistry{}.isKnown(618), "1.20.30 must remain closed");
+    for (int status = -1; status <= 10; ++status)
+        require(IsP120LoginFailure(status) == (status > 0 && status <= 9 && status != 3),
+                "terminal PlayStatus must never skip login or spawn checks");
+    std::string reason;
+    require(ProjectP2225DisconnectToP120("\x5c\0\3bad\2ok"s, reason) && reason == "\x5c\0\2ok"s &&
+            ProjectP2225DisconnectToP120("\xe8\1\1"s, reason) && reason == "\xe8\1\1"s &&
+            ProjectP2225DisconnectToP120("\xea\1\0\3bye\0"s, reason) && reason == "\0\0\3bye"s &&
+            !ProjectP2225DisconnectToP120("\x5c\0\3bad\2x"s, reason) && reason == "\0\0\3bye"s,
+            "1.20 must use one filtered disconnect message and a known reason");
+    unsigned mask = 0;
+    for (int protocol : kP120Protocols) {
+        require(NeedsLegacyInitialLoadingEnd(protocol), "1.20 lacks a native loading-end packet");
+        const auto bit = P120ReadinessBit(protocol);
+        require(bit && !(bit & (bit - 1)) && !(mask & bit), "1.20 readiness must be independent");
+        mask |= bit;
+        const auto login = [protocol](std::string_view request) {
+            auto frame = "\x01\0\0"s + static_cast<char>(protocol >> 8) + static_cast<char>(protocol);
+            wire::appendVarUInt32(frame, static_cast<std::uint32_t>(request.size()));
+            return frame.append(request);
+        };
+        const auto request = "\x0c\0\0\0{\"chain\":[]}\x80\0\0\0"s + std::string(128, 'x');
+        auto frame = login(request);
+        const auto original = frame;
+        const auto prefix = InspectLoginPrefix(frame, protocol);
+        require(prefix.status == LoginFrameStatus::Ready && prefix.protocol_offset == 1 &&
+                InspectLoginPrefix(frame, 685).status == LoginFrameStatus::Invalid &&
+                InspectLoginPrefix(frame + '\0', protocol).status == LoginFrameStatus::Invalid,
+                "1.20 login must match the negotiated version and length");
+        SharedWriteLoginProtocolVersion(frame, prefix, ProtocolRegistry::kCanonicalProtocol);
+        require(InspectLoginPrefix(frame, 2225).status == LoginFrameStatus::Ready &&
+                frame == "\x01\0\0\x08\xb1"s + original.substr(5), "1.20 must preserve the opaque request");
+        for (std::size_t n = 0; n < request.size(); ++n)
+            require(InspectLoginPrefix(login(std::string_view(request).substr(0, n)), protocol).status ==
+                    LoginFrameStatus::Invalid, "1.20 accepted a truncated Login member");
+        for (const auto& invalid : {request + 'x', "\xff\xff\xff\xff"s + request, std::string(8, '\0'),
+                                    request.substr(0, 16) + std::string(4, '\0')})
+            require(InspectLoginPrefix(login(invalid), protocol).status == LoginFrameStatus::Invalid,
+                    "1.20 accepted invalid Login field lengths");
+        std::string control;
+        require(ConvertLegacyDisconnectToP2225(protocol, "\x1c\0\3bye"s, control) && control == "\x1c\0\3bye\0"s &&
+                ConvertLegacyDisconnectToP2225(protocol, "\x1c\1"s, control) && control == "\x1c\1"s &&
+                !ConvertLegacyDisconnectToP2225(protocol, "\xea\1\1"s, control) &&
+                !ConvertLegacyDisconnectToP2225(protocol, "\x1c\0\3bye\0"s, control) &&
+                !ConvertLegacyDisconnectToP2225(protocol, "\x1c\0\3by"s, control) && control == "\x1c\1"s,
+                "1.20 disconnect must carry exactly one optional message");
+    }
+    std::string out;
+    require(InspectP671PostPackControl("\x71\x2a", 42, true, false) == P671PostPackControl::Initialised &&
+            !InspectP671PostPackControl("\x71\x2a", 43, true, false) &&
+            !InspectP671PostPackControl("\x71\x2a", 42, false, false) &&
+            !InspectP671PostPackControl("\x71\x2a", 42, true, true), "671 initialization must match the spawned actor");
+    const auto payload = "\x01\x02"s + std::string(23, '\xff') + '\0';
+    P671NativeBiomeCheck biomes;
+    for (const auto& row : packet_adapters::detail::kP671BiomeFacts)
+        require(biomes.accept(row.name, row.id), "671 reference biome rejected");
+    require(biomes.accept("minecraft:pale_garden", 193) && biomes.accept("sulfur_caves", 194) &&
+            !biomes.complete() && biomes.accept("dappled_forest", 195) && biomes.complete() &&
+            !biomes.accept("unknown", 50) && !biomes.accept("", 51) && !biomes.accept("plains", 1) &&
+            biomes.accept("", 50) && biomes.complete() && !biomes.accept("", 50),
+            "only the observed unnamed slot may accompany a complete vanilla registry");
+    auto invalid = "\x03\x06\0\0\x01\x06\0\0\x1a"s + payload + '\0';
+    invalid[10] = 100; // ZigZag-encoded 50
+    out = "preserved";
+    require(ConvertP2225LevelChunkToP671(invalid, out) == P2225ChunkConversionStatus::Unsupported &&
+            out == "preserved", "the native unnamed slot must never enter a 671 chunk");
+    auto body = "\x03\x06\0\0\x01\x06\0\0\x1a"s + payload + '\0';
+    using Status = P2225ChunkConversionStatus;
+    const auto shortColumn = "\x03\x06\xfe\xff\xff\xff\x0f\x02\0\0\x1a"s + payload;
+    const auto dimensioned = "\x03\x06\0\xfe\xff\xff\xff\x0f\x02\0\0\x1a"s + payload;
+    require(ConvertP2225LevelChunkToP622(body, out, P622TerrainNetworkIds::StateHashes) == Status::Converted &&
+            out == shortColumn &&
+            ConvertP2225LevelChunkToP630(body, out, P630TerrainNetworkIds::StateHashes) == Status::Converted &&
+            out == shortColumn, "622 and 630 require X/Z without a dimension field");
+    require(ConvertP2225LevelChunkToP649(body, out, P649TerrainNetworkIds::StateHashes) == Status::Unsupported &&
+            out == shortColumn &&
+            ConvertP2225LevelChunkToP649(body, out, P649TerrainNetworkIds::PaletteOrdinals) == Status::Converted &&
+            out == dimensioned && ConvertP2225LevelChunkToP662(body, out) == Status::Converted &&
+            out == dimensioned, "649 requires ordinals and 649/662 include the dimension field");
+    require(ConvertP2225LevelChunkToP622(invalid, out, P622TerrainNetworkIds::StateHashes) == Status::Unsupported &&
+            ConvertP2225LevelChunkToP630(invalid, out, P630TerrainNetworkIds::StateHashes) == Status::Unsupported &&
+            ConvertP2225LevelChunkToP649(invalid, out, P649TerrainNetworkIds::PaletteOrdinals) == Status::Unsupported &&
+            ConvertP2225LevelChunkToP662(invalid, out) == Status::Unsupported && out == dimensioned,
+            "unnamed biome rejection must leave all 1.20 outputs intact");
+    require(ConvertP2225LevelChunkToP671(body, body) == P2225ChunkConversionStatus::Converted &&
+            body == "\x03\x06\0\xfe\xff\xff\xff\x0f\x02\0\0\x1a"s + payload,
+            "671 limited column uses the highest occupied index");
+}
 
 void checkMixedNativeLanePolicy() {
     using Lane = MixedNativeLane;
@@ -456,6 +713,66 @@ void checkIngressCapacity() {
             "identity removal drains all indexed records without leaving orphans");
 }
 
+void checkExpiredP120Logins() {
+    using namespace std::chrono_literals;
+    using Map = SessionMap<std::string>;
+    using Phase = LatestLoginState;
+    using Selection = FixtureConnections::Selection;
+    const Map::TimePoint start{};
+    for (int protocol : kP120Protocols) {
+        for (const auto phase : {Phase::AwaitingLogin, Phase::Prepared, Phase::Forwarded}) {
+            FixtureConnections connections;
+            Map sessions;
+            const SessionIdentity old{"raknet:120", "old"}, fresh{old.ownerKey, "fresh"};
+            const auto peer = std::make_shared<FixturePeer>();
+            const auto first = connections.bind(peer, {{}, old, 0, protocol, phase});
+            require(first && sessions.begin(old.ownerKey, protocol, old.connectionToken, start) ==
+                    SessionInsertResult::Inserted, "missing pending session");
+            if (phase == Phase::Forwarded)
+                require(sessions.markLoginForwarded(old.ownerKey, old.connectionToken, protocol, start + 5s),
+                        "forwarding must refresh the pending deadline");
+            const auto expiry = start + (phase == Phase::Forwarded ? 15s : 10s);
+            std::vector<Selection> queued;
+            const auto sweep = [&](Map::TimePoint now) {
+                connections.visitExpiredP120Logins(sessions, now, [&](auto& record, Selection route) {
+                    queued.push_back(std::move(route));
+                    FixtureConnections::rejectLogin(record, sessions);
+                });
+            };
+            sweep(expiry - 1ms);
+            require(queued.empty() && connections.findPeer(peer.get())->loginState == phase,
+                    "valid login closed before its deadline");
+            require(!sessions.lookup(old.ownerKey, expiry), "fixture must expire before the ingress sweep");
+            const auto witness = std::make_shared<FixturePeer>();
+            const auto collision = connections.bind(witness, {{}, old, 0, 2225});
+            sweep(expiry);
+            require(queued.empty() && collision && connections.eraseExact({2225, *collision, witness, old}) ==
+                    IngressGenerationRemoval::IdentityRetained, "ambiguous identity scheduled a close");
+            const auto replacement = std::make_shared<FixturePeer>();
+            const auto next = connections.bind(replacement, {{}, fresh, 0, protocol, Phase::Forwarded});
+            require(next && sessions.begin(fresh.ownerKey, protocol, fresh.connectionToken, expiry) ==
+                    SessionInsertResult::Inserted && sessions.markLoginForwarded(
+                        fresh.ownerKey, fresh.connectionToken, protocol, expiry) &&
+                    sessions.markAuthenticated(fresh.ownerKey, fresh.connectionToken, expiry), "replacement login failed");
+            connections.findPeer(replacement.get())->authenticated_player = 300;
+            sweep(expiry);
+            sweep(expiry + 20s);
+            require(queued.size() == 1 && queued.front().sequence == *first && queued.front().peer == peer &&
+                    connections.findExact(queued.front())->loginState == Phase::Closing &&
+                    sessions.isAuthenticated(fresh.ownerKey, fresh.connectionToken, protocol, expiry + 20s),
+                    "expired peer must close exactly once without closing its replacement");
+            require(connections.eraseExact(queued.front()) == IngressGenerationRemoval::LastIdentityBinding &&
+                    connections.bind(peer, {{}, old, 0, protocol, Phase::None}) &&
+                    !connections.findExact(queued.front()), "late close matched a reused peer");
+            const auto other = std::make_shared<FixturePeer>();
+            require(connections.bind(other, {{}, {"other", "older"}, 0, 685, Phase::AwaitingLogin}).has_value(),
+                    "missing 1.21 control peer");
+            sweep(expiry + 30s);
+            require(queued.size() == 1, "passive or 1.21 binding acquired a 1.20 timeout");
+        }
+    }
+}
+
 void checkExpiredIngressRetirement() {
     const SessionIdentity oldIdentity{"player", "previous"};
     const SessionIdentity newIdentity{oldIdentity.ownerKey, "replacement"};
@@ -575,6 +892,8 @@ void checkLegacyMinecartIdentity() {
 
 void runConnectionProtocolRoutesTests() {
     checkMixedNativeLanePolicy();
+    checkP120Bootstrap();
+    checkP120InitialLoading();
     checkConcurrentRoutePairs();
     checkSpawnedPlayerBinding();
     checkNativeBroadcastRecipients();
@@ -585,6 +904,7 @@ void runConnectionProtocolRoutesTests() {
     checkPairedIdentityLookup();
     checkIngressCapacity();
     checkExpiredIngressRetirement();
+    checkExpiredP120Logins();
     checkLegacyMinecartIdentity();
     using Insert = ProtocolRouteInsertResult;
     using State  = ProtocolRouteState;

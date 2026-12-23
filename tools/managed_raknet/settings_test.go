@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 )
 
 var probeLab = flag.Bool("probe-lab", false, "request settings from the isolated local server")
+var probeBatch = flag.Bool("probe-cache-batch", false, "send cache status before login and expect the lab to close the connection")
+var probeEmptyLogin = flag.Bool("probe-empty-login", false, "send an empty certificate chain to the isolated 1.20 lab and expect rejection")
 var probePort = flag.Int("probe-port", 19132, "shared IPv4 port of the isolated local server")
 var probeIdle = flag.Bool("probe-idle", false, "wait for the local server to release a settings-only peer")
 var probeProtocol = flag.Int("probe-protocol", 2225, "Bedrock protocol for the local RakNet settings request")
@@ -99,10 +102,44 @@ func TestLabSettings(t *testing.T) {
 	if !*probeLab {
 		t.Skip("requires an explicitly selected running isolation lab")
 	}
-	if *probeProtocol < 0 || *probeProtocol > 0xffff || !slices.Contains(supportedProtocols[:], uint16(*probeProtocol)) {
+	if *probeProtocol < 0 || *probeProtocol > 0xffff || (!isExperimental120(uint16(*probeProtocol)) && !slices.Contains(supportedProtocols[:], uint16(*probeProtocol))) {
 		t.Fatal("unsupported RakNet protocol")
 	}
+	if (*probeBatch || *probeEmptyLogin) && !isExperimental120(uint16(*probeProtocol)) {
+		t.Fatal("post-settings probes require a 1.20 loopback protocol")
+	}
+	if *probeBatch && *probeEmptyLogin {
+		t.Fatal("select only one post-settings probe")
+	}
 	probeSettings(t, uint16(*probeProtocol))
+}
+
+func TestLab120SettingsTimeout(t *testing.T) {
+	if !*probeLab || !*probeIdle || *probeProtocol < 0 || *probeProtocol > 0xffff || !isExperimental120(uint16(*probeProtocol)) {
+		t.Skip("requires a 1.20 loopback protocol and the isolated lab")
+	}
+	if *probeBatch || *probeEmptyLogin {
+		t.Fatal("idle probes must stop after NetworkSettings")
+	}
+	protocol := uint16(*probeProtocol)
+	idle := probeSettings(t, protocol)
+	start := time.Now()
+	time.Sleep(7 * time.Second)
+	other := probeSettings(t, 685)
+	select {
+	case <-idle.Context().Done():
+		if elapsed := time.Since(start); elapsed < 9500*time.Millisecond {
+			t.Fatalf("early disconnect after %v", elapsed)
+		} else {
+			t.Logf("%d settings-only peer closed after %v", protocol, elapsed)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("1.20 peer still live at 15s")
+	}
+	probeSettings(t, protocol)
+	if other.Context().Err() != nil {
+		t.Fatal("timeout or slot reuse closed the other protocol")
+	}
 }
 
 func TestLabSettingsTimeout(t *testing.T) {
@@ -203,7 +240,53 @@ func probeSettingsWithDialer(t *testing.T, protocol uint16, dialer raknet.Dialer
 		if !validSettingsReply(frame) {
 			t.Fatalf("expected primary %d NetworkSettings, received %d bytes", protocol, len(frame))
 		}
-		t.Logf("%d NetworkSettings received; no Login sent", protocol)
+		emptyLogin := *probeEmptyLogin && t.Name() == "TestLabSettings" && isExperimental120(protocol)
+		if emptyLogin {
+			t.Logf("%d NetworkSettings received; testing empty Login rejection", protocol)
+		} else {
+			t.Logf("%d NetworkSettings received; no Login sent", protocol)
+		}
+		if (*probeBatch || emptyLogin) && isExperimental120(protocol) {
+			if binary.LittleEndian.Uint16(frame[6:]) != 0 {
+				t.Fatal("post-settings probe requires a DEFLATE lab")
+			}
+			packet := []byte{0x81, 1, 0} // #129 before Login must be rejected.
+			if emptyLogin {
+				// Fixed literals only. No player identity, credentials or signed data.
+				const chain = `{"chain":[]}`
+				request := binary.LittleEndian.AppendUint32(nil, uint32(len(chain)))
+				request = append(request, chain...)
+				request = binary.LittleEndian.AppendUint32(request, 1)
+				request = append(request, 'x')
+				packet = binary.BigEndian.AppendUint32([]byte{1}, uint32(protocol))
+				packet = binary.AppendUvarint(packet, uint64(len(request)))
+				packet = append(packet, request...)
+			}
+			var batch bytes.Buffer
+			batch.WriteByte(0xfe)
+			if protocol != 622 && protocol != 630 {
+				batch.WriteByte(0)
+			}
+			writer, err := flate.NewWriter(&batch, flate.DefaultCompression)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = writer.Write(append(binary.AppendUvarint(nil, uint64(len(packet))), packet...)); err != nil {
+				t.Fatal(err)
+			}
+			if err = writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = c.Write(batch.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-c.Context().Done():
+				t.Logf("%d peer closed, verify packet and rejection stage on server", protocol)
+			case <-time.After(8 * time.Second):
+				t.Fatal("pre-login probe was not closed")
+			}
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for NetworkSettings")
 	}

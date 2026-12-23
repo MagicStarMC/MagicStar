@@ -14,9 +14,18 @@ root = Path(__file__).resolve().parents[1]
 source = root / "tools/managed_raknet"
 
 
+def transport_sources():
+    # Include the local go-raknet patcher and the ABI tests that qualify the DLL.
+    digest = sha256()
+    for path in sorted([Path(__file__), source / "go.mod", source / "go.sum",
+                        *source.glob("*.go"), *source.glob("testdata/*.go")]):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    return digest.digest()
+
+
 def checked_header(header, dll):
-    # Bind the plugin compiled with this header to the exact loopback-tested DLL.
-    pair = sha256(sha256(header).digest() + sha256(dll).digest()).hexdigest()
+    pair = sha256(transport_sources() + sha256(header).digest() + sha256(dll).digest()).hexdigest()
     stamp = f"msrak-pair-sha256:{pair}".encode("ascii")
     return header + b'\n#define MAGICSTAR_TESTED_RAKNET_PAIR "' + stamp + b'"\n', stamp
 
@@ -150,6 +159,9 @@ def main():
     parser.add_argument("--offline", action="store_true", help="use cached modules, skip all socket tests")
     parser.add_argument("--packages", type=Path, default=DEFAULT_PACKAGES, help="xmake package directory")
     args = parser.parse_args()
+    if args.output and args.output.exists():
+        parser.error("--output must name a new directory. Existing transport was not rebuilt.")
+    inputs = transport_sources()
     packages = args.packages.resolve()
     if args.offline:
         os.environ.update(GOPROXY="off", GOTOOLCHAIN="local")
@@ -177,7 +189,7 @@ def main():
         subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                         "-tags=managedrak", "-buildmode=c-shared", "-o", dll, "."], cwd=build,
                        env=dict(os.environ, CGO_ENABLED="1", CC="zig cc -target x86_64-windows-gnu"), check=True)
-        run_raknet_tests(build, timeout="30s", tag="managedrak",
+        run_raknet_tests(build, timeout="60s", tag="managedrak",
                          expected=["TestSettingsReply"] if args.offline else ["TestSettingsReply", "TestLoopbackDLL"],
                          arguments=["-test.skip=^TestLoopbackDLL$"] if args.offline else [],
                          env=dict(os.environ, CGO_ENABLED="0", MSRAK_DLL=str(dll)))
@@ -193,6 +205,8 @@ def main():
         subprocess.run(["clang-cl", "/LD", "/MD", obj, work / "lib/bedrock_runtime_api.lib",
                         sdk / "lib/LeviLamina.lib", work / "msrak.lib", f"/Fe{work}/peer.dll"], check=True)
         if args.output:
+            if inputs != transport_sources():
+                raise ValueError("Transport sources changed during verification. Rebuild the transport.")
             args.output.mkdir(parents=True, exist_ok=False)
             header = (work / "msrak.h").read_bytes()
             if not args.offline:

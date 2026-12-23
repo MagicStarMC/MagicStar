@@ -13,6 +13,7 @@
 #include "MagicStar/PacketAdapters/Common/LegacyMap.h"
 #include "MagicStar/PacketAdapters/Common/LegacyScoreboard.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
+#include "MagicStar/PacketAdapters/P120/P671ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2168/P2168NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
@@ -392,6 +393,22 @@ static void DispatchSelectedSend(
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
         return;
     }
+    const bool p120 = P120ReadinessBit(selected.protocol) != 0;
+    const bool p120Failure = p120 && id == MinecraftPacketIds::PlayStatus &&
+        packet_adapters::IsP120LoginFailure(static_cast<int>(static_cast<const PlayStatusPacket&>(packet).mStatus));
+    if (p120 && id != MinecraftPacketIds::Disconnect && !p120Failure) {
+        if (disposition != LatestStartGameDisposition::Convert) return;
+        if (id == MinecraftPacketIds::Respawn &&
+            plugin.TrySendP120InitialRespawn(source, packet, recipientSubId, selected, origin)) return;
+        switch (selected.protocol) {
+        case 622: plugin.SendP618Or622Packet(source, packet, recipientSubId, selected, origin); break;
+        case 630: plugin.SendP630Packet(source, packet, recipientSubId, selected, origin); break;
+        case 649: plugin.SendP649Packet(source, packet, recipientSubId, selected, origin); break;
+        case 662: plugin.SendP662Packet(source, packet, recipientSubId, selected, origin); break;
+        case 671: plugin.SendP671Packet(source, packet, recipientSubId, selected, origin); break;
+        }
+        return;
+    }
     if (selected.protocol == 2193) {
         SendP2193Packet(plugin, source, packet, recipientSubId, selected, id, origin, terrain);
         return;
@@ -401,13 +418,14 @@ static void DispatchSelectedSend(
         // Rejection emits these controls; routing them back into rejection would recurse.
         std::optional<packet_adapters::P1001BodyPacket> projected;
         const bool p1219x = packet_adapters::IsP1219xProtocol(selected.protocol);
-        const bool singleMessage = selected.protocol == 685 || selected.protocol == 686;
+        const bool singleMessage = p120 || selected.protocol == 685 || selected.protocol == 686;
         if (id == MinecraftPacketIds::Disconnect && (selected.protocol == 2168 || p1219x || singleMessage)) {
           try {
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            const auto project = singleMessage ? packet_adapters::ProjectP2225DisconnectToP686 :
+            const auto project = p120 ? packet_adapters::ProjectP2225DisconnectToP120 :
+                singleMessage ? packet_adapters::ProjectP2225DisconnectToP686 :
                 p1219x ? packet_adapters::ProjectP2225DisconnectReasonToP1219x :
                          packet_adapters::ProjectP2225DisconnectReasonToP2168;
             if (project(stream.mBuffer, target)) {
@@ -418,7 +436,7 @@ static void DispatchSelectedSend(
           }
         }
         if (plugin.IsLatestConnectionCurrent(source, selected)) {
-          if (p1219x && id == MinecraftPacketIds::Disconnect) {
+          if ((p120 || p1219x) && id == MinecraftPacketIds::Disconnect) {
             const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
             try {
               plugin.getSelf().getLogger().info(
@@ -426,6 +444,8 @@ static void DispatchSelectedSend(
                   selected.sequence, selected.protocol, static_cast<int>(reason));
             } catch (...) {}
           }
+          // A two-string native body cannot be a fallback on the 1.20 wire.
+          if (p120 && id == MinecraftPacketIds::Disconnect && !projected) return;
           if (selected.protocol == 924 && id == MinecraftPacketIds::Disconnect) {
             const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
             plugin.getSelf().getLogger().info("MagicStar p924_disconnect sequence={} reason={}",

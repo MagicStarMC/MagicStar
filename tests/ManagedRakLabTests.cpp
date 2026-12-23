@@ -14,6 +14,17 @@ void require(bool ok, const char* message) {
 
 int main() {
     {
+        std::string settings("\xfe\x06\xc1\x01\0\0\0\0", 8);
+        for (int protocol : {618, 622, 623, 630, 649, 662, 671, 685, 2193, 2225}) {
+            settings[6] = static_cast<char>(protocol >> 8);
+            settings[7] = static_cast<char>(protocol);
+            require(usesFixedBatchCodec(settings) == (protocol == 622 || protocol == 630), "batch codec boundary");
+            require(!usesFixedBatchCodec(settings + '\0'), "trailing settings bytes");
+            for (size_t n = 0; n < settings.size(); ++n)
+                require(!usesFixedBatchCodec(settings.substr(0, n)), "truncated settings");
+        }
+    }
+    {
         using namespace std::chrono_literals;
         using Action = RakCloseDrain::Action;
         RakCloseDrain drain;

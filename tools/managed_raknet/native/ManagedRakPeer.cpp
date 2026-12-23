@@ -71,6 +71,9 @@ class ManagedRakPeer final : public NetworkPeer {
     const uint64_t generation;
     std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(MaxFrame);
     std::mutex reader;
+    enum class ReadStage { Attaching, Settings, Batches };
+    ReadStage stage = ReadStage::Attaching;
+    std::weak_ptr<CompressedNetworkPeer> compression;
     RakFlushQueue writes;
 #if MAGICSTAR_MANAGED_RAKNET_LAB
     std::atomic_flag received{}, sent{};
@@ -87,6 +90,12 @@ class ManagedRakPeer final : public NetworkPeer {
 public:
     explicit ManagedRakPeer(uint64_t id) : generation(id) {}
     ~ManagedRakPeer() override { MSDrop(generation); }
+
+    void beginSettings(std::weak_ptr<CompressedNetworkPeer> codec) {
+        std::scoped_lock lock(reader);
+        compression = std::move(codec);
+        stage = ReadStage::Settings;
+    }
 
     void sendPacket(std::string const& batch, Reliability, Compressibility) override {
         if (batch.empty() || batch.size() >= MaxFrame) {
@@ -111,9 +120,23 @@ public:
 
     DataStatus _receivePacket(std::string& batch, PacketRecvTimepointPtr const& timestamp) override {
         std::scoped_lock lock(reader);
+        if (stage == ReadStage::Attaching) return DataStatus::NoData;
         const auto count = MSRead(generation, buffer.get(), MaxFrame);
         if (count == 0) return DataStatus::NoData;
         if (count < 2 || static_cast<unsigned char>(buffer[0]) != 0xfe) return DataStatus::BrokenData;
+        if (stage == ReadStage::Settings) {
+            // Select the native codec on its own receive path, before handing
+            // the first request to BDS or allowing a settings reply to queue.
+            if (usesFixedBatchCodec({buffer.get(), static_cast<size_t>(count)})) {
+                auto codec = compression.lock();
+                if (!codec || codec->mCompressionEnabled) {
+                    MSDrop(generation);
+                    return DataStatus::BrokenData;
+                }
+                codec->mHybridCompressionEnabled = false;
+            }
+            stage = ReadStage::Batches;
+        }
         batch.assign(buffer.get() + 1, count - 1);
         if (timestamp) *timestamp = std::chrono::steady_clock::now();
 #if MAGICSTAR_MANAGED_RAKNET_LAB
@@ -254,11 +277,17 @@ public:
 #endif
         if (!network.onNewIncomingConnection(id, std::shared_ptr<NetworkPeer>(accepted), std::nullopt))
             return route() == Route::Gone ? retire() : quarantine();
+        std::weak_ptr<CompressedNetworkPeer> compression;
         {
             std::scoped_lock lock(*network.mConnectionsMutex);
-            if (const auto* connection = network.getConnectionFromId(id)) batch = connection->mBatchedPeer;
+            if (const auto* connection = network.getConnectionFromId(id)) {
+                batch = connection->mBatchedPeer;
+                compression = connection->mCompressedPeer;
+            }
         }
-        return route() == Route::Exact ? State::Attached : quarantine();
+        if (route() != Route::Exact) return quarantine();
+        accepted->beginSettings(std::move(compression));
+        return State::Attached;
     } catch (...) {
         // A throwing flush callback still needs a normal loss notification
         // if the next tick can prove ownership. The drain guards repeats.
@@ -337,7 +366,8 @@ void runSlots(NetworkSystem& network) noexcept {
             primary = connector;
             scheduler = std::this_thread::get_id();
             constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193};
-            std::array<uint16_t, 1 + packet_adapters::kP121SupportedProtocols.size() + legacy126.size()> protocols{2225};
+            constexpr std::array experimental120{622, 630, 649, 662, 671};
+            std::array<uint16_t, 1 + experimental120.size() + packet_adapters::kP121SupportedProtocols.size() + legacy126.size()> protocols{2225};
             int count = 1;
             uint16_t advertised = 2225;
             auto includeReady = [&](int protocol) {
@@ -356,6 +386,9 @@ void runSlots(NetworkSystem& network) noexcept {
                 return;
             }
             if (length) host.assign(address, length);
+            if (host == "127.0.0.1") {
+                for (int protocol : experimental120) includeReady(protocol);
+            }
             slots.emplace(network, serverPort, advertised, protocols.data(), count, host);
             if (!lifetime.publish(slots->token(), MSStop)) {
                 logger.warn("MagicStar dual_transport status=unavailable reason=secondary_start primary=unchanged");
@@ -437,6 +470,7 @@ void seal() noexcept {
 }
 
 bool ownsListener() noexcept { return armed.load(); }
+bool hasActiveListener() noexcept { return lifetime.token() != 0; }
 
 void publishServerStatus(Level& level) noexcept {
     const auto token = lifetime.token();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/Runtime/P120Protocol.h"
 #include "MagicStar/Runtime/CompatibilityPolicy.h"
 
 #include <array>
@@ -61,6 +62,7 @@ inline constexpr auto kMixedNativeRoutes = [] {
 }
 
 [[nodiscard]] constexpr std::optional<MixedNativeLane> RequiredMixedNativeLane(int protocol) noexcept {
+    if (P120ReadinessBit(protocol)) return MixedNativeLane::RakNet;
     if (const auto* route = FindMixedNativeRoute(protocol)) return route->lane;
     return std::nullopt;
 }

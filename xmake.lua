@@ -70,7 +70,7 @@ target("MagicStar")
     end)
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker", {
-        modVersion = lab ~= "" and has_config("mixed_native_lanes") and "0.3.2" or "0.3.2-dev.single",
+        modVersion = lab ~= "" and has_config("mixed_native_lanes") and "0.3.3-exp.p120.7" or "0.3.3-dev.single",
         modPlatform = "server"
     })
     add_packages("levilamina")

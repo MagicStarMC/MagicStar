@@ -11,6 +11,14 @@
 
 namespace magicstar::lab {
 
+// Go admits exactly one primary RequestNetworkSettings before a slot is
+// claimed. Only these two requests negotiate a fixed codec for every batch.
+[[nodiscard]] constexpr bool usesFixedBatchCodec(std::string_view settings) noexcept {
+    using namespace std::string_view_literals;
+    return settings == "\xfe\x06\xc1\x01\x00\x00\x02\x6e"sv ||  // 622
+           settings == "\xfe\x06\xc1\x01\x00\x00\x02\x76"sv;    // 630
+}
+
 // BDS may retain the closed connection until a later runEvents pass. Never
 // send a second loss notification or reuse the slot while it is draining.
 class RakCloseDrain {

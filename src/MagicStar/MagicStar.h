@@ -1,4 +1,18 @@
 #pragma once
+#include <variant>
+#    include "MagicStar/PacketAdapters/P120/P618ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P120/P622ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P120/P630ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P120/P649ResourcePacks.h"
+#    include "MagicStar/PacketAdapters/P120/P662ResourcePacks.h"
+#    include "MagicStar/Runtime/P120MainInventoryDisplayState.h"
+#    include "MagicStar/Runtime/P120OlderChatIdentity.h"
+#    include "MagicStar/Runtime/P662BootstrapState.h"
+#    include "MagicStar/PacketAdapters/P120/P671ResourcePacks.h"
+#    include "MagicStar/Runtime/P120NativeSpawnStage.h"
+#    include "MagicStar/Runtime/P671ChatIdentity.h"
+#    include "MagicStar/Runtime/P671MovementBudget.h"
+#    include "MagicStar/Runtime/P671ReadOnlyTerrainSession.h"
 
 #ifndef MAGICSTAR_P1001_LOGIN_CANARY_BUILD
 #    define MAGICSTAR_P1001_LOGIN_CANARY_BUILD 0
@@ -31,7 +45,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
-#    include "MagicStar/PacketAdapters/P121/P121InitialLoading.h"
+#    include "MagicStar/PacketAdapters/Common/LegacyInitialLoading.h"
 #    include "MagicStar/PacketAdapters/P2168/P2168Item.h"
 #    include "MagicStar/PacketAdapters/P2193/P2193Item.h"
 #    include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
@@ -152,6 +166,20 @@ namespace packet_adapters {
 class P2168RecipeCatalog;
 class P975ItemBinding;
 class P944ItemBinding;
+class P662CatalogueBinding;
+namespace detail {
+template<class> class FlatLegacyCatalogueBinding;
+struct P618CreativeProfile;
+struct P622CreativeProfile;
+struct P630CreativeProfile;
+struct P649CreativeProfile;
+}
+using P618CatalogueBinding = detail::FlatLegacyCatalogueBinding<detail::P618CreativeProfile>;
+using P622CatalogueBinding = detail::FlatLegacyCatalogueBinding<detail::P622CreativeProfile>;
+using P630CatalogueBinding = detail::FlatLegacyCatalogueBinding<detail::P630CreativeProfile>;
+using P649CatalogueBinding = detail::FlatLegacyCatalogueBinding<detail::P649CreativeProfile>;
+enum class P649TerrainNetworkIds;
+class P671InventoryDisplayBinding;
 class P944InventoryWindow;
 struct LegacyAimCatalog;
 class P975RecipeCatalog;
@@ -381,6 +409,18 @@ public:
                         LatestConnectionSelection const&, native::PacketSend const&);
     void SendP944Packet(NetworkIdentifier const&, Packet const&, SubClientId,
                         LatestConnectionSelection const&, native::PacketSend const&);
+    bool TrySendP120InitialRespawn(NetworkIdentifier const&, Packet const&, SubClientId,
+                                   LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP618Or622Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP630Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP649Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP662Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
+    void SendP671Packet(NetworkIdentifier const&, Packet const&, SubClientId,
+                        LatestConnectionSelection const&, native::PacketSend const&);
     void SendP2259Packet(NetworkIdentifier const&, Packet const&, SubClientId,
                          LatestConnectionSelection const&, native::PacketSend const&);
     void rejectLatestStartGame(NetworkIdentifier const&, SubClientId, LatestConnectionSelection const&) noexcept;
@@ -462,7 +502,81 @@ private:
         std::shared_ptr<const packet_adapters::LegacyAimCatalog> aimCatalog;
         std::uint64_t cameraPresetRevision = 0;
         std::uint32_t cameraPresetCount = 0;
-        packet_adapters::P121InitialLoading p121_initial_loading;
+        packet_adapters::LegacyInitialLoading initialLoading;
+        packet_adapters::P618PackExchange p618ResourcePacks;
+        packet_adapters::P622PackExchange p622ResourcePacks;
+        // An ingress record has one immutable protocol. Only the proven
+        // shared 618/622 lifecycle uses these per-generation receipts.
+        enum class P618Or622DirectoryPhase : std::uint8_t { Pending, Sending, Submitted };
+        P618Or622DirectoryPhase p618Or622ActorDirectory = P618Or622DirectoryPhase::Pending;
+        P618Or622DirectoryPhase p618Or622BiomeDirectory = P618Or622DirectoryPhase::Pending;
+        bool p618Or622HashedStartGamePairSubmitted = false;
+        const packet_adapters::P618CatalogueBinding* p618Catalogue = nullptr;
+        const packet_adapters::P622CatalogueBinding* p622Catalogue = nullptr;
+        bool p618Or622NativeRegistryObserved = false;
+        // One retained peer has exactly one early-family protocol/catalogue.
+        P120MainInventoryDisplayState p120EarlyMainInventory;
+        P120NativeSpawnStage p120Pre662Spawn;
+        P120ReadOnlyTerrainSession p120ShortReadOnlyTerrain; // 622/630, immutable per record.
+        P671MovementBudget p120Pre662MovementBudget;
+        std::optional<P120OlderChatIdentity> p120OlderChatIdentity;
+        bool p120OlderChatIdentityObserved = false;
+        std::chrono::steady_clock::time_point p120OlderNextChat{};
+        P618Or622DirectoryPhase p618Or622CreativeCatalogue = P618Or622DirectoryPhase::Pending;
+        bool p618Or622LevelChunkSubmitted = false;
+        bool p618Or622RequestColumnSubmitted = false;
+        bool p618Or622SubChunkRequestForwarded = false;
+        packet_adapters::P630PackExchange p630ResourcePacks;
+        enum class P630DirectoryPhase : std::uint8_t { Pending, Sending, Submitted };
+        P630DirectoryPhase p630ActorDirectory = P630DirectoryPhase::Pending;
+        P630DirectoryPhase p630BiomeDirectory = P630DirectoryPhase::Pending;
+        bool p630HashedStartGamePair = false;
+        const packet_adapters::P630CatalogueBinding* p630Catalogue = nullptr;
+        bool p630NativeRegistryObserved = false;
+        P120MainInventoryDisplayState p630MainInventory;
+        P630DirectoryPhase p630CreativeCatalogue = P630DirectoryPhase::Pending;
+        bool p630LevelChunkSubmitted = false;
+        bool p630RequestColumnSubmitted = false;
+        bool p630SubChunkRequestForwarded = false;
+        packet_adapters::P649PackExchange p649ResourcePacks;
+        enum class P649DirectoryPhase : std::uint8_t { Pending, Sending, Submitted };
+        P649DirectoryPhase p649ActorDirectory = P649DirectoryPhase::Pending;
+        P649DirectoryPhase p649BiomeDirectory = P649DirectoryPhase::Pending;
+        std::optional<packet_adapters::P649TerrainNetworkIds> p649TerrainMode;
+        P120ReadOnlyTerrainSession p649ReadOnlyTerrain;
+        bool p649LevelChunkSubmitted = false;
+        const packet_adapters::P649CatalogueBinding* p649Catalogue = nullptr;
+        bool p649NativeRegistryObserved = false;
+        P120MainInventoryDisplayState p649MainInventory;
+        P649DirectoryPhase p649CreativeCatalogue = P649DirectoryPhase::Pending;
+        packet_adapters::P662PackExchange p662ResourcePacks;
+        P662BootstrapState p662Bootstrap;
+        P120ReadOnlyTerrainSession p662ReadOnlyTerrain;
+        P671MovementBudget p662MovementBudget; // Same limits, separate current-generation state.
+        const packet_adapters::P662CatalogueBinding* p662Catalogue = nullptr;
+        P120NativeSpawnStage p671TerrainWitness;
+        packet_adapters::P671PackExchange p671ResourcePacks;
+        bool p671ActorDirectorySent = false;
+        bool p671BiomeDirectorySent = false;
+        bool p671LevelChunkSent = false;
+        bool p671PlayerSpawnSent = false;
+        bool p671InitialisedForwarded = false;
+        bool p671NativeInitialized = false; // Observed from the real Player on its level tick.
+        P671MovementBudget p671MovementBudget;
+        std::optional<P671ChatIdentity> p671ChatIdentity;
+        std::chrono::steady_clock::time_point p671NextChat{};
+        const packet_adapters::P671InventoryDisplayBinding* p671InventoryDisplay = nullptr;
+        bool p671ServerGeneratedHashesSubmitted = false;
+        P671ReadOnlyTerrainSession p671ReadOnlyTerrain;
+        bool p671LeafPreview = false;
+        bool p671PlantPreview = false;
+        bool p671PrimaryHeightPreview = false;
+        bool p671ExplicitRenderPrimaryPreview = false;
+        bool p671ExactWaterOverlayPreview = false;
+        P2168RecipeState p671_recipes; // Shared bounded delivery; this session publishes only 671 names.
+        std::uint64_t p671RecipeDeliveryRevision = 0;
+        std::uint64_t p671MainInventoryRevision = 0;
+        bool p671MainInventoryPublished = false;
         P975RecipeState p944_recipes;
         P2168RecipeState p2168_p2259_recipes;
         MinecartIdentities display_minecarts;
@@ -573,9 +687,41 @@ private:
     P2168StartGameSend ReserveP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
         P2168StartGameReservation&);
+    struct P662ServerGeneratedHashPublication {
+        const packet_adapters::P662CatalogueBinding* catalogue;
+        bool readOnlyOverworldPreview = false;
+    };
+    struct P120EarlyStartGamePublication {
+        enum class Profile : std::uint8_t { P618HashedPair, P622HashedPair };
+        Profile profile;
+        const packet_adapters::P618CatalogueBinding* p618Catalogue = nullptr;
+        const packet_adapters::P622CatalogueBinding* p622Catalogue = nullptr;
+        bool readOnlyOverworldPreview = false;
+    };
+    struct P630ServerGeneratedHashPublication {
+        const packet_adapters::P630CatalogueBinding* catalogue;
+        bool readOnlyOverworldPreview = false;
+    };
+    struct P649StartGamePublication {
+        packet_adapters::P649TerrainNetworkIds mode;
+        const packet_adapters::P649CatalogueBinding* catalogue;
+        bool readOnlyOverworldPreview = false;
+    };
+    struct P671ServerGeneratedHashPublication {
+        const packet_adapters::P671InventoryDisplayBinding* inventory;
+        bool readOnlyOverworldLeaf = false;
+        bool readOnlyOverworldPlants = false;
+        bool keepOverworldPrimaryHeight = false;
+        bool keepOverworldPrimaryWithExplicitRender = false;
+        bool allowOverworldExactWaterOverlay = false;
+    };
+    using P120Publication = std::variant<std::monostate, P120EarlyStartGamePublication,
+        P630ServerGeneratedHashPublication, P649StartGamePublication,
+        P662ServerGeneratedHashPublication, P671ServerGeneratedHashPublication>;
     void CompleteP2168StartGame(
         NetworkIdentifier const&, LatestConnectionSelection const&,
-        P2168StartGameReservation const&, StartGameDelivery) noexcept;
+        P2168StartGameReservation const&, StartGameDelivery,
+        P120Publication publication = {}) noexcept;
     void markLatestStartGameForwarded(
         NetworkIdentifier const& source, LatestConnectionSelection const& expected,
         P2168StartGameIdentity player, SubClientId recipientSubId
@@ -613,6 +759,23 @@ private:
     IngressRecord* FindLegacyWorldRecord(SessionIdentity const&, LatestConnectionSelection const&);
     std::atomic_bool mP975BootstrapReady{false};
     std::atomic_bool mP944BootstrapReady{false};
+    IngressRecord* FindP618Or622PackRecordLocked(LatestConnectionSelection const&);
+    bool HasP618Or622AuthenticatedWorldLocked(IngressRecord const&);
+    IngressRecord* FindP630PackRecordLocked(LatestConnectionSelection const&);
+    bool HasP630AuthenticatedWorldLocked(IngressRecord const&);
+    bool HasP120Pre662AuthenticatedWorldLocked(IngressRecord const&);
+    bool HasP120InitialRespawnWorldLocked(IngressRecord const&);
+    bool HasP120Pre662NativeMovementLocked(IngressRecord const&);
+    bool HasP120OlderNativeChatWorldLocked(IngressRecord const&);
+    IngressRecord* FindP649PackRecordLocked(LatestConnectionSelection const&);
+    bool HasP649AuthenticatedWorldLocked(IngressRecord const&);
+    IngressRecord* FindP662PackRecordLocked(LatestConnectionSelection const&);
+    bool HasP662AuthenticatedWorldLocked(IngressRecord const&);
+    bool HasP662NativeMovementLocked(IngressRecord const&);
+    IngressRecord* FindP671PackRecordLocked(LatestConnectionSelection const&);
+    bool HasP671AuthenticatedWorldLocked(IngressRecord const&);
+    bool HasP671NativeMovementLocked(IngressRecord const&);
+    std::atomic_uint mP120BootstrapReady{0};
     std::atomic_bool mP924BootstrapReady{false};
     std::atomic_uint mP121BootstrapReady{0};
     std::atomic_bool mP2168BootstrapReady{false};

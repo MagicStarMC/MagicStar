@@ -234,18 +234,37 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> blockNetworkId(std::size_t layerIndex, std::size_t position) const {
         if (layerIndex >= mLayerCount || position >= 4096) { return std::nullopt; }
         auto const& layer = mLayers[layerIndex];
-        std::uint32_t paletteIndex = 0;
-        if (layer.bits != 0) {
-            auto perWord = 32U / layer.bits;
-            auto word = wire::little32(layer.words.substr((position / perWord) * 4, 4));
-            paletteIndex = (word >> ((position % perWord) * layer.bits)) & ((1U << layer.bits) - 1U);
-        }
+        const auto paletteIndex = BlockPaletteIndex(layer, position);
         std::size_t offset = 0;
         std::uint32_t value = 0;
         for (std::uint32_t index = 0; index <= paletteIndex; ++index) {
             value = *wire::readVarUInt<std::uint32_t>(layer.palette, offset);
         }
         return (value >> 1) ^ (0U - (value & 1U));
+    }
+
+    // Visit validated palette slots, including unused slots, then the
+    // co-located two-layer voxels. Decode each palette once, not per cell.
+    template<class PaletteCheck, class PairCheck>
+    [[nodiscard]] bool allTwoLayerBlocksMatch(const PaletteCheck& paletteOk, const PairCheck& pairOk) const {
+        if (mLayerCount != 2) return false;
+        std::array<std::vector<std::uint32_t>, 2> ids;
+        for (std::size_t index = 0; index < ids.size(); ++index) {
+            const auto& layer = mLayers[index];
+            ids[index].reserve(layer.paletteSize);
+            std::size_t offset = 0;
+            for (std::uint32_t slot = 0; slot < layer.paletteSize; ++slot) {
+                const auto encoded = *wire::readVarUInt<std::uint32_t>(layer.palette, offset);
+                const auto id = (encoded >> 1) ^ (0U - (encoded & 1U));
+                if (!paletteOk(index, id)) return false;
+                ids[index].push_back(id);
+            }
+        }
+        for (std::size_t position = 0; position < 4096; ++position) {
+            if (!pairOk(ids[0][BlockPaletteIndex(mLayers[0], position)],
+                        ids[1][BlockPaletteIndex(mLayers[1], position)])) return false;
+        }
+        return true;
     }
 
 private:
@@ -255,6 +274,13 @@ private:
         std::string_view words;
         std::string_view palette;
     };
+
+    [[nodiscard]] static std::uint32_t BlockPaletteIndex(const Layer& layer, std::size_t position) {
+        if (layer.bits == 0) return 0;
+        const auto perWord = 32U / layer.bits;
+        const auto word = wire::little32(layer.words.substr((position / perWord) * 4, 4));
+        return (word >> ((position % perWord) * layer.bits)) & ((1U << layer.bits) - 1U);
+    }
 
     [[nodiscard]] static std::vector<std::uint32_t> CountLayerReferences(const Layer& layer) {
         if (layer.bits == 0) { return {4096}; }
