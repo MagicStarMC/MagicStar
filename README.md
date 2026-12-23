@@ -9,13 +9,23 @@
   <a href="#开启双入口">开启双入口</a> ·
   <a href="#哪些客户端可以用">版本兼容</a> ·
   <a href="#配置">配置</a> ·
+  <a href="docs/index.md">文档导航</a> ·
   <a href="docs/build.md">构建文档</a> ·
+  <a href="docs/pixel-icons.md">像素图标</a> ·
   <a href="https://github.com/MagicStarMC/MagicStar/releases">发布下载</a>
 </p>
 
 MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60，玩家已经更新到了 26.70，装上 MagicStar 就能让他们继续进服。插件只装在服务端，玩家照常填地址和端口就行。
 
+<p align="center">
+  <img src="assets/icons/magicstar-pixel-star.svg" alt="MagicStar 像素星" width="64">
+  <img src="assets/icons/magicstar-pixel-network.svg" alt="多客户端连接到同一服务端" width="64">
+  <img src="assets/icons/magicstar-pixel-terrain.svg" alt="地形和协议转换" width="64">
+</p>
+
 > **0.3.2** 支持在同一个 26.60 世界里同时接入 RakNet 和 NetherNet 玩家。双入口默认关闭，最多同时接入两个托管 RakNet 连接。旧服务端请查阅[独立后端说明](docs/backend-candidates.md)。
+
+> **1.20 支持仍是实验功能。** 1.20.40 至 1.20.80 只在独立的 0.3.3-exp.p120.7 回环实验包中开放，默认构建和正式版不启用。当前证据覆盖启动自检、NetworkSettings、首批包处理、空登录拒绝和连接回收，正版客户端登录、进世界和完整玩法仍待实测。详见[1.20 实验记录](docs/bedrock-1.20.80-lab.md)。
 
 > 0.3.2 修复了 RakNet 误拒公网来源的问题。服务器列表显示全服在线人数和容量，托管 RakNet 仍限两个连接。公网接入需自行验证实际网络环境。
 
@@ -81,7 +91,7 @@ transport=nethernet
 | 26.60 / 26.65 | 两个版本共用服务端原生协议。26.65 用模拟客户端测过进服、移动和背包。 |
 | 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 都已适配。26.00 已通过 Xbox 在线验证并进入世界。 |
 | 1.21.0 至 1.21.132 | 16 组稳定协议都测过离线进服。1.21.93 和 1.21.131 也用正式客户端测过在线登录和进世界。 |
-| 1.20.x | 暂不支持。 |
+| 1.20.x | [1.20.40 至 1.20.80 回环实验](docs/bedrock-1.20.80-lab.md)默认关闭。五组协议已测网络设置、无效登录拒绝和空闲连接回收。正版客户端登录及进世界待验证。 |
 
 v0.2.5 修复了 1.21.131 上附魔台不显示选项、鼠标中键选不了方块、给马装鞍时掉线的问题。这三项都用[模拟客户端复测过](docs/bedrock-1.21-protocol-plan.md#protocol-898-gameplay)。
 
@@ -138,6 +148,7 @@ MagicStar 为各版本客户端转换地形、物品、实体和动作等数据�
 - [Native](src/MagicStar/Native) 接入 BDS，[Runtime](src/MagicStar/Runtime) 保存连接、会话和转换缓存状态。
 - [PacketAdapters](src/MagicStar/PacketAdapters) 放各版本的包转换和注册表。处理某个版本的地形、背包或动作时，从这里找对应协议。
 - [config](config) 固定服务端版本和镜像，[tools](tools) 放兼容检查和数据生成工具，[tests](tests) 放离线测试。
+- [文档导航](docs/index.md) 按使用者、开发者和协议资料整理构建、兼容性和验收记录。
 
 遇到问题，可以到 [Issues](https://github.com/MagicStarMC/MagicStar/issues) 附上客户端、BDS、LeviLamina 和 MagicStar 的版本，说明卡在连接、进世界还是某个具体操作，并附脱敏日志。
 

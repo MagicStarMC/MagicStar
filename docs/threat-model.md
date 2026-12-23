@@ -11,15 +11,18 @@
 
 ```mermaid
 flowchart LR
-    C["Untrusted Bedrock client"] --> R["BDS RakNet/Login"]
-    R --> H["MagicStar private hooks"]
-    H --> W["BDS world and gameplay"]
+    C["Bedrock 客户端"] --> R["托管 RakNet"]
+    C --> N["BDS 原生传输"]
+    R --> H["连接绑定与协议转换"]
+    N --> H
+    H --> B["BDS 登录与身份验证"]
+    B --> W["BDS 世界与玩法"]
 ```
 
 客户端的 packet、版本整数和 `ClientData` 都不可信；BDS 的 JWT 验证、加密和会话状态仍是
 最终认证边界。MagicStar 不建立离线后端，也不把玩家身份复制到第二条连接。
 
-## 风险与控制
+## 风险与控制目标
 
 | 风险 | 控制 |
 | --- | --- |
@@ -35,22 +38,10 @@ flowchart LR
 | 日志泄密 | 不记录 JWT、私钥、握手秘密和完整客户端数据 |
 | 旁路入口 | BDS 正常在线认证和服务器 ACL 保持开启；不设置离线后端 |
 
-## 安全默认值
+## 部署与复验
 
-- BDS `online-mode=true`。
-- 支持协议固定为 `944/975/1001`，`766=false`。
-- `allow_unknown_packets=false`。
-- `allow_invalid_packets=false`。
-- 关键包不允许 lossy/drop。
-- 检测到不匹配的 BDS build、指针布局或 hook 安装失败时，插件不启用旧版转换。
-- 管理命令只允许控制 feature flag、状态和 drain，不允许动态替换 schema。
-
-## F001 安全验收
-
-1. 使用同一 UDP 端口和原始 Ping，p975 客户端完成在线登录并进入世界。
-2. 944/1001 客户端的版本整数被正确记录；adapter 未启用时收到明确断开，而不是错解包。
-3. 非法/未知版本不会创建连接表项；登录失败、断开和服务器停止都会清理表项。
-4. p975 透传模式下玩家身份由 BDS 原生验证，MagicStar 不保存或重签身份 token。
-5. 重复 GUID、并发连接、Malformed varint/length 和 hook 异常都不导致崩溃或跨玩家串包。
-
-F001 失败时停止旧版 schema 开发，先修正 hook/ABI 边界。
+1. 按[双入口说明](../README.md#开启双入口)启用正版认证、允许名单和 NetherNet 主入口。托管 RakNet 默认关闭，启用后默认绑定回环地址，最多接收两个托管连接。
+2. 按[协议矩阵](protocol-matrix.md)检查客户端与入口匹配。分别验证禁用的协议、错误的入口和允许名单之外的玩家。记录拒绝发生在哪一阶段。
+3. [1.20 回环实验](bedrock-1.20.80-lab.md)仅在隔离实例运行。核对空闲连接超时后名额可复用、另一连接仍可用，以及旧连接的关闭回调不会清除重连后的记录。
+4. 验证双人互见和重连时，按[世界归属说明](mixed-native-world.md)核对每次连接的加密、出生和收件人。分享日志前移除身份标识、地址和认证材料。
+5. 升级或回退时正常停服，等待进程退出后成套更换插件、传输库和清单。
