@@ -3,7 +3,10 @@
 All notable changes to MagicStar are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.3.3-exp.p120.7] - 2026-12-24
+
+- Added an opt-in loopback RakNet path for Bedrock protocols 622, 630, 649, 662 and 671. Protocols 622 and 630 use fixed DEFLATE for their first compressed batch.
+- Reclaim idle experimental login slots after the pending session expires. Check the connection generation before closing a peer.
 
 - Added three transparent 16×16 pixel-art SVG icons for the project mark, multi-client routing and terrain conversion. See [the icon guide](docs/pixel-icons.md).
 - Documented the 1.20.40–1.20.80 loopback experiment as separate from the 0.3.2 release. The experiment remains disabled by default and does not claim retail-client login or world-entry support.
