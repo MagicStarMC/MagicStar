@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges" role="img" aria-labelledby="title desc">
+  <title id="title">MagicStar pixel network</title>
+  <desc id="desc">Three client tiles connect to one central server block.</desc>
+  <path fill="#0b2d2e" d="M1 1h4v1h1v3h2V4h1V2h1V1h4v1h1v3h-1v1h-3v2h2v1h3v1h1v4h-1v1h-4v-1h-1v-3H9v2H7v1H6v1H2v-1H1v-4h1V9h3V8h2V6H4V5H1V4H0V2h1z"/>
+  <path fill="#f8d15a" d="M2 2h3v3H2V2zm9 0h3v3h-3V2zM6 8h4v3H6V8zM2 11h3v3H2v-3zm9 0h3v3h-3v-3z"/>
+  <path fill="#fff0a6" d="M3 3h1v1H3V3zm9 0h1v1h-1V3zM7 9h2v1H7V9zm-4 3h1v1H3v-1zm9 0h1v1h-1v-1z"/>
+  <path fill="#5d9d80" d="M5 6h1v1H5V6zm5 0h1v1h-1V6zM5 9h1v1H5V9zm5 0h1v1h-1V9z"/>
+  <path fill="#d99a24" d="M5 5h1v3H5V5zm5 0h1v3h-1V5zM5 10h1v2H5v-2zm5 0h1v2h-1v-2z"/>
+</svg>

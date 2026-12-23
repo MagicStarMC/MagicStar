@@ -5,6 +5,9 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+- Added three transparent 16×16 pixel-art SVG icons for the project mark, multi-client routing and terrain conversion. See [the icon guide](docs/pixel-icons.md).
+- Documented the 1.20.40–1.20.80 loopback experiment as separate from the 0.3.2 release. The experiment remains disabled by default and does not claim retail-client login or world-entry support.
+
 ## [0.3.2] - 2026-12-19
 
 - Correct legacy inline LevelChunk headers, restore enchantment options and accept both verified vanilla item registry orders. Validate eight-bit palette indices with an unsigned maximum.

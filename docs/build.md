@@ -4,7 +4,7 @@
 
 默认目标为 LeviLamina 26.60.9。独立旧服版本使用不同的 SDK、数据和安装目录，请使用[后端构建与验证说明](backend-candidates.md)，不要重命名或混用 DLL。
 
-需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
+需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
 ```powershell
 xmake f -y -p windows -a x64 -m release
@@ -18,9 +18,19 @@ xmake build MagicStar
 if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
-未配齐两个选项的构建标为 `-dev`。正式包从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，另含许可证及第三方声明。打包工具沿用原文件名，检查 DLL 配对摘要、架构和导出表。
+以上命令在本分支构建 `0.3.3-exp.p120.7`。单入口构建的清单版本为 `0.3.3-dev.single`。要复现正式版，请使用 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2)。打包工具从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，并检查 DLL 配对摘要、架构和导出表。
 
-打包后检查最终上传的文件：
+### 1.20 回环实验
+
+注册表可以识别 622、630、649、662 和 671。要启用它们，请使用上述双入口构建，按[双入口配置](../README.md#开启双入口)启用 `dualTransport.enabled`，并让隔离 BDS 进程使用默认回环地址。**启动环境中必须没有 `MAGICSTAR_RAKNET_IPV4`**，显式填写 `127.0.0.1` 也会跳过实验自检。
+
+在隔离进程中设置 `MAGICSTAR_P120_LOOPBACK=isolated` 可请求全部五组。只测 671 时仅设置 `MAGICSTAR_P671_LOOPBACK=isolated`。逐个核对 `p<协议号>_bootstrap stage=verified`，再确认 `loopback_bound` 和对应协议的网络设置响应。
+
+实验记录和探针命令见[1.20 实验记录](bedrock-1.20.80-lab.md)。NetworkSettings、首批包处理、空登录拒绝和空闲连接回收不能替代正版客户端认证、进世界、移动、重连和完整玩法验收。
+
+### 打包与校验
+
+在同一个 PowerShell 会话中使用前面生成的 `$transport` 目录。
 
 ```powershell
 $dll = Join-Path $transport "msrak.dll"
