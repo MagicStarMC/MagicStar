@@ -148,7 +148,7 @@ LL_TYPE_INSTANCE_HOOK(
         LoginPlatformScope scope(current ? selected.protocol : 0);
         return origin(stream, context);
     };
-    if (!current || !ObserveP121Login(selected.protocol)) return read();
+    if (!current || (!P120ReadinessBit(selected.protocol) && !ObserveP121Login(selected.protocol))) return read();
     auto decoded = read();
     try {
         plugin.getSelf().getLogger().info(
@@ -345,7 +345,7 @@ void armLoginReadLocation(NetworkIdentifier const& source,
     } catch (...) {} // Diagnostics are never admission criteria.
 }
 
-bool HookManager::installP121WindowsLogin(ll::io::Logger& logger) {
+bool HookManager::installLegacyWindowsLogin(ll::io::Logger& logger) {
     const auto reader = mHooks.ensure(NetworkHook::LoginPacketRead, [] {
         // LoginPacket has multiple bases. LL can decode the single-word
         // member pointer on Packet, which owns the same virtual slot.
@@ -360,7 +360,7 @@ bool HookManager::installP121WindowsLogin(ll::io::Logger& logger) {
     const auto platform = reader == 0
         ? mHooks.ensure(NetworkHook::LoginDevicePlatform, [] { return LoginDevicePlatformHook::hook(); }) : -1;
     if (reader == 0 && platform == 0) return true;
-    logger.error("MagicStar 1.21 UWP platform adapter unavailable: reader={} platform={}", reader, platform);
+    logger.error("MagicStar legacy Windows login adapter unavailable: reader={} platform={}", reader, platform);
     return false;
 }
 

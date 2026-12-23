@@ -13,7 +13,7 @@ var loopback endpoint
 
 //export MSListenIPv4
 func MSListenIPv4(port, advertised C.uint16_t, protocols *C.uint16_t, count C.int, host *C.char, size C.int) C.uint64_t {
-	if port == 0 || protocols == nil || count <= 0 || int(count) > len(supportedProtocols) || host == nil || size < 7 || size > 15 {
+	if port == 0 || protocols == nil || count <= 0 || int(count) > maxListenerProtocols || host == nil || size < 7 || size > 15 {
 		return 0
 	}
 	allowed := make([]uint16, int(count))

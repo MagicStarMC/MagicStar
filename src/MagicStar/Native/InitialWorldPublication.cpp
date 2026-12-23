@@ -2,6 +2,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 
+#include "MagicStar/PacketAdapters/P120/P649Terrain.h"
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/Native/BroadcastTerrainSource.h"
 #include "MagicStar/Native/DiagnosticEnvironment.h"
@@ -259,7 +260,8 @@ P2168StartGameSend MagicStar::ReserveP2168StartGame(
 
 void MagicStar::CompleteP2168StartGame(
     NetworkIdentifier const& source, LatestConnectionSelection const& selected,
-    P2168StartGameReservation const& attempt, StartGameDelivery delivery) noexcept {
+    P2168StartGameReservation const& attempt, StartGameDelivery delivery,
+    P120Publication publication) noexcept {
   if (delivery == StartGameDelivery::Confirmed) {
     try {
       if (!native::matchesSessionIdentity(source, selected.connection_identity)) delivery = StartGameDelivery::Failed;
@@ -269,9 +271,74 @@ void MagicStar::CompleteP2168StartGame(
   }
   try {
     std::scoped_lock lock(mIngressMutex);
+    auto* exact = mIngressConnections.findExact(selected);
+    const auto* p622 = std::get_if<P120EarlyStartGamePublication>(&publication);
+    const auto* p630 = std::get_if<P630ServerGeneratedHashPublication>(&publication);
+    const auto* p649 = std::get_if<P649StartGamePublication>(&publication);
+    const auto* p662 = std::get_if<P662ServerGeneratedHashPublication>(&publication);
+    const auto* p671 = std::get_if<P671ServerGeneratedHashPublication>(&publication);
+    const auto validPublication = [&] {
+      if (!exact) return false;
+      switch (selected.protocol) {
+      case 622:
+        return p622 && p622->profile == P120EarlyStartGamePublication::Profile::P622HashedPair &&
+            p622->p622Catalogue && !p622->p618Catalogue && exact->p622ResourcePacks.stackConfirmed() &&
+            (!exact->p622Catalogue || exact->p622Catalogue == p622->p622Catalogue) &&
+            FindP618Or622PackRecordLocked(selected) == exact;
+      case 630:
+        return p630 && p630->catalogue && exact->p630ResourcePacks.stackConfirmed() &&
+            (!exact->p630Catalogue || exact->p630Catalogue == p630->catalogue) &&
+            FindP630PackRecordLocked(selected) == exact;
+      case 649:
+        return p649 && p649->catalogue && exact->p649ResourcePacks.stackConfirmed() &&
+            p649->mode == packet_adapters::P649TerrainNetworkIds::PaletteOrdinals &&
+            (!exact->p649TerrainMode || exact->p649TerrainMode == p649->mode) &&
+            (!exact->p649Catalogue || exact->p649Catalogue == p649->catalogue) &&
+            FindP649PackRecordLocked(selected) == exact;
+      case 662:
+        return p662 && p662->catalogue && exact->p662ResourcePacks.stackConfirmed() &&
+            (!exact->p662Catalogue || exact->p662Catalogue == p662->catalogue) &&
+            FindP662PackRecordLocked(selected) == exact;
+      case 671:
+        return p671 && p671->inventory && exact->p671ResourcePacks.stackConfirmed() &&
+            FindP671PackRecordLocked(selected) == exact;
+      default: return std::holds_alternative<std::monostate>(publication);
+      }
+    };
+    if (delivery == StartGameDelivery::Confirmed && !validPublication()) delivery = StartGameDelivery::Failed;
+    const bool publish = P120ReadinessBit(selected.protocol) && exact && exact->pending_start_game &&
+        exact->pending_start_game->ticket == attempt.ticket && exact->pending_start_game->player == attempt.player &&
+        !exact->pending_start_game->cancelled && delivery == StartGameDelivery::Confirmed;
     FinishStartGame(mIngressConnections, selected, attempt, delivery,
         [&] { return FindLegacyWorldRecord(selected.connection_identity, selected); },
         [&](IngressRecord& record) { MarkLatestClosing(record, selected); });
+    if (!publish || !exact->startGameForwarded || exact->startGameFailed) return;
+    if (p622) {
+      exact->p622Catalogue = p622->p622Catalogue;
+      exact->p618Or622HashedStartGamePairSubmitted = true;
+      if (p622->readOnlyOverworldPreview) exact->p120ShortReadOnlyTerrain.arm();
+    } else if (p630) {
+      exact->p630Catalogue = p630->catalogue;
+      exact->p630HashedStartGamePair = true;
+      if (p630->readOnlyOverworldPreview) exact->p120ShortReadOnlyTerrain.arm();
+    } else if (p649) {
+      exact->p649TerrainMode = p649->mode;
+      exact->p649Catalogue = p649->catalogue;
+      if (p649->readOnlyOverworldPreview) exact->p649ReadOnlyTerrain.arm();
+    } else if (p662) {
+      exact->p662Catalogue = p662->catalogue;
+      if (p662->readOnlyOverworldPreview) exact->p662ReadOnlyTerrain.arm();
+    } else if (p671) {
+      exact->p671InventoryDisplay = p671->inventory;
+      exact->p671ServerGeneratedHashesSubmitted = true;
+      exact->p671LeafPreview = p671->readOnlyOverworldLeaf;
+      exact->p671PlantPreview = p671->readOnlyOverworldPlants;
+      exact->p671PrimaryHeightPreview = p671->keepOverworldPrimaryHeight;
+      exact->p671ExplicitRenderPrimaryPreview = p671->keepOverworldPrimaryWithExplicitRender;
+      exact->p671ExactWaterOverlayPreview = p671->allowOverworldExactWaterOverlay;
+      if (exact->p671LeafPreview || exact->p671PlantPreview || exact->p671ExplicitRenderPrimaryPreview ||
+          exact->p671ExactWaterOverlayPreview) exact->p671ReadOnlyTerrain.arm();
+    }
   } catch (...) {
   }
 }

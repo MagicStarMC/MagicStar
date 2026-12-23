@@ -2,6 +2,7 @@
 #include "MagicStar/Native/P121WindowsLogin.h"
 #include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 
 #include <atomic>
 #include <latch>
@@ -99,6 +100,14 @@ void testLoginFrameOwnership() {
     require(windows.protocol == 898 && SameIngressPeer(windows.peer, route.peer) &&
             !pending.take(frame, 1).peer, "898 must consume only its own prepared login");
     windows = {};
+    for (int protocol : kP120Protocols) {
+        route.protocol = protocol;
+        pending.prepare(frame, 1, route);
+        auto captured = pending.take(frame, 1);
+        require(captured.protocol == protocol && SameIngressPeer(captured.peer, route.peer) &&
+                !pending.take(frame, 1).peer,
+                "registered 1.20 Windows login must be consumed exactly once");
+    }
     for (int protocol : packet_adapters::kP121SupportedProtocols) {
         route.protocol = protocol;
         pending.prepare(frame, 1, route);
@@ -106,7 +115,7 @@ void testLoginFrameOwnership() {
         require(captured.protocol == protocol && SameIngressPeer(captured.peer, route.peer) &&
                 !pending.take(frame, 1).peer, "registered Windows login must be consumed exactly once");
     }
-    for (int protocol : {684, 687, 799, 820, 897, 899, 924, 2225}) {
+    for (int protocol : {618, 623, 684, 687, 799, 820, 897, 899, 924, 2225}) {
         route.protocol = protocol;
         pending.prepare(frame, 1, route);
         require(!pending.take(frame, 1).peer, "other protocols remain native");
@@ -139,6 +148,19 @@ void testLoginPlatformScope() {
             throw protocol;
         } catch (int) {}
         require(Scope::translatesUwp(&request), "exception must restore the enclosing reader");
+    }
+    for (int protocol : kP120Protocols) {
+        Scope legacy(protocol);
+        require(Scope::translatesUwp(&request), "UWP login mapping missing in the 1.20 reader");
+        bool leaked = false;
+        std::jthread other([&] { leaked = Scope::translatesUwp(&request); });
+        other.join();
+        require(!leaked, "1.20 login platform scope must stay thread local");
+        Scope handler(protocol, &request);
+        require(Scope::translatesUwp(&request) && !Scope::translatesUwp(&otherRequest),
+                "1.20 handler projection must match its request");
+        Scope missing(protocol, nullptr);
+        require(!Scope::translatesUwp(&request), "missing 1.20 requests must not enable a projection");
     }
     require(!Scope::translatesUwp(&request), "no mapping between decode and dispatch");
     for (int protocol : packet_adapters::kP121SupportedProtocols) {

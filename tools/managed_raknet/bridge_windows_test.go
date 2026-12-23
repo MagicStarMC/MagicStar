@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"net"
 	"os"
 	"path/filepath"
@@ -50,7 +51,9 @@ func TestLoopbackDLL(t *testing.T) {
 	}
 	busy.Close()
 	var stale, oldOwner uintptr
-	for round := 0; round < 2; round++ {
+	// Test the actual DLL with the same sets passed by the native listener.
+	// An older transport can have all exports and still reject all 28 routes.
+	for round, extra := range [][]uint16{nil, nil, {671}, {622, 630, 649, 662, 671}} {
 		if call("MSListenProtocol", port, 2259) != 0 {
 			t.Fatal("NetherNet protocol advertised on RakNet")
 		}
@@ -58,7 +61,8 @@ func TestLoopbackDLL(t *testing.T) {
 		if round == 0 {
 			owner = call("MSListenProtocol", port, 2225)
 		} else {
-			allowed := supportedProtocols
+			allowed := append([]uint16(nil), supportedProtocols[:]...)
+			allowed = append(allowed, extra...)
 			var pin runtime.Pinner
 			pin.Pin(&allowed[0])
 			ptr := uintptr(unsafe.Pointer(&allowed[0]))
@@ -75,7 +79,7 @@ func TestLoopbackDLL(t *testing.T) {
 			pin.Unpin()
 		}
 		if owner == 0 || owner == oldOwner || call("MSListenProtocol", port, 2225) != 0 {
-			t.Fatal("listener ownership")
+			t.Fatalf("listener ownership failed for round %d, extra protocols %v", round, extra)
 		}
 		defer call("MSStop", owner)
 		call("MSStop", oldOwner)
@@ -117,7 +121,7 @@ func TestLoopbackDLL(t *testing.T) {
 		checkOnline("4", "10", "Adventure")
 		setStatus(owner, 4, 12, 0)
 		checkOnline("4", "12", "Survival")
-		for i := -1; i < 2; i++ {
+		for i := -1; i < 2+len(extra); i++ {
 			c, err := raknet.DialTimeout(addr, 4*time.Second)
 			if err != nil {
 				t.Fatal(err)
@@ -132,10 +136,13 @@ func TestLoopbackDLL(t *testing.T) {
 				t.Fatal("claim before settings")
 			}
 			settings := []byte{0xfe, 6, 0xc1, 1, 0, 0, 8, 0xb1}
-			if round == 1 && i < 0 {
-				settings[7] = 0xd3
-			} else if i < 0 || (round == 1 && i == 0) {
-				settings[7] = 0x91
+			if i < 0 {
+				denied := [...]uint32{2193, 671, 622, 618}
+				binary.BigEndian.PutUint32(settings[4:], denied[round])
+			} else if i == 0 && round != 0 {
+				binary.BigEndian.PutUint32(settings[4:], 2193)
+			} else if i >= 2 {
+				binary.BigEndian.PutUint32(settings[4:], uint32(extra[i-2]))
 			}
 			if _, err = c.Write(settings); err != nil {
 				t.Fatal(err)

@@ -155,7 +155,7 @@ void native::handleLegacyLogin(
     note("native_rejected");
     return;
   }
-  if (captured.peer && ObserveP121Login(captured.protocol)) {
+  if (captured.peer && (P120ReadinessBit(captured.protocol) || ObserveP121Login(captured.protocol))) {
     note("native_enter");
   }
   try {

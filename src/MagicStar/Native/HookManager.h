@@ -13,7 +13,7 @@ public:
     [[nodiscard]] bool installCore(ll::io::Logger&);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     [[nodiscard]] bool installLegacyLogin(ll::io::Logger&);
-    [[nodiscard]] bool installP121WindowsLogin(ll::io::Logger&);
+    [[nodiscard]] bool installLegacyWindowsLogin(ll::io::Logger&);
     [[nodiscard]] bool installLegacyWorld(ll::io::Logger&);
 
     [[nodiscard]] bool legacyWorldInstalled() const noexcept {

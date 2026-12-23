@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 #include "MagicStar/Runtime/SessionIdentity.h"
 
 #include <array>
@@ -20,8 +21,17 @@ enum class LatestLoginState { None, AwaitingLogin, Prepared, Forwarded, Closing 
     return protocol == 924 || protocol == 944 || packet_adapters::P121ReadinessBit(protocol) != 0;
 }
 
+[[nodiscard]] constexpr bool UsesP618Bootstrap(int protocol) noexcept { return protocol == 618; }
+[[nodiscard]] constexpr bool UsesP622Bootstrap(int protocol) noexcept { return protocol == 622; }
+[[nodiscard]] constexpr bool UsesP618Or622Bootstrap(int protocol) noexcept {
+    return UsesP618Bootstrap(protocol) || UsesP622Bootstrap(protocol);
+}
+[[nodiscard]] constexpr bool UsesP630Bootstrap(int protocol) noexcept { return protocol == 630; }
+[[nodiscard]] constexpr bool UsesP649Bootstrap(int protocol) noexcept { return protocol == 649; }
+[[nodiscard]] constexpr bool UsesP662Bootstrap(int protocol) noexcept { return protocol == 662; }
+
 [[nodiscard]] constexpr bool UsesLegacyWorldIdentity(int protocol) {
-    return protocol == 2168 || protocol == 975 || protocol == 2259 || UsesP944ItemBinding(protocol);
+    return P120ReadinessBit(protocol) || protocol == 2168 || protocol == 975 || protocol == 2259 || UsesP944ItemBinding(protocol);
 }
 
 // StartGame and PlayerConnect can publish in either order. Spawn by itself
@@ -190,6 +200,24 @@ public:
             if (!visit(index->second, *findPeer(index->second))) return false;
         }
         return true;
+    }
+
+    // A session can expire during any lookup, while the native peer still owns
+    // a slot. Queue only that generation for close. The visitor cannot erase it.
+    template<class Sessions, class Visitor>
+    void visitExpiredP120Logins(Sessions& sessions, typename Sessions::TimePoint now, Visitor&& close) {
+        for (auto& [address, record] : mByPeer) {
+            if (!P120ReadinessBit(record.protocol) || record.authenticated_player ||
+                (record.loginState != LatestLoginState::AwaitingLogin &&
+                 record.loginState != LatestLoginState::Prepared &&
+                 record.loginState != LatestLoginState::Forwarded)) continue;
+            const auto& identity = record.identity;
+            const auto session = sessions.lookup(identity.ownerKey, now);
+            if (session && session->connectionToken == identity.connectionToken) continue;
+            if (findIdentity(identity).record != &record) continue;
+            if (auto peer = retain(address, record))
+                close(record, Selection{record.protocol, record.sequence, std::move(peer), identity});
+        }
     }
 
     // Retire external metadata under the same lock before the final binding

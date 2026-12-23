@@ -8,6 +8,7 @@
 
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/PacketAdapters/Common/BootstrapControl.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 
 namespace magicstar::packet_adapters {
 
@@ -40,19 +41,26 @@ struct P2225DisconnectBody {
   return P2225DisconnectBody{reason, messages == 0, reason_bytes, start, end - start};
 }
 
+// The shared 1.20 reason range ends before the newer deep-link failure.
+inline constexpr std::int32_t kP120LastDisconnectReason = 116;
+
 // Through 686 a visible disconnect has a single string. Never expose the
 // original when the server supplied a nonempty filtered alternative.
-[[nodiscard]] inline bool ProjectP2225DisconnectToP686(
+template<std::int32_t LastReason>
+[[nodiscard]] inline bool ProjectSingleMessageDisconnect(
     std::string_view body, std::string& target) {
   const auto parsed = ReadP2225DisconnectBody(body);
   if (!parsed || parsed->reason < 0 || parsed->reason > 150) return false;
-  std::string projected = parsed->reason > 121 ? std::string(1, '\0')
-                                               : std::string(body.substr(0, parsed->reason_bytes));
+  std::string projected = parsed->reason > LastReason ? std::string(1, '\0')
+                                                      : std::string(body.substr(0, parsed->reason_bytes));
   projected.push_back(parsed->has_messages ? '\0' : '\1');
   projected.append(body.substr(parsed->legacy_message_offset, parsed->legacy_message_bytes));
   target.swap(projected);
   return true;
 }
+
+inline constexpr auto ProjectP2225DisconnectToP686 = ProjectSingleMessageDisconnect<121>;
+inline constexpr auto ProjectP2225DisconnectToP120 = ProjectSingleMessageDisconnect<kP120LastDisconnectReason>;
 
 // 818 and 819 end at FailedToJoinExperience (121). Use their Unknown
 // value for newer reasons and keep the native message variant byte-for-byte.
@@ -81,12 +89,13 @@ namespace detail {
 [[nodiscard]] inline bool ConvertLegacyDisconnectToP2225(
     int protocol, std::string_view body, std::string& target) {
   if (body.size() > kBootstrapControlFrameBudget) return false;
-  if (protocol == 685 || protocol == 686) {
+  const bool p120 = P120ReadinessBit(protocol) != 0;
+  if (p120 || protocol == 685 || protocol == 686) {
     detail::PacketCursor cursor(body);
     const auto reason = cursor.signed32();
     const auto hidden = cursor.boolean();
     if (!hidden) cursor.string();
-    if (!cursor.finished() || reason < 0 || reason > 121 ||
+    if (!cursor.finished() || reason < 0 || reason > (p120 ? kP120LastDisconnectReason : 121) ||
         (!hidden && body.size() == kBootstrapControlFrameBudget)) return false;
     target.assign(body);
     if (!hidden) target.push_back('\0');

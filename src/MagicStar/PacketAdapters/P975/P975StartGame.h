@@ -30,7 +30,7 @@ struct P975StartGameSourceMetadata {
 namespace detail {
 
 enum class P975DefinitionPolicy { Preserve, OmitObservedSourceOnly };
-enum class LegacyStartGameLayout { ThreeJoinOptionals, P924, P685, P776, P818, P121OptionalExperiments, P859, P898 };
+enum class LegacyStartGameLayout { ThreeJoinOptionals, P924, P671, P685, P776, P818, P121OptionalExperiments, P859, P898 };
 
 struct P975StartGameSourceView {
   std::string_view body;
@@ -201,6 +201,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
   unsupported = unsupported || editor_policy != 0 || anonymous_drops;
   copied = cursor.offset();
   if (p121) {
+    const bool p671 = layout == LegacyStartGameLayout::P671;
     StartGameCursor ids(source.body.substr(source.telemetry_offset));
     const auto encoded_id = [&] {
       const auto begin = ids.offset();
@@ -213,12 +214,14 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     const auto owner = encoded_id();
     // The reader validated the full tail. Older worlds place these strings
     // before LevelId and send WorldId before ScenarioId.
-    for (auto id : {server, world, scenario}) {
-      if (id.size() > kStartGameBodyBudget - converted.size())
-        return StartGameConversionStatus::CapacityExceeded;
-      converted.append(id);
+    if (!p671) {
+      for (auto id : {server, world, scenario}) {
+        if (id.size() > kStartGameBodyBudget - converted.size())
+          return StartGameConversionStatus::CapacityExceeded;
+        converted.append(id);
+      }
     }
-    if (layout == LegacyStartGameLayout::P685 || layout == LegacyStartGameLayout::P776) {
+    if (p671 || layout == LegacyStartGameLayout::P685 || layout == LegacyStartGameLayout::P776) {
       cursor.string(); // Level ID
       cursor.string(); // Display name
       cursor.string(); // Template identity
@@ -239,7 +242,7 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
     if (!append_var(0)) return StartGameConversionStatus::CapacityExceeded;
     copied = after_block_properties;
   }
-  if (layout == LegacyStartGameLayout::P685) {
+  if (layout == LegacyStartGameLayout::P671 || layout == LegacyStartGameLayout::P685) {
     if (embedded_items.empty()) return StartGameConversionStatus::UnsupportedWorld;
     if (!copy_through(after_block_properties) || embedded_items.size() > kStartGameBodyBudget - converted.size())
       return StartGameConversionStatus::CapacityExceeded;

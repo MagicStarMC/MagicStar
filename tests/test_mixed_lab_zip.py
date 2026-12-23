@@ -173,6 +173,11 @@ class MixedLabZipTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "release manifest"):
             lab.build_inputs(self.plugin, self.transport)
 
+    def test_matching_binaries_from_old_transport_sources_are_rejected(self):
+        with patch("check_managed_raknet.transport_sources", return_value=bytes(32)):
+            with self.assertRaisesRegex(ValueError, "same build"):
+                lab.build_inputs(self.plugin, self.transport)
+
     def test_transport_requires_local_raknet(self):
         self.modules = self.modules.replace(b"../raknet", b"other")
         with self.assertRaisesRegex(ValueError, "Rebuild the transport"):
