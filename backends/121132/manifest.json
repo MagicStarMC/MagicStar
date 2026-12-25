@@ -1,0 +1,7 @@
+{
+  "entry": "MagicStar.dll",
+  "name": "MagicStar",
+  "platform": "server",
+  "version": "0.3.3-exp.p120.8",
+  "type": "native"
+}

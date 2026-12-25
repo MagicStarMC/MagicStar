@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bytes"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	legacy "magicstar/legacy/pVERSION/protocol"
+	old "magicstar/legacy/pVERSION/protocol/packet"
+	"testing"
+)
+
+func TestInitializationReceiptVERSION(t *testing.T) {
+	s := session{catalogue: profiles[VERSION]}
+	const id = packet.IDSetLocalPlayerAsInitialised
+	if _, code := s.incoming(id, []byte{5}); code != 3 {
+		t.Fatalf("receipt before StartGame: code %d", code)
+	}
+	s.actor = 5
+	if _, code := s.incoming(id, []byte{6}); code != 3 {
+		t.Fatalf("receipt for another actor: code %d", code)
+	}
+	if body, code := s.incoming(id, []byte{5}); code != 0 || !bytes.Equal(body, []byte{5}) {
+		t.Fatalf("matching receipt: code %d, body %x", code, body)
+	}
+}
+
+func TestHeldVariantVERSION(t *testing.T) {
+	c := profiles[VERSION]
+	s := session{catalogue: c, actor: 5}
+	s.registry([]protocol.ItemEntry{
+		{Name: "minecraft:spruce_sapling", RuntimeID: -825},
+		{Name: "minecraft:oak_sapling", RuntimeID: 6},
+		{Name: "minecraft:stone", RuntimeID: 1},
+	})
+	stack := protocol.ItemInstance{StackNetworkID: 73, Stack: protocol.ItemStack{
+		ItemType: protocol.ItemType{NetworkID: -825}, BlockRuntimeID: 1772161361, Count: 3,
+	}}
+	unknown := stack
+	unknown.Stack.NetworkID = -30000
+	content := &packet.InventoryContent{Content: []protocol.ItemInstance{unknown, stack}}
+	wire, code := s.outgoing(content.ID(), marshal(content))
+	if code != 0 {
+		t.Fatal(code)
+	}
+	inv := &old.InventoryContent{}
+	inv.Marshal(legacy.NewReader(bytes.NewBuffer(wire), 0, true))
+	held := inv.Content[1]
+	if inv.Content[0].Stack.NetworkID != 0 || held.StackNetworkID != 73 || held.Stack.Count != 3 {
+		t.Fatalf("slot isolation: %+v", inv.Content)
+	}
+	if id, ok := c.items["minecraft:spruce_sapling"]; ok {
+		if held.Stack.NetworkID != id || held.Stack.MetadataValue != 0 {
+			t.Fatal("direct item mapping")
+		}
+	} else if held.Stack.NetworkID != c.items["minecraft:sapling"] || held.Stack.MetadataValue != 1 {
+		t.Fatalf("sapling variant: %+v", held)
+	}
+	for _, p := range []packet.Packet{
+		&packet.InventorySlot{Slot: 1, NewItem: stack},
+		&packet.AddItemActor{Item: stack, EntityMetadata: map[uint32]any{}},
+		&packet.MobEquipment{EntityRuntimeID: 5, NewItem: stack},
+		&packet.InventoryTransaction{TransactionData: &protocol.NormalTransactionData{}, Actions: []protocol.InventoryAction{{NewItem: stack}}},
+	} {
+		body, code := s.outgoing(p.ID(), marshal(p))
+		if code != 0 {
+			t.Fatalf("outgoing %d: %d", p.ID(), code)
+		}
+		c.verify(p.ID(), body)
+	}
+	for _, action := range []legacy.InventoryTransactionData{
+		&legacy.UseItemOnEntityTransactionData{TargetEntityRuntimeID: 99, ActionType: legacy.UseItemOnEntityActionAttack, HeldItem: held},
+		&legacy.UseItemTransactionData{ActionType: legacy.UseItemActionClickBlock, HeldItem: held, BlockFace: 1},
+	} {
+		var b bytes.Buffer
+		tx := &old.InventoryTransaction{TransactionData: action}
+		tx.Marshal(legacy.NewWriter(&b, 0))
+		body, code := s.incoming(tx.ID(), b.Bytes())
+		if code != 0 {
+			t.Fatalf("incoming %T: %d, held %+v", action, code, held)
+		}
+		native := &packet.InventoryTransaction{}
+		native.Marshal(protocol.NewReader(bytes.NewBuffer(body), 0, true))
+		var got protocol.ItemInstance
+		switch a := native.TransactionData.(type) {
+		case *protocol.UseItemOnEntityTransactionData:
+			if a.TargetEntityRuntimeID != 99 || a.ActionType != protocol.UseItemOnEntityActionAttack {
+				t.Fatal("attack target")
+			}
+			got = a.HeldItem
+		case *protocol.UseItemTransactionData:
+			if a.TriggerType != protocol.TriggerTypePlayerInput || a.BlockFace != 1 {
+				t.Fatal("click trigger")
+			}
+			got = a.HeldItem
+		}
+		if got.StackNetworkID != 73 || got.Stack.ItemType != stack.Stack.ItemType || got.Stack.BlockRuntimeID != stack.Stack.BlockRuntimeID {
+			t.Fatalf("held item round trip: %+v", got)
+		}
+	}
+}
+
+func TestInteractionVERSION(t *testing.T) {
+	c := profiles[VERSION]
+	s := session{catalogue: c, actor: 5}
+	s.registry([]protocol.ItemEntry{{Name: "minecraft:stone", RuntimeID: 2345}})
+	convert := func(p old.Packet) packet.Packet {
+		t.Helper()
+		var buf bytes.Buffer
+		p.Marshal(legacy.NewWriter(&buf, c.items["minecraft:shield"]))
+		wire, code := s.incoming(p.ID(), buf.Bytes())
+		if code != 0 {
+			t.Fatalf("packet %d code %d", p.ID(), code)
+		}
+		target := nativeClient[p.ID()]()
+		r := bytes.NewBuffer(wire)
+		target.Marshal(protocol.NewReader(r, 0, true))
+		if r.Len() != 0 {
+			t.Fatal("trailing bytes")
+		}
+		return target
+	}
+	open := convert(&old.Interact{ActionType: old.InteractActionOpenInventory}).(*packet.Interact)
+	if _, present := open.Position.Value(); present || open.ActionType != packet.InteractActionOpenInventory {
+		t.Fatal("open inventory")
+	}
+	hover := convert(&old.Interact{ActionType: old.InteractActionMouseOverEntity, Position: [3]float32{1, 2, 3}}).(*packet.Interact)
+	if pos, present := hover.Position.Value(); !present || pos[2] != 3 {
+		t.Fatal("hover")
+	}
+	swing := convert(&old.Animate{ActionType: old.AnimateActionSwingArm, EntityRuntimeID: 5}).(*packet.Animate)
+	if swing.ActionType != packet.AnimateActionSwingArm || swing.EntityRuntimeID != 5 {
+		t.Fatal("swing")
+	}
+	state := &packet.SetActorData{EntityRuntimeID: 5, EntityMetadata: map[uint32]any{0: int64(1 << 35), 7: int16(300), 42: int16(300), 28: protocol.BlockPos{0, 65, -2}}}
+	body, status := s.outgoing(state.ID(), marshal(state))
+	if status != 0 {
+		t.Fatal(status)
+	}
+	actor := &old.SetActorData{}
+	actor.Marshal(legacy.NewReader(bytes.NewBuffer(body), 0, true))
+	if actor.EntityMetadata[28] != (legacy.BlockPos{0, 65, -2}) || actor.EntityMetadata[7] != int16(300) || actor.EntityMetadata[42] != int16(300) || actor.EntityMetadata[0] != int64(1<<35) {
+		t.Fatal("breathing metadata")
+	}
+	take := &legacy.TakeStackRequestAction{}
+	take.Count = 2
+	take.Source = legacy.StackRequestSlotInfo{ContainerID: legacy.ContainerInventory, Slot: 4, StackNetworkID: 123}
+	take.Destination = legacy.StackRequestSlotInfo{ContainerID: legacy.ContainerCursor}
+	req := legacy.ItemStackRequest{RequestID: -7, Actions: []legacy.StackRequestAction{take}}
+	check := func(req protocol.ItemStackRequest) {
+		a := req.Actions[0].(*protocol.TakeStackRequestAction)
+		if req.RequestID != -7 || a.Source.Slot != 4 || a.Source.StackNetworkID != 123 || a.Count != 2 || a.Source.Container.ContainerID != protocol.ContainerInventory || a.Destination.Container.ContainerID != protocol.ContainerCursor {
+			t.Fatal("slot mapping")
+		}
+	}
+	check(convert(&old.ItemStackRequest{Requests: []legacy.ItemStackRequest{req}}).(*packet.ItemStackRequest).Requests[0])
+	use := legacy.UseItemTransactionData{BlockFace: 3, HotBarSlot: 2}
+	use.HeldItem.Stack.NetworkID = c.items["minecraft:stone"]
+	use.HeldItem.Stack.Count = 1
+	tx := convert(&old.InventoryTransaction{TransactionData: &use}).(*packet.InventoryTransaction)
+	if tx.TransactionData.(*protocol.UseItemTransactionData).HeldItem.Stack.NetworkID != 2345 {
+		t.Fatal("held item")
+	}
+	input := &old.PlayerAuthInput{InputData: old.InputFlagPerformBlockActions | old.InputFlagPerformItemInteraction | old.InputFlagPerformItemStackRequest,
+		InputMode: old.InputModeMouse, InteractionModel: old.InteractionModelClassic, Tick: 987,
+		BlockActions: []legacy.PlayerBlockAction{{Action: legacy.PlayerActionStartBreak, BlockPos: legacy.BlockPos{9, 60, -6}, Face: 2}}, ItemInteractionData: use, ItemStackRequest: req}
+	m := convert(input).(*packet.PlayerAuthInput)
+	if m.Tick != 987 || m.InteractionModel != packet.InteractionModelClassic || m.BlockActions[0].BlockPos[2] != -6 || m.ItemInteractionData.HeldItem.Stack.NetworkID != 2345 {
+		t.Fatal("combined input")
+	}
+	check(m.ItemStackRequest)
+	response := &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -7, ContainerInfo: []protocol.StackResponseContainerInfo{{Container: protocol.FullContainerName{ContainerID: protocol.ContainerInventory}}}}}}
+	wire, code := s.outgoing(response.ID(), marshal(response))
+	if code != 0 {
+		t.Fatal(code)
+	}
+	reply := &old.ItemStackResponse{}
+	reply.Marshal(legacy.NewReader(bytes.NewBuffer(wire), 0, true))
+	if reply.Responses[0].ContainerInfo[0].ContainerID != legacy.ContainerInventory {
+		t.Fatal("reply")
+	}
+}
+
+func TestRecipesVERSION(t *testing.T) {
+	c := profiles[VERSION]
+	s := session{catalogue: c, actor: 5}
+	s.registry([]protocol.ItemEntry{{Name: "minecraft:stone", RuntimeID: 2345}})
+	ingredient := protocol.ItemDescriptorCount{Descriptor: &protocol.DefaultItemDescriptor{NetworkID: 2345}, Count: 1}
+	output := protocol.ItemStack{ItemType: protocol.ItemType{NetworkID: 2345}, Count: 1}
+	recipes := &packet.CraftingData{ClearRecipes: true, Recipes: []protocol.Recipe{
+		&protocol.ShapelessRecipe{RecipeID: "stone", RecipeNetworkID: 71, Input: []protocol.ItemDescriptorCount{ingredient}, Output: []protocol.ItemStack{output}, Block: "crafting_table"},
+		&protocol.ShapelessRecipe{RecipeID: "unavailable", RecipeNetworkID: 72, Output: []protocol.ItemStack{{ItemType: protocol.ItemType{NetworkID: 2346}, Count: 1}}},
+	}}
+	wire, code := s.outgoing(recipes.ID(), marshal(recipes))
+	if code != 0 {
+		t.Fatal(code)
+	}
+	reply := &old.CraftingData{}
+	buf := bytes.NewBuffer(wire)
+	reply.Marshal(legacy.NewReader(buf, 0, true))
+	if buf.Len() != 0 || len(reply.Recipes) != 1 || !reply.ClearRecipes {
+		t.Fatal("recipe filtering")
+	}
+	r := reply.Recipes[0].(*legacy.ShapelessRecipe)
+	stone := c.items["minecraft:stone"]
+	if r.RecipeNetworkID != 71 || r.Output[0].NetworkID != stone || int32(r.Input[0].Descriptor.(*legacy.DefaultItemDescriptor).NetworkID) != stone {
+		t.Fatal("recipe IDs")
+	}
+}

@@ -3,6 +3,11 @@
 All notable changes to MagicStar are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.3-exp.p120.8] - 2026-12-25
+
+- Added a separate loopback plugin for BDS 1.21.132.3 and LeviLamina 1.9.9. A Bedrock 1.20.40 player confirmed normal gameplay in the Overworld.
+- Translate login envelopes, terrain, movement, inventory and recipes for the legacy client. Native BDS handles authentication and transactions. Other 1.20 profiles have offline coverage only.
+
 ## [0.3.3-exp.p120.7] - 2026-12-24
 
 - Added an opt-in loopback RakNet path for Bedrock protocols 622, 630, 649, 662 and 671. Protocols 622 and 630 use fixed DEFLATE for their first compressed batch.
