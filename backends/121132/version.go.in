@@ -1,0 +1,308 @@
+package main
+
+import (
+	"bytes"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	legacy "magicstar/legacy/pVERSION/protocol"
+	old "magicstar/legacy/pVERSION/protocol/packet"
+)
+
+func init() {
+	const version = legacy.CurrentProtocol
+	if version != VERSION {
+		panic("protocol mismatch")
+	}
+	registerVariant[legacy.Recipe](&legacy.ShapedRecipe{}, &protocol.ShapedRecipe{})
+	registerVariant[legacy.Recipe](&legacy.ShapelessRecipe{}, &protocol.ShapelessRecipe{})
+	registerVariant[legacy.Recipe](&legacy.ShulkerBoxRecipe{}, &protocol.ShulkerBoxRecipe{})
+	registerVariant[legacy.Recipe](&legacy.FurnaceRecipe{}, &protocol.FurnaceRecipe{})
+	registerVariant[legacy.Recipe](&legacy.FurnaceDataRecipe{}, &protocol.FurnaceDataRecipe{})
+	registerVariant[legacy.Recipe](&legacy.MultiRecipe{}, &protocol.MultiRecipe{})
+	registerVariant[legacy.Recipe](&legacy.SmithingTransformRecipe{}, &protocol.SmithingTransformRecipe{})
+	registerVariant[legacy.Recipe](&legacy.SmithingTrimRecipe{}, &protocol.SmithingTrimRecipe{})
+	registerVariant[legacy.ItemDescriptor](&legacy.DefaultItemDescriptor{}, &protocol.DefaultItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.DefaultItemDescriptor{}, &legacy.DefaultItemDescriptor{})
+	registerVariant[legacy.ItemDescriptor](&legacy.InvalidItemDescriptor{}, &protocol.InvalidItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.InvalidItemDescriptor{}, &legacy.InvalidItemDescriptor{})
+	registerVariant[legacy.ItemDescriptor](&legacy.MoLangItemDescriptor{}, &protocol.MoLangItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.MoLangItemDescriptor{}, &legacy.MoLangItemDescriptor{})
+	registerVariant[legacy.ItemDescriptor](&legacy.ItemTagItemDescriptor{}, &protocol.ItemTagItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.ItemTagItemDescriptor{}, &legacy.ItemTagItemDescriptor{})
+	registerVariant[legacy.ItemDescriptor](&legacy.DeferredItemDescriptor{}, &protocol.DeferredItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.DeferredItemDescriptor{}, &legacy.DeferredItemDescriptor{})
+	registerVariant[legacy.ItemDescriptor](&legacy.ComplexAliasItemDescriptor{}, &protocol.ComplexAliasItemDescriptor{})
+	registerVariant[protocol.ItemDescriptor](&protocol.ComplexAliasItemDescriptor{}, &legacy.ComplexAliasItemDescriptor{})
+	profile := newCatalogue(version)
+	server, client := old.NewServerPool(), old.NewClientPool()
+	raw := bytes.NewBuffer(asset(version, "items"))
+	var items []legacy.ItemEntry
+	legacy.Slice(legacy.NewReader(raw, 0, false), &items)
+	if raw.Len() != 0 || len(items) < 1000 {
+		panic("invalid item catalogue")
+	}
+	for _, item := range items {
+		profile.items[item.Name] = int32(item.RuntimeID)
+	}
+	shield := profile.items["minecraft:shield"]
+	profile.variants = legacyVariants(profile.items)
+	profile.encode = func(src packet.Packet) []byte {
+		if server[src.ID()] == nil {
+			return nil
+		}
+		target := server[src.ID()]()
+		switch p := target.(type) {
+		case *old.InventoryTransaction:
+			tx := src.(*packet.InventoryTransaction)
+			p.LegacyRequestID = tx.LegacyRequestID
+			project(&p.LegacySetItemSlots, &tx.LegacySetItemSlots)
+			project(&p.Actions, &tx.Actions)
+			switch tx.TransactionData.(type) {
+			case *protocol.NormalTransactionData:
+				p.TransactionData = &legacy.NormalTransactionData{}
+			case *protocol.MismatchTransactionData:
+				p.TransactionData = &legacy.MismatchTransactionData{}
+			default:
+				return nil
+			}
+		case *old.Animate:
+			a := src.(*packet.Animate)
+			p.ActionType = int32(a.ActionType)
+			p.EntityRuntimeID = a.EntityRuntimeID
+			p.BoatRowingTime = a.Data
+		case *old.Interact:
+			a := src.(*packet.Interact)
+			p.ActionType = a.ActionType
+			p.TargetEntityRuntimeID = a.TargetEntityRuntimeID
+			p.Position, _ = a.Position.Value()
+		case *old.ResourcePacksInfo:
+		case *old.ResourcePackStack:
+			p.BaseGameVersion = legacy.CurrentVersion
+		case *old.StartGame:
+			world := *src.(*packet.StartGame)
+			projectWorld(p, &world)
+			p.BaseGameVersion = legacy.CurrentVersion
+			p.Items = items
+			p.PlayerMovementSettings.MovementType = 2
+		default:
+			project(target, src)
+		}
+		// Metadata maps contain concrete types belonging to the source codec.
+		var fields map[uint32]any
+		switch actor := target.(type) {
+		case *old.SetActorData:
+			fields = actor.EntityMetadata
+		case *old.AddActor:
+			fields = actor.EntityMetadata
+		case *old.AddPlayer:
+			fields = actor.EntityMetadata
+		case *old.AddItemActor:
+			fields = actor.EntityMetadata
+		}
+		for key, value := range fields {
+			if pos, ok := value.(protocol.BlockPos); ok {
+				fields[key] = legacy.BlockPos(pos)
+			}
+		}
+		var out bytes.Buffer
+		target.Marshal(legacy.NewWriter(&out, shield))
+		return out.Bytes()
+	}
+	profile.decode = func(id uint32, body []byte) packet.Packet {
+		if client[id] == nil || nativeClient[id] == nil {
+			return nil
+		}
+		src := client[id]()
+		r := bytes.NewBuffer(body)
+		src.Marshal(legacy.NewReader(r, shield, true))
+		if r.Len() != 0 {
+			return nil
+		}
+		switch v := src.(type) {
+		case *old.Interact:
+			a := &packet.Interact{ActionType: v.ActionType, TargetEntityRuntimeID: v.TargetEntityRuntimeID}
+			if v.ActionType == old.InteractActionMouseOverEntity || v.ActionType == old.InteractActionLeaveVehicle {
+				a.Position = protocol.Option(v.Position)
+			}
+			return a
+		case *old.Animate:
+			if v.ActionType < 0 || v.ActionType > 255 {
+				return nil
+			}
+			return &packet.Animate{ActionType: uint8(v.ActionType), EntityRuntimeID: v.EntityRuntimeID, Data: v.BoatRowingTime}
+		case *old.PlayerAuthInput:
+			m := &packet.PlayerAuthInput{Pitch: v.Pitch, Yaw: v.Yaw, Position: v.Position, MoveVector: v.MoveVector, HeadYaw: v.HeadYaw,
+				InputMode: v.InputMode, PlayMode: v.PlayMode, InteractionModel: uint32(v.InteractionModel), Tick: v.Tick, Delta: v.Delta, AnalogueMoveVector: v.AnalogueMoveVector}
+			if version < 649 && v.InputData>>45 != 0 || version == 649 && v.InputData>>46 != 0 {
+				return nil
+			}
+			VEHICLE_FIELDS
+			project(&m.BlockActions, &v.BlockActions)
+			project(&m.ItemInteractionData, &v.ItemInteractionData)
+			if v.InputData&old.InputFlagPerformItemInteraction != 0 {
+				m.ItemInteractionData.TriggerType = protocol.TriggerTypePlayerInput
+			}
+			m.ItemStackRequest = requestVERSION(v.ItemStackRequest)
+			return movement(m, v.InputData)
+		case *old.ItemStackRequest:
+			m := &packet.ItemStackRequest{}
+			for _, req := range v.Requests {
+				m.Requests = append(m.Requests, requestVERSION(req))
+			}
+			return m
+		case *old.InventoryTransaction:
+			m := &packet.InventoryTransaction{LegacyRequestID: v.LegacyRequestID}
+			project(&m.LegacySetItemSlots, &v.LegacySetItemSlots)
+			project(&m.Actions, &v.Actions)
+			switch v.TransactionData.(type) {
+			case *legacy.NormalTransactionData:
+				m.TransactionData = &protocol.NormalTransactionData{}
+			case *legacy.MismatchTransactionData:
+				m.TransactionData = &protocol.MismatchTransactionData{}
+			case *legacy.UseItemTransactionData:
+				m.TransactionData = &protocol.UseItemTransactionData{}
+			case *legacy.UseItemOnEntityTransactionData:
+				m.TransactionData = &protocol.UseItemOnEntityTransactionData{}
+			case *legacy.ReleaseItemTransactionData:
+				m.TransactionData = &protocol.ReleaseItemTransactionData{}
+			default:
+				return nil
+			}
+			project(m.TransactionData, v.TransactionData)
+			if use, ok := m.TransactionData.(*protocol.UseItemTransactionData); ok {
+				use.TriggerType = protocol.TriggerTypePlayerInput
+			}
+			return m
+		}
+		target := nativeClient[id]()
+		project(target, src)
+		return target
+	}
+	profile.verify = func(id uint32, body []byte) {
+		buf := bytes.NewBuffer(body)
+		target := server[id]()
+		target.Marshal(legacy.NewReader(buf, shield, false))
+		if buf.Len() != 0 {
+			panic("trailing target data")
+		}
+		if world, ok := target.(*old.StartGame); ok && (world.EntityRuntimeID != 5 || len(world.Items) != len(items) || world.BaseGameVersion != legacy.CurrentVersion) {
+			panic("world fields")
+		}
+	}
+	profiles[version] = profile
+}
+
+func slotVERSION(v legacy.StackRequestSlotInfo) protocol.StackRequestSlotInfo {
+	return protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: v.ContainerID}, Slot: v.Slot, StackNetworkID: v.StackNetworkID}
+}
+
+func requestVERSION(req legacy.ItemStackRequest) protocol.ItemStackRequest {
+	m := protocol.ItemStackRequest{RequestID: req.RequestID, FilterStrings: req.FilterStrings, FilterCause: req.FilterCause}
+	for _, action := range req.Actions {
+		var translated protocol.StackRequestAction
+		switch a := action.(type) {
+		case *legacy.TakeStackRequestAction:
+			t := &protocol.TakeStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			t.Destination = slotVERSION(a.Destination)
+			translated = t
+		case *legacy.PlaceStackRequestAction:
+			t := &protocol.PlaceStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			t.Destination = slotVERSION(a.Destination)
+			translated = t
+		case *legacy.PlaceInContainerStackRequestAction:
+			t := &protocol.PlaceInContainerStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			t.Destination = slotVERSION(a.Destination)
+			translated = t
+		case *legacy.TakeOutContainerStackRequestAction:
+			t := &protocol.TakeOutContainerStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			t.Destination = slotVERSION(a.Destination)
+			translated = t
+		case *legacy.SwapStackRequestAction:
+			t := &protocol.SwapStackRequestAction{}
+			t.Source = slotVERSION(a.Source)
+			t.Destination = slotVERSION(a.Destination)
+			translated = t
+		case *legacy.DropStackRequestAction:
+			t := &protocol.DropStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			t.Randomly = a.Randomly
+			translated = t
+		case *legacy.DestroyStackRequestAction:
+			t := &protocol.DestroyStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			translated = t
+		case *legacy.ConsumeStackRequestAction:
+			t := &protocol.ConsumeStackRequestAction{}
+			t.Count = a.Count
+			t.Source = slotVERSION(a.Source)
+			translated = t
+		case *legacy.CreateStackRequestAction:
+			t := &protocol.CreateStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.MineBlockStackRequestAction:
+			t := &protocol.MineBlockStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.AutoCraftRecipeStackRequestAction:
+			t := &protocol.AutoCraftRecipeStackRequestAction{}
+			project(t, a)
+			t.NumberOfCrafts = a.TimesCrafted
+			translated = t
+		case *legacy.CraftRecipeStackRequestAction:
+			t := &protocol.CraftRecipeStackRequestAction{}
+			project(t, a)
+			t.NumberOfCrafts = 1
+			translated = t
+		case *legacy.CraftCreativeStackRequestAction:
+			t := &protocol.CraftCreativeStackRequestAction{}
+			project(t, a)
+			t.NumberOfCrafts = 1
+			translated = t
+		case *legacy.CraftRecipeOptionalStackRequestAction:
+			t := &protocol.CraftRecipeOptionalStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.CraftResultsDeprecatedStackRequestAction:
+			t := &protocol.CraftResultsDeprecatedStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.CraftNonImplementedStackRequestAction:
+			t := &protocol.CraftNonImplementedStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.CraftGrindstoneRecipeStackRequestAction:
+			t := &protocol.CraftGrindstoneRecipeStackRequestAction{}
+			project(t, a)
+			t.NumberOfCrafts = 1
+			translated = t
+		case *legacy.CraftLoomRecipeStackRequestAction:
+			t := &protocol.CraftLoomRecipeStackRequestAction{}
+			project(t, a)
+			t.TimesCrafted = 1
+			translated = t
+		case *legacy.BeaconPaymentStackRequestAction:
+			t := &protocol.BeaconPaymentStackRequestAction{}
+			project(t, a)
+			translated = t
+		case *legacy.LabTableCombineStackRequestAction:
+			t := &protocol.LabTableCombineStackRequestAction{}
+			project(t, a)
+			translated = t
+		default:
+			panic("unsupported stack action")
+		}
+		m.Actions = append(m.Actions, translated)
+	}
+	return m
+}

@@ -120,4 +120,31 @@ public:
     }
 }
 
+// The 622 request carries the chain directly. The current reader expects
+// the original JSON as a string in Certificate. Only request full online
+// authentication. Never synthesize a token or change either signed payload.
+[[nodiscard]] inline bool wrapLegacyChain(std::string& frame, packet_adapters::LoginPrefix prefix) {
+    if (observe(frame, prefix).shape != "chain_only") return false;
+    const auto versionEnd = prefix.protocol_offset + 4;
+    const auto body = std::string_view(frame).substr(versionEnd);
+    packet_adapters::detail::PacketCursor cursor(body);
+    (void)cursor.var32();
+    const auto length = cursor.little32();
+    const auto chain = cursor.readBytes(length);
+    const auto client = body.substr(cursor.offset());
+    const auto outer = nlohmann::json{
+        {"Certificate", std::string(chain)}, {"AuthenticationType", 0}, {"Token", ""}
+    }.dump();
+    std::string converted(frame, 0, versionEnd);
+    const auto size = 4 + outer.size() + client.size();
+    packet_adapters::wire::appendVarUInt32(converted, static_cast<std::uint32_t>(size));
+    if (converted.size() + size > 1024U * 1024U) return false;
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        converted.push_back(static_cast<char>(outer.size() >> shift));
+    converted.append(outer);
+    converted.append(client);
+    frame.swap(converted);
+    return true;
+}
+
 } // namespace magicstar::native::login_shape
