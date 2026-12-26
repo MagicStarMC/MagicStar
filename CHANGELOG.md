@@ -3,6 +3,12 @@
 All notable changes to MagicStar are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Use grouped aim-assist categories for Bedrock 1.21.50–1.21.73. This fixes a preset decoding disconnect on 1.21.60–1.21.73 and lets 1.21.50–1.21.51 receive compatible replacement presets. Protocol 800 and newer keep their flat layouts.
+- Restore exact mappings for 168 block states on Bedrock 1.21.0–1.21.3, including dirt, coarse dirt, and red sand. Terrain, break particles, and inventory packets use the same block-state mappings. Digging ordinary dirt no longer drops the break particles or disconnects on the resulting inventory transaction.
+- Preserve red sand and coarse dirt when 1.21.0–1.21.3 players mine and collect them. The original client uses the ordinary item ID and a distinct block state for each variant.
+
 ## [0.3.3-exp.p120.8] - 2026-12-25
 
 - Added a separate loopback plugin for BDS 1.21.132.3 and LeviLamina 1.9.9. A Bedrock 1.20.40 player confirmed normal gameplay in the Overworld.

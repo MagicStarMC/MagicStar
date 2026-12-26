@@ -66,7 +66,8 @@ std::string nativeInputPrefix() {
 }
 
 void checkEarlyItemUse() {
-    const P975ItemResolvers itemAccess{{}, [](std::int16_t id, std::uint32_t metadata) -> std::optional<P975NativeItem> {
+    const P975ItemResolvers itemAccess{{}, [](std::int16_t id, std::uint32_t metadata, std::uint32_t)
+        -> std::optional<P975NativeItem> {
         return id == 5 && metadata == 0 ? std::optional<P975NativeItem>{{500, 0}} : std::nullopt;
     }};
     unsigned worldReads = 0;
@@ -160,7 +161,7 @@ void checkLegacyWorldUse() {
                 require(position == std::array<std::int32_t, 3>{2, 64, 3}, "world lookup used the wrong position");
                 return loaded;
             };
-            resolve.transaction.item.native_item = [](std::int16_t id, std::uint32_t) {
+            resolve.transaction.item.native_item = [](std::int16_t id, std::uint32_t, std::uint32_t) {
                 if (id == 387) return P975NativeItem{358, 0};
                 return P975NativeItem{500, residual};
             };

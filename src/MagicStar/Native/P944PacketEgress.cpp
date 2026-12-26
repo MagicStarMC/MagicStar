@@ -689,7 +689,8 @@ unsigned ValidateBootstraps(ll::mod::NativeMod& mod, std::span<const int> protoc
             const auto earlier = std::find_if(protocols.begin(), protocols.begin() + i, [&](auto other) {
                 const auto* otherDelta = detail::FindP121RegistryDelta(other);
                 return delta && otherDelta && delta->addedBlocks.data() == otherDelta->addedBlocks.data() &&
-                       delta->removedBlocks.data() == otherDelta->removedBlocks.data();
+                       delta->removedBlocks.data() == otherDelta->removedBlocks.data() &&
+                       delta->renamedBlockStates.data() == otherDelta->renamedBlockStates.data();
             });
             terrainReady[i] = earlier != protocols.begin() + i ? terrainReady[earlier - protocols.begin()] :
                 delta && std::ranges::all_of(snapshot->states, [&](const auto& state) {

@@ -257,7 +257,7 @@ void checkActorProjection() {
         "00040000cdcc4c3d0000803fcdcccc3d000664657669636507000000"));
 
     const auto attack = fixture("000300800101040a03000701f5010035ffff010a00000804006e616d650c006f7061717565e5ba93e5ad9800010000000f006d696e6563726166743a73746f6e65000000000000803f0000004000004040000000000000000000000000");
-    items.native_item = [](std::int16_t item, std::uint32_t) -> std::optional<P975NativeItem> {
+    items.native_item = [](std::int16_t item, std::uint32_t, std::uint32_t) -> std::optional<P975NativeItem> {
         return item == 5 ? std::optional<P975NativeItem>{{500, 0}} : std::nullopt;
     };
     checkProjection([&](std::string_view body, std::string& output) {
@@ -339,14 +339,20 @@ void checkLegacyAimAssist() {
     const auto defaults = fixture("01000000000001") + preset;
     const auto settings = "\1"s + bucket + '\1' + bucket + category + '\1' + category + '\0';
     const auto source = priorities + "\0\0"s + defaults + '\1' + bedrock + '\1' + arrow + "\0\0"s + settings + '\0';
-    const auto basic = priorities + defaults + '\2' + bedrock + arrow + settings + '\0';
+    const auto flat = priorities + defaults + '\2' + bedrock + arrow + settings + '\0';
+    const auto group = "\x10magicstar:legacy"s;
+    // 766/776/786: one category group and one preset referencing it.
+    // 766 has no operation field.
+    const auto grouped = '\1' + group + priorities + defaults + group + '\2' + bedrock + arrow + settings + '\0';
     const auto tags = priorities + '\0' + defaults + '\1' + bedrock + '\1' + arrow + '\0' + settings + '\0';
     const auto numeric = fixture("0000f041000034423366b6400000");
     const auto set = preset + numeric + '\1';
     const auto clear = fixture("000000f041000034423366b640000100");
-    for (int protocol : {776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975}) {
+    for (int protocol : {766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975}) {
         const auto update = ProjectLegacyAimPresets(protocol, source, nullptr, item, actor);
-        require(update && update->body == (protocol < 898 ? basic : protocol == 898 ? tags : source),
+        auto expected = std::string_view(protocol < 800 ? grouped : protocol < 898 ? flat : protocol == 898 ? tags : source);
+        if (protocol == 766) expected.remove_suffix(1);
+        require(update && update->body == expected,
                 "aim priority, exclusion or optional fields changed");
         const auto& known = update->catalog;
         require(!ProjectLegacyAimAssist(protocol, set, nullptr) &&
@@ -355,11 +361,25 @@ void checkLegacyAimAssist() {
                 "aim set or clear has incorrect dependency or debug field");
         const auto addition = "\0\1\1q"s + std::string(4, '\0') + settings + '\1';
         const auto augmented = ProjectLegacyAimPresets(protocol, addition, &known, item, actor);
-        require(augmented && augmented->catalog.presets.contains("p") && augmented->catalog.presets.contains("q") &&
-                !known.presets.contains("q") && !ProjectLegacyAimPresets(protocol, addition, nullptr, item, actor),
-                "aim catalog append lost or leaked the prior categories");
+        if (protocol == 766) {
+            require(!augmented, "766 does not support appending aim definitions");
+        } else {
+            const auto expectedAddition = "\0\1\1q"s + (protocol < 800 ? group : ""s) +
+                std::string(protocol < 898 ? 1 : protocol == 898 ? 3 : 4, '\0') + settings + '\1';
+            require(augmented && augmented->body == expectedAddition &&
+                    augmented->catalog.presets.contains("p") && augmented->catalog.presets.contains("q") &&
+                    !known.presets.contains("q") && !ProjectLegacyAimPresets(protocol, addition, nullptr, item, actor),
+                    "aim catalog append lost or leaked the prior categories");
+        }
+        if (protocol < 800) {
+            auto categoryAddition = source;
+            categoryAddition.back() = '\1';
+            require(!ProjectLegacyAimPresets(protocol, categoryAddition, &known, item, actor),
+                    "aim catalog append would replace existing grouped categories");
+        }
         const auto reset = ProjectLegacyAimPresets(protocol, std::string(3, '\0'), &known, item, actor);
-        require(reset && !ProjectLegacyAimAssist(protocol, set, &reset->catalog) &&
+        require(reset && reset->body == std::string(protocol == 766 ? 2 : 3, '\0') &&
+                !ProjectLegacyAimAssist(protocol, set, &reset->catalog) &&
                 !ProjectLegacyAimPresets(protocol, source, nullptr, actor, actor) &&
                 !ProjectLegacyAimPresets(protocol, source, nullptr, item, item),
                 "aim catalog reset or identifier policy changed");
@@ -369,10 +389,7 @@ void checkLegacyAimAssist() {
                 ProjectLegacyAimAssist(protocol, "\0"s + numeric + '\0', nullptr) == numeric &&
                 !ProjectLegacyAimAssist(protocol, set, nullptr) &&
                 !ProjectLegacyAimPresets(protocol, source, nullptr, item, actor), "pre-preset aim layout");
-    const auto empty = ProjectLegacyAimPresets(766, std::string(3, '\0'), nullptr, item, actor);
-    require(empty && empty->body == std::string(2, '\0') &&
-            !ProjectLegacyAimPresets(766, "\0\0\1"s, nullptr, item, actor) &&
-            !ProjectLegacyAimPresets(766, source, nullptr, item, actor) &&
+    require(!ProjectLegacyAimPresets(766, "\0\0\1"s, nullptr, item, actor) &&
             !ProjectLegacyAimAssist(712, clear, nullptr) && !ProjectLegacyAimAssist(1001, clear, nullptr),
             "aim settings leaked across version boundaries");
     for (std::size_t i = 0; i < source.size(); ++i)

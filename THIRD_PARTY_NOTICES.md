@@ -73,6 +73,10 @@ Attribution: CloudburstMC/Data contributors.
 for sound event IDs, legacy item component flags, and the cross-check of item assignments. Its exact revisions
 and input hashes are listed in the same report.
 
+The pinned [BedrockBlockUpgradeSchema](https://github.com/opencollab-incubator/BedrockBlockUpgradeSchema/tree/0686edd229b93e9318579ce819d031eb8319a33b)
+rule `0291_1.21.0.25_beta_to_1.21.20.24_beta.json` is included under CC0-1.0.
+The generator cross-checks its reverse state mappings against the 685, 712 and 924 palettes.
+
 The [adjacent packet report](tools/protocol_codegen/generated/stable-121-packet-diff.json)
 records CloudburstMC/Protocol registration facts and gophertunnel file
 fingerprints. The plugin independently implements the shared 1.21 codecs using

@@ -1,10 +1,12 @@
 #ifndef MAGICSTAR_PACKET_ADAPTERS_P944_ITEM_H_
 #define MAGICSTAR_PACKET_ADAPTERS_P944_ITEM_H_
 
+#include <array>
 #include <bit>
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "MagicStar/PacketAdapters/P2225/P2225Item.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
@@ -21,44 +23,82 @@ inline void AppendP944Signed(std::string& bytes, std::int32_t value) {
          !item.has_stack_network_id && item.block_network_id == 0 && item.user_data.empty();
 }
 
-// IDs stay in the namespace of the catalogue advertised to this connection.
-// A terrain display alias is deliberately insufficient evidence for an item.
-[[nodiscard]] inline std::optional<std::uint32_t> P944ItemBlock(
+struct P121SplitBlockItem {
+  std::string_view sourceName;
+  std::int16_t sourceId;
+  std::int16_t targetId;
+  std::uint32_t targetBlock;
+};
+
+// In BDS 1.21.0 the variants share the ordinary sand and dirt item IDs.
+// Metadata is zero for both; the block state distinguishes the variant.
+inline constexpr std::array kP121SplitBlockItems{
+    P121SplitBlockItem{"minecraft:red_sand", -949, 12, 0xa6ca8193U},
+    P121SplitBlockItem{"minecraft:coarse_dirt", -962, 3, 0x4bda7708U},
+};
+
+[[nodiscard]] constexpr bool P121UsesSharedBlockItemIds(int protocol) {
+  return protocol == 685 || protocol == 686;
+}
+
+[[nodiscard]] inline const P121SplitBlockItem* FindP121SplitBlockItem(
+    int protocol, std::int16_t targetId, std::uint32_t metadata, std::uint32_t targetBlock) {
+  if (!P121UsesSharedBlockItemIds(protocol) || metadata != 0) return nullptr;
+  for (const auto& row : kP121SplitBlockItems)
+    if (row.targetId == targetId && row.targetBlock == targetBlock) return &row;
+  return nullptr;
+}
+
+struct P944ItemWireIdentity {
+  std::int16_t id;
+  std::uint32_t block;
+};
+
+// A terrain display substitute cannot identify an inventory item.
+[[nodiscard]] inline std::optional<P944ItemWireIdentity> ProjectP944ItemIdentity(
     const P2225ItemInstanceNewView& item, const P944ItemBinding* binding) {
-  if (item.item_id == 0) return IsP944EmptyItem(item) ? std::optional<std::uint32_t>{0} : std::nullopt;
+  if (item.item_id == 0) return IsP944EmptyItem(item) ? std::optional(P944ItemWireIdentity{0, 0}) : std::nullopt;
   if (!binding) return std::nullopt;
-  const auto name = binding->FindName(item.item_id);
-  if (!name || *name == "minecraft:air") return std::nullopt;
-  if (item.block_network_id == 0) return 0U;
-  return SelectLegacyBlockProjector(binding->protocol())(item.block_network_id);
+  const auto protocol = binding->protocol();
+  const auto block = item.block_network_id == 0
+      ? std::optional<std::uint32_t>{0} : SelectLegacyBlockProjector(protocol)(item.block_network_id);
+  if (!block) return std::nullopt;
+  if (const auto name = binding->FindName(item.item_id); name && *name != "minecraft:air")
+    return P944ItemWireIdentity{*binding->TargetId(item.item_id), *block};
+  if (P121UsesSharedBlockItemIds(protocol) && item.metadata == 0) {
+    for (const auto& row : kP121SplitBlockItems)
+      if (row.sourceId == item.item_id && row.targetBlock == *block)
+        return P944ItemWireIdentity{row.targetId, *block};
+  }
+  return std::nullopt;
 }
 
 [[nodiscard]] inline std::optional<std::string> WriteP944ItemInstance(
     const P2225ItemInstanceNewView& item, const P944ItemBinding* binding) {
-  const auto block = P944ItemBlock(item, binding);
-  if (!block) return std::nullopt;
+  const auto identity = ProjectP944ItemIdentity(item, binding);
+  if (!identity) return std::nullopt;
   std::string encoded;
-  AppendP944Signed(encoded, item.item_id == 0 ? 0 : *binding->TargetId(item.item_id));
+  AppendP944Signed(encoded, identity->id);
   if (item.item_id == 0) return encoded;
   encoded.append(item.count_bytes);
   encoded.append(item.metadata_bytes);
   encoded.push_back(static_cast<char>(item.has_stack_network_id));
   encoded.append(item.stack_network_id_bytes);
-  AppendP944Signed(encoded, std::bit_cast<std::int32_t>(*block));
+  AppendP944Signed(encoded, std::bit_cast<std::int32_t>(identity->block));
   encoded.append(item.user_data_bytes);
   return encoded;
 }
 
 [[nodiscard]] inline std::optional<std::string> WriteP944Item(
     const P2225ItemInstanceNewView& item, const P944ItemBinding* binding) {
-  const auto block = P944ItemBlock(item, binding);
-  if (!block) return std::nullopt;
+  const auto identity = ProjectP944ItemIdentity(item, binding);
+  if (!identity) return std::nullopt;
   std::string encoded;
-  AppendP944Signed(encoded, item.item_id == 0 ? 0 : *binding->TargetId(item.item_id));
+  AppendP944Signed(encoded, identity->id);
   if (item.item_id == 0) return encoded;
   encoded.append(item.count_bytes);
   encoded.append(item.metadata_bytes);
-  AppendP944Signed(encoded, std::bit_cast<std::int32_t>(*block));
+  AppendP944Signed(encoded, std::bit_cast<std::int32_t>(identity->block));
   encoded.append(item.user_data_bytes);
   return encoded;
 }

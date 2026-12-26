@@ -11,7 +11,9 @@ struct P975NativeItem {
 };
 struct P975ItemResolvers {
   std::function<std::optional<std::int16_t>(std::int16_t, std::uint32_t)> target_item;
-  std::function<std::optional<P975NativeItem>(std::int16_t, std::uint32_t)> native_item;
+  // Split items may need the old block state to disambiguate their shared ID.
+  // The writer still verifies that it matches the resolved native item.
+  std::function<std::optional<P975NativeItem>(std::int16_t, std::uint32_t, std::uint32_t)> native_item;
 };
 
 namespace detail {
@@ -125,7 +127,7 @@ inline void WriteP2225ItemFromP975(const P2225ItemInstanceNewView& item,
                                   decltype(&ProjectP2225BlockNetworkIdToP975) projectBlock =
                                       ProjectP2225BlockNetworkIdToP975) {
   auto native = item.item_id == 0 ? std::optional<P975NativeItem>{P975NativeItem{}}
-      : resolve.native_item ? resolve.native_item(item.item_id, item.metadata) : std::nullopt;
+      : resolve.native_item ? resolve.native_item(item.item_id, item.metadata, item.block_network_id) : std::nullopt;
   if (!native || (item.item_id != 0 && native->item_id == 0)) writer.unsupported();
   std::uint32_t block = 0;
   if (item.block_network_id != 0) {

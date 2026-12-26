@@ -431,6 +431,12 @@ inline constexpr BlockProjectionIndex kP944BlockProjectionIndex{kP944BlockProjec
     std::uint32_t id, const detail::P121RegistryDelta& delta) {
   const auto* row = FindBlockProjectionRow(detail::kP944BlockProjectionIndex, id);
   if (!row) return std::nullopt;
+  // Before 712, some block names were represented by properties of older
+  // names. Prefer exact equivalents over the terrain display aliases.
+  const auto renamed = std::ranges::lower_bound(
+      delta.renamedBlockStates, row->sourceHash, {}, &detail::P121BlockStateChange::baseHash);
+  if (renamed != delta.renamedBlockStates.end() && renamed->baseHash == row->sourceHash)
+    return renamed->targetHash;
   if (std::binary_search(delta.addedBlocks.begin(), delta.addedBlocks.end(), row->sourceHash))
     return row->sourceHash;
   if (row->target > std::numeric_limits<std::uint32_t>::max()) return std::nullopt;

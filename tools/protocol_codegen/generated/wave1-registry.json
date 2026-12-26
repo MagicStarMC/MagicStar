@@ -4,6 +4,11 @@
     "alias_686": "The available 1.21.0 CloudburstMC/Data and pmmp/BedrockData snapshots are shared by separate protocol rows 685 and 686.",
     "alias_860": "PocketMine-MP 5.37.2 and 5.37.3 pin the same BedrockData as 5.37.1. Native 860 still needs verification.",
     "cloudburst_data": "Immutable CloudburstMC/Data Git revisions. These trees precede its Apache-2.0 license addition.",
+    "early_flattening_schema": {
+      "file": "0291_1.21.0.25_beta_to_1.21.20.24_beta.json",
+      "revision": "0686edd229b93e9318579ce819d031eb8319a33b",
+      "sha256": "9445a3610f457d93a513ec5fae7e71b8c1a260b937189e9b7f9cb6b68cdeb174"
+    },
     "limitations": "No packet bodies, raw NBT assets, BDS assignments, checksums, or runtime admission claim.",
     "pmmp": "pmmp/BedrockData CC0-1.0 data. A reference snapshot's protocol metadata can differ from the target.",
     "protocol_786": "Cloudburst's 1.21.70 snapshot uses protocol 785. The PMMP commit updates data to 1.21.70 but retains its prior 776 protocol metadata.",
@@ -11,8 +16,8 @@
     "wave_three_sounds": "The report preserves PMMP labels. Wire exclusions account for inherited Cloudburst Protocol IDs 151 and 155 and the historical PMMP label for ID 306, corroborated by gophertunnel."
   },
   "generated_header": {
-    "sha256": "4ecc3e2e40caa6bb42d4bbbb3865dd492db9719590bbd380e2f68fb370ba945b",
-    "size": 463346
+    "sha256": "af825108896d1ff6e3175ffd186b115b244fd88d9958d245726586f4d8a77dd0",
+    "size": 469138
   },
   "protocols": {
     "685": {
@@ -391,7 +396,8 @@
           "minecraft:wooden_door": 32,
           "minecraft:zombie_head": 6
         },
-        "removed_states": 5075
+        "removed_states": 5075,
+        "renamed_state_pairs": 168
       },
       "cloudburst_data": {
         "revision": "623e8190ef88c04e0648e595b53e84d1b220efb6",
@@ -3140,7 +3146,8 @@
           "minecraft:wooden_door": 32,
           "minecraft:zombie_head": 6
         },
-        "removed_states": 5075
+        "removed_states": 5075,
+        "renamed_state_pairs": 168
       },
       "cloudburst_data": {
         "revision": "623e8190ef88c04e0648e595b53e84d1b220efb6",

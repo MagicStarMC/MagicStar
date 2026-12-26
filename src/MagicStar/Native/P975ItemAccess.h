@@ -25,7 +25,8 @@ inline packet_adapters::P975ItemResolvers MakeP975ItemResolvers(
             // has already matched these IDs to the fixed source definitions.
             return binding->TargetId(source);
         },
-        [binding](std::int16_t target, std::uint32_t metadata) -> std::optional<packet_adapters::P975NativeItem> {
+        [binding](std::int16_t target, std::uint32_t metadata, std::uint32_t)
+            -> std::optional<packet_adapters::P975NativeItem> {
             const auto item = ResolveP975Item(*binding, target, metadata);
             if (!item) return std::nullopt;
             return packet_adapters::P975NativeItem{*binding->SourceId(target), item->blockNetworkId};

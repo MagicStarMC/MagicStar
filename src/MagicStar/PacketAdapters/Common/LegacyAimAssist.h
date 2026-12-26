@@ -73,13 +73,10 @@ inline bool KnownAimBlock(std::string_view name) {
     const auto& hasItem, const auto& hasActor) {
     if (!detail::HasLegacyAimAssist(protocol) || protocol < 766 || body.size() < 3 ||
         body.size() > 1024 * 1024) return std::nullopt;
-    // 766 has nested category groups and only a replacement operation.
-    if (protocol == 766) {
-        if (body != std::string_view("\0\0\0", 3)) return std::nullopt;
-        return LegacyAimUpdate{{}, std::string(2, '\0')};
-    }
     const auto operation = static_cast<std::uint8_t>(body.back());
-    if (operation > 1) return std::nullopt;
+    // The first grouped codec can only replace its catalog.
+    if (operation > 1 || (protocol == 766 && operation != 0)) return std::nullopt;
+    const bool groupedCategories = protocol < 800;
     LegacyAimUpdate update;
     if (operation == 1 && published) update.catalog = *published;
     auto& target = update.body;
@@ -93,9 +90,25 @@ inline bool KnownAimBlock(std::string_view name) {
     const auto copy = [&](std::size_t begin) {
         target.append(body.substr(begin, c.offset() - begin));
     };
+    const auto appendCategoryGroup = [&] {
+        constexpr std::string_view group = "magicstar:legacy";
+        wire::appendVarUInt32(target, static_cast<std::uint32_t>(group.size()));
+        target.append(group);
+    };
     const auto categories = c.count(c.var32(), 7);
     if (categories > 1024) return std::nullopt;
-    copy(0);
+    if (groupedCategories) {
+        // 766 through 786 resolve preset categories inside a named group. An
+        // append with new categories cannot replace our existing group.
+        if (operation == 1 && categories != 0) return std::nullopt;
+        wire::appendVarUInt32(target, categories == 0 ? 0 : 1);
+        if (categories != 0) {
+            appendCategoryGroup();
+            wire::appendVarUInt32(target, categories);
+        }
+    } else {
+        copy(0);
+    }
     for (unsigned i = 0; i < categories && c.valid(); ++i) {
         const auto begin = c.offset();
         update.catalog.categories.emplace(name());
@@ -119,13 +132,15 @@ inline bool KnownAimBlock(std::string_view name) {
         copy(defaults);
     }
     const auto presets = c.count(c.var32(), 9);
-    if (presets > 1024) return std::nullopt;
+    if (presets > 1024 || (groupedCategories && presets != 0 && update.catalog.categories.empty()))
+        return std::nullopt;
     wire::appendVarUInt32(target, presets);
     for (unsigned i = 0; i < presets && c.valid(); ++i) {
         const auto begin = c.offset();
         update.catalog.presets.emplace(name());
         if (update.catalog.presets.size() > 1024) return std::nullopt;
         copy(begin);
+        if (groupedCategories) appendCategoryGroup();
         const auto blocks = c.count(c.var32(), 1);
         const auto blockStart = c.offset();
         for (unsigned j = 0; j < blocks && c.valid(); ++j)
@@ -154,7 +169,7 @@ inline bool KnownAimBlock(std::string_view name) {
         copy(settings);
     }
     if (c.byte() != operation || !c.finished()) return std::nullopt;
-    target.push_back(static_cast<char>(operation));
+    if (protocol != 766) target.push_back(static_cast<char>(operation));
     return update;
 }
 

@@ -8,6 +8,7 @@
 #include "MagicStar/PacketAdapters/P944/P944InitialWorld.h"
 #include "MagicStar/PacketAdapters/P944/P944Prediction.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
+#include "MagicStar/PacketAdapters/P975/P975LevelEvent.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "fixtures/ChestMinecartAddActor.h"
@@ -24,6 +25,37 @@ std::string bytes(std::initializer_list<unsigned> values) {
     std::string result;
     for (unsigned value : values) result.push_back(static_cast<char>(value));
     return result;
+}
+
+void checkEarlyBlockStateProjection() {
+    using namespace packet_adapters;
+    const auto breakParticle = [](unsigned event, std::uint32_t hash) {
+        std::string body;
+        wire::appendVarUInt32(body, event * 2);
+        body.append(12, '\0');
+        wire::appendVarUInt32(body, (hash << 1) ^ (0U - (hash >> 31)));
+        return body;
+    };
+    const auto noItem = [](auto) -> std::optional<std::int16_t> { return std::nullopt; };
+    for (const int protocol : {685, 686, 712, 860}) {
+        const auto project = SelectLegacyBlockProjector(protocol);
+        // Dirt, coarse dirt, and red sand are separate names from 712 onward.
+        for (const auto [source, early] : {std::pair{0x824eef86U, 0x680b9126U}, {0x70512e81U, 0x4bda7708U},
+                                          {0xfc03c553U, 0xa6ca8193U}}) {
+            const auto target = protocol <= 686 ? early : source;
+            require(project(source) == target && detail::LegacyTerrainProjector(protocol)(source) == target,
+                    "legacy block state differs between terrain and exact projection");
+            for (const unsigned event : {2001U, 2021U}) {
+                std::string body;
+                require(ConvertP2225LevelEventForLegacy(breakParticle(event, source), body, project, noItem) ==
+                            P975LevelEventStatus::Converted && body == breakParticle(event, target),
+                        "break particle did not use the client's block state");
+            }
+        }
+        require(!project(0), "unknown block accepted as an exact state");
+        // The old default and smooth stonebrick states both become stone_bricks.
+        if (protocol <= 686) require(!project(0x758d837dU), "ambiguous legacy stonebrick guessed");
+    }
 }
 
 void checkLegacyPrediction() {
@@ -189,6 +221,7 @@ void checkLocatorBar() {
 void runP944CodecTests() {
     using namespace packet_adapters;
     checkLocatorBar();
+    checkEarlyBlockStateProjection();
     checkLegacyPrediction();
     checkLegacyActorEvents();
     require(ProtocolRegistry{}.isEnabled(944) == (backend::kProtocol == 944), "944 escaped the canary gate");

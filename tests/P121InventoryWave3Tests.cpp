@@ -1,5 +1,6 @@
 #include "MagicStar/PacketAdapters/P944/P944Inventory.h"
 #include "MagicStar/PacketAdapters/P975/P975Catalogs.h"
+#include "MagicStar/PacketAdapters/P975/P975Item.h"
 
 #include <stdexcept>
 
@@ -88,6 +89,38 @@ void checkCreative() {
                 "\0\x13"s + legacyApple + '\0', "grouped creative layout changed");
 }
 
+void checkRedSandItem() {
+    constexpr auto redSand = 0xa6ca8193U, nativeRedSand = 0xfc03c553U;
+    for (int protocol : {685, 686, 712}) {
+        const P975ItemResolvers resolver{{}, [protocol](std::int16_t id, std::uint32_t metadata, std::uint32_t block)
+            -> std::optional<P975NativeItem> {
+            const auto* alias = detail::FindP121SplitBlockItem(protocol, id, metadata, block);
+            return alias ? std::optional(P975NativeItem{alias->sourceId, nativeRedSand}) : std::nullopt;
+        }};
+        for (const auto block : {redSand, 0U}) {
+            // Stock 1.21.0 shows item 12 with metadata 0 and the red sand block hash.
+            auto legacy = "\x18\x01\0\0\0"s;
+            detail::AppendP944Signed(legacy, std::bit_cast<std::int32_t>(block));
+            legacy.append("\x0a\0\0\0\0\0\0\0\0\0\0", 11);
+            detail::P2225InventoryCursor input(legacy);
+            P2225ItemInstanceNewView parsed;
+            require(detail::ReadP944ItemInstance(input, parsed) && input.finished(), "red sand fixture is invalid");
+            detail::P2225InventoryWriter writer;
+            detail::WriteP2225ItemFromP975(parsed, writer, resolver, SelectLegacyBlockProjector(protocol));
+            std::string output;
+            const auto status = writer.finish(output);
+            if (protocol == 712 || !block) {
+                require(status == Status::Unsupported, "ambiguous sand stack accepted as red sand");
+                continue;
+            }
+            detail::P2225InventoryCursor item(output);
+            require(status == Status::Converted && ReadP2225ItemInstanceNew(item, parsed) && item.finished() &&
+                    parsed.item_id == -949 && parsed.metadata == 0 && parsed.block_network_id == nativeRedSand,
+                    "red sand could not be used with the original client's item identity");
+        }
+    }
+}
+
 void checkStackResponse() {
     const auto source = "\x02\0\x05\x01\x01\x1d\0\x01\x07\x07\x02\x01\x12\x01" "a\x01\x01" "b\x02\x02\x07\0"s;
     for (int protocol : {685, 686, 712, 729, 748, 766}) {
@@ -110,6 +143,7 @@ void checkStackResponse() {
 void RunP121InventoryWave3Tests() {
     checkInventory();
     checkCreative();
+    checkRedSandItem();
     checkStackResponse();
 }
 } // namespace magicstar::tests
