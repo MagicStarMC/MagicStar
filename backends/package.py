@@ -108,7 +108,7 @@ def package(loader: str, output: Path, build: bool) -> dict:
     if build:
         subprocess.run(["xmake", "f", "-P", str(project), "-p", "windows", "-a", "x64",
                         "-m", "release", "-y"], cwd=project, check=True)
-        subprocess.run(["xmake", "build", "-P", str(project), "MagicStar"], cwd=project, check=True)
+        subprocess.run(["xmake", "build", "-P", str(project), "-j", "4", "MagicStar"], cwd=project, check=True)
     payload = collect(project, loader, release)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"MagicStar-{release}-LL-{loader}-windows-x64.zip"

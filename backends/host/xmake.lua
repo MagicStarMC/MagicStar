@@ -1,0 +1,34 @@
+-- Included from a target-specific build directory by tools/build_backend.py.
+set_xmakever("3.0.0")
+set_license("MIT")
+add_rules("mode.debug", "mode.release")
+
+option("levimc_repo")
+    set_default(os.getenv("MAGICSTAR_LEVIMC_REPO") or "https://github.com/LiteLDev/xmake-repo.git")
+    set_showmenu(true)
+option_end()
+add_repositories("levimc-repo " .. (get_config("levimc_repo") or "https://github.com/LiteLDev/xmake-repo.git"))
+add_requires("levilamina " .. magicstar_host_loader, {configs = {target_type = "server"}})
+add_requires("levibuildscript 0.6.1")
+set_toolchains("clang-cl")
+set_runtimes("MD")
+
+target("MagicStar")
+    add_rules("@levibuildscript/linkrule")
+    add_rules("@levibuildscript/modpacker", {modVersion = magicstar_host_version, modPlatform = "server"})
+    add_packages("levilamina")
+    set_kind("shared")
+    set_languages("c++20")
+    set_symbols("debug")
+    add_includedirs(path.join(os.projectdir(), "generated"), "../../src")
+    add_files("*.cpp", "../../src/MagicStar/MemoryOperators.cpp",
+              "../../src/MagicStar/Native/BackendAbiValidator.cpp",
+              "../../src/MagicStar/Native/BdsImageVerifier.cpp")
+    add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE")
+    add_shflags("/PDBALTPATH:MagicStar.pdb", {force = true})
+    set_exceptions("none")
+    add_cxflags("/EHa", "/utf-8", "/W4", "/EHs", "-Wno-microsoft-cast",
+        "-Wno-microsoft-include", "-Wno-invalid-offsetof", "-Wno-c++2b-extensions",
+        "-Wno-overloaded-virtual", "-Wno-ignored-qualifiers", "-Wno-missing-field-initializers",
+        "-Wno-pragma-system-header-outside-header", {tools = {"clang_cl"}})
+target_end()
