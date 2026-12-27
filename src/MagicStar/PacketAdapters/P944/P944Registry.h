@@ -13,6 +13,7 @@
 #include "MagicStar/PacketAdapters/P944/Data/P944RegistryData.h"
 #include "MagicStar/PacketAdapters/P924/Data/P924RegistryData.h"
 #include "MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h"
+#include "MagicStar/PacketAdapters/P121/Data/P685Terrain.h"
 #include "MagicStar/PacketAdapters/P121/Data/P819NativeRegistryOrder.h"
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 #include "MagicStar/PacketAdapters/Common/BlockProjection.h"
@@ -427,6 +428,13 @@ inline constexpr BlockProjectionIndex kP944BlockProjectionIndex{kP944BlockProjec
   return P924BlockId(ProjectP2225BlockToP944(id));
 }
 
+[[nodiscard]] inline std::optional<std::uint32_t> FindP685State(
+    std::span<const detail::P121BlockStateChange> states, std::uint32_t id) {
+  const auto it = std::ranges::lower_bound(states, id, {}, &detail::P121BlockStateChange::baseHash);
+  if (it != states.end() && it->baseHash == id) return it->targetHash;
+  return std::nullopt;
+}
+
 [[nodiscard]] inline std::optional<std::uint32_t> ProjectP2225BlockWithP121Delta(
     std::uint32_t id, const detail::P121RegistryDelta& delta) {
   const auto* row = FindBlockProjectionRow(detail::kP944BlockProjectionIndex, id);
@@ -441,8 +449,10 @@ inline constexpr BlockProjectionIndex kP944BlockProjectionIndex{kP944BlockProjec
     return row->sourceHash;
   if (row->target > std::numeric_limits<std::uint32_t>::max()) return std::nullopt;
   const auto projected = P924BlockId(static_cast<std::uint32_t>(row->target));
-  return projected && !std::binary_search(delta.removedBlocks.begin(), delta.removedBlocks.end(), *projected)
-      ? projected : std::nullopt;
+  if (projected && !std::binary_search(delta.removedBlocks.begin(), delta.removedBlocks.end(), *projected))
+    return projected;
+  if (delta.protocol == 685 || delta.protocol == 686) return FindP685State(detail::kP685Exact, id);
+  return std::nullopt;
 }
 
 template <int Protocol>
@@ -486,7 +496,11 @@ using P944BlockProjector = decltype(&ProjectP2225BlockToP944);
   };
   // Apply display aliases only after exact projection has failed.
   constexpr std::uint32_t placeholder = 0x80310e21U;
-  if (hasState(*projected)) return projected;
+  // Preserve existing non-stone aliases, including colour-matched slabs.
+  if (*projected != placeholder && hasState(*projected)) return projected;
+  if (delta.protocol == 685 || delta.protocol == 686) {
+    if (auto alias = FindP685State(detail::kP685Display, id)) return alias;
+  }
   return hasState(placeholder) ? std::optional(placeholder) : std::nullopt;
 }
 

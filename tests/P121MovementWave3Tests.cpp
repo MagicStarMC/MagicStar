@@ -158,12 +158,24 @@ void checkVehicleAndBlockActions() {
                     legacyFrame(protocol, 1ULL << 45, 0, {}, {}, {}, vehicle), noBlocks, {}, projectBlock) ==
                     Status::Converted && convert("\2\4") == Status::Converted && later == noBlocks,
                 "a lone StopBreak must not drop vehicle motion or reuse the previous target");
+        const auto checkStop = [&](std::string blocks, const std::string& retained) {
+            const auto before = later;
+            const auto status = convert(blocks);
+            if (protocol > 686) return status == Status::OmitFrame && later == before;
+            std::string expected;
+            return status == Status::Converted &&
+                ConvertP121PlayerAuthInputFrameToP2225(protocol,
+                    legacyFrame(protocol, flags, 0, {}, {}, retained, vehicle), expected, {}, projectBlock) ==
+                    Status::Converted && expected == later;
+        };
+        require(checkStop('\4' + ('\2' + target) + '\4', "\2\2"s + target) &&
+                checkStop('\6' + start + "\4\4", '\4' + start + '\4') &&
+                checkStop('\6' + start + "\x24\x02\x04\x06\x02\x04", '\4' + start + "\x24\x02\x04\x06\x02") &&
+                checkStop('\6' + start + crack.substr(0, crack.size() - 1) + "\x08\x04",
+                          '\4' + start + crack.substr(0, crack.size() - 1) + "\x08"),
+                "ambiguous stop changed movement or invented a target");
         const auto published = later;
-        require(convert('\4' + ('\2' + target) + '\4') == Status::OmitFrame &&
-                convert('\6' + start + "\4\4") == Status::OmitFrame &&
-                convert('\6' + start + "\x24\x02\x04\x06\x02\x04") == Status::OmitFrame &&
-                convert('\6' + start + crack.substr(0, crack.size() - 1) + "\x08\x04") == Status::OmitFrame &&
-                convert('\4' + start) == Status::Malformed && later == published,
+        require(convert('\4' + start) == Status::Malformed && later == published,
                 "StopBreak inherited a stale, ambiguous or incomplete target");
         std::string hundred;
         for (int i = 0; i < 50; ++i) hundred += start + '\4';

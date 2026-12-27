@@ -267,6 +267,7 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
         auto actionCount = *count >> 1;
         if (actionCount > kP2225PlayerBlockActionLimit) { return Status::TooLarge; }
         wire::appendVarUInt32(blockActions, actionCount);
+        std::uint32_t omittedStops = 0;
         std::string_view breakTarget;
         bool ambiguous = false;
         for (std::uint32_t index = 0; index < actionCount; ++index) {
@@ -284,7 +285,15 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
                     continue;
                 }
                 if (breakTarget.empty() || ambiguous) {
-                    omitFrame = true;
+                    // Early clients may send AbortBreak and a positionless stop
+                    // together. Keep the explicit abort and the movement tick.
+                    if constexpr (Layout == LegacyPlayerAuthInputLayout::P685) {
+                        ++omittedStops;
+                        breakTarget = {};
+                        ambiguous = false;
+                    } else {
+                        omitFrame = true;
+                    }
                     continue;
                 }
                 blockActions.push_back('\4');
@@ -308,6 +317,14 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
                 breakTarget = target;
             }
             blockActions.append(body.substr(start, cursor.offset() - start));
+        }
+        if (omittedStops) {
+            static_assert(kP2225PlayerBlockActionLimit < 128);
+            blockActions.front() = static_cast<char>(actionCount - omittedStops);
+            if (actionCount == omittedStops) {
+                flags[35] = false;
+                blockActions.clear();
+            }
         }
     }
     if constexpr (Layout != LegacyPlayerAuthInputLayout::P685) {

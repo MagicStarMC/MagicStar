@@ -26,6 +26,12 @@
 #include "MagicStar/PacketAdapters/P2225/P2225Animate.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
+#include "ll/api/service/Bedrock.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/actor/player/Player.h"
+#include "mc/world/level/Level.h"
+#include <chrono>
+#include <cmath>
 
 namespace magicstar {
 
@@ -98,7 +104,32 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
             std::scoped_lock lock(mIngressMutex);
             if (mLatestLevelThread != snapshot.simulation_thread || !current()) return std::nullopt;
         }
-        return native::ReadLoadedPlayerBlockNetworkId(runtime, position);
+        const auto loaded = native::ReadLoadedPlayerBlockNetworkId(runtime, position);
+        // All 16 bed states in the pinned 2225 registry. Sample before BDS handles
+        // the transaction, without changing reach or trusting a client position.
+        static constexpr std::array<std::uint32_t, 16> beds{
+            313457523U, 2157998722U, 2336821973U, 3052493060U, 3553118248U, 3213305293U,
+            1281515402U, 4107799631U, 2268230312U, 1926056213U, 1058184002U, 2005954767U,
+            3323536883U, 870749642U, 2113490573U, 950648196U};
+        if (selected.protocol == 685 && loaded && std::ranges::find(beds, *loaded) != beds.end()) {
+            using Clock = std::chrono::steady_clock;
+            static thread_local Clock::time_point next;
+            const auto now = Clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                if (auto level = ll::service::getLevel()) {
+                    if (auto player = level->getRuntimePlayer(ActorRuntimeID{runtime})) {
+                        const auto pos = player->getPosition();
+                        const auto dx = pos.x - (position[0] + 0.5);
+                        const auto dz = pos.z - (position[2] + 0.5);
+                        getSelf().getLogger().info(
+                            "MagicStar bed_use protocol=685 packet={} state={} horizontal={:.2f} dy={:.2f}",
+                            id, *loaded, std::hypot(dx, dz), pos.y - position[1]);
+                    }
+                }
+            }
+        }
+        return loaded;
     }};
     std::string converted;
     bool accepted = false;

@@ -427,9 +427,21 @@ void checkBlockUpdate(int protocol) {
 
 void checkTerrainDelta(int protocol) {
     const auto* delta = detail::FindP121RegistryDelta(protocol);
+    if (protocol == 685 || protocol == 686) {
+        const auto strict = SelectLegacyBlockProjector(protocol);
+        require(strict(650702320U) == 2087247240U && strict(2421924416U) == 333008766U &&
+                strict(421914268U) == 925576807U, "685 door, gate or brick wall lost its old state");
+        require(!strict(2202755068U) && ProjectP2225TerrainToP121(2202755068U, *delta) == 0xdbf44120U,
+                "leaf litter must be air only for terrain");
+        require(strict(0x80310e21U) == 0x80310e21U, "native stone changed");
+        for (const auto& entry : detail::kP685Exact)
+            require(strict(entry.baseHash) == entry.targetHash, "685 exact state lost during projection");
+    }
     unsigned displayOnly = 0;
     for (const auto& row : detail::kP944BlockProjectionRows) {
         const auto terrain = ProjectP2225TerrainToP121(row.source, *delta);
+        if (protocol == 685 || protocol == 686)
+            require(terrain != 0x80310e21U || row.source == 0x80310e21U, "unexpected stone fallback");
         const auto exact = SelectLegacyBlockProjector(protocol)(row.source);
         require(terrain && !std::binary_search(delta->removedBlocks.begin(), delta->removedBlocks.end(), *terrain),
                 "early P121 terrain emitted a removed block state");
