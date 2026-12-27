@@ -120,6 +120,26 @@ public:
     }
 }
 
+// Only the verifier needs the old framing. Keep the original wrapped request
+// for BDS and leave every token-bearing request on its native authentication path.
+[[nodiscard]] inline std::string certificateRequest(std::string_view frame, packet_adapters::LoginPrefix prefix) {
+    const auto shape = observe(frame, prefix);
+    if (shape.shape != "certificate_empty_token" || shape.layout != "full") return {};
+    const auto body = frame.substr(prefix.protocol_offset + 4);
+    packet_adapters::detail::PacketCursor cursor(body);
+    (void)cursor.var32();
+    const auto length = cursor.little32();
+    const auto outer = nlohmann::json::parse(cursor.readBytes(length));
+    const auto& chain = outer.at("Certificate").get_ref<const std::string&>();
+    if (chain.empty() || chain.find('\0') != std::string::npos) return {};
+    std::string request;
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        request.push_back(static_cast<char>(chain.size() >> shift));
+    request.append(chain);
+    request.append(body.substr(cursor.offset()));
+    return request;
+}
+
 // The 622 request carries the chain directly. The current reader expects
 // the original JSON as a string in Certificate. Only request full online
 // authentication. Never synthesize a token or change either signed payload.

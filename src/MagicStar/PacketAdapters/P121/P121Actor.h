@@ -71,24 +71,27 @@ namespace detail {
 }
 
 [[nodiscard]] inline P2225ActorDataConversionStatus ConvertP2225UpdateAttributesToP121(
-    std::string_view body, std::string& output) {
+    int protocol, std::string_view body, std::string& output) {
     using Status = P2225ActorDataConversionStatus;
     if (body.size() > kP2225ActorDataBodyBudget) return Status::TooLarge;
     detail::StartGameCursor cursor(body);
     cursor.var64(); // Runtime actor ID.
+    const auto runtimeEnd = cursor.offset();
     const auto attributes = cursor.count(cursor.var32(), 26);
-    std::string target;
-    target.reserve(body.size());
-    auto copied = std::size_t{0};
+    std::string rows;
+    rows.reserve(body.size());
+    std::uint32_t retained = 0;
     for (std::uint32_t index = 0; index < attributes && cursor.valid(); ++index) {
+        const auto start = cursor.offset();
         // The two default bounds between Value and Default were added in 729.
-        for (unsigned scalar = 0; scalar < 3; ++scalar) cursor.finiteFloat();
-        target.append(body.substr(copied, cursor.offset() - copied));
-        cursor.finiteFloat();
-        cursor.finiteFloat();
-        copied = cursor.offset();
-        cursor.finiteFloat();
-        cursor.string();
+        const auto minimum = cursor.finiteFloat();
+        const auto maximum = cursor.finiteFloat();
+        const auto value = cursor.finiteFloat();
+        const auto defaultMinimum = cursor.finiteFloat();
+        const auto defaultMaximum = cursor.finiteFloat();
+        const auto defaultStart = cursor.offset();
+        const auto defaultValue = cursor.finiteFloat();
+        const auto name = cursor.readString();
         const auto modifiers = cursor.count(cursor.var32(), 15);
         for (std::uint32_t i = 0; i < modifiers && cursor.valid(); ++i) {
             cursor.string(); // Modifier ID.
@@ -97,10 +100,30 @@ namespace detail {
             cursor.skip(8); // Fixed int32 operation and operand.
             cursor.boolean();
         }
+        // These native physics attributes are absent from early 1.21 clients.
+        if (detail::IsPostP121PhysicsAttribute(name)) continue;
+        // Stock 1.21 uses [0, 1]. Preserve custom ranges and actual negative effects.
+        if (name == "minecraft:knockback_resistance" && minimum == -2 && defaultMinimum == -2 &&
+            maximum == 1 && defaultMaximum == 1 && defaultValue == 0 && value >= 0) {
+            rows.append(4, '\0');
+            rows.append(body.substr(start + 4, 8));
+            if (protocol >= 729) {
+                rows.append(4, '\0');
+                rows.append(body.substr(start + 16, 4));
+            }
+        } else {
+            rows.append(body.substr(start, protocol < 729 ? 12 : defaultStart - start));
+        }
+        rows.append(body.substr(defaultStart, cursor.offset() - defaultStart));
+        ++retained;
     }
+    const auto tick = cursor.offset();
     cursor.var64(); // Simulation tick.
     if (!cursor.finished()) return Status::Malformed;
-    target.append(body.substr(copied));
+    std::string target(body.substr(0, runtimeEnd));
+    wire::appendVarUInt32(target, retained);
+    target.append(rows);
+    target.append(body.substr(tick));
     output.swap(target);
     return Status::Converted;
 }

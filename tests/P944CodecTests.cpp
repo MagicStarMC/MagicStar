@@ -54,7 +54,11 @@ void checkEarlyBlockStateProjection() {
         }
         require(!project(0), "unknown block accepted as an exact state");
         // The old default and smooth stonebrick states both become stone_bricks.
-        if (protocol <= 686) require(!project(0x758d837dU), "ambiguous legacy stonebrick guessed");
+        if (protocol <= 686) {
+            require(!project(0x758d837dU), "ambiguous legacy stonebrick guessed");
+            require(detail::LegacyTerrainProjector(protocol)(0x758d837dU) == 0xb5789239U,
+                    "legacy stone bricks lost their display state");
+        }
     }
 }
 

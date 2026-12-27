@@ -79,11 +79,16 @@ inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::
         if (protocol >= 748 && protocol < 818) converted.push_back('\0');
         if (c.boolean()) {
             if (c.boolean()) { c.text(); }
-            // Native CameraAimAssist::TargetMode is a one-byte Angle/Distance enum.
+            const auto mode = c.offset;
             c.optionalEnum(1);
+            // The 1.21 aim-assist target mode is little-endian int32 instead of a byte.
+            if (protocol >= 766 && protocol <= 860 && c.valid && c.offset == mode + 2) {
+                since(766);
+                converted.append(3, '\0');
+            }
             c.optionalFloats(2); c.optionalFloats(1);
         }
-        since(776);
+        since(766);
         c.optionalEnum(4);
         if (!c.valid) { return Status::Malformed; }
         since(800);

@@ -154,6 +154,10 @@ void checkLegacyWorldUse() {
         const auto embedded = prefix + flags + bytes({1, 0, 0}) + std::string(protocol >= 748 ? 21 : 13, '\0') +
             bytes({0, 0}) + action + position;
         const auto tail = std::string(protocol >= 766 ? 28 : protocol == 748 ? 20 : 8, '\0');
+        // At zero pitch and yaw the synthesized direction is (-0, -0, 1).
+        const auto nativeTail = protocol < 748
+            ? std::string(12, '\0') + bytes({0, 0, 0, 128, 0, 0, 0, 128, 0, 0, 128, 63}) + std::string(8, '\0')
+            : std::string(32, '\0');
         const auto check = [&](std::optional<std::uint32_t> loaded, std::uint32_t claim, Inventory expected,
                                std::string held = bytes({0}), std::string nativeHeld = std::string(8, '\0')) {
             P975PlayerAuthInputResolvers resolve;
@@ -186,19 +190,21 @@ void checkLegacyWorldUse() {
                 : ConvertP121PlayerAuthInputFrameToP2225(protocol, frame, output, resolve, project);
             if (expected == Inventory::Converted) {
                 require(input == Input::Converted && output == prefix + nativeFlags + bytes({1, 0, 0}) +
-                            std::string(21, '\0') + bytes({1, 0, 0, 0}) + native + std::string(32, '\0'),
+                            std::string(21, '\0') + bytes({1, 0, 0, 0}) + native + nativeTail,
                         "#144 must preserve sneak flags and the loaded block in the same input frame");
             } else {
                 require(input == Input::Unsupported && output == "unchanged",
                         "#144 published input with an unverified block claim or held item");
             }
         };
-        check(residual, stone, Inventory::Converted);
+        const auto displayedResidual = protocol <= 766 ? 0x754f00b8U : stone;
+        check(residual, displayedResidual, Inventory::Converted);
+        if (protocol <= 766) check(residual, stone, Inventory::Unsupported);
         check(stone, stone, Inventory::Converted);
         check(std::nullopt, stone, Inventory::Unsupported);
         check(0, stone, Inventory::Unsupported);
         check(residual, residual, Inventory::Unsupported);
-        check(residual, stone, Inventory::Unsupported, heldStone);
+        check(residual, displayedResidual, Inventory::Unsupported, heldStone);
         if (protocol == 944) {
             const auto shield = bytes({1, 0, 0, 0, 0, 18}) + std::string(10, '\0') +
                                 bytes({0x34, 0x12, 0, 0, 0, 0, 1, 0});
@@ -206,7 +212,13 @@ void checkLegacyWorldUse() {
         }
         if (protocol < 944) check(detail::kBlockIntroducedIn944, air, Inventory::Unsupported);
         // This state is exact from 844 onward, but absent from the earlier palettes.
-        check(0x00135230U, stone, protocol <= 827 ? Inventory::Converted : Inventory::Unsupported);
+        check(0x00135230U, protocol <= 766 ? 0x87d0c859U : stone,
+              protocol <= 827 ? Inventory::Converted : Inventory::Unsupported);
+        if (protocol <= 766) check(0x00135230U, stone, Inventory::Unsupported);
+        if (protocol >= 712 && protocol <= 766) {
+            check(650702320U, 2087247240U, Inventory::Converted);
+            check(650702320U, stone, Inventory::Unsupported);
+        }
         check(0x00135230U, 0x00135230U, protocol <= 827 ? Inventory::Unsupported : Inventory::Converted);
     }
 }

@@ -59,6 +59,7 @@
 #        include "MagicStar/Runtime/P2259OffhandSwap.h"
 #    endif
 #    include "MagicStar/Runtime/RecipeDelivery.h"
+#    include "MagicStar/Native/LegacyLogin.h"
 #    include "MagicStar/Runtime/StartGameDelivery.h"
 #    include "mc/network/NetworkPeer.h"
 #    include <thread>
@@ -313,6 +314,8 @@ public:
     bool processLatestLogin(NetworkIdentifier const& source,
                             std::optional<NativeBootstrapHeader> header,
                             LatestConnectionSelection& captured) noexcept;
+    void bindVerifiedLogin(LatestConnectionSelection const&, Packet const&);
+    std::optional<native::LegacyIdentity> takeVerifiedLogin(NetworkIdentifier const&, Packet const&);
     bool IsLatestLoginProtocolReady(int protocol) const;
     bool IsLatestWorldProtocolReady(int protocol) const;
     bool IsLatestLoginCurrent(LatestConnectionSelection const&,
@@ -481,6 +484,7 @@ private:
         bool firstFrameObserved = false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
+        std::shared_ptr<native::VerifiedLogin> verifiedLogin;
         std::shared_ptr<const NetworkIdentifier> disconnect_source;
         unsigned discarded_frame_observations = 0;
         bool prediction_observed = false;

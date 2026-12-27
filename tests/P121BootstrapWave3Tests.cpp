@@ -27,7 +27,8 @@ void checkStartGame() {
     require(ConvertP2225VanillaStartGameToP121(source, reference, metadata, 776) == Status::Converted,
             "Wave 2 reference StartGame failed");
     const auto beforeCorrelation = reference.find("\x28\x01"s + std::string(10, '\0'));
-    require(beforeCorrelation != std::string::npos, "expected movement settings and block count");
+    require(beforeCorrelation != std::string::npos && beforeCorrelation > 0 && reference[beforeCorrelation - 1] == 2,
+            "expected server-authoritative movement and block count");
     reference.insert(beforeCorrelation + 12, embedded);
     for (int protocol : {685, 686, 712, 729, 748, 766}) {
         std::string output = "unchanged";
@@ -69,6 +70,22 @@ void checkResourcePacks() {
     }
 }
 
+void checkTrimData() {
+    const P975NativeIdentifierPolicy names{nullptr, [](const void*, P975NativeIdentifierKind, std::string_view name) {
+        return name == "minecraft:iron_ingot";
+    }};
+    const auto iron = "\4iron\0\x14minecraft:iron_ingot"s;
+    const auto resin = "\5resin\3\xc2\xa7v\x15minecraft:resin_brick"s;
+    const auto expected = "\0\1"s + iron;
+    std::string output;
+    require(ConvertPreResinTrimData("\0\2"s + resin + iron, output, names) && output == expected &&
+            ConvertPreResinTrimData("\0\2"s + iron + resin, output, names) && output == expected &&
+            ConvertPreResinTrimData(expected, output, names) && output == expected, "legacy trim material count");
+    require(!ConvertPreResinTrimData("\0\2"s + resin + resin, output, names) &&
+            !ConvertPreResinTrimData(expected + 'x', output, names) &&
+            !ConvertPreResinTrimData(expected, output, {}) && output == expected, "invalid trim data was published");
+}
+
 void checkBiomes() {
     std::string reference;
     using Status = P944BiomeStatus;
@@ -85,6 +102,7 @@ void checkBiomes() {
 void RunP121BootstrapWave3Tests() {
     checkStartGame();
     checkResourcePacks();
+    checkTrimData();
     checkBiomes();
 }
 } // namespace magicstar::tests

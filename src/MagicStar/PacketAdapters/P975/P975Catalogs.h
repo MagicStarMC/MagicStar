@@ -169,14 +169,35 @@ class P975CraftingWriter {
   void BeginFamily(std::uint32_t, std::uint32_t count, std::string_view) { diagnostics.source_recipes += count; }
   void BeginRecipe(std::uint32_t tag) {
     recipe_ = {}; unavailable_ = false; absent_unlock_ = false; name_ = {};
+    const auto protocol = EarlyProtocol();
+    unlock_layout_ = tag == 5 && protocol && protocol <= 729
+        ? UnlockLayout::Omitted : UnlockLayout::Standard;
     P975Signed32(recipe_, static_cast<std::int32_t>(tag));
   }
-  void RecipeName(std::string_view name) { name_ = name; }
+  void RecipeName(std::string_view name) {
+    name_ = name;
+    // 1.21.80 registers harness items, but the stock recipe book enables them only in 1.21.90.
+    if (EarlyProtocol() == 800 && name.starts_with("harness_color_")) unavailable_ = true;
+  }
+  void Station(std::uint32_t tag, std::string_view station) {
+    if (!EarlyProtocol()) return;
+    // Legacy furnace recipes have a separate layout. A 2225 shapeless
+    // entry for a cooking station cannot be published as a crafting recipe.
+    if (tag == 8 || tag == 9) {
+      if (station != "smithing_table") unavailable_ = true;
+    } else if (station != "crafting_table" &&
+               !(tag == 0 && (station == "stonecutter" || station == "cartography_table"))) {
+      unavailable_ = true;
+    }
+  }
   void Raw(std::string_view bytes) { recipe_.append(bytes); }
   void Grid(std::int32_t, std::int32_t, std::string_view dimensions, std::uint32_t, std::string_view) { Raw(dimensions); }
-  void IngredientList(std::uint32_t count, std::string_view) { recipe_.var32(count); }
+  void IngredientList(std::uint32_t count, std::string_view) {
+    if (unlock_layout_ != UnlockLayout::SkippingIngredients) recipe_.var32(count);
+  }
   void Outputs(std::uint32_t count, std::string_view) { recipe_.var32(count); }
   void Ingredient(const P2225IngredientView& ingredient) {
+    if (unlock_layout_ == UnlockLayout::SkippingIngredients) return;
     switch (ingredient.kind) {
     case P2225IngredientKind::Empty:
       if (ingredient.metadata != 32767) unsupported = true;
@@ -185,6 +206,15 @@ class P975CraftingWriter {
       const auto* fact = P975CatalogRecipeName(ingredient.value, ingredient.metadata);
       Observe(fact ? P975CatalogId(fact->source_id, binding_) : P975CatalogReference::Unknown);
       if (ingredient.metadata < -32768 || ingredient.metadata > 32767) unsupported = true;
+      if (EarlyProtocol()) {
+        if (!fact) break;
+        const auto id = binding_.TargetId(fact->source_id);
+        if (!id || !*id) { unavailable_ = true; break; }
+        recipe_.one();
+        P975Fixed16(recipe_, *id);
+        P975Fixed16(recipe_, static_cast<std::int16_t>(ingredient.metadata));
+        break;
+      }
       recipe_.append(std::string_view("\4", 1));
       auto name = fact ? fact->name : ingredient.value;
       recipe_.var32(static_cast<std::uint32_t>(name.size())); Raw(name);
@@ -206,6 +236,12 @@ class P975CraftingWriter {
     if (status == P975CatalogReference::Representable) P975CatalogWriteItem(recipe_, item, binding_, project_);
   }
   void UnlockHeader(const P2225CraftingUnlockView& unlock) {
+    // Stock 685, 712 and 729 write the shulker dye recipe ID directly after priority.
+    // The source reader still validates the entire 2225 unlock list.
+    if (unlock_layout_ == UnlockLayout::Omitted) {
+      unlock_layout_ = UnlockLayout::SkippingIngredients;
+      return;
+    }
     if (!unlock.present) absent_unlock_ = true;
     else { const auto context = static_cast<char>(unlock.context); recipe_.append(std::string_view(&context, 1)); }
   }
@@ -262,6 +298,13 @@ class P975CraftingWriter {
   bool unsupported = false, too_large = false;
   bool clears_catalog = false;
  private:
+  int EarlyProtocol() const {
+    if constexpr (requires { binding_.protocol(); }) {
+      const auto protocol = binding_.protocol();
+      if (protocol >= 685 && protocol <= 860) return protocol;
+    }
+    return 0;
+  }
   void Observe(P975CatalogReference status) {
     if (status == P975CatalogReference::Unknown) unsupported = true;
     if (status == P975CatalogReference::KnownUnavailable) unavailable_ = true;
@@ -284,6 +327,8 @@ class P975CraftingWriter {
   const Binding& binding_;
   Projector project_;
   P975RecipeCatalog* additions_;
+  enum class UnlockLayout { Standard, Omitted, SkippingIngredients };
+  UnlockLayout unlock_layout_ = UnlockLayout::Standard;
   std::string_view name_;
   P2225InventoryWriter recipe_, tuples_, reducer_, reducers_;
   bool unavailable_ = false, absent_unlock_ = false, reducer_pending_ = false, reducer_unavailable_ = false;
@@ -347,8 +392,8 @@ template <typename Binding, typename Projector>
   detail::P975CatalogAppend(visitor.tail, writer, too_large);
   if (too_large) return Status::TooLarge;
   const auto status = writer.finish(cursor, false, output);
+  if (diagnostics) *diagnostics = visitor.diagnostics;
   if (status == Status::Converted) {
-    if (diagnostics) *diagnostics = visitor.diagnostics;
     if (catalog) *catalog = std::move(additions);
   }
   return status;

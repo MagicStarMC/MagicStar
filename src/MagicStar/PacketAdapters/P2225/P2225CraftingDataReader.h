@@ -115,9 +115,10 @@ class P2225CraftingSourceReader {
     }
     return true;
   }
-  bool String() {
+  bool Station(std::uint32_t tag) {
     auto start = cursor_.offset();
-    (void)cursor_.slice();
+    const auto station = cursor_.slice();
+    if constexpr (requires { visitor_.Station(tag, station); }) visitor_.Station(tag, station);
     visitor_.Raw(cursor_.since(start));
     return Valid();
   }
@@ -213,7 +214,7 @@ class P2225CraftingSourceReader {
         if (!Ingredient()) return false;
       }
       if (tag == 8 && !Item()) return false;
-      return String() && Varint();
+      return Station(tag) && Varint();
     }
     if (tag == 1 || tag == 7) {
       auto start = cursor_.offset();
@@ -244,7 +245,7 @@ class P2225CraftingSourceReader {
       if (!Item()) return false;
     }
     visitor_.Raw(cursor_.take(16));
-    if (!String() || !Varint()) return false;
+    if (!Station(tag) || !Varint()) return false;
     if (tag == 1 || tag == 7) {
       start = cursor_.offset();
       (void)cursor_.boolean();

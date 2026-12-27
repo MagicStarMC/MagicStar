@@ -1,4 +1,5 @@
 #include "MagicStar/MagicStar.h"
+#include <fstream>
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #include "MagicStar/Native/BlockRegistrySnapshot.h"
@@ -67,9 +68,11 @@
 #include "MagicStar/PacketAdapters/Common/LegacyPlayerNotices.h"
 #include "MagicStar/PacketAdapters/P1001/P1001BodyPacket.h"
 #include "MagicStar/PacketAdapters/P121/P121Actor.h"
+#include "MagicStar/PacketAdapters/P121/P685Notifications.h"
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
 #include "MagicStar/PacketAdapters/P121/P121Camera.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
+#include "MagicStar/PacketAdapters/P121/P121Trade.h"
 #include "MagicStar/PacketAdapters/P121/P898EnchantOptions.h"
 #include "MagicStar/PacketAdapters/P2168/P2168OptionalBootstrap.h"
 #include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
@@ -3333,6 +3336,10 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
     const bool before898 = p121 && selected.protocol < 898;
     const bool earlyP121 = p121 && selected.protocol <= 819;
     const bool embedsItemRegistry = P121EmbedsItemRegistry(selected.protocol);
+    if (selected.protocol == 685 && wireId < 1024) {
+        static native::LegacyPacketObservation outgoing;
+        outgoing.note(getSelf(), selected.protocol, wireId, "sending");
+    }
     static native::LegacyPacketObservation observation;
     const auto omit = [&] { observation.note(getSelf(), selected.protocol, wireId, "notification_omitted"); };
 #if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
@@ -3374,7 +3381,8 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
     if (subId != SubClientId::PrimaryClient || packet.mSenderSubId != SubClientId::PrimaryClient ||
         selected.disposition != LatestStartGameDisposition::Convert || !current()) return;
     if (selected.p944_item_binding && selected.p944_item_binding->protocol() != selected.protocol) { reject(); return; }
-    if (OmitP975ServerPacket(wireId) || (is924 && IsP944OnlyPacket(wireId)) ||
+    if ((OmitP975ServerPacket(wireId) && !(selected.protocol == 685 && wireId == 16)) ||
+        (is924 && IsP944OnlyPacket(wireId)) ||
         (p121 && id == Id::VoxelShapesPacket) ||
         IsUnavailableEarlyP121Packet(selected.protocol, wireId)) { omit(); return; }
 
@@ -3383,7 +3391,7 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         auto& stream = packetStream.stream();
         std::shared_ptr<const P944InventoryWindow> window;
         P944InventoryWindow projectedWindow;
-        const auto invoke = [&](Packet const& outgoing) {
+        const auto invoke = [&](Packet const& outgoing, std::size_t projectedSize = 0) {
 #if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
             if (!CanInvokeWitnessedP944Send(origin.network, source, selected,
                     subId == SubClientId::PrimaryClient && outgoing.mSenderSubId == SubClientId::PrimaryClient,
@@ -3414,17 +3422,37 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                     active.reset();
                 }
             }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (selected.protocol == 712 && native::ObserveP121Login(selected.protocol)) {
+                // Bound the trace to the first few sends after a trade, without recording payloads.
+                static thread_local std::uint64_t tradeSequence{};
+                static thread_local unsigned remaining{};
+                if (id == Id::UpdateTrade) {
+                    tradeSequence = selected.sequence;
+                    remaining = 32;
+                }
+                if (remaining && tradeSequence == selected.sequence) {
+                    --remaining;
+                    try {
+                        getSelf().getLogger().info("MagicStar trade_tx sequence={} packet_id={} bytes={}",
+                            selected.sequence, wireId, projectedSize ? projectedSize : stream.mBuffer.size());
+                    } catch (...) {}
+                }
+            }
+#endif
             origin(source, outgoing, subId);
             return true;
         };
         const auto send = [&](Packet const& original, std::string target, TranslationCacheAccess::Body shared = {}) {
             if (!current()) return false;
             if (shared) {
+                const auto size = shared->size();
                 const P1001BodyPacket converted(std::move(shared), original);
-                return invoke(converted);
+                return invoke(converted, size);
             } else {
+                const auto size = target.size();
                 const P1001BodyPacket converted(original, std::move(target));
-                return invoke(converted);
+                return invoke(converted, size);
             }
         };
         const auto publishRegistry = [&](P944InventoryState::BindingPtr const& binding) {
@@ -3504,6 +3532,9 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         }
         packet.write(stream);
         const auto body = std::string_view(stream.mBuffer);
+        // The legacy client already swings locally on interaction. Never cache a recipient-specific omission.
+        if (p121 && selected.protocol <= 860 && id == Id::Animate &&
+            IsP121SelfInteractionSwing(body, selected.recipientRuntimeId)) return;
         if (id == Id::PlayerEnchantOptions) {
             if (!DispatchLegacyEnchantOptions(selected.protocol, body,
                     [&](std::string target) { return send(packet, std::move(target)); })) omit();
@@ -3511,6 +3542,18 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         }
         const TranslationCacheAccess cache{mTranslationCache.get(), selected.protocol, wireId, body};
         std::string target;
+        if (p121 && selected.protocol <= 729 && wireId == 85) {
+            if (ConvertEarlyP121Transfer(selected.protocol, body, target)) (void)send(packet, std::move(target));
+            else omit();
+            return;
+        }
+        if (selected.protocol == 685) {
+            if (const auto projected = ProjectP685Notification(wireId, body, target, selected.p944_item_binding.get())) {
+                if (*projected) (void)send(packet, std::move(target));
+                else omit();
+                return;
+            }
+        }
         if (selected.protocol == 924 && id == Id::VoxelShapesPacket) {
             if (ConvertP2225VoxelShapesToP924(body, target)) (void)send(packet, std::move(target));
             else omit();
@@ -3523,6 +3566,18 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                 const auto mount = P944MountWindow::Read(body);
                 if (!SupportsLegacyMountItems(mount.layout(), *binding)) { omit(); return; }
                 window = std::make_shared<const P944InventoryWindow>(mount);
+            } else if (p121 && selected.protocol <= 766 && selected.protocol != 686) {
+                const auto converted = ConvertEarlyP121Trade(selected.protocol, body, target, *binding,
+                                                              SelectLegacyBlockProjector(selected.protocol));
+                if (!converted) { omit(); return; }
+                const auto sent = send(packet, std::move(target));
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+                getSelf().getLogger().info("MagicStar trade protocol={} window={} bytes={} sent={}",
+                    selected.protocol, static_cast<unsigned char>(body.front()), body.size(), sent);
+#else
+                (void)sent;
+#endif
+                return;
             } else if (!ValidateLegacyUpdateTrade(body, *binding, SelectLegacyBlockProjector(selected.protocol))) {
                 omit();
                 return;
@@ -3758,6 +3813,38 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
             if (status != P944InventoryStatus::Converted) {
 #if MAGICSTAR_MANAGED_RAKNET_LAB
                 static native::LegacyPacketObservation inventoryFailure;
+                if (id == Id::InventoryContent && binding && (selected.protocol == 712 || selected.protocol == 729)) {
+                    packet_adapters::detail::P2225InventoryCursor cursor(body);
+                    const auto windowId = cursor.var32();
+                    const auto count = cursor.var32();
+                    for (std::uint32_t index = 0; index < count && cursor.valid(); ++index) {
+                        P2225ItemInstanceNewView item;
+                        if (!ReadP2225ItemInstanceNew(cursor, item)) break;
+                        if (packet_adapters::detail::WriteP944ItemInstance(item, binding.get())) continue;
+                        getSelf().getLogger().info(
+                            "MagicStar rejected_content window={} slot={} item={} count={} aux={} block={} mapped={}",
+                            windowId, index, item.item_id, item.count, item.metadata, item.block_network_id,
+                            binding->TargetId(item.item_id).has_value());
+                        break;
+                    }
+                }
+                if (id == Id::InventoryTransaction && (selected.protocol == 712 || selected.protocol == 729)) {
+                    namespace tx = packet_adapters::detail;
+                    tx::P2225InventoryCursor cursor(body);
+                    tx::P2225TransactionHeaderView header;
+                    if (tx::ReadTransactionLegacySlots(cursor, header)) {
+                        const auto variant = cursor.var32();
+                        const auto actions = cursor.var32();
+                        tx::P2225TransactionUseView use;
+                        const bool parsed = actions == 0 && variant >= 2 && variant <= 4 &&
+                            tx::ReadP2225TransactionUse(cursor, variant, use) && cursor.finished();
+                        getSelf().getLogger().info(
+                            "MagicStar rejected_transaction variant={} actions={} request={} legacy={} parsed={} "
+                            "action={} hand={} slot={} item={} count={} block={} runtime_nonzero={}",
+                            variant, actions, header.request, header.has_legacy, parsed, use.action, use.hand,
+                            use.slot, use.item.item_id, use.item.count, use.block, use.runtime_nonzero);
+                    }
+                }
                 const auto reason = [&] {
                     if (status == P944InventoryStatus::Malformed) return "inventory_malformed";
                     if (status == P944InventoryStatus::TooLarge) return "inventory_over_budget";
@@ -3937,8 +4024,34 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                     shared = recipes.find(&published);
                     if (!shared) {
                         auto next = catalog ? std::make_shared<P975RecipeCatalog>(*catalog) : std::make_shared<P975RecipeCatalog>();
+                        P975CatalogDiagnostics debug_diag;
+                        if (selected.protocol == 685) {
+                            try {
+                                static bool dumped_native = false;
+                                if (!dumped_native) {
+                                    dumped_native = true;
+                                    std::ofstream file(getSelf().getDataDir() / "debug-native52-2225.bin", std::ios::binary);
+                                    file.write(pending->body().data(), static_cast<std::streamsize>(pending->body().size()));
+                                }
+                            } catch (...) {}
+                        }
                         status = ConvertP2225CraftingCatalog(pending->body(), *binding, target,
-                            SelectLegacyBlockProjector(selected.protocol), nullptr, next.get());
+                            SelectLegacyBlockProjector(selected.protocol), &debug_diag, next.get());
+                        if (selected.protocol == 685) {
+                            getSelf().getLogger().info(
+                                "MagicStar crafting685_debug status={} source={} retained={} filtered={} absent_unlock={} potions={} containers={} reducers={} out_bytes={}",
+                                static_cast<int>(status), debug_diag.source_recipes, debug_diag.retained_recipes,
+                                debug_diag.filtered_recipes, debug_diag.filtered_absent_unlock, debug_diag.filtered_potions,
+                                debug_diag.filtered_containers, debug_diag.filtered_reducers, target.size());
+                            try {
+                                static bool dumped_target = false;
+                                if (!dumped_target) {
+                                    dumped_target = true;
+                                    std::ofstream file(getSelf().getDataDir() / "debug-target52-685.bin", std::ios::binary);
+                                    file.write(target.data(), static_cast<std::streamsize>(target.size()));
+                                }
+                            } catch (...) {}
+                        }
                         published = std::move(next);
                         if (status == P944InventoryStatus::Converted && recipes.cache)
                             shared = recipes.remember(target, published, published->retainedBytes());
@@ -4008,7 +4121,10 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
         const P975NativeIdentifierPolicy identifiers{selected.p944_item_binding.get(), [](const void* context, P975NativeIdentifierKind kind, std::string_view name) {
             return context && kind == P975NativeIdentifierKind::Item && static_cast<const P944ItemBinding*>(context)->ContainsName(name);
         }};
-        if (is924 && (wireId == 26 || wireId == 36 || wireId == 43 || wireId == 46 || wireId == 56 ||
+        if (p121 && selected.protocol < 766 && wireId == 302) {
+            if (ConvertPreResinTrimData(body, target, identifiers)) (void)send(packet, std::move(target));
+            else omit();
+        } else if (is924 && (wireId == 26 || wireId == 36 || wireId == 43 || wireId == 46 || wireId == 56 ||
                       wireId == 86 || wireId == 303)) {
             if (ConvertP2225PositionPacketToP924(wireId, body, target)) (void)send(packet, std::move(target));
             else omit();
@@ -4031,8 +4147,8 @@ void MagicStar::SendP944Packet(NetworkIdentifier const& source, Packet const& pa
                 ConvertP2225CommandOutputToP121(body, target);
             if (converted) (void)send(packet, std::move(target));
             else omit();
-        } else if (p121 && selected.protocol <= 712 && wireId == 29) {
-            if (ConvertP2225UpdateAttributesToP121(body, target) == P2225ActorDataConversionStatus::Converted)
+        } else if (p121 && selected.protocol <= 860 && wireId == 29) {
+            if (ConvertP2225UpdateAttributesToP121(selected.protocol, body, target) == P2225ActorDataConversionStatus::Converted)
                 (void)send(packet, std::move(target));
             else omit();
         } else if (p121 && selected.protocol <= 686 && (wireId == 41 || wireId == 61)) {

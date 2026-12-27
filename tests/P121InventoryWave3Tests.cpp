@@ -17,6 +17,18 @@ void require(bool condition, const char* message) {
 }
 
 void checkInventory() {
+    P2225ItemInstanceNewView litter{};
+    litter.item_id = -1026;
+    litter.count = 1;
+    litter.block_network_id = 2202755068U;
+    require(detail::NeedsP121LeafLitterDisplay(litter, 712) && detail::NeedsP121LeafLitterDisplay(litter, 729) &&
+            detail::NeedsP121LeafLitterDisplay(litter, 685) && detail::NeedsP121LeafLitterDisplay(litter, 748) &&
+            detail::NeedsP121LeafLitterDisplay(litter, 766) && detail::NeedsP121LeafLitterDisplay(litter, 776) &&
+            !detail::NeedsP121LeafLitterDisplay(litter, 786) &&
+            !detail::WriteP944ItemInstance(litter, nullptr),
+            "leaf litter display must stay bound to verified clients");
+    litter.block_network_id = 0x80310e21U;
+    require(!detail::NeedsP121LeafLitterDisplay(litter, 712), "leaf litter accepted a stone identity");
     const auto content = "\x00\x01"s + kNativeAir + "\x1d\0"s + kNativeAir;
     const auto slot = "\x00\x07\x01\x1d\0\x01"s + kNativeAir + kNativeAir;
     for (int protocol : {685, 686, 712, 729, 748, 766, 776, 924}) {
@@ -89,6 +101,80 @@ void checkCreative() {
                 "\0\x13"s + legacyApple + '\0', "grouped creative layout changed");
 }
 
+void checkRecipeIngredients() {
+    struct Binding {
+        int version;
+        int protocol() const { return version; }
+        std::optional<std::int16_t> TargetId(std::int32_t source) const {
+            if (source == 1) return -42;
+            return std::nullopt;
+        }
+    };
+    for (int protocol : {685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898}) {
+        const Binding binding{protocol};
+        detail::P975CraftingWriter writer(binding, SelectLegacyBlockProjector(protocol), nullptr);
+        writer.BeginRecipe(0);
+        P2225IngredientView ingredient{};
+        ingredient.kind = P2225IngredientKind::Named;
+        ingredient.value = "minecraft:stone";
+        ingredient.metadata = 32767;
+        ingredient.count = 2;
+        ingredient.count_bytes = "\4";
+        writer.Ingredient(ingredient);
+        writer.EndRecipe();
+        std::string output;
+        const auto expected = protocol <= 860 ? "\0\1\xd6\xff\xff\x7f\4"s :
+                                               "\0\4\x0fminecraft:stone\xff\x7f\4"s;
+        require(!writer.unsupported && writer.recipes.finish(output) == P2225InventoryConversionStatus::Converted &&
+                output == expected, "recipe ingredient lost its target ID, wildcard metadata or count");
+
+        const auto shapeless = [](char name, std::string_view station, char networkId) {
+            auto recipe = "\1"s + name + "\1\1\4name\x0fminecraft:stone\0\2\1\2\1\0\0\0\0"s;
+            recipe.append(16, '\0');
+            recipe.push_back(static_cast<char>(station.size()));
+            recipe.append(station);
+            return recipe + "\0\1\2\0"s + networkId;
+        };
+        const auto source = "\0\4"s + shapeless('a', "furnace", 1) + shapeless('b', "crafting_table", 2) +
+            shapeless('c', "deprecated", 3) + shapeless('d', "stonecutter", 4) + std::string(9, '\0') + '\1';
+        P975CatalogDiagnostics diagnostics;
+        P975RecipeCatalog catalog;
+        const auto status = ConvertP2225CraftingCatalog(source, binding, output, SelectLegacyBlockProjector(protocol),
+                                                        &diagnostics, &catalog);
+        const bool early = protocol <= 860;
+        require(status == P2225InventoryConversionStatus::Converted && diagnostics.source_recipes == 4 &&
+                diagnostics.retained_recipes == (early ? 2U : 4U) && catalog.Contains("b") && catalog.Contains("d") &&
+                catalog.Contains("a") == !early && catalog.Contains("c") == !early &&
+                output.front() == (early ? 2 : 4) && output.ends_with("\4\0\0\0\1"s),
+                "station filtering lost a recipe ID or left a stale unlock entry");
+
+        if (protocol == 800 || protocol == 818) {
+            auto harness = shapeless('h', "crafting_table", 5);
+            const std::string name = "harness_color_0_1";
+            harness.replace(0, 2, static_cast<char>(name.size()) + name);
+            P975RecipeCatalog unlocks;
+            const auto book = "\0\1"s + harness + std::string(9, '\0') + '\1';
+            require(ConvertP2225CraftingCatalog(book, binding, output, SelectLegacyBlockProjector(protocol),
+                                                nullptr, &unlocks) == P2225InventoryConversionStatus::Converted &&
+                    unlocks.Contains(name) == (protocol == 818) && output.front() == (protocol == 818 ? 1 : 0),
+                    "harness recipes must follow the stock recipe book, not registry presence");
+        }
+
+        auto box = shapeless('s', "crafting_table", 1);
+        box.resize(box.size() - 4);
+        // Stock 1.21.0.03, 1.21.20.03 and 1.21.30.03 put the network ID immediately after priority.
+        box += "\1\0\1\1\1\4name\x0fminecraft:stone\0\2\x8a\x0f"s;
+        const auto boxes = "\0\0\0\1"s + box + std::string(7, '\0') + '\1';
+        require(ConvertP2225CraftingCatalog(boxes, binding, output, SelectLegacyBlockProjector(protocol)) ==
+                    P2225InventoryConversionStatus::Converted &&
+                output.starts_with("\1\x0a\1s"s) &&
+                output.ends_with(protocol <= 729 ? "crafting_table\0\x8a\x0f\0\0\0\1"s :
+                    early ? "crafting_table\0\0\1\1\xd6\xff\0\0\2\x8a\x0f\0\0\0\1"s :
+                    "crafting_table\0\0\1\4\x0fminecraft:stone\0\0\2\x8a\x0f\0\0\0\1"s),
+                "shulker dye recipe misaligned its network ID");
+    }
+}
+
 void checkRedSandItem() {
     constexpr auto redSand = 0xa6ca8193U, nativeRedSand = 0xfc03c553U;
     for (int protocol : {685, 686, 712}) {
@@ -122,9 +208,25 @@ void checkRedSandItem() {
 }
 
 void checkStackResponse() {
+    // Stock BDS, one item from combined inventory slot 5 to the cursor.
+    const auto take = "\1\0\5\1\2\x0c\0\1\5\5\5\1\2\0\0\0\x3b\0\1\0\0\1\1\4\0\0\0"s;
+    std::string projected;
+    const auto checkTake = [&](int protocol, const std::string& stock) {
+        require(ConvertP2225ItemStackResponseToEarlyP121(protocol, take, projected) == Status::Converted &&
+                projected == stock, "two-container stack response differs from stock BDS");
+    };
+    checkTake(685, "\1\0\5\2\x0c\1\5\5\5\2\0\0\x3b\1\0\0\1\4\0\0"s);
+    checkTake(712, "\1\0\5\2\x0c\0\0\0\0\1\5\5\5\2\0\0\x3b\0\0\0\0\1\0\0\1\4\0\0"s);
+    for (int protocol : {729, 748})
+        checkTake(protocol, "\1\0\5\2\x0c\0\1\5\5\5\2\0\0\x3b\0\1\0\0\1\4\0\0"s);
+    checkTake(766, "\1\0\5\2\x0c\0\1\5\5\5\2\0\0\0\x3b\0\1\0\0\1\4\0\0\0"s);
+    const auto dynamic = "\1\0\5\1\1\x3f\1\x78\x56\x34\x12\0"s;
+    require(ConvertP2225ItemStackResponseToEarlyP121(712, dynamic, projected) == Status::Converted &&
+            projected == "\1\0\5\1\x3f\x78\x56\x34\x12\0"s, "712 dynamic container ID changed");
     const auto source = "\x02\0\x05\x01\x01\x1d\0\x01\x07\x07\x02\x01\x12\x01" "a\x01\x01" "b\x02\x02\x07\0"s;
     for (int protocol : {685, 686, 712, 729, 748, 766}) {
         auto expected = "\x02\0\x05\x01\x1d"s;
+        if (protocol == 712) expected.append(4, '\0');
         if (protocol >= 729) expected.push_back('\0');
         expected += "\x01\x07\x07\x02\x12"s;
         if (protocol >= 766) expected += "\x01" "a"s;
@@ -143,6 +245,7 @@ void checkStackResponse() {
 void RunP121InventoryWave3Tests() {
     checkInventory();
     checkCreative();
+    checkRecipeIngredients();
     checkRedSandItem();
     checkStackResponse();
 }

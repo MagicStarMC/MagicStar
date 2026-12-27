@@ -11,6 +11,7 @@
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P2225/P2225ItemRegistry.h"
 #include "MagicStar/PacketAdapters/P944/P944Biome.h"
+#include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
 #include "MagicStar/PacketAdapters/P975/P975ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P975/P975StartGame.h"
 
@@ -118,6 +119,41 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
 
 } // namespace detail
 
+[[nodiscard]] inline bool ConvertPreResinTrimData(std::string_view body, std::string& output,
+                                                  const P975NativeIdentifierPolicy& identifiers) {
+    if (body.size() > 8U * 1024U * 1024U) return false;
+    detail::StartGameCursor cursor(body);
+    const auto patterns = cursor.count(cursor.var32(), 2);
+    for (std::uint32_t i = 0; i < patterns && cursor.valid(); ++i) {
+        cursor.string();
+        cursor.string();
+    }
+    const auto countOffset = cursor.offset();
+    const auto materials = cursor.count(cursor.var32(), 3);
+    const auto begin = cursor.offset();
+    std::size_t removedBegin = 0, removedEnd = 0;
+    for (std::uint32_t i = 0; i < materials && cursor.valid(); ++i) {
+        const auto start = cursor.offset();
+        const auto name = cursor.readString();
+        cursor.string();
+        const auto item = cursor.readString();
+        if (name == "resin" && item == "minecraft:resin_brick") {
+            if (removedBegin) return false;
+            removedBegin = start;
+            removedEnd = cursor.offset();
+        }
+    }
+    if (!cursor.finished()) return false;
+    std::string projected(body.substr(0, countOffset));
+    wire::appendVarUInt32(projected, materials - (removedBegin ? 1U : 0U));
+    if (removedBegin) projected.append(body.substr(begin, removedBegin - begin));
+    projected.append(body.substr(removedBegin ? removedEnd : begin));
+    // Keep the target registry authoritative for every remaining pattern and material.
+    if (!ValidateP975NativeBootstrapBody(302, projected, identifiers)) return false;
+    output.swap(projected);
+    return true;
+}
+
 // Use the already projected registry so StartGame advertises the same IDs as
 // inventory and gameplay. The old inline entries have no version or NBT.
 [[nodiscard]] inline ItemRegistryStatus BuildP121EmbeddedItemRegistry(
@@ -156,7 +192,8 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
                 return StartGameConversionStatus::UnsupportedWorld;
             layout = Layout::P685;
             break;
-        case 776: case 786: case 800: layout = Layout::P776; break;
+        case 776: layout = Layout::P776; break;
+        case 786: case 800: layout = Layout::P786; break;
         case 818: case 819: layout = Layout::P818; break;
         case 827: case 844: layout = Layout::P121OptionalExperiments; break;
         case 859: case 860: layout = Layout::P859; break;

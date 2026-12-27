@@ -246,7 +246,7 @@ void checkStartGame() {
         require(ConvertP2225VanillaStartGameToP121(source, output, metadata, protocol) == Status::Converted &&
                 metadata.hashes && metadata.client_generation && metadata.checksum == 1234,
                 "Wave 2 StartGame source contract was not projected");
-        const auto oldPrefix = protocol < 818 ? telemetry + levelFields + "\x04" :
+        const auto oldPrefix = protocol < 818 ? telemetry + levelFields + (protocol == 776 ? "\x02" : "\x04") :
             telemetry + "\x05owner" + levelFields;
         require(output.find(oldPrefix + "\x28\x01") != std::string::npos,
                 "Wave 2 StartGame level settings have the wrong telemetry or movement layout");

@@ -436,7 +436,8 @@ static void DispatchSelectedSend(
           }
         }
         if (plugin.IsLatestConnectionCurrent(source, selected)) {
-          if ((p120 || p1219x) && id == MinecraftPacketIds::Disconnect) {
+          if ((p120 || p1219x || (selected.protocol <= 766 && packet_adapters::P121ReadinessBit(selected.protocol))) &&
+              id == MinecraftPacketIds::Disconnect) {
             const auto reason = static_cast<const DisconnectPacket&>(packet).mReason;
             try {
               plugin.getSelf().getLogger().info(
@@ -457,6 +458,7 @@ static void DispatchSelectedSend(
 #endif
           origin(source, control, recipientSubId);
           if ((selected.protocol == 2168 || selected.protocol == 1001 || selected.protocol == 975 ||
+               selected.protocol == 685 || selected.protocol == 686 ||
                (selected.protocol >= 776 && UsesP944ItemBinding(selected.protocol))) &&
               recipientSubId == SubClientId::PrimaryClient &&
               packet.mSenderSubId == SubClientId::PrimaryClient && id == MinecraftPacketIds::PlayStatus &&

@@ -30,7 +30,7 @@ struct P975StartGameSourceMetadata {
 namespace detail {
 
 enum class P975DefinitionPolicy { Preserve, OmitObservedSourceOnly };
-enum class LegacyStartGameLayout { ThreeJoinOptionals, P924, P671, P685, P776, P818, P121OptionalExperiments, P859, P898 };
+enum class LegacyStartGameLayout { ThreeJoinOptionals, P924, P671, P685, P776, P786, P818, P121OptionalExperiments, P859, P898 };
 
 struct P975StartGameSourceView {
   std::string_view body;
@@ -221,14 +221,16 @@ struct P975StartGameReader : P2225StartGameSnapshotReader {
         converted.append(id);
       }
     }
-    if (p671 || layout == LegacyStartGameLayout::P685 || layout == LegacyStartGameLayout::P776) {
+    if (p671 || layout == LegacyStartGameLayout::P685 ||
+        layout == LegacyStartGameLayout::P776 || layout == LegacyStartGameLayout::P786) {
       cursor.string(); // Level ID
       cursor.string(); // Display name
       cursor.string(); // Template identity
       cursor.boolean(); // Trial
-      if (!copy_through(cursor.offset()) || !append_var(4))
+      // 776 splits the item registry out of StartGame, but rewind starts at 786.
+      const auto movement = layout == LegacyStartGameLayout::P685 || layout == LegacyStartGameLayout::P776 ? 1U : 2U;
+      if (!copy_through(cursor.offset()) || !append_var(movement << 1))
         return StartGameConversionStatus::CapacityExceeded;
-      // The old movement type is signed VarInt 2, server authority with rewind.
     } else {
       if (owner.size() > kStartGameBodyBudget - converted.size())
         return StartGameConversionStatus::CapacityExceeded;

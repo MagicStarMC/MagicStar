@@ -31,11 +31,18 @@ inline bool P975KnownActor(std::string_view type) {
   return type != "minecraft:sulfur_cube" && type != "minecraft:cushion" &&
       std::binary_search(kP2193ActorTypes.begin(), kP2193ActorTypes.end(), type);
 }
+inline bool IsPostP121PhysicsAttribute(std::string_view name) {
+  return name == "minecraft:air_drag_modifier" || name == "minecraft:friction_modifier" ||
+         name == "minecraft:bounciness";
+}
+
 struct LegacyActorMetadata {
   std::uint64_t secondFlagsMask = 0x7fff'ffff'ffff'ffffULL;
   std::uint32_t maximumKey = 138;
   enum class ShulkerFields { Current, Legacy };
   ShulkerFields shulker = ShulkerFields::Current;
+  enum class SpawnAttributes { Native, EarlyP121 };
+  SpawnAttributes spawnAttributes = SpawnAttributes::Native;
 };
 
 inline P2225ActorDataConversionStatus WriteLegacyActorEnvelope(
@@ -47,7 +54,31 @@ inline P2225ActorDataConversionStatus WriteLegacyActorEnvelope(
     writer.append(body.substr(0, view.item_offset));
     writeItem(view.item, writer);
   }
-  writer.append(body.substr(view.item_end, view.metadata_offset - view.item_end));
+  if (layout.spawnAttributes == LegacyActorMetadata::SpawnAttributes::EarlyP121) {
+    // AddActor carries its own attribute list before metadata, independent of UpdateAttributes.
+    StartGameCursor cursor(body);
+    cursor.var64();
+    cursor.var64();
+    cursor.string();
+    cursor.skip(10 * sizeof(float));
+    writer.append(body.substr(0, cursor.offset()));
+    const auto count = cursor.var32();
+    std::uint32_t kept = 0;
+    std::string attributes;
+    for (std::uint32_t i = 0; i < count && cursor.valid(); ++i) {
+      const auto start = cursor.offset();
+      const auto name = cursor.readString();
+      cursor.skip(3 * sizeof(float));
+      if (IsPostP121PhysicsAttribute(name)) continue;
+      attributes.append(body.substr(start, cursor.offset() - start));
+      ++kept;
+    }
+    if (!cursor.valid() || cursor.offset() != view.metadata_offset) return Status::Malformed;
+    writer.var32(kept);
+    writer.append(attributes);
+  } else {
+    writer.append(body.substr(view.item_end, view.metadata_offset - view.item_end));
+  }
   P2225InventoryWriter metadata;
   std::uint32_t retained = 0;
   for (auto const& entry : view.metadata) {

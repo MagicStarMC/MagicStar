@@ -46,9 +46,6 @@ def exact(n, p):
         color = n[14:]
         p["color_bit"] = int(color in ("green", "purple"))
         return "colored_torch_rg" if color in ("red", "green") else "colored_torch_bp"
-    if n == "stone_bricks":
-        p["stone_brick_type"] = "default"
-        return "stonebrick"
     if n == "structure_void":
         p["structure_void_type"] = "void"
         return n
@@ -57,6 +54,10 @@ def exact(n, p):
 
 def display(n, p):
     # Lossy aliases must never be used for inventory identities.
+    if n == "stone_bricks":
+        # Both default and smooth upgrade to stone_bricks.
+        p["stone_brick_type"] = "default"
+        return "stonebrick"
     if n.endswith("_coral_wall_fan"):
         index = ("tube", "brain", "bubble", "fire", "horn").index(n.removeprefix("dead_").split("_")[0])
         p.update(dead_bit=int(n.startswith("dead_")), coral_hang_type_bit=index % 2)

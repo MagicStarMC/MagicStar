@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <numbers>
 
 namespace magicstar::packet_adapters {
 
@@ -369,7 +370,19 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
     converted.push_back(flags[45] ? '\x01' : '\0');
     converted.append(vehicleId);
     converted.append(body.substr(tailStart));
-    if constexpr (tailFloats == 2) { converted.append(12, '\0'); }
+    if constexpr (tailFloats == 2) {
+        // Early clients supply pitch and yaw but no crosshair direction.
+        constexpr double radians = std::numbers::pi / 180.0;
+        const auto pitch = std::bit_cast<float>(wire::little32(body.substr(0, 4))) * radians;
+        const auto yaw = std::remainder(std::bit_cast<float>(wire::little32(body.substr(4, 4))), 360.0) * radians;
+        const auto horizontal = std::cos(pitch);
+        for (float component : {float(-horizontal * std::sin(yaw)), float(-std::sin(pitch)),
+                                float(horizontal * std::cos(yaw))}) {
+            const auto bits = std::bit_cast<std::uint32_t>(component);
+            for (unsigned shift = 0; shift < 32; shift += 8)
+                converted.push_back(static_cast<char>(bits >> shift));
+        }
+    }
     if constexpr (tailFloats < 7) { converted.append(body.substr(20, 8)); }
     if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     output.swap(converted);

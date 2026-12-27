@@ -27,7 +27,8 @@ void checkRoutes() {
         }
         require(ClassifyP975ClientPacket(id) == Route::Discard, "editor escaped to the shared routes");
         for (const auto protocol : kP121SupportedProtocols)
-            require(ClassifyP121ClientPacket(protocol, id) == Route::Discard, "unexpected 1.21 editor");
+            require(ClassifyP121ClientPacket(protocol, id) == (protocol == 685 ? Route::SpawnedWorld : Route::Discard),
+                    "unexpected 1.21 editor");
         for (const auto protocol : {924, 945, 1001, 2225})
             require(ClassifyP975ClientPacket(protocol, id) == Route::Discard, "editor on another protocol");
     }
@@ -70,9 +71,60 @@ void checkStructure(const std::string& body, const std::string& expected) {
     }
 }
 
+
+void checkP685Requests() {
+    using namespace std::string_literals;
+    using Route = P975ClientRoute;
+    for (auto id : {24U, 78U, 90U, 92U, 120U, 132U, 155U, 156U, 171U, 194U})
+        require(ClassifyP121ClientPacket(685, id) == Route::SpawnedWorld &&
+                ClassifyP121ClientPacket(685, id | 1024) == Route::Discard &&
+                ClassifyP121ClientPacket(686, id) == (id == 156 ? Route::SpawnedWorld : Route::Discard),
+                "only the diagnostic report is shared with 686");
+    for (auto id : {18, 20, 32, 37, 39, 40, 41, 53, 55, 57, 94, 173, 190, 305})
+        require(ClassifyP121ClientPacket(685, id) == Route::Discard, "685 authority or deprecated request");
+    const auto check = [](auto convert, unsigned id, const std::string& body, const std::string& expected) {
+        std::string out;
+        if (!convert(id, body, out) || out != expected)
+            throw std::runtime_error("wrong 685 request " + std::to_string(id));
+        for (std::size_t i = 0; i < body.size(); ++i)
+            require(!convert(id, std::string_view(body).substr(0, i), out) && out == expected,
+                    "685 truncated request");
+        require(!convert(id, body + '\0', out) && out == expected, "685 trailing request");
+    };
+    const auto pos = "\2\xff\xff\xff\xff\x0f\4"s;
+    const auto xyz = "\2\1\4"s;
+    const auto fields = "\2\1\0\1x\0\1y"s;
+    const auto tail = "\1\2\0\0\0\1"s;
+    check(ConvertP685EditorRequest, 78, '\1' + pos + fields + tail, '\1' + xyz + fields + '\0' + tail);
+    check(ConvertP685EditorRequest, 78, "\0\1\0\0\0"s + tail, "\0\1\0\0\0\0"s + tail);
+    const auto end = std::string(28, '\0');
+    const auto settings = "\0\1\0\0\0\5\0"s + pos + end;
+    const auto modern = "\0\1\0\0\0\12\0"s + xyz + end;
+    check(ConvertP685EditorRequest, 90, pos + "\1a\0\1\0\2"s + settings + "\2\1\0"s,
+          xyz + "\1a\0\0\1\0\2"s + modern + "\1\1\0"s);
+    check(ConvertP685EditorRequest, 132, "\1x"s + pos + settings + '\3', "\1x"s + xyz + modern + '\3');
+    const auto sound = "\2"s + std::string(12, '\0') + '\1';
+    const auto player = "\20minecraft:player"s;
+    const auto target = "\x7b\4step"s + sound.substr(1) + player + std::string(11, '\0');
+    check(ConvertP685SoundRequest, 24, sound + "\xfe\4\0\0"s, target);
+    check(ConvertP685SoundRequest, 120, sound + player + "\0\0"s, target);
+    require(ReadP685Violation("\0\2\x82\1\1x"s) == 65 && !ReadP685Violation("\0\6\0\0"s) &&
+            !ReadP685Violation("\0\0\x80\x10\0"s), "685 violation diagnostic");
+    checkPreserved(92, "\1\2xy"sv);
+    checkPreserved(155, "\2\1x"sv);
+    require(P685RequestNamesPlayer(155, "\2\1x"sv, 1) && !P685RequestNamesPlayer(155, "\2\1x"sv, 2) &&
+            P685RequestNamesPlayer(171, "\1\0\0\0\0\0\0\0\1x\0"sv, 1) &&
+            !P685RequestNamesPlayer(171, "\1\0\0\0\0\0\0\0\1x\0"sv, 2) &&
+            !P685RequestNamesPlayer(171, {}, 0) && !P685RequestNamesPlayer(155, "\2"sv, std::nullopt),
+            "685 debug or photo actor not bound");
+    checkPreserved(171, "\1\0\0\0\0\0\0\0\1x\0"sv);
+    checkPreserved(194, "\2\2\0\0\0\0\0\2\1x"sv);
+}
+
 } // namespace
 
 void runP975WorldEditRequestsTests() {
+    checkP685Requests();
     checkRoutes();
     // Identical Marshal bodies from gophertunnel v1.55.0, v1.56.0 and
     // v1.56.3-0.20260616182816-6353c49baf32. Block position (-129, -65, 513).

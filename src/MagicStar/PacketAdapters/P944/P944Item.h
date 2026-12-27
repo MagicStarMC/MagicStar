@@ -73,9 +73,20 @@ struct P944ItemWireIdentity {
   return std::nullopt;
 }
 
+[[nodiscard]] inline bool NeedsP121LeafLitterDisplay(const P2225ItemInstanceNewView& item, int protocol) {
+  return (protocol >= 685 && protocol <= 776) && item.item_id == -1026 &&
+         item.metadata == 0 && item.block_network_id == 2202755068U && item.count > 0 && item.count <= 64;
+}
+
 [[nodiscard]] inline std::optional<std::string> WriteP944ItemInstance(
     const P2225ItemInstanceNewView& item, const P944ItemBinding* binding) {
-  const auto identity = ProjectP944ItemIdentity(item, binding);
+  auto identity = ProjectP944ItemIdentity(item, binding);
+  // These clients lack leaf litter. Keep its native stack ID and count visible without
+  // registering an inverse alias or turning the terrain's air substitute into an item.
+  if (!identity && binding && NeedsP121LeafLitterDisplay(item, binding->protocol())) {
+    const auto unknown = binding->TargetId(-305); // minecraft:unknown
+    if (unknown) identity = P944ItemWireIdentity{*unknown, 0xfffffffeU};
+  }
   if (!identity) return std::nullopt;
   std::string encoded;
   AppendP944Signed(encoded, identity->id);

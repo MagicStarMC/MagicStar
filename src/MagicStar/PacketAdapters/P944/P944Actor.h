@@ -65,10 +65,14 @@ template <Legacy924Or944 Target = Legacy924Or944::P944>
         else writer.unsupported();
     };
     detail::LegacyActorMetadata layout;
+    if (id == 13 && protocol <= 860)
+        layout.spawnAttributes = detail::LegacyActorMetadata::SpawnAttributes::EarlyP121;
     if (protocol <= 819) {
-        const unsigned flagCount = protocol < 786 ? 120 : protocol < 800 ? 123 : protocol < 818 ? 124 : 125;
+        // 776 introduced RenderWhenInvisible, FilteredName and BedEnterPosition.
+        const unsigned flagCount = protocol < 776 ? 119 : protocol < 786 ? 120 :
+                                   protocol < 800 ? 123 : protocol < 818 ? 124 : 125;
         layout.secondFlagsMask = (std::uint64_t{1} << (flagCount - 64)) - 1;
-        layout.maximumKey = protocol < 800 ? 133 : 135;
+        layout.maximumKey = protocol < 776 ? 131 : protocol < 800 ? 133 : 135;
         layout.shulker = detail::LegacyActorMetadata::ShulkerFields::Legacy;
     }
     return detail::WriteLegacyActorEnvelope(body, view, output, writeItem,

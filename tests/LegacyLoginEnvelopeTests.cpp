@@ -1,4 +1,5 @@
 #include "MagicStar/Native/P1219xLoginShape.h"
+#include "MagicStar/Native/LegacyLogin.h"
 
 #include <stdexcept>
 #include <string>
@@ -28,6 +29,38 @@ std::string login(std::string_view outer, std::string_view client) {
 int main() {
     using magicstar::native::login_shape::wrapLegacyChain;
     constexpr auto chain = R"({ "chain" : ["sample.1","sample.2"] })";
+    using magicstar::native::ChainEnvelope;
+    using magicstar::native::LegacyChainEnvelope;
+    using magicstar::native::login_shape::certificateRequest;
+    for (int other : {671, 687, 711, 713, 728, 730, 801, 820, 898, 2225})
+        require(LegacyChainEnvelope(other) == ChainEnvelope::Native);
+    for (int protocol : {685, 686, 712, 729, 748, 766, 776, 786, 800}) {
+        require(LegacyChainEnvelope(protocol) == ChainEnvelope::Direct);
+        constexpr auto legacy = R"({"chain":["a","b","c"]})";
+        auto frame = login(legacy, "signed.client.data");
+        frame[3] = static_cast<char>(protocol >> 8);
+        frame[4] = static_cast<char>(protocol & 0xff);
+        const auto prefix = InspectLoginPrefix(frame, protocol);
+        require(prefix.status == LoginFrameStatus::Ready);
+        SharedWriteLoginProtocolVersion(frame, prefix, 2225);
+        require(wrapLegacyChain(frame, prefix));
+        const auto native = InspectLoginPrefix(frame, 2225);
+        require(native.status == LoginFrameStatus::Ready);
+        require(magicstar::native::login_shape::observe(frame, native).shape == "certificate_empty_token");
+        require(frame.ends_with(member("signed.client.data")));
+        const auto copy = frame;
+        require(certificateRequest(frame, native) == member(legacy) + member("signed.client.data"));
+        require(!wrapLegacyChain(frame, native) && frame == copy);
+    }
+    for (int protocol : {818, 819, 827, 844, 859, 860})
+        require(LegacyChainEnvelope(protocol) == ChainEnvelope::Certificate);
+    for (auto outer : {R"({"Certificate":"x","AuthenticationType":0,"Token":"present"})",
+                       R"({"Certificate":"x","AuthenticationType":2,"Token":""})",
+                       R"({"Certificate":"x","AuthenticationType":0,"Token":"","Token":""})",
+                       R"({"Certificate":"x","AuthenticationType":0})"}) {
+        auto frame = login(outer, "signed.client.data");
+        require(certificateRequest(frame, InspectLoginPrefix(frame, 622)).empty());
+    }
     for (int size : {1, 70, 127, 128, 16383, 16384, 250000}) {
         const auto client = std::string(size, 'Z') + std::string("\0end", 4);
         auto frame = login(chain, client);

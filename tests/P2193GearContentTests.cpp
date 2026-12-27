@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/P2193/P2193GearContent.h"
+#include "MagicStar/PacketAdapters/P121/P121Trade.h"
 
 #include <array>
 #include <optional>
@@ -119,6 +120,17 @@ void runP2193GearContentTests() {
     const auto& binding = *registry.binding;
     const auto stone = trade(tradeItem("minecraft:stone", 0, tradeBlock("minecraft:stone")));
     require(ValidateP2193UpdateTrade(stone, binding), "same-state block trade keeps the server offer");
+    for (const auto [protocol, palette] : {std::pair{685, 18153475U}, {712, 18158598U}, {729, 18161159U},
+                                          {748, 18163713U}, {766, 18163713U}}) {
+        std::string expected = stone, version, native, output;
+        wire::appendVarUInt32(native, 18168865U << 1);
+        wire::appendVarUInt32(version, palette << 1);
+        expected.replace(expected.find(native), native.size(), version);
+        require(ConvertEarlyP121Trade(protocol, stone, output, binding, ProjectP2225BlockNetworkIdToP2193) &&
+                output == expected, "trade must change only the block version");
+        require(!ConvertEarlyP121Trade(protocol, stone + '\0', output, binding, ProjectP2225BlockNetworkIdToP2193) &&
+                output == expected, "malformed trade published a partial output");
+    }
     require(!ValidateP2193UpdateTrade(stone + '\0', binding), "trailing trade NBT bytes");
     require(!ValidateP2193UpdateTrade(trade(tradeItem("minecraft:frostbite_spawn_egg", 0)), binding),
             "source-only offer must decline the whole trade window");

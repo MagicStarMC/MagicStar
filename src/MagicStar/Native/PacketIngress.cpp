@@ -4,6 +4,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/Common/PacketCursor.h"
 #    include "MagicStar/PacketAdapters/P120/P618ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P120/P622ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P120/P630ChunkDelivery.h"
@@ -111,7 +112,7 @@ NetworkPeer::DataStatus native::receiveIngress(
   std::string_view pendingLoadingEnd;
   auto captured = plugin.CaptureLatestIngressSelection(&peer, observeFirstFrame, pendingLoadingEnd);
   if (!pendingLoadingEnd.empty()) {
-    // Both original acknowledgements have already been returned to BDS by this receive hook.
+    // Return the client's own initialization before the synthetic loading end.
     outData.assign(pendingLoadingEnd);
     if (timepointPtr) *timepointPtr = std::chrono::steady_clock::now();
     return NetworkPeer::DataStatus::HasData;
@@ -147,6 +148,31 @@ NetworkPeer::DataStatus native::receiveIngress(
       return status;
     }
     if (observeFirstFrame) plugin.observeIngress(&peer, outData, captured);
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    // Capture terminal controls before session teardown can discard their routing state.
+    if (captured.protocol == 712 && native::ObserveP121Login(captured.protocol)) {
+      std::size_t cursor = 0;
+      const auto header = packet_adapters::wire::readVarUInt<std::uint32_t>(outData, cursor);
+      if (header && *header <= 0x3fffU) {
+        const auto id = *header & 0x3ffU;
+        if (id == 5 || id == 156 || id == 30 || id == 47 || id == 147) {
+          static std::atomic<unsigned> reports{};
+          if (reports.load(std::memory_order_relaxed) < 128 &&
+              reports.fetch_add(1, std::memory_order_relaxed) < 128) {
+            try {
+              packet_adapters::detail::PacketCursor body(std::string_view(outData).substr(cursor));
+              const auto reason = id == 5 || id == 156 ? body.signed32() : -1;
+              const auto severity = id == 156 ? body.signed32() : -1;
+              const auto reported = id == 156 ? body.signed32() : -1;
+              plugin.getSelf().getLogger().info(
+                  "MagicStar trade_rx sequence={} packet_id={} bytes={} reason={} severity={} reported={}",
+                  captured.sequence, id, outData.size() - cursor, reason, severity, reported);
+            } catch (...) {}
+          }
+        }
+      }
+    }
+#endif
     std::optional<packet_adapters::InventoryRequestObservation> inventory;
     if (observeInventory) inventory.emplace();
     std::string sourceBody;
@@ -215,6 +241,34 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           packet_adapters::SharedWriteLoginProtocolVersion(
               frame, prefix, ProtocolRegistry::kCanonicalProtocol);
           lock.unlock();
+          const auto envelope = native::LegacyChainEnvelope(captured.protocol);
+          std::string certificate;
+          std::string_view request;
+          if (native::verifyLegacyLogin && envelope == native::ChainEnvelope::Certificate) {
+            certificate = native::login_shape::certificateRequest(frame, prefix);
+            request = certificate;
+          } else if (native::verifyLegacyLogin && envelope == native::ChainEnvelope::Direct &&
+                     native::login_shape::observe(frame, prefix).shape == "chain_only") {
+            auto start = prefix.protocol_offset + 4;
+            const auto length = packet_adapters::wire::readVarUInt<std::uint32_t>(frame, start);
+            if (length) request = std::string_view(frame).substr(start, *length);
+          }
+          if (!request.empty()) {
+            auto verified = std::make_shared<native::VerifiedLogin>();
+            const int status = native::verifyLegacyLogin(request.data(), static_cast<std::uint32_t>(request.size()),
+                                                         &verified->identity);
+            getSelf().getLogger().info("MagicStar legacy_login sequence={} protocol={} status={}",
+                                       captured.sequence, captured.protocol, status);
+            if (status != 4 || (envelope == native::ChainEnvelope::Direct &&
+                                !native::login_shape::wrapLegacyChain(frame, prefix))) {
+              RejectLatestIngressSelection(captured);
+              return DataStatus::BrokenData;
+            }
+            std::scoped_lock guard(mIngressMutex);
+            auto* current = mIngressConnections.findUnique(captured);
+            if (!current || current->loginState != LatestLoginState::Prepared) return DataStatus::NoData;
+            current->verifiedLogin = std::move(verified);
+          }
           native::pendingWindowsLogin.prepare(frame, prefix.protocol_offset, captured);
           try {
             getSelf().getLogger().info(

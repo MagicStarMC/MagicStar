@@ -53,6 +53,14 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     const auto header = wire::readVarUInt<std::uint32_t>(frame, offset);
     if (!header || *header > 0x3fffU) return reject();
     const auto id = *header & 0x3ffU;
+    if (selected.protocol == 685) {
+        static native::LegacyPacketObservation incoming;
+        incoming.note(getSelf(), selected.protocol, id, "received");
+        if (id == 5) {
+            detail::PacketCursor reason(std::string_view(frame).substr(offset));
+            getSelf().getLogger().info("MagicStar client_disconnect reason={}", reason.signed32());
+        }
+    }
     if (id == 1 || id == 193) return reject();
     const auto discard = [&] {
         static native::LegacyPacketObservation observation;
@@ -81,13 +89,14 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
             record->authenticated_player == snapshot.authenticated_player &&
             mSessions.isAuthenticated(identity.ownerKey, identity.connectionToken, selected.protocol) ? record : nullptr;
     };
-    std::optional<std::int64_t> bossPlayer;
+    const bool needsUniqueId = id == 74 || id == 155 || id == 171;
+    std::optional<std::int64_t> playerUniqueId;
     std::shared_ptr<const P944InventoryWindow> closingWindow;
     {
         std::scoped_lock lock(mIngressMutex);
         const auto* record = current();
         if (!record) return Status::NoData;
-        if (id == 74) bossPlayer = record->startGamePlayerUniqueId;
+        if (needsUniqueId) playerUniqueId = record->startGamePlayerUniqueId;
         if (id == 47) closingWindow = record->p944_window;
     }
 
@@ -186,18 +195,38 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
         break;
     case 74:
         bodyOnly = true;
-        accepted = ConvertLegacyBossRequestToP2225(body, bossPlayer, converted);
+        accepted = ConvertLegacyBossRequestToP2225(body, playerUniqueId, converted);
         break;
     case 60: case 62: case 64: case 75: case 98: case 105: case 109:
     case 139: case 177: case 178:
-    case 78: case 131: case 132: case 154: case 306:
+    case 131: case 154: case 306:
         preserve = true;
         accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
         break;
-    case 90:
-        bodyOnly = true;
-        accepted = ConvertP1001RequestBody(id, body, converted);
+    case 78: case 90: case 132:
+        bodyOnly = selected.protocol == 685 || id == 90;
+        preserve = !bodyOnly;
+        accepted = selected.protocol == 685 ? ConvertP685EditorRequest(id, body, converted)
+            : id == 90 ? ConvertP1001RequestBody(id, body, converted)
+                       : ValidateP1001GameplayRequest(id, frame, body, runtime);
         break;
+    case 24: case 120:
+        accepted = ConvertP685SoundRequest(id, body, converted);
+        break;
+    case 156: {
+        // No dedicated-server handler. Keep the reported ID, never log client text.
+        const auto reported = ReadP685Violation(body);
+        if (!reported) return discard();
+        static native::LegacyPacketObservation warnings;
+        warnings.note(getSelf(), selected.protocol, *reported, "client_reported_violation");
+        return Status::NoData;
+    }
+    case 92: case 155: case 171: case 194: {
+        preserve = true;
+        if (needsUniqueId && !P685RequestNamesPlayer(id, body, playerUniqueId)) break;
+        accepted = ValidateP1001GameplayRequest(id, frame, body, runtime);
+        break;
+    }
     case 141:
         bodyOnly = is924;
         accepted = is924 ? ConvertP924AnvilDamageToP2225(body, converted)
@@ -317,14 +346,18 @@ NetworkPeer::DataStatus MagicStar::PrepareP944Ingress(
     if (bodyOnly) converted.insert(0, frame, 0, offset);
     std::scoped_lock lock(mIngressMutex);
     auto* record = current();
-    if (!record || (id == 74 && record->startGamePlayerUniqueId != bossPlayer)) return Status::NoData;
+    if (!record || (needsUniqueId && record->startGamePlayerUniqueId != playerUniqueId))
+        return Status::NoData;
     if (id == 47) {
         if (closingWindow != record->p944_window) return Status::NoData;
         if (closingWindow && !body.empty() && static_cast<std::uint8_t>(body.front()) == closingWindow->id())
             record->p944_window.reset();
     }
     if (NeedsLegacyInitialLoadingEnd(selected.protocol)) {
-        if (id == 113) record->initialLoading.confirmInitialization();
+        if (id == 113) {
+            if (record->spawnForwarded) record->initialLoading.confirmSpawnInitialization();
+            else record->initialLoading.confirmInitialization();
+        }
         if (id == 45) record->initialLoading.confirmRespawn();
     }
     if (!preserve) frame.swap(converted);

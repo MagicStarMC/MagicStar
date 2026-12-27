@@ -1,0 +1,19 @@
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path "$PSScriptRoot/../..").Path
+$package = Join-Path $root 'bin/MagicStar'
+if (!(Test-Path "$package/MagicStar.dll")) { throw 'Build MagicStar first with xmake build -j 4 MagicStar' }
+$savedCC, $savedCGO, $savedProcs = $env:CC, $env:CGO_ENABLED, $env:GOMAXPROCS
+Push-Location $PSScriptRoot
+try {
+    $env:CGO_ENABLED = '1'
+    $env:GOMAXPROCS = '4'
+    if (!$env:CC) { $env:CC = 'zig cc -target x86_64-windows-gnu' }
+    go test -p 4 ./...
+    if ($LASTEXITCODE) { throw 'Legacy login tests failed' }
+    go build -p 4 -trimpath -buildmode=c-shared -o "$root/build/LegacyLogin.dll" .
+    if ($LASTEXITCODE) { throw 'Legacy login build failed' }
+    Copy-Item -LiteralPath "$root/build/LegacyLogin.dll" -Destination $package
+} finally {
+    Pop-Location
+    $env:CC, $env:CGO_ENABLED, $env:GOMAXPROCS = $savedCC, $savedCGO, $savedProcs
+}

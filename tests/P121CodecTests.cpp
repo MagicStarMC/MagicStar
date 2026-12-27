@@ -224,6 +224,10 @@ void checkGameplay(int protocol) {
                 "old command result must place success before the message");
 
         const auto oldAnimation = hex("0209") + std::string(protocol >= 859 ? 4 : 0, '\0');
+        const auto swing = hex("0109000000000108") + "interact" + '\0';
+        require(IsP121SelfInteractionSwing(swing, 9) && !IsP121SelfInteractionSwing(swing, 8) &&
+                !IsP121SelfInteractionSwing(hex("0109000000000106") + "attack" + '\0', 9) &&
+                !IsP121SelfInteractionSwing(swing + '\0', 9), "interaction swing must be recipient-specific");
         require(ConvertP121AnimateToP2225(protocol, oldAnimation, target, 9) && target == hex("0109000000000000") &&
                 ConvertP2225AnimateToP121(protocol, target, roundtrip) && roundtrip == oldAnimation,
                 "old animation did not roundtrip");
@@ -427,6 +431,16 @@ void checkBlockUpdate(int protocol) {
 
 void checkTerrainDelta(int protocol) {
     const auto* delta = detail::FindP121RegistryDelta(protocol);
+    if (protocol >= 712 && protocol <= 766) {
+        const auto strict = SelectLegacyBlockProjector(protocol);
+        require(strict(650702320U) == 2087247240U && strict(2421924416U) == 333008766U,
+                "door and gate direction must survive the early 1.21 conversion");
+        require((strict(421914268U) == 925576807U) == (protocol == 712),
+                "brick wall used a state from the wrong palette");
+        for (const auto& entry : detail::kP685Exact)
+            if (std::binary_search(delta->addedBlocks.begin(), delta->addedBlocks.end(), entry.targetHash))
+                require(strict(entry.baseHash) == entry.targetHash, "shared old state lost during projection");
+    }
     if (protocol == 685 || protocol == 686) {
         const auto strict = SelectLegacyBlockProjector(protocol);
         require(strict(650702320U) == 2087247240U && strict(2421924416U) == 333008766U &&
@@ -486,7 +500,13 @@ void checkCameraPresets() {
     check(712, prefix + view + radius + audio);
     check(729, prefix + speed + view + entity + radius + audio);
     check(748, prefix + speed + limits + view + entity + radius + audio + align);
-    check(766, prefix + speed + limits + tracking + view + entity + radius + audio + align);
+    const auto preset766 = prefix + speed + limits + tracking + view + entity + radius + audio + align;
+    check(766, preset766 + aim);
+    std::string projected766;
+    require(ConvertP2225CameraPresetsToLegacy(766, '\1' + common + hex("010001010000") + control + rotation,
+                projected766) == Result::Converted &&
+            projected766 == '\1' + preset766 + hex("010001010000000000"),
+            "766 camera aim-assist mode must occupy four bytes");
     for (auto p : {776, 786}) check(p, common + align + aim);
     check(800, common + align + aim + control);
     for (auto p : {818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001}) check(p, common + aim + control);
@@ -501,9 +521,12 @@ void checkCameraPresets() {
             output == "sentinel", "omitted or unsupported camera fields escaped validation");
     const auto targetMode = hex("010001010000");
     const auto modeBody = '\1' + common + targetMode + control + rotation;
-    require(ConvertP2225CameraPresetsToLegacy(800, modeBody, output) == Result::Converted &&
-            output == '\1' + common + align + targetMode + control,
-            "native one-byte aim target mode shifted control scheme");
+    for (int protocol : {776, 786, 800, 818, 819, 827, 844, 859, 860}) {
+        const auto expected = '\1' + common + (protocol < 818 ? align : ""s) +
+            hex("010001010000000000") + (protocol >= 800 ? control : ""s);
+        require(ConvertP2225CameraPresetsToLegacy(protocol, modeBody, output) == Result::Converted &&
+                output == expected, "legacy int32 aim target mode shifted control scheme");
+    }
     require(ConvertP2225CameraSplineToP975(hex("00"), output) == Result::Converted && output == hex("00") &&
             ConvertP2225CameraSplineToP975(hex("0000"), output) == Result::Malformed &&
             ConvertP2225CameraSplineToP975(hex("01"), output) == Result::Malformed && output == hex("00"),
@@ -687,7 +710,8 @@ void runP121CodecTests() {
     for (const auto protocol : kP121SupportedProtocols) {
         checkLegacyBlockSounds(protocol);
         using Route = P975ClientRoute;
-        require(ClassifyP121ClientPacket(protocol, 5) == Route::Bootstrap &&
+        require((protocol > 766 || ClassifyP121ClientPacket(protocol, 156) == Route::SpawnedWorld) &&
+                ClassifyP121ClientPacket(protocol, 5) == Route::Bootstrap &&
                 ClassifyP121ClientPacket(protocol, 45) == Route::AnnouncedPlayer &&
                 ClassifyP121ClientPacket(protocol, 113) == Route::AnnouncedPlayer &&
                 ClassifyP121ClientPacket(protocol, 312) ==
@@ -720,6 +744,14 @@ void runP121CodecTests() {
                 "mount, hover or NPC interaction was mistaken for an inventory request");
     }
     require(!loading.pendingEnd(), "a new connection cannot complete loading");
+    LegacyInitialLoading retail;
+    retail.confirmSpawnInitialization();
+    retail.observeNativeInitialization();
+    require(retail.pendingEnd(), "685 PlayerSpawn + #113 lost loading completion without #45");
+    retail.finish();
+    retail.confirmSpawnInitialization();
+    retail.confirmRespawn();
+    require(!retail.pendingEnd(), "duplicate #113 or later respawn repeated loading completion");
     loading.confirmRespawn();
     require(!loading.pendingEnd(), "respawn alone cannot complete initial loading");
     loading.confirmInitialization();

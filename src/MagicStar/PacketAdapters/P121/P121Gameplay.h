@@ -9,6 +9,7 @@
 #include "MagicStar/Common/PacketCursor.h"
 #include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/PacketAdapters/P121/P685Requests.h"
 #include "MagicStar/PacketAdapters/P924/P924Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
 #include "MagicStar/PacketAdapters/P975/P975NativeBootstrap.h"
@@ -193,6 +194,16 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     converted.append(2, '\0');
     output.swap(converted);
     return true;
+}
+
+[[nodiscard]] inline bool IsP121SelfInteractionSwing(std::string_view body, std::uint64_t recipient) {
+    if (!recipient || body.empty() || body.front() != 1) return false;
+    detail::PacketCursor cursor(body.substr(1));
+    if (cursor.var64() != recipient) return false;
+    cursor.finiteFloat();
+    if (!cursor.boolean() || cursor.readString() != "interact") return false;
+    cursor.boolean();
+    return cursor.finished();
 }
 
 [[nodiscard]] inline bool ConvertP2225AnimateToP121(int protocol, std::string_view body, std::string& output) {
@@ -391,6 +402,8 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
 
 [[nodiscard]] constexpr P975ClientRoute ClassifyP121ClientPacket(int protocol, std::uint32_t id) {
     if (IsUnavailableEarlyP121Packet(protocol, id)) return P975ClientRoute::Discard;
+    if (protocol == 685 && IsP685AdditionalRequest(id)) return P975ClientRoute::SpawnedWorld;
+    if (id == 156 && protocol <= 766 && P121ReadinessBit(protocol)) return P975ClientRoute::SpawnedWorld;
     if (id == 322 && P121ReadinessBit(protocol)) return P975ClientRoute::SpawnedWorld;
     return ClassifyP975ClientPacket(id);
 }

@@ -257,6 +257,27 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
   return true;
 }
 
+void MagicStar::bindVerifiedLogin(LatestConnectionSelection const& selected, Packet const& packet) {
+  std::scoped_lock lock(mIngressMutex);
+  auto* record = mIngressConnections.findUnique(selected);
+  if (record && record->loginState == LatestLoginState::Prepared && record->verifiedLogin)
+    record->verifiedLogin->decoded = &packet;
+}
+
+std::optional<native::LegacyIdentity> MagicStar::takeVerifiedLogin(
+    NetworkIdentifier const& source, Packet const& packet) {
+  const auto identity = native::sessionIdentity(source);
+  std::scoped_lock lock(mIngressMutex);
+  auto found = mIngressConnections.findIdentity(identity);
+  if (found.status != IngressIdentityStatus::Unique || !found.record) return std::nullopt;
+  auto& record = *found.record;
+  if (record.loginState != LatestLoginState::Forwarded || !record.verifiedLogin ||
+      record.verifiedLogin->decoded != &packet ||
+      mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return std::nullopt;
+  auto verified = std::move(record.verifiedLogin);
+  return verified->identity;
+}
+
 bool MagicStar::processLatestLogin(
     NetworkIdentifier const& source, std::optional<NativeBootstrapHeader> header,
     LatestConnectionSelection& captured) noexcept {

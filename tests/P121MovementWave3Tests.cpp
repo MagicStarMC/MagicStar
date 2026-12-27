@@ -44,6 +44,11 @@ std::string legacyFrame(int protocol, std::uint64_t flags = 0, unsigned playMode
     return frame;
 }
 
+// Unit direction for the fixture's 10 degree pitch and 11 degree yaw.
+const auto kDerivedCamera = std::bit_cast<std::array<char, 12>>(
+    std::array{-0.18791018f, -0.17364818f, 0.96671406f});
+const std::string kEarlyCamera(kDerivedCamera.data(), kDerivedCamera.size());
+
 void checkMovement() {
     for (auto protocol : {685, 686, 712, 729, 748, 766}) {
         const auto frame = legacyFrame(protocol, 1ULL << 31);
@@ -55,7 +60,7 @@ void checkMovement() {
         require(layout && layout->flagsCount == 1 && layout->flags[31] && layout->inputMode == 3 &&
                 layout->interactionModel == 2 && body.substr(37, 8) == kAngles,
                 "movement flags, gamepad mode or early look angles changed");
-        const auto expectedCamera = protocol >= 748 ? kCamera : std::string(12, '\0');
+        const auto& expectedCamera = protocol >= 748 ? kCamera : kEarlyCamera;
         require(body.ends_with(kMove + expectedCamera + kMove), "movement tail normalization is misaligned");
         require(ConvertP121PlayerAuthInputFrameToP2225(protocol, frame.substr(0, frame.size() - 1), output, {},
                     projectBlock) == Status::Malformed && std::string_view(output).substr(2) == body,
@@ -134,7 +139,7 @@ void checkVehicleAndBlockActions() {
                 {}, projectBlock) == Status::Converted && earlier == later,
             "early vehicle and block actions did not produce identical native fields");
     require(earlier.ends_with("\0\0\x01\x01\0\x0a\x03\x02\x04\x01"s + kAngles + "\x01\x12"s + kMove +
-                std::string(12, '\0') + kMove), "native action, rotation or vehicle ID was misplaced");
+                kEarlyCamera + kMove), "native action, rotation or vehicle ID was misplaced");
     require(inspectP2225PlayerMovementInputBody(std::string_view(earlier).substr(2)) == PlayerMovementInputStatus::Valid,
             "native movement inspector rejected the normalized action");
 
@@ -148,7 +153,7 @@ void checkVehicleAndBlockActions() {
         const auto crack = '\x24' + target;
         const auto stop = '\4' + target;
         const auto tail = "\1"s + kAngles + "\x01\x12"s + kMove +
-            (protocol < 748 ? std::string(12, '\0') : kCamera) + kMove;
+            (protocol < 748 ? kEarlyCamera : kCamera) + kMove;
         require(convert('\6' + start + crack + '\4') == Status::Converted &&
                 later.ends_with("\0\0\1\3"s + start + crack + stop + tail) &&
                 inspectP2225PlayerMovementInputBody(std::string_view(later).substr(2)) == PlayerMovementInputStatus::Valid,

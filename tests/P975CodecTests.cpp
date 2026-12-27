@@ -350,7 +350,7 @@ void checkLegacyAimAssist() {
     const auto clear = fixture("000000f041000034423366b640000100");
     for (int protocol : {766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975}) {
         const auto update = ProjectLegacyAimPresets(protocol, source, nullptr, item, actor);
-        auto expected = std::string_view(protocol < 800 ? grouped : protocol < 898 ? flat : protocol == 898 ? tags : source);
+        auto expected = std::string_view(protocol < 786 ? grouped : protocol < 898 ? flat : protocol == 898 ? tags : source);
         if (protocol == 766) expected.remove_suffix(1);
         require(update && update->body == expected,
                 "aim priority, exclusion or optional fields changed");
@@ -364,14 +364,14 @@ void checkLegacyAimAssist() {
         if (protocol == 766) {
             require(!augmented, "766 does not support appending aim definitions");
         } else {
-            const auto expectedAddition = "\0\1\1q"s + (protocol < 800 ? group : ""s) +
+            const auto expectedAddition = "\0\1\1q"s + (protocol < 786 ? group : ""s) +
                 std::string(protocol < 898 ? 1 : protocol == 898 ? 3 : 4, '\0') + settings + '\1';
             require(augmented && augmented->body == expectedAddition &&
                     augmented->catalog.presets.contains("p") && augmented->catalog.presets.contains("q") &&
                     !known.presets.contains("q") && !ProjectLegacyAimPresets(protocol, addition, nullptr, item, actor),
                     "aim catalog append lost or leaked the prior categories");
         }
-        if (protocol < 800) {
+        if (protocol < 786) {
             auto categoryAddition = source;
             categoryAddition.back() = '\1';
             require(!ProjectLegacyAimPresets(protocol, categoryAddition, &known, item, actor),

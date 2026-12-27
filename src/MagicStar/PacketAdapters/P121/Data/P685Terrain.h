@@ -3,7 +3,7 @@
 #include "P121RegistryDelta.h"
 
 namespace magicstar::packet_adapters::detail {
-inline constexpr std::array<P121BlockStateChange, 3154> kP685Exact{{
+inline constexpr std::array<P121BlockStateChange, 3153> kP685Exact{{
     {0x003386b1U, 0x83310f76U},
     {0x00361ef0U, 0xc56e3b19U},
     {0x0042755aU, 0xfc902cfdU},
@@ -1479,7 +1479,6 @@ inline constexpr std::array<P121BlockStateChange, 3154> kP685Exact{{
     {0x7507e7b1U, 0xb94796c0U},
     {0x752f47bdU, 0x44eb9365U},
     {0x75535032U, 0x0e1269c7U},
-    {0x758d837dU, 0xb5789239U},
     {0x759e555dU, 0x6bc5640cU},
     {0x75a63b4eU, 0x2fe054f0U},
     {0x75ae1d07U, 0xa679dcd0U},
@@ -3159,7 +3158,7 @@ inline constexpr std::array<P121BlockStateChange, 3154> kP685Exact{{
     {0xffbd0039U, 0x92e0c19fU},
     {0xffeb3e4cU, 0x810fe244U},
 }};
-inline constexpr std::array<P121BlockStateChange, 3938> kP685Display{{
+inline constexpr std::array<P121BlockStateChange, 3939> kP685Display{{
     {0x00135230U, 0x87d0c859U},
     {0x002bd65dU, 0xfc78079cU},
     {0x002ddf5eU, 0x69dd6e6bU},
@@ -4951,6 +4950,7 @@ inline constexpr std::array<P121BlockStateChange, 3938> kP685Display{{
     {0x751a6cb0U, 0x0fc39983U},
     {0x75687e02U, 0xbaca320dU},
     {0x757029beU, 0x2c83c8a7U},
+    {0x758d837dU, 0xb5789239U},
     {0x75988c5fU, 0x9a0b7b98U},
     {0x759f11a5U, 0xbc5e2efaU},
     {0x75a242e3U, 0xe4d6c14cU},

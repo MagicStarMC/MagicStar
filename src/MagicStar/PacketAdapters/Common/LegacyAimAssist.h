@@ -76,7 +76,7 @@ inline bool KnownAimBlock(std::string_view name) {
     const auto operation = static_cast<std::uint8_t>(body.back());
     // The first grouped codec can only replace its catalog.
     if (operation > 1 || (protocol == 766 && operation != 0)) return std::nullopt;
-    const bool groupedCategories = protocol < 800;
+    const bool groupedCategories = protocol < 786;
     LegacyAimUpdate update;
     if (operation == 1 && published) update.catalog = *published;
     auto& target = update.body;
@@ -98,7 +98,7 @@ inline bool KnownAimBlock(std::string_view name) {
     const auto categories = c.count(c.var32(), 7);
     if (categories > 1024) return std::nullopt;
     if (groupedCategories) {
-        // 766 through 786 resolve preset categories inside a named group. An
+        // 766 and 776 resolve preset categories inside a named group. An
         // append with new categories cannot replace our existing group.
         if (operation == 1 && categories != 0) return std::nullopt;
         wire::appendVarUInt32(target, categories == 0 ? 0 : 1);

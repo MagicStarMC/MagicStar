@@ -59,7 +59,9 @@ void native::closeConnection(
         IngressSelection<BatchedNetworkPeer> const& selection;
         ~FinishClose() { if (selection.peer) plugin.FinishNativeClose(selection); }
     } finish{plugin, closing};
-    if (closing.peer && (P120ReadinessBit(closing.protocol) || packet_adapters::IsP1219xProtocol(closing.protocol))) {
+    if (closing.peer && (P120ReadinessBit(closing.protocol) ||
+                         (closing.protocol <= 766 && packet_adapters::P121ReadinessBit(closing.protocol)) ||
+                         packet_adapters::IsP1219xProtocol(closing.protocol))) {
         try {
             plugin.getSelf().getLogger().info(
                 "MagicStar latest_login stage=connection_closed sequence={} protocol={} reason={}",

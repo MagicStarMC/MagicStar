@@ -451,7 +451,11 @@ inline constexpr BlockProjectionIndex kP944BlockProjectionIndex{kP944BlockProjec
   const auto projected = P924BlockId(static_cast<std::uint32_t>(row->target));
   if (projected && !std::binary_search(delta.removedBlocks.begin(), delta.removedBlocks.end(), *projected))
     return projected;
-  if (delta.protocol == 685 || delta.protocol == 686) return FindP685State(detail::kP685Exact, id);
+  if (delta.protocol <= 766) {
+    // Door and gate directions still use the older schema, but 729 already split walls.
+    if (auto old = FindP685State(detail::kP685Exact, id);
+        old && std::binary_search(delta.addedBlocks.begin(), delta.addedBlocks.end(), *old)) return old;
+  }
   return std::nullopt;
 }
 
@@ -498,8 +502,14 @@ using P944BlockProjector = decltype(&ProjectP2225BlockToP944);
   constexpr std::uint32_t placeholder = 0x80310e21U;
   // Preserve existing non-stone aliases, including colour-matched slabs.
   if (*projected != placeholder && hasState(*projected)) return projected;
-  if (delta.protocol == 685 || delta.protocol == 686) {
-    if (auto alias = FindP685State(detail::kP685Display, id)) return alias;
+  if (delta.protocol <= 766) {
+    if (auto alias = FindP685State(detail::kP685Display, id)) {
+      // A 685-only hash will never appear in the list of removals from the base palette.
+      constexpr auto added685 = detail::FindP121RegistryDelta(685)->addedBlocks;
+      if (std::binary_search(added685.begin(), added685.end(), *alias)
+              ? std::binary_search(delta.addedBlocks.begin(), delta.addedBlocks.end(), *alias)
+              : hasState(*alias)) return alias;
+    }
   }
   return hasState(placeholder) ? std::optional(placeholder) : std::nullopt;
 }

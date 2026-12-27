@@ -308,9 +308,11 @@ class P944TransactionWriter {
       }
     }
     void Container(const P2225FullContainerNameView& container, std::uint32_t slot_count) const {
-      // The pinned p712 gophertunnel uses a bare slot type for responses.
-      if (protocol <= 712 && container.dynamic_id) writer.unsupported();
+      if (protocol < 712 && container.dynamic_id) writer.unsupported();
       writer.append(protocol <= 712 ? container.raw_bytes.substr(0, 1) : container.raw_bytes);
+      // Stock 1.21.20 writes a fixed little-endian ID even for ordinary containers.
+      if (protocol == 712)
+        writer.append(container.dynamic_id ? container.raw_bytes.substr(2) : std::string_view("\0\0\0\0", 4));
       writer.var32(slot_count);
     }
     void Slot(const detail::P2225StackResponseSlotView& slot) const {

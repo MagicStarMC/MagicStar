@@ -14,6 +14,10 @@
 #    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #    include "ll/api/mod/NativeMod.h"
 #    include "mc/certificates/identity/PlayerAuthenticationType.h"
+#    include "mc/certificates/identity/GameServerToken.h"
+#    include "mc/certificates/identity/PlayerAuthenticationInfo.h"
+#    include <filesystem>
+#    include <Windows.h>
 #    include "ll/api/service/Bedrock.h"
 #    include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 #    include "mc/network/ConnectionRequest.h"
@@ -148,12 +152,15 @@ LL_TYPE_INSTANCE_HOOK(
         LoginPlatformScope scope(current ? selected.protocol : 0);
         return origin(stream, context);
     };
-    if (!current || (!P120ReadinessBit(selected.protocol) && !ObserveP121Login(selected.protocol))) return read();
+    const bool legacy = current && verifyLegacyLogin && LegacyChainEnvelope(selected.protocol) != ChainEnvelope::Native;
+    if (!current || (!legacy && !P120ReadinessBit(selected.protocol) && !ObserveP121Login(selected.protocol))) return read();
     auto decoded = read();
+    if (legacy && decoded) plugin.bindVerifiedLogin(selected, *this);
     try {
         plugin.getSelf().getLogger().info(
-            "MagicStar latest_login stage=native_read sequence={} protocol={} status={}",
-            selected.sequence, selected.protocol, decoded ? "decoded" : "failed");
+            "MagicStar latest_login stage=native_read sequence={} protocol={} status={} code={}",
+            selected.sequence, selected.protocol, decoded ? "decoded" : "failed",
+            decoded ? 0 : decoded.error().code().value());
     } catch (...) {} // Never change the decoder result or log its context.
     return decoded;
 }
@@ -268,6 +275,37 @@ LL_TYPE_INSTANCE_HOOK(
     static_assert(std::is_same_v<decltype(_OriginalFunc), LegacyLoginOrigin>);
     handleLegacyLogin(*this, source, std::move(packet), _OriginalFunc);
 }
+
+LL_TYPE_INSTANCE_HOOK(
+    LegacyOnlineValidationHook,
+    ll::memory::HookPriority::High,
+    ServerNetworkHandler,
+    &ServerNetworkHandler::$_validateLoginPacket,
+    std::optional<PlayerAuthenticationInfo>,
+    NetworkIdentifier const& source,
+    LoginPacket const& packet
+) {
+    auto& plugin = MagicStar::getInstance();
+    try {
+        if (auto lease = plugin.enterNativeCallback()) {
+            if (auto identity = plugin.takeVerifiedLogin(source, packet)) {
+                // The SDK only exports this factory. All account fields come from
+                // the verified chain. ClientData cannot grant platform identities.
+                GameServerToken factory(std::string{});
+                auto info = factory.getTrustedInfo();
+                info.Xuid.get() = identity->xuid;
+                info.XboxLiveName.get() = identity->name;
+                info.BestDisplayName.get() = identity->name;
+                info.PublicKey.get() = identity->key;
+                info.AuthenticatedUuid = mce::UUID::fromString(identity->uuid);
+                info.IsHost = false;
+                info.IsLocal = false;
+                return info;
+            }
+        }
+    } catch (...) {}
+    return origin(source, packet);
+}
 #endif
 
 bool HookManager::installCore(ll::io::Logger& logger) {
@@ -365,6 +403,20 @@ bool HookManager::installLegacyWindowsLogin(ll::io::Logger& logger) {
 }
 
 bool HookManager::installLegacyLogin(ll::io::Logger& logger) {
+    const auto path = std::filesystem::absolute(MagicStar::getInstance().getSelf().getModDir() / "LegacyLogin.dll");
+    if (!verifyLegacyLogin && std::filesystem::exists(path)) {
+        // The Go runtime and the resident validation hook live until process exit.
+        const auto module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        const auto verify = module ? reinterpret_cast<VerifyLegacyLogin>(GetProcAddress(module, "VerifyLegacyLoginV1")) : nullptr;
+        if (!verify || mHooks.ensure(NetworkHook::LegacyOnlineValidation, [] {
+                return LegacyOnlineValidationHook::hook();
+            }) != 0) {
+            logger.error("MagicStar legacy_login stage=unavailable");
+            return false;
+        }
+        verifyLegacyLogin = verify;
+        logger.info("MagicStar legacy_login stage=ready");
+    }
     if (P1219xLoginObservationEnabled()) {
         try {
             const int observed = mHooks.ensure(NetworkHook::LoginReadFailure, [] { return LoginReadFailureHook::hook(); });
