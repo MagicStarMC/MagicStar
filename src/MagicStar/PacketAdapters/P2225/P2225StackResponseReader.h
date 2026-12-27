@@ -11,6 +11,7 @@
 namespace magicstar::packet_adapters::detail {
 
 enum class P2225StackResponseRead { Valid, Malformed, Unsupported };
+enum class StackResponseLayout { Classic, NestedOptional, Optional };
 
 struct P2225StackResponseSlotView {
   std::string_view address_and_count_bytes;
@@ -40,23 +41,29 @@ struct P2225StackResponseValidation {
 // invalid source takes precedence.
 // Visitors borrow source bytes and must defer publishing until Valid.
 template <class Visitor>
-[[nodiscard]] P2225StackResponseRead ReadP2225StackResponse(
-    std::string_view body, const Visitor& visitor) {
+[[nodiscard]] P2225StackResponseRead ReadStackResponse(
+    std::string_view body, StackResponseLayout layout, const Visitor& visitor) {
   using Result = P2225StackResponseRead;
   P2225InventoryCursor cursor(body);
+  const bool classic = layout == StackResponseLayout::Classic;
+  // Protocol 2168 has an outer optional around the list and the stack ID only.
+  const auto present = [&] {
+    return cursor.boolean() && (layout != StackResponseLayout::NestedOptional || cursor.boolean());
+  };
   const auto response_count = cursor.var32();
-  if (!cursor.countFits(response_count, 3)) return Result::Malformed;
+  if (!cursor.countFits(response_count, classic ? 2 : 3)) return Result::Malformed;
   visitor.BeginBatch(response_count);
   bool supported = true;
   for (std::uint32_t response = 0; response < response_count; ++response) {
     const auto response_start = cursor.offset();
-    const auto status = Visitor::CheckStatus(cursor.byte());
+    const auto code = cursor.byte();
+    const auto status = visitor.CheckStatus(code);
     if (status == Result::Malformed) return status;
     if (status == Result::Unsupported) supported = false;
     cursor.var32();
     const auto status_and_request_id = cursor.since(response_start);
     std::optional<std::uint32_t> container_count;
-    if (cursor.boolean()) {
+    if (classic ? code == 0 : present()) {
       container_count = cursor.var32();
       if (!cursor.countFits(*container_count, 3)) return Result::Malformed;
     }
@@ -75,18 +82,20 @@ template <class Visitor>
       for (std::uint32_t index = 0; index < slot_count; ++index) {
         P2225StackResponseSlotView slot;
         slot.address_and_count_bytes = cursor.take(3);
-        if (cursor.boolean()) {
+        if (classic || present()) {
           const auto stack_id_start = cursor.offset();
           cursor.var32();
-          slot.stack_id_bytes = cursor.since(stack_id_start);
+          const auto id = cursor.since(stack_id_start);
+          if (!classic || id != std::string_view("\0", 1)) slot.stack_id_bytes = id;
         }
         const auto custom_name_start = cursor.offset();
         cursor.slice();
         slot.custom_name_bytes = cursor.since(custom_name_start);
-        if (cursor.boolean()) {
+        if (classic || cursor.boolean()) {
           const auto filtered_name_start = cursor.offset();
           cursor.slice();
-          slot.filtered_name_bytes = cursor.since(filtered_name_start);
+          const auto name_bytes = cursor.since(filtered_name_start);
+          if (!classic || name_bytes != std::string_view("\0", 1)) slot.filtered_name_bytes = name_bytes;
         }
         const auto durability_start = cursor.offset();
         const auto durability = cursor.signed32();
@@ -101,6 +110,12 @@ template <class Visitor>
   }
   if (!cursor.finished()) return Result::Malformed;
   return supported ? Result::Valid : Result::Unsupported;
+}
+
+template <class Visitor>
+[[nodiscard]] P2225StackResponseRead ReadP2225StackResponse(
+    std::string_view body, const Visitor& visitor) {
+  return ReadStackResponse(body, StackResponseLayout::Optional, visitor);
 }
 
 }  // namespace magicstar::packet_adapters::detail

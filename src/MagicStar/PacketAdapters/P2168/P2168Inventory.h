@@ -13,7 +13,7 @@
 #include "MagicStar/PacketAdapters/P2225/P2225EquipmentReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventoryContentReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventorySlotReader.h"
-#include "MagicStar/PacketAdapters/P2225/P2225StackResponseReader.h"
+#include "MagicStar/Translation/StackResponse.h"
 
 namespace magicstar::packet_adapters {
 
@@ -200,49 +200,14 @@ inline P2168InventoryStatus ConvertP2225EquipmentToP2168(
 
 [[nodiscard]] inline P2168InventoryStatus P2225ItemStackResponseToP2168(
     std::string_view body, std::string& output) {
-  if (body.size() > kP2168InventoryBodyBudget)
-    return P2168InventoryStatus::TooLarge;
-  detail::P2168InventoryWriter writer;
-  struct Visitor : detail::P2225StackResponseValidation {
-    explicit Visitor(detail::P2168InventoryWriter& target) : writer(target) {}
-
-    detail::P2168InventoryWriter& writer;
-
-    void BeginBatch(std::uint32_t count) const { writer.Var32(count); }
-
-    void Response(std::string_view status_and_request_id,
-                  std::optional<std::uint32_t> container_count) const {
-      writer.Append(status_and_request_id);
-      writer.Byte(1);
-      writer.Byte(container_count.has_value());
-      if (container_count) writer.Var32(*container_count);
-    }
-
-    void Container(const P2225FullContainerNameView& container,
-                   std::uint32_t slot_count) const {
-      writer.Append(container.raw_bytes);
-      writer.Var32(slot_count);
-    }
-
-    void Slot(const detail::P2225StackResponseSlotView& slot) const {
-      writer.Append(slot.address_and_count_bytes);
-      writer.Byte(1);
-      writer.Byte(slot.stack_id_bytes.has_value());
-      if (slot.stack_id_bytes) writer.Append(*slot.stack_id_bytes);
-      writer.Append(slot.custom_name_bytes);
-      // Native 26.40 preserves redaction presence, including present-empty.
-      writer.Byte(slot.filtered_name_bytes.has_value());
-      if (slot.filtered_name_bytes) writer.Append(*slot.filtered_name_bytes);
-      writer.Append(slot.durability_bytes);
-    }
-  };
-  using Read = detail::P2225StackResponseRead;
-  const auto read = detail::ReadP2225StackResponse(body, Visitor{writer});
-  if (read == Read::Malformed) return P2168InventoryStatus::Malformed;
-  if (read == Read::Unsupported) return P2168InventoryStatus::Unsupported;
-  if (writer.too_large()) return P2168InventoryStatus::TooLarge;
-  output = writer.Release();
-  return P2168InventoryStatus::Converted;
+  using Status = P2225InventoryConversionStatus;
+  switch (translation::TranslateStackResponse(2225, 2168, body, output)) {
+  case Status::Converted: return P2168InventoryStatus::Converted;
+  case Status::Malformed: return P2168InventoryStatus::Malformed;
+  case Status::Unsupported: return P2168InventoryStatus::Unsupported;
+  case Status::TooLarge: return P2168InventoryStatus::TooLarge;
+  }
+  return P2168InventoryStatus::Unsupported;
 }
 
 // Access validates the advertised identity against the native numeric registry

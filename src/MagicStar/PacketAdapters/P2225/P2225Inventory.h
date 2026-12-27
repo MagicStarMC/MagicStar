@@ -7,67 +7,11 @@
 #include "MagicStar/PacketAdapters/P2225/P2225InventorySlotReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225InventoryTransactionReader.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Item.h"
-#include "MagicStar/PacketAdapters/P2225/P2225StackResponseReader.h"
+#include "MagicStar/Translation/StackResponse.h"
 
 namespace magicstar::packet_adapters {
 
-enum class P2225InventoryConversionStatus {
-  Converted,
-  Malformed,
-  Unsupported,
-  TooLarge
-};
-inline constexpr std::size_t kP2225InventoryBodyBudget = 8U * 1024U * 1024U;
-
 namespace detail {
-class P2225InventoryWriter {
- public:
-  void append(std::string_view bytes) {
-    if (too_large_) {
-      return;
-    }
-    if (bytes.size() > kP2225InventoryBodyBudget - bytes_.size()) {
-      too_large_ = true;
-      return;
-    }
-    bytes_.append(bytes);
-  }
-  void zero() { append(std::string_view("\0", 1)); }
-  void one() { append(std::string_view("\1", 1)); }
-  void unsupported() { unsupported_ = true; }
-  void var32(std::uint32_t value) {
-    std::string encoded;
-    wire::appendVarUInt32(encoded, value);
-    append(encoded);
-  }
-  P2225InventoryConversionStatus finish(P2225InventoryCursor const& cursor,
-                                        bool unsupported, std::string& output) {
-    using Status = P2225InventoryConversionStatus;
-    if (!cursor.finished()) {
-      return Status::Malformed;
-    }
-    if (unsupported) {
-      return Status::Unsupported;
-    }
-    return finish(output);
-  }
-  P2225InventoryConversionStatus finish(std::string& output) {
-    using Status = P2225InventoryConversionStatus;
-    if (unsupported_) {
-      return Status::Unsupported;
-    }
-    if (too_large_) {
-      return Status::TooLarge;
-    }
-    output.swap(bytes_);
-    return Status::Converted;
-  }
-
- private:
-  std::string bytes_;
-  bool too_large_ = false;
-  bool unsupported_ = false;
-};
 
 enum class P1001ItemUse { Authoritative, RemoteEquipment };
 
@@ -259,59 +203,8 @@ convertP2225InventorySlotToP1001(std::string_view body, std::string& output) {
 }
 
 [[nodiscard]] inline P2225InventoryConversionStatus
-convertP2225ItemStackResponseToP1001(std::string_view body,
-                                     std::string& output, std::uint8_t maxContainer = 66) {
-  using Status = P2225InventoryConversionStatus;
-  using Read = detail::P2225StackResponseRead;
-  if (body.size() > kP2225InventoryBodyBudget) {
-    return Status::TooLarge;
-  }
-  detail::P2225InventoryWriter writer;
-  struct Visitor {
-    detail::P2225InventoryWriter& writer;
-    std::uint8_t maxContainer;
-
-    static Read CheckStatus(std::uint8_t status) {
-      return status <= 67 ? Read::Valid : Read::Malformed;
-    }
-    Read CheckContainer(std::uint8_t container) const {
-      if (container > 70) return Read::Malformed;
-      return container <= maxContainer ? Read::Valid : Read::Unsupported;
-    }
-    void BeginBatch(std::uint32_t count) const { writer.var32(count); }
-    void Response(std::string_view status_and_request_id,
-                  std::optional<std::uint32_t> container_count) const {
-      writer.append(status_and_request_id);
-      const auto count = container_count.value_or(0);
-      if (status_and_request_id.front() == '\0') {
-        writer.var32(count);
-      } else if (count != 0) {
-        writer.unsupported();
-      }
-    }
-    void Container(const P2225FullContainerNameView& container,
-                   std::uint32_t slot_count) const {
-      writer.append(container.raw_bytes);
-      writer.var32(slot_count);
-    }
-    void Slot(const detail::P2225StackResponseSlotView& slot) const {
-      constexpr std::string_view empty_field("\0", 1);
-      writer.append(slot.address_and_count_bytes);
-      writer.append(slot.stack_id_bytes.value_or(empty_field));
-      writer.append(slot.custom_name_bytes);
-      // A legacy empty filtered name falls back to the custom name.
-      if (slot.filtered_name_bytes == empty_field &&
-          slot.custom_name_bytes != empty_field) {
-        writer.unsupported();
-      }
-      writer.append(slot.filtered_name_bytes.value_or(empty_field));
-      writer.append(slot.durability_bytes);
-    }
-  };
-  const auto read = detail::ReadP2225StackResponse(body, Visitor{writer, maxContainer});
-  if (read == Read::Malformed) return Status::Malformed;
-  if (read == Read::Unsupported) return Status::Unsupported;
-  return writer.finish(output);
+convertP2225ItemStackResponseToP1001(std::string_view body, std::string& output) {
+  return translation::TranslateStackResponse(2225, 1001, body, output);
 }
 
 }  // namespace magicstar::packet_adapters

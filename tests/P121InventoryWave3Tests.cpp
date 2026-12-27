@@ -210,18 +210,40 @@ void checkRedSandItem() {
 void checkStackResponse() {
     // Stock BDS, one item from combined inventory slot 5 to the cursor.
     const auto take = "\1\0\5\1\2\x0c\0\1\5\5\5\1\2\0\0\0\x3b\0\1\0\0\1\1\4\0\0\0"s;
-    std::string projected;
-    const auto checkTake = [&](int protocol, const std::string& stock) {
-        require(ConvertP2225ItemStackResponseToEarlyP121(protocol, take, projected) == Status::Converted &&
-                projected == stock, "two-container stack response differs from stock BDS");
+    const auto classic = "\1\0\5\2\x0c\0\1\5\5\5\2\0\0\0\x3b\0\1\0\0\1\4\0\0\0"s;
+    const auto nested = "\1\0\5\1\1\2\x0c\0\1\5\5\5\1\1\2\0\0\0\x3b\0\1\0\0\1\1\1\4\0\0\0"s;
+    const auto sample = [&](int protocol) -> const std::string& {
+        if (protocol == 2168) return nested;
+        if (protocol >= 2193) return take;
+        return classic;
     };
+    std::string projected;
+    for (const int server : {975, 1001, 2168, 2193, 2225}) {
+        const auto& packet = sample(server);
+        for (const int client : {776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001, 2168,
+                                 2193, 2225, 2259}) {
+            require(translation::TranslateStackResponse(server, client, packet, projected) == Status::Converted &&
+                    projected == sample(client), "cross-host stack response does not match native bytes");
+        }
+        for (std::size_t n = 0; n < packet.size(); ++n) {
+            projected = "unchanged";
+            require(translation::TranslateStackResponse(server, 712, std::string_view(packet).substr(0, n),
+                        projected) == Status::Malformed && projected == "unchanged", "partial stack output");
+        }
+    }
+    const auto checkTake = [&](int protocol, const std::string& stock) {
+        for (const int server : {975, 1001, 2168, 2193, 2225})
+            require(translation::TranslateStackResponse(server, protocol, sample(server), projected) == Status::Converted &&
+                    projected == stock, "two-container stack response differs from stock BDS");
+    };
+    checkTake(686, "\1\0\5\2\x0c\1\5\5\5\2\0\0\x3b\1\0\0\1\4\0\0"s);
     checkTake(685, "\1\0\5\2\x0c\1\5\5\5\2\0\0\x3b\1\0\0\1\4\0\0"s);
     checkTake(712, "\1\0\5\2\x0c\0\0\0\0\1\5\5\5\2\0\0\x3b\0\0\0\0\1\0\0\1\4\0\0"s);
     for (int protocol : {729, 748})
         checkTake(protocol, "\1\0\5\2\x0c\0\1\5\5\5\2\0\0\x3b\0\1\0\0\1\4\0\0"s);
     checkTake(766, "\1\0\5\2\x0c\0\1\5\5\5\2\0\0\0\x3b\0\1\0\0\1\4\0\0\0"s);
     const auto dynamic = "\1\0\5\1\1\x3f\1\x78\x56\x34\x12\0"s;
-    require(ConvertP2225ItemStackResponseToEarlyP121(712, dynamic, projected) == Status::Converted &&
+    require(translation::TranslateStackResponse(2225, 712, dynamic, projected) == Status::Converted &&
             projected == "\1\0\5\1\x3f\x78\x56\x34\x12\0"s, "712 dynamic container ID changed");
     const auto source = "\x02\0\x05\x01\x01\x1d\0\x01\x07\x07\x02\x01\x12\x01" "a\x01\x01" "b\x02\x02\x07\0"s;
     for (int protocol : {685, 686, 712, 729, 748, 766}) {
@@ -234,9 +256,9 @@ void checkStackResponse() {
         expected.push_back(protocol <= 686 ? '\x01' : '\x02');
         expected.push_back('\x07');
         std::string output;
-        require(ConvertP2225ItemStackResponseToEarlyP121(protocol, source, output) == Status::Converted &&
+        require(translation::TranslateStackResponse(2225, protocol, source, output) == Status::Converted &&
                 output == expected, "old stack response container, status, or filtered name layout differs");
-        require(ConvertP2225ItemStackResponseToEarlyP121(protocol, std::string_view(source).substr(0, source.size() - 1),
+        require(translation::TranslateStackResponse(2225, protocol, std::string_view(source).substr(0, source.size() - 1),
                 output) == Status::Malformed && output == expected, "truncated stack response was accepted");
     }
 }

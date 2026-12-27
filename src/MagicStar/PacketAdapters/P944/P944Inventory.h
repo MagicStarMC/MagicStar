@@ -275,68 +275,6 @@ class P944TransactionWriter {
   return writer.finish(cursor, false, output);
 }
 
-[[nodiscard]] inline P944InventoryStatus ConvertP2225ItemStackResponseToEarlyP121(
-    int protocol, std::string_view body, std::string& output) {
-  using Status = P944InventoryStatus;
-  using Read = detail::P2225StackResponseRead;
-  if (body.size() > kP2225InventoryBodyBudget) return Status::TooLarge;
-  detail::P2225InventoryWriter writer;
-  struct Visitor {
-    detail::P2225InventoryWriter& writer;
-    int protocol;
-
-    static Read CheckStatus(std::uint8_t status) {
-      return status <= 67 ? Read::Valid : Read::Malformed;
-    }
-    Read CheckContainer(std::uint8_t container) const {
-      if (container > 70) return Read::Malformed;
-      return container <= detail::P944ContainerLimit(Legacy924Or944::P924, protocol)
-          ? Read::Valid : Read::Unsupported;
-    }
-    void BeginBatch(std::uint32_t count) const { writer.var32(count); }
-    void Response(std::string_view header, std::optional<std::uint32_t> container_count) const {
-      const auto count = container_count.value_or(0);
-      if (header.front() == '\0') {
-        writer.append(header);
-        writer.var32(count);
-      } else {
-        if (count != 0) writer.unsupported();
-        if (protocol <= 686) {
-          writer.one();
-          writer.append(header.substr(1));
-        } else writer.append(header);
-      }
-    }
-    void Container(const P2225FullContainerNameView& container, std::uint32_t slot_count) const {
-      if (protocol < 712 && container.dynamic_id) writer.unsupported();
-      writer.append(protocol <= 712 ? container.raw_bytes.substr(0, 1) : container.raw_bytes);
-      // Stock 1.21.20 writes a fixed little-endian ID even for ordinary containers.
-      if (protocol == 712)
-        writer.append(container.dynamic_id ? container.raw_bytes.substr(2) : std::string_view("\0\0\0\0", 4));
-      writer.var32(slot_count);
-    }
-    void Slot(const detail::P2225StackResponseSlotView& slot) const {
-      constexpr std::string_view empty_field("\0", 1);
-      if (slot.address_and_count_bytes[0] != slot.address_and_count_bytes[1]) writer.unsupported();
-      writer.append(slot.address_and_count_bytes);
-      writer.append(slot.stack_id_bytes.value_or(empty_field));
-      if (protocol < 766) {
-        writer.append(slot.filtered_name_bytes.value_or(slot.custom_name_bytes));
-      } else {
-        if (slot.filtered_name_bytes == empty_field && slot.custom_name_bytes != empty_field)
-          writer.unsupported();
-        writer.append(slot.custom_name_bytes);
-        writer.append(slot.filtered_name_bytes.value_or(empty_field));
-      }
-      writer.append(slot.durability_bytes);
-    }
-  };
-  const auto read = detail::ReadP2225StackResponse(body, Visitor{writer, protocol});
-  if (read == Read::Malformed) return Status::Malformed;
-  if (read == Read::Unsupported) return Status::Unsupported;
-  return writer.finish(output);
-}
-
 [[nodiscard]] inline P944InventoryStatus ConvertP2225InventoryTransactionToP944(
     std::string_view body, std::string& output, const P944ItemBinding* binding,
     Legacy924Or944 target = Legacy924Or944::P944, int protocol = 0) {

@@ -531,8 +531,7 @@ bool ConvertNotification(Id id, std::string_view body, std::string& target,
             return binding ? binding->TargetId(item) : std::nullopt;
         });
     case Id::ItemStackResponse:
-        return (P121EmbedsItemRegistry(protocol) ? ConvertP2225ItemStackResponseToEarlyP121(protocol, body, target)
-            : convertP2225ItemStackResponseToP1001(body, target, is924 ? 63 : 66)) == Inventory::Converted;
+        return translation::TranslateStackResponse(2225, protocol, body, target) == Inventory::Converted;
     case Id::AvailableCommands:
         return (p121 ? ConvertP2225AvailableCommandsToP121(protocol, body, target) :
             ConvertP2225AvailableCommandsToP944(body, target)) == P975AvailableCommandsConversionStatus::Converted;
