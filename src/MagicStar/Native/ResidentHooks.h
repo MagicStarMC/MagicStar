@@ -18,6 +18,8 @@ enum class NetworkHook {
     LoginPacketRead,
     LoginDevicePlatform,
     LegacyOnlineValidation,
+    PlayerListEntry,
+    AddPlayerPayload,
     Count
 };
 

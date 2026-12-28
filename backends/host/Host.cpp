@@ -17,6 +17,11 @@
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkSystem.h"
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
+#if __has_include("mc/network/packet/PlayerListPacketPayload.h") && __has_include("mc/network/packet/AddPlayerPacketPayload.h")
+#include "mc/network/packet/AddPlayerPacketPayload.h"
+#include "mc/world/actor/player/PlayerListEntry.h"
+#define MAGICSTAR_CEREAL_PLAYERS 1
+#endif
 
 #include <atomic>
 #include <unordered_map>
@@ -34,6 +39,49 @@ struct HostSettings {
     std::shared_ptr<TranslationCache> cache;
 };
 std::atomic<std::shared_ptr<const HostSettings>> settings;
+
+// The modern writer stops at UwpDeprecated, leaving an incomplete #63
+// (or a missing final platform in #12) before the batched send hook runs.
+// Normalize presentation records at construction. Never change the player,
+// the signed login or a packet already shared by multiple recipients.
+#if defined(MAGICSTAR_CEREAL_PLAYERS)
+void presentWindows(auto& presentation) {
+    if (presentation.mBuildPlatform != BuildPlatform::UwpDeprecated) return;
+    const auto config = settings.load();
+    if (config && config->policy.enable121) presentation.mBuildPlatform = BuildPlatform::Win32;
+}
+
+using RosterCtor = void* (PlayerListEntry::*)(Player const&);
+LL_TYPE_INSTANCE_HOOK(
+    RosterEntry, ll::memory::HookPriority::Normal, PlayerListEntry,
+    static_cast<RosterCtor>(&PlayerListEntry::$ctor), void*, Player const& player
+) {
+    auto result = origin(player);
+    if (result == this) presentWindows(*this);
+    return result;
+}
+
+using ActorCtor = void* (AddPlayerPacketPayload::*)(Player&);
+LL_TYPE_INSTANCE_HOOK(
+    PlayerAppearance, ll::memory::HookPriority::Normal, AddPlayerPacketPayload,
+    static_cast<ActorCtor>(&AddPlayerPacketPayload::$ctor), void*, Player& player
+) {
+    auto result = origin(player);
+    if (result == this) presentWindows(*this);
+    return result;
+}
+#endif
+
+bool installPlayerPresentation(native::ResidentHooks& hooks) {
+    if constexpr (backend::kProtocol < 2168) return true;
+#if defined(MAGICSTAR_CEREAL_PLAYERS)
+    return !hooks.ensure(NetworkHook::PlayerListEntry, [] { return RosterEntry::hook(); }) &&
+           !hooks.ensure(NetworkHook::AddPlayerPayload, [] { return PlayerAppearance::hook(); });
+#else
+    static_assert(backend::kProtocol < 2168, "missing typed native player payloads");
+    return false;
+#endif
+}
 
 // Reusing an address after a disconnect cannot recover the old connection
 // generation. The callback retains the exact owner across the native call.
@@ -214,7 +262,8 @@ public:
             config->cache = std::make_shared<TranslationCache>(std::size_t{1U << 20} * options.cacheMiB);
         dispatcherAddress = native::resolveRequestSettingsDispatcher(logger);
         if (!dispatcherAddress ||
-            (options.compatibility.enable121 && !installLogin(hooks, mod.getModDir())) ||
+            (options.compatibility.enable121 &&
+                (!installLogin(hooks, mod.getModDir()) || !installPlayerPresentation(hooks))) ||
             hooks.ensure(NetworkHook::IngressReceive, [] { return Inbound::hook(); }) ||
             hooks.ensure(NetworkHook::SingleSend, [] { return Outbound::hook(); }) ||
             hooks.ensure(NetworkHook::RequestSettings, [] { return Settings::hook(); })) {

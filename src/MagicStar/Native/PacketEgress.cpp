@@ -330,7 +330,13 @@ static void DispatchSelectedSend(
         try {
             if (id == MinecraftPacketIds::AddPlayer) {
                 if (!native::PrepareWindowsPlayer(original, rosterProtocol, projected)) return;
-            } else if (id == MinecraftPacketIds::PlayerList && !packet_adapters::SupportsP121Uwp(rosterProtocol)) {
+            } else if (id == MinecraftPacketIds::PlayerList
+#if !defined(MAGICSTAR_SHARED_WORLD)
+                       && !packet_adapters::SupportsP121Uwp(rosterProtocol)
+#endif
+            ) {
+                // Shared sessions consume a serialized body. Cereal must
+                // see a supported platform even for the UWP recipient.
                 native::WindowsRoster roster;
                 if (!roster.prepare(original)) return;
                 projected = std::move(roster.projected);
