@@ -13,7 +13,7 @@ from benchmark import verify_benchmark
 from evidence import checked, paired_summary, read_json, soak_summary
 from stock_images import PRIVATE
 from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
-                    check_preflight, markdown, route_summary, same_candidate, targets, tick_summary)
+                    check_preflight, markdown, registry_publication, route_summary, same_candidate, targets, tick_summary)
 from run_world import Access, Transport, network_settings, verify_signaling
 
 
@@ -174,6 +174,7 @@ def verify_report(root: Path):
             if (case["client"] != client or case["native"] != (client == target.protocol)
                     or clients[str(client)]["files"][f"{client}.exe"] != reader["probe"]
                     or len(ledger) != core["packets"] or core["actions"] != Counter(r["action"] for r in ledger)
+                    or replay["deferred"] != registry_publication(ledger, client)
                     or ledger_hash(ledger) != core["ledger"] or core["ledger"] != reader["ledger"]
                     or sum(bool(r["output"]) for r in ledger) != reader["bodies"]
                     or (replay["status"] == "passed") != (not core["errors"] and not reader["errors"])):

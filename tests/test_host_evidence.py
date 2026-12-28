@@ -15,8 +15,8 @@ from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, paired_summary, player_list, server_clock,
                       soak_case, world_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, actor_padding_change, check_nethernet, check_retail_path,
-                    check_preflight, outcome, overview, reader_index, retail_observation, route_summary, same_candidate,
-                    targets, tick_summary, trade_lines)
+                    check_preflight, outcome, overview, reader_index, registry_publication, retail_observation,
+                    route_summary, same_candidate, targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
@@ -136,6 +136,24 @@ class Proof(unittest.TestCase):
         for malformed in ("", valid.splitlines()[0], valid.replace("decoded 148", "trailing 148"),
                           valid + "log\n", valid.replace("148", "011")):
             self.assertTrue(diagnostics(names, malformed))
+
+    def test_reconnect_publishes_world_then_registry_then_saved_inventory(self):
+        def step(source, action, output=""):
+            return {"direction": "down", "source": source + "-01.bin", "action": action,
+                    "output": output + "-01.bin" if output else ""}
+
+        early = [step("050", "omit"), step("030", "omit")]
+        world = [step("011", "omit"), step("165", "omit")]
+        release = [step("162", "prefix", p) for p in ("011", "165", "162", "050")] + [step("162", "project", "030")]
+        legacy = early + world + release
+        current = early + [step("011", "project", "011"), step("165", "pass", "165")] + release[2:]
+        self.assertEqual(registry_publication(legacy, 766), {"world": 2, "inventory": 2})
+        self.assertEqual(registry_publication(current, 776), {"world": 0, "inventory": 2})
+        for invalid in (legacy[:-1], legacy + [release[-1]], current,
+                        early + world + release[1:3] + release[:1] + release[3:],
+                        [step("050", "pass", "050")] + legacy[1:]):
+            with self.assertRaises(ValueError):
+                registry_publication(invalid, 712)
 
     def test_world_requires_both_authoritative_states_and_terrain(self):
         events = """spawn 712 916

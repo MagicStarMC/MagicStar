@@ -85,6 +85,36 @@ def reader_index(rows: list[dict], protocols: set[int]) -> dict:
     return keys
 
 
+def registry_publication(rows: list[dict], client: int) -> dict:
+    # A saved inventory can arrive before StartGame. The replay attributes
+    # every deferred output to the input that finally made it publishable.
+    world, inventory, release = [], [], []
+    for row in rows:
+        if row["direction"] != "down":
+            continue
+        kind = row["source"][:3]
+        if kind == "162":
+            release.append(row)
+        elif not release and kind in {"011", "165", "030", "049", "050"}:
+            if kind in {"011", "165"}:
+                world.append(row["source"])
+                if client >= 776:
+                    if row["output"] != row["source"] or row["action"] not in {"project", "pass"}:
+                        raise ValueError("missing world before item registry")
+                    continue
+            else:
+                inventory.append(row["source"])
+            if row["action"] != "omit" or row["output"]:
+                raise ValueError("early publication before item registry")
+    deferred = world if client < 776 else []
+    expected = [*deferred, "162-01.bin", *inventory]
+    if (not world or world[0] != "011-01.bin" or [r["output"] for r in release] != expected
+            or any(r["action"] != "prefix" for r in release[:-1])
+            or release[-1]["action"] not in {"project", "pass"}):
+        raise ValueError("missing, duplicate or reordered registry publication")
+    return {"inventory": len(inventory), "world": len(deferred)}
+
+
 def replay_proof(lab: Path, config: dict, reader: dict, dest) -> dict:
     host, client = reader["host"], reader["client"]
     root = lab / name(config["replay"])
@@ -115,7 +145,7 @@ def replay_proof(lab: Path, config: dict, reader: dict, dest) -> dict:
     if independent["status"] != ("failed" if independent["errors"] else "passed"):
         raise ValueError("inconsistent independent reader verdict")
     return {"status": "passed" if not replay["errors"] and not independent["errors"] else "failed",
-            "core": replay, "reader": independent}
+            "core": replay, "reader": independent, "deferred": registry_publication(rows, client)}
 
 
 def source_inventory(lab: Path, config: dict, spec: dict, target, run: Path) -> dict:
@@ -836,6 +866,9 @@ def markdown(hosts: list[dict], total: int) -> str:
     rows = [r for h in hosts for r in h["routes"].values()]
     passed = lambda key: sum(row[key] in {"passed", "retested"} for row in rows)
     passed_hosts = lambda key: sum(h[key]["status"] == "passed" for h in hosts)
+    bodies = sum(r["replay"]["reader"]["bodies"] for r in rows)
+    inventory = sum(r["replay"]["deferred"]["inventory"] for r in rows)
+    world = sum(r["replay"]["deferred"]["world"] for r in rows)
     compared = [r["standalone"] for r in rows if r["standalone"]["status"] == "compared"]
     partial = [r for r in rows if r["standalone"]["status"] == "partial"]
     matches = sum(r["item_match"] for r in compared)
@@ -861,7 +894,12 @@ def markdown(hosts: list[dict], total: int) -> str:
         "## 证据范围",
         "",
         "- [逐包记录](packets.csv.gz) 按服务端协议、客户端协议和序号索引。每步含方向、输入摘要、决策和输出摘要。"
-        "登录凭据不参与回放。旧移动输入缺少部分字段，标为转换的条目不计入逐字节相同。",
+        f"独立读包器核对了 {bodies:,} 个下行包体。登录凭据不参与回放。"
+        "`pass` 表示原样下发，`project` 表示转换，`match` 表示上行输出与原生输入样本逐字节一致。"
+        "旧版移动输入缺少部分字段，只核对转换，未计为逐字节相同。",
+        "- `omit` 表示当步不下发，可能正在等待物品表。`prefix` 表示在本次主包前先发送的包。"
+        f"本轮暂存了 {inventory} 个背包和交易包、{world} 个世界初始化包。"
+        "检查器按组合逐一核对 #162 触发的发送次序，先发暂存的 #11 和 #165，再发 #162，最后按原顺序恢复背包与交易。",
         f"- [原版逐包对照](standalone.csv.gz) 的完整物品表覆盖 {len(compared)}/120 个组合，"
         f"其中 {matches} 组名称、编号、标志和组件都一致，另有 {ids} 组只有物品编号差异。"
         f"{len(partial)} 组只有原版合成配方 #52 对照，不计入物品表覆盖。"
