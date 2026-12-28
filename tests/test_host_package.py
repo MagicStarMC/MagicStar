@@ -94,6 +94,17 @@ class Candidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BDS image mismatch"):
             pack.check_installation(target, self.project)
 
+    def test_local_components_have_a_separate_pin_and_exact_length(self):
+        path = self.project / definitions.COMPONENTS
+        expected = bytes(definitions.COMPONENT_SIZE)
+        with patch.object(definitions, "COMPONENT_DIGEST", sha256(expected).hexdigest()):
+            path.write_bytes(expected)
+            self.assertEqual(definitions.verified_components(path), expected)
+            for bad in (expected[:-1], b"x" + expected[1:], expected + b"x"):
+                path.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "component set mismatch"):
+                    definitions.verified_components(path)
+
     def test_only_exact_definitions_are_extracted(self):
         capture = self.project / "start-game"
         payload = definitions.PREFIX.ljust(definitions.SIZE, b"\0")

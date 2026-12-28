@@ -28,6 +28,8 @@ public:
     [[nodiscard]] std::optional<std::int16_t> TargetIdForName(std::string_view name) const;
     [[nodiscard]] std::optional<std::string_view> FindName(std::int32_t hostId) const;
     [[nodiscard]] std::optional<std::string_view> FindTargetName(std::int32_t clientId) const;
+    // The legacy client loads some definitions which have no playable host ID.
+    [[nodiscard]] std::optional<std::int16_t> announcedId(std::string_view name) const;
     [[nodiscard]] bool ContainsName(std::string_view name) const;
     [[nodiscard]] bool KnowsHostId(std::int32_t id) const;
 

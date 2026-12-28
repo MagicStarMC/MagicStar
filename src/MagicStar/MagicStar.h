@@ -99,8 +99,7 @@ namespace magicstar {
 
 class TranslationCache;
 #if defined(MAGICSTAR_SHARED_WORLD)
-namespace translation { class Session; }
-namespace packet_adapters::detail { struct StartGameBlockDefinition; }
+namespace translation { class Session; struct Definitions; }
 #endif
 
 namespace native {
@@ -632,7 +631,7 @@ private:
     bool IsCurrentLegacyWorldSelection(NetworkIdentifier const&, LatestConnectionSelection const&);
     std::shared_ptr<TranslationCache> mTranslationCache;
 #if defined(MAGICSTAR_SHARED_WORLD)
-    std::shared_ptr<const std::vector<packet_adapters::detail::StartGameBlockDefinition>> mWorldDefinitions;
+    std::shared_ptr<const translation::Definitions> mWorldDefinitions;
     bool loadSharedDefinitions();
     std::shared_ptr<translation::Session> prepareSharedWorld(int protocol);
     NetworkPeer::DataStatus receiveSharedWorld(LatestConnectionSelection const&,

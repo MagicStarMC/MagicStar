@@ -16,8 +16,8 @@
     "wave_three_sounds": "The report preserves PMMP labels. Wire exclusions account for inherited Cloudburst Protocol IDs 151 and 155 and the historical PMMP label for ID 306, corroborated by gophertunnel."
   },
   "generated_header": {
-    "sha256": "af825108896d1ff6e3175ffd186b115b244fd88d9958d245726586f4d8a77dd0",
-    "size": 469138
+    "sha256": "22ed18659105ac3b9baa5bb689d7ad0ea62d195ab2976aa88e7000d2ef5ad2cd",
+    "size": 468783
   },
   "protocols": {
     "685": {
@@ -13046,7 +13046,18 @@
           "minecraft:yellow_harness",
           "minecraft:zombie_head",
           "minecraft:zombie_nautilus_spawn_egg"
-        ]
+        ],
+        "vanilla_component_flag_overrides": {
+          "minecraft:mace": {
+            "build": "1.21.30.03",
+            "component_based": false,
+            "id": 327,
+            "start_game_sha256": [
+              "db622da07a1cbd023a8e60aa8a7f7e95544cf0279249c573ca3a3b2b9c973728",
+              "d237ad1dcf437ddfa0548c952f80f65f9eb300c199b1faa29a350ee3e9856737"
+            ]
+          }
+        }
       },
       "other_changed_public_inputs": [
         "biome_definitions.dat",

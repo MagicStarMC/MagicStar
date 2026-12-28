@@ -142,7 +142,7 @@ Publication Session::prepare(Frame frame) {
         if (phase != Phase::Joining || !deferredWorld.empty() || frame.body.empty() ||
             frame.body.size() > kStartGameBodyBudget) return {{Action::Malformed}};
         if (P121EmbedsItemRegistry(route.client)) {
-            // Old clients require #162 inside #11. Keep #165 in its original
+            // Old clients require the item IDs in #11. Keep #165 in its original
             // position and never publish a world with an unverified item table.
             deferredWorld.assign(frame.body);
             return {{Action::Omit}};
@@ -168,6 +168,11 @@ Publication Session::prepare(Frame frame) {
             result.packet.bytes = std::move(bytes);
         };
         for (const auto& property : actorProperties) append(property);
+        if (embedded && definitions && !definitions->items.empty()) {
+            auto components = legacyComponents(*definitions, *result.items);
+            if (components.empty()) return {{Action::Unsupported}};
+            append(Frame::encode(162, components));
+        }
         const Exchange exchange{*result.items, blocks, PacketDirection::ServerToClient};
         const auto versions = route.direction(exchange.direction);
         Window initial;

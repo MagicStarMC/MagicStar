@@ -16,9 +16,11 @@ using namespace translation;
 bool MagicStar::loadSharedDefinitions() {
     mWorldDefinitions = native::loadDefinitions(getSelf().getConfigDir() / "start-game.definitions");
     if (!mWorldDefinitions) {
-        getSelf().getLogger().error("MagicStar missing or mismatched vanilla start-game definitions");
+        getSelf().getLogger().error("MagicStar missing or mismatched vanilla world or item definitions");
         return false;
     }
+    if (mWorldDefinitions->items.empty())
+        getSelf().getLogger().warn("MagicStar legacy-item-components.bin missing, no separate item components for protocols 685-766");
     getSelf().getLogger().info("MagicStar shared world enabled host={}", ProtocolRegistry::kCanonicalProtocol);
     return true;
 }

@@ -205,9 +205,11 @@ public:
             logger.warn("MagicStar managed dual transport is unavailable on this loader");
         config->definitions = native::loadDefinitions(mod.getConfigDir() / "start-game.definitions");
         if (!config->definitions) {
-            logger.error("MagicStar missing or mismatched vanilla start-game definitions");
+            logger.error("MagicStar missing or mismatched vanilla world or item definitions");
             return false;
         }
+        if (options.compatibility.enable121 && config->definitions->items.empty())
+            logger.warn("MagicStar legacy-item-components.bin missing, no separate item components for protocols 685-766");
         if (options.cacheMiB)
             config->cache = std::make_shared<TranslationCache>(std::size_t{1U << 20} * options.cacheMiB);
         dispatcherAddress = native::resolveRequestSettingsDispatcher(logger);

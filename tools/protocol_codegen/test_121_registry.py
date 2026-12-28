@@ -5,7 +5,20 @@ from generate_121_registry import (HEADER, OUTPUT, WAVE_ONE, WAVE_TWO, WAVE_THRE
                                   historical_sound_maps, item_id_ranges, keyed_items, sha256, sound_ids)
 
 
+from legacy_components import payload, varuint
+
+
 class RegistryDeltaTests(unittest.TestCase):
+    def test_component_writer_preserves_nbt_types_and_float_bits(self):
+        fields = {"n": (3, -2), "f": (5, bytes.fromhex("3f800000")), "s": (9, (8, ["x"]))}
+        self.assertEqual(payload(10, fields).hex(), "03016e030501660000803f0901730802017800")
+        self.assertEqual(varuint(128), b"\x80\x01")
+        for bad in (-1, 1 << 64):
+            with self.assertRaises(ValueError):
+                varuint(bad)
+        with self.assertRaises(ValueError):
+            payload(7, b"unreviewed")
+
     def test_ranges_never_include_a_missing_base_id_or_changed_offset(self):
         changes = [(9, 8), (-32767, -32766), (3, 4), (1, 2), (-32768, -32767), (4, 6)]
         ranges = item_id_ranges(changes)
@@ -95,6 +108,9 @@ class RegistryDeltaTests(unittest.TestCase):
             self.assertEqual(tuple(row[kind]["count"] for kind in ("blocks", "items", "actors")), counts)
             self.assertIn("biome_definitions.dat", row["cloudburst_data"]["sha256"])
             self.assertGreater(row["items"]["id_changes"], 0)
+        mace = protocols["729"]["items"]["vanilla_component_flag_overrides"]["minecraft:mace"]
+        self.assertEqual((mace["id"], mace["component_based"]), (327, False))
+        self.assertEqual(len(set(mace["start_game_sha256"])), 2)
         self.assertIsNone(protocols["685"]["pmmp_bedrock_data"]["metadata"])
         self.assertEqual(protocols["766"]["pmmp_bedrock_data"]["metadata"]["protocol_version"], 766)
         self.assertEqual(protocols["685"]["sounds"]["wire_exclusions"], [510])

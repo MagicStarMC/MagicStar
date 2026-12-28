@@ -12,6 +12,16 @@ using namespace packet_adapters;
 namespace {
 using Fact = detail::P975ItemRegistryFact;
 
+// Vanilla client registries through 975 declare these block aliases.
+// No transaction may use them as substitutes for the actual door items.
+constexpr std::array<detail::P121NamedItem, 10> doorAliases{{
+    {"minecraft:item.acacia_door", 196}, {"minecraft:item.birch_door", 194},
+    {"minecraft:item.crimson_door", -244}, {"minecraft:item.dark_oak_door", 197},
+    {"minecraft:item.iron_door", 71}, {"minecraft:item.jungle_door", 195},
+    {"minecraft:item.mangrove_door", -493}, {"minecraft:item.spruce_door", 193},
+    {"minecraft:item.warped_door", -245}, {"minecraft:item.wooden_door", 64}
+}};
+
 // SHA-256 over varuint(count) and complete native records ordered by signed
 // network ID. BDS enumeration order changes across boots, even on one image.
 constexpr std::string_view registryDigest(int host) {
@@ -107,6 +117,32 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
             converted.append(components);
         }
     }
+    std::size_t announced = table->size();
+    if (route.client <= 975) {
+        // Publish the client's own definitions without adding reversible
+        // entries. For example, legacy chain and modern iron_chain do not
+        // have interchangeable item and block IDs.
+        using Declarations = std::span<const detail::P121NamedItem>;
+        for (const auto rows : {delta ? delta->addedItems : Declarations{}, Declarations{doorAliases}}) {
+            for (const auto& [name, id] : rows) {
+                const auto bits = static_cast<std::uint16_t>(id);
+                if (!bits || seen.test(bits)) return {};
+                seen.set(bits);
+                wire::appendVarUInt32(converted, static_cast<std::uint32_t>(name.size()));
+                converted.append(name);
+                converted.push_back(static_cast<char>(bits));
+                converted.push_back(static_cast<char>(bits >> 8));
+                if (embedded) {
+                    converted.push_back(static_cast<char>(std::ranges::binary_search(delta->componentBasedItems, id)));
+                } else {
+                    converted.push_back(static_cast<char>(name == "minecraft:chain"));
+                    // Version 2, empty component compound, as on the native #162.
+                    converted.append("\x04\x0a\0\0", 4);
+                }
+                ++announced;
+            }
+        }
+    }
     if (!table->size() || converted.size() + 5 > kItemRegistryBodyBudget) return {};
     table->byClient.resize(table->size());
     std::iota(table->byClient.begin(), table->byClient.end(), 0);
@@ -115,7 +151,7 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
     std::ranges::sort(table->nameOrder, {}, [&](auto i) { return table->entries[i].name; });
     std::string registry;
     registry.reserve(converted.size() + 5);
-    wire::appendVarUInt32(registry, static_cast<std::uint32_t>(table->size()));
+    wire::appendVarUInt32(registry, static_cast<std::uint32_t>(announced));
     registry.append(converted);
     return {std::move(table), std::move(registry)};
 }
@@ -147,6 +183,15 @@ std::optional<std::string_view> ItemTable::FindTargetName(std::int32_t id) const
 std::optional<std::int16_t> ItemTable::TargetIdForName(std::string_view name) const {
     auto it = std::ranges::lower_bound(nameOrder, name, {}, [&](auto i) { return entries[i].name; });
     if (it != nameOrder.end() && entries[*it].name == name) return entries[*it].client;
+    return {};
+}
+std::optional<std::int16_t> ItemTable::announcedId(std::string_view name) const {
+    if (const auto id = TargetIdForName(name)) return id;
+    if (route.client > 975) return {};
+    if (const auto* delta = detail::FindP121RegistryDelta(route.client)) {
+        if (auto item = byName(delta->addedItems, name)) return item->id;
+    }
+    if (auto alias = byName(doorAliases, name)) return alias->id;
     return {};
 }
 bool ItemTable::ContainsName(std::string_view name) const { return TargetIdForName(name).has_value(); }

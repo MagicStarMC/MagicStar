@@ -2,25 +2,77 @@
 
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
 #include "MagicStar/PacketAdapters/P2259/P2259World.h"
+#include "MagicStar/Registries/ItemTable.h"
+
+#include <unordered_set>
 
 namespace magicstar::translation {
 using namespace packet_adapters;
 
-std::shared_ptr<const Definitions> readDefinitions(std::string_view encoded) {
-    if (encoded.size() > kStartGameBodyBudget) return {};
-    detail::StartGameCursor c(encoded);
+namespace {
+bool namedCompounds(detail::StartGameCursor& c, std::string_view encoded, auto& entries) {
     const auto count = c.count(c.var32(), 4);
-    if (!count || count > 4096) return {};
-    auto result = std::make_shared<Definitions>();
-    result->reserve(count);
+    if (!count || count > 4096) return false;
+    entries.reserve(count);
+    std::unordered_set<std::string_view> names;
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto name = c.readString();
         const auto start = c.offset();
-        if (!c.valid() || name.empty() || !detail::ReadNetworkNbtCompound(c)) return {};
-        result->push_back({std::string(name), std::string(encoded.substr(start, c.offset() - start))});
+        if (!c.valid() || name.empty() || !names.insert(name).second || !detail::ReadNetworkNbtCompound(c))
+            return false;
+        const auto compound = encoded.substr(start, c.offset() - start);
+        if (!compound.starts_with(std::string_view{"\x0a\0", 2})) return false;
+        entries.push_back({std::string(name), std::string(compound)});
     }
-    if (!c.finished()) return {};
+    return true;
+}
+} // namespace
+
+std::shared_ptr<const Definitions> readDefinitions(std::string_view blocks, std::string_view components) {
+    if (blocks.size() > kStartGameBodyBudget || components.size() > kItemRegistryBodyBudget) return {};
+    auto result = std::make_shared<Definitions>();
+    detail::StartGameCursor b(blocks);
+    if (!namedCompounds(b, blocks, result->blocks) || !b.finished()) return {};
+    if (!components.empty()) {
+        detail::StartGameCursor c(components);
+        for (const auto protocol : {685, 712, 729, 748, 766}) {
+            if (c.var32() != static_cast<std::uint32_t>(protocol) ||
+                !namedCompounds(c, components, result->items[protocol])) return {};
+        }
+        if (!c.finished()) return {};
+    }
     return result;
+}
+
+std::string legacyComponents(const Definitions& definitions, const ItemTable& items) {
+    const auto found = definitions.items.find(items.protocol() == 686 ? 685 : items.protocol());
+    if (found == definitions.items.end()) return {};
+    // Early #162 is a list of named compounds, separate from the ID table in #11.
+    // Component IDs must be taken from that declaration, never from the host.
+    detail::StartGameWriter writer;
+    std::uint32_t count{};
+    for (const auto& entry : found->second) {
+        const auto id = items.announcedId(entry.name);
+        if (!id) continue;
+        ++count;
+        writer.string(entry.name);
+        writer.byte(10);
+        writer.string({});
+        writer.byte(10);
+        writer.string("components");
+        writer.bytes.append(entry.network_nbt, 2);
+        writer.byte(3);
+        writer.string("id");
+        writer.varSigned32(*id);
+        writer.byte(8);
+        writer.string("name");
+        writer.string(entry.name);
+        writer.byte(0);
+    }
+    std::string body;
+    wire::appendVarUInt32(body, count);
+    body.append(writer.bytes);
+    return body;
 }
 
 namespace {
@@ -46,8 +98,8 @@ bool vanilla(const detail::StartGameSnapshot& data, int host, const Definitions*
     if (data.join && (data.join->gathering || data.join->store || data.join->presence)) return false;
     if (host < 2193) return data.block_properties.empty();
     // 2193 and 2225 enumerate the same vanilla definitions in different orders.
-    if (!expected || data.block_properties.size() != expected->size()) return false;
-    return std::is_permutation(data.block_properties.begin(), data.block_properties.end(), expected->begin(),
+    if (!expected || data.block_properties.size() != expected->blocks.size()) return false;
+    return std::is_permutation(data.block_properties.begin(), data.block_properties.end(), expected->blocks.begin(),
         [](auto const& left, auto const& right) {
             return left.name == right.name && left.network_nbt == right.network_nbt;
         });
@@ -74,10 +126,10 @@ Delivery startGame(Route route, std::string_view body, std::string_view embedded
     if (route.client == 2259) {
         static const auto copper = readDefinitions(p2259::BlockDefinitions());
         if (!copper) return {Action::Unsupported};
-        properties = *copper;
+        properties = copper->blocks;
     } else if (route.client >= 2193) {
         if (!definitions) return {Action::Unsupported};
-        properties = *definitions;
+        properties = definitions->blocks;
     }
     detail::StartGameWriter writer;
     writer.bytes.reserve(body.size() + embedded.size());

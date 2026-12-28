@@ -1,7 +1,7 @@
 // Offline projection of sanitized, locally captured vanilla packet bodies.
 // The transport and the authentication exchange are deliberately not replayed.
 #include "MagicStar/Translation/Session.h"
-#include "MagicStar/Native/PacketBodyDigest.h"
+#include "MagicStar/Native/VanillaDefinitions.h"
 
 #include <array>
 #include <filesystem>
@@ -128,7 +128,7 @@ public:
     bool complete() const {
         return !failed && counts.contains(11) && counts.contains(49) && counts.contains(58) &&
             counts.contains(80) && counts.contains(148) && counts.contains(47) &&
-            (counts.contains(162) != magicstar::packet_adapters::P121EmbedsItemRegistry(route.client));
+            counts.contains(162) && counts.at(162) == 1;
     }
 };
 
@@ -143,10 +143,9 @@ int main(int argc, char** argv) try {
     if (!Route{host, 712}.known()) throw std::runtime_error("unknown host protocol");
     const fs::path source(argv[2]);
     const fs::path input(argv[3]);
-    auto defs = load(argv[4]);
-    if (Sha256Lowercase(defs) != "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247")
-        throw std::runtime_error("unrecognised definition set");
-    auto definitions = readDefinitions(defs);
+    auto definitions = magicstar::native::loadDefinitions(argv[4]);
+    if (!definitions || definitions->items.empty())
+        throw std::runtime_error("expected pinned definitions and legacy-item-components.bin in the same directory");
     auto cache = std::make_shared<magicstar::TranslationCache>(24U * 1024U * 1024U);
     unsigned failures = 0;
     auto run = [&](int client) {

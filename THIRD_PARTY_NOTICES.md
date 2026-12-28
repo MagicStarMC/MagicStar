@@ -71,7 +71,15 @@ predate the repository's Apache-2.0 license addition described above.
 Attribution: CloudburstMC/Data contributors.
 [pmmp/BedrockData](https://github.com/pmmp/BedrockData) is the CC0-1.0 reference
 for sound event IDs, legacy item component flags, and the cross-check of item assignments. Its exact revisions
-and input hashes are listed in the same report.
+and input hashes are listed in the same report. Two 1.21.30.03 server captures
+disagree with the pmmp mace flag. The generator records their packet digests
+and applies the vanilla flag to protocol 729.
+
+`tools/protocol_codegen/legacy_components.py` reads the pinned
+`item_components.nbt` inputs from the operator's local CloudburstMC/Data
+repository. The source tree and candidate ZIPs exclude these files and the
+derived component catalog. The early protocol encoder binds the metadata to
+each client's announced item IDs at runtime.
 
 The pinned [BedrockBlockUpgradeSchema](https://github.com/opencollab-incubator/BedrockBlockUpgradeSchema/tree/0686edd229b93e9318579ce819d031eb8319a33b)
 rule `0291_1.21.0.25_beta_to_1.21.20.24_beta.json` is included under CC0-1.0.

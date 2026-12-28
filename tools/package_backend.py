@@ -15,7 +15,7 @@ from build_backend import ROOT, Target, targets, verify_output
 from check_managed_raknet import checked_header
 from check_release_zip import (DIRECTORY, DLL, LIMITS, MANIFEST, NOTICES, TRANSPORT,
                                checked_dll_digest, checked_members, check_manifest, read_json)
-from extract_host_definitions import DIGEST, verified_definitions
+from extract_host_definitions import DIGEST, verified_components, verified_definitions
 
 LOGIN = DIRECTORY + "LegacyLogin.dll"
 RECEIPT = DIRECTORY + "backend.json"
@@ -139,6 +139,7 @@ def main() -> None:
     parser.add_argument("--verify", action="store_true", help="check an existing candidate")
     parser.add_argument("--server", type=Path, help="check the local loader and original BDS before installation")
     parser.add_argument("--definitions", type=Path, help="check locally supplied definitions without bundling them")
+    parser.add_argument("--components", type=Path, help="check optional early 1.21 component metadata locally")
     parser.add_argument("--login", type=Path, help="verified LegacyLogin.dll from tools/legacy_login/build.ps1")
     parser.add_argument("--transport", type=Path, help="2660 checked header and msrak.dll pair")
     args = parser.parse_args()
@@ -148,6 +149,8 @@ def main() -> None:
         check_installation(target, args.server)
     if args.definitions:
         verified_definitions(args.definitions)
+    if args.components:
+        verified_components(args.components)
     if args.verify:
         if args.login or args.transport:
             parser.error("verify reads companions from the archive")

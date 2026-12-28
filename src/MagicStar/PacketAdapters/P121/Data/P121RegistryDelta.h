@@ -5542,17 +5542,6 @@ inline constexpr std::array<std::uint16_t, 1> kP121_729_removedSoundIds{{
     532,
 }};
 
-inline constexpr std::array<std::int16_t, 48> kP121_729_componentBasedItems{{
-    257, 258, 259, 260, 261, 308,
-    309, 310, 327, 334, 382, 391,
-    394, 401, 426, 428, 441, 442,
-    530, 531, 539, 544, 551, 552,
-    553, 554, 555, 556, 557, 558,
-    559, 560, 561, 562, 608, 638,
-    639, 640, 641, 642, 643, 646,
-    656, 719, 723, 759, 760, 761,
-}};
-
 inline constexpr std::array<std::uint32_t, 825> kP121_748_addedBlocks{{
     0x004265b5U, 0x00a93a6bU, 0x00deac73U, 0x00fa5cdbU, 0x0114f7a3U, 0x01e5ef70U,
     0x01fe061eU, 0x02e7502bU, 0x0304ab79U, 0x030804c7U, 0x0322caeeU, 0x0363f862U,
@@ -6927,7 +6916,7 @@ inline constexpr std::array<P121RegistryDelta, 16> kP121RegistryDeltas{{
      kP121_685_removedActors,
      {},
      kP121_729_removedSoundIds,
-     kP121_729_componentBasedItems,
+     kP121_712_componentBasedItems,
      {},
     },
     {748,

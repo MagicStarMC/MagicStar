@@ -223,6 +223,19 @@ struct P944ComponentField {
       if (flag->value.type != 1) return false;
       patch(flag->encoded, {});
     }
+    // Before 1.21.80 a bundle declares only its closed texture. Later
+    // registries supply separate front and back textures for the open UI.
+    if ((protocol == 776 || protocol == 786) && (name == "minecraft:bundle" || name.ends_with("_bundle"))) {
+      const auto icon = FindP944ComponentField(properties->value, "minecraft:icon");
+      if (!icon) return false;
+      const auto textures = FindP944ComponentField(icon->value, "textures");
+      if (!textures) return false;
+      for (auto key : {"bundle_open_front", "bundle_open_back"}) {
+        const auto side = FindP944ComponentField(textures->value, key);
+        if (!side || side->value.type != 8) return false;
+        patch(side->encoded, {});
+      }
+    }
   }
   if (removeCooldownType) {
     const auto cooldown = FindP944ComponentField(components->value, "minecraft:cooldown");

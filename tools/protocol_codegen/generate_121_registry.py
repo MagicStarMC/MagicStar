@@ -340,6 +340,19 @@ def delta(protocol, base, target, alternate_items, base_sounds, target_sounds):
         report["sounds"]["wire_cutoff"] = sound_limit
         report["sounds"]["wire_exclusions"] = removed_sound_ids
         report["items"]["component_based_by_pmmp_name"] = len(component_based_ids)
+    if protocol == 729:
+        # Both vanilla 1.21.30.03 captures clear the mace flag in StartGame.
+        # Keep the upstream count above so the discrepancy remains visible.
+        mace = items["minecraft:mace"][0]
+        require(mace == 327 and mace in component_based_ids, "unexpected 729 mace identity or flag")
+        component_based_ids.remove(mace)
+        report["items"]["vanilla_component_flag_overrides"] = {
+            "minecraft:mace": {"id": mace, "component_based": False, "build": "1.21.30.03",
+                               "start_game_sha256": [
+                                   "db622da07a1cbd023a8e60aa8a7f7e95544cf0279249c573ca3a3b2b9c973728",
+                                   "d237ad1dcf437ddfa0548c952f80f65f9eb300c199b1faa29a350ee3e9856737",
+                               ]}
+        }
     return report, tables
 
 

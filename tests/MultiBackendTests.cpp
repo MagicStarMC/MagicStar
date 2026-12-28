@@ -1,4 +1,5 @@
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
+#include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/Translation/Actors.h"
 #include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Display.h"
@@ -95,6 +96,82 @@ void enter712(Session& session) {
     require(session.receive(request) == Action::Malformed, "unpublished table cannot enable inventory");
     session.sent(162, first);
     require(session.prepare({162, registry()}).packet.action == Action::Malformed, "duplicate registry rejected");
+}
+
+void checkBundleTextures() {
+    const auto make = [](std::initializer_list<std::string_view> textures) {
+        codecs::StartGameWriter w;
+        for (auto name : {"", "components", "item_properties", "minecraft:icon", "textures"}) {
+            w.byte(10);
+            w.string(name);
+        }
+        for (auto texture : textures) {
+            w.byte(8);
+            w.string(texture);
+            w.string("example");
+        }
+        w.bytes.append(5, '\0');
+        return w.bytes;
+    };
+    const auto current = make({"default", "bundle_open_front", "bundle_open_back"});
+    const auto classic = make({"default"});
+    for (const auto protocol : {776, 786, 800}) {
+        std::string out;
+        require(codecs::ConvertP944ItemComponents("minecraft:blue_bundle", current, out, protocol) &&
+                out == (protocol < 800 ? classic : current), "bundle texture schema boundary");
+    }
+    std::string out;
+    require(!codecs::ConvertP944ItemComponents("minecraft:bundle", make({"bundle_open_back"}), out, 786),
+            "incomplete bundle texture data rejected");
+}
+
+void checkLegacyComponents() {
+    codecs::StartGameWriter blocks;
+    blocks.varUInt32(1);
+    blocks.string("minecraft:stone");
+    blocks.bytes.append("\x0a\0\0", 3);
+    const auto catalog = [](std::string_view extra) {
+        codecs::StartGameWriter out;
+        for (const auto v : {685, 712, 729, 748, 766}) {
+            out.varUInt32(v);
+            out.varUInt32(2);
+            for (auto name : {std::string_view{"minecraft:leather"}, extra}) {
+                out.string(name);
+                out.bytes.append("\x0a\0\0", 3);
+            }
+        }
+        return out.bytes;
+    };
+    const auto encoded = catalog("minecraft:unavailable");
+    for (std::size_t n = 1; n < encoded.size(); ++n)
+        require(!readDefinitions(blocks.bytes, std::string_view(encoded).substr(0, n)), "partial component set");
+    require(!readDefinitions(blocks.bytes, encoded + '\0') &&
+            !readDefinitions(blocks.bytes, catalog("minecraft:leather")), "trailing or duplicate component");
+    const auto definitions = readDefinitions(blocks.bytes, encoded);
+    require(definitions && definitions->items.size() == 5, "one 685/686 component family");
+    Session world{{975, 712}, definitions, fixtureDigest};
+    join(world);
+    require(world.prepare({11, world975()}).packet.action == Action::Omit &&
+            world.prepare({165, "property"}).packet.action == Action::Omit, "hold until registry");
+    auto first = world.prepare({162, registry()});
+    const auto expected = hex("01116d696e6563726166743a6c6561746865720a000a0a636f6d706f6e656e747300"
+                              "030269648c0608046e616d65116d696e6563726166743a6c65617468657200");
+    require(first.packet.action == Action::Replace && first.before.size() == 2 &&
+            Frame::primary(first.before.front())->id == 11 && first.before.back() == Frame::encode(165, "property") &&
+            first.packet.bytes == Frame::encode(162, expected), "old component IDs come from the embedded table");
+    require(first.items && first.items->announcedId("minecraft:chain") == 639 &&
+            first.items->announcedId("minecraft:item.acacia_door") == 196 &&
+            !first.items->SourceId(639) && !first.items->SourceId(196) &&
+            !first.items->ContainsName("minecraft:chain"), "client-only declarations cannot authorize a transaction");
+    world.sent(162, first);
+    require(world.prepare({162, registry()}).packet.action == Action::Malformed, "no repeated component publication");
+    const auto early = ItemTable::prepare({975, 686}, registry(), fixtureDigest);
+    require(early.binding && !legacyComponents(*definitions, *early.binding).empty(), "686 reuses 685 components");
+    const auto later = ItemTable::prepare({975, 776}, registry(), fixtureDigest);
+    require(later.binding && legacyComponents(*definitions, *later.binding).empty() &&
+            later.binding->announcedId("minecraft:chain") == 656 && !later.binding->SourceId(656) &&
+            later.binding->announcedId("minecraft:item.wooden_door") == 64 && !later.binding->SourceId(64),
+            "776 includes declaration-only entries in its one modern registry");
 }
 
 void checkSession() {
@@ -445,6 +522,8 @@ void checkTerrain() {
 
 void runMultiBackendTests() {
     checkInitialization();
+    checkBundleTextures();
+    checkLegacyComponents();
     checkSession();
     checkReturningInventory();
     checkWindowAndCatalog();
