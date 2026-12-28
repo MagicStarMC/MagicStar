@@ -12,7 +12,7 @@ import re
 from evidence import checked, read_json, soak_summary
 from stock_images import PRIVATE
 from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
-                    markdown, route_summary, same_candidate, targets)
+                    check_preflight, markdown, route_summary, same_candidate, targets)
 from run_world import Access, Transport, network_settings, verify_signaling
 
 
@@ -113,6 +113,8 @@ def verify_report(root: Path):
         hosts.append(host)
         if host["server"]:
             verify_announcement(host["server"], target.protocol)
+            if "preflight" in host:
+                check_preflight(profiles, key, host["preflight"], host["server"])
         for attempt in host["retail_attempts"]:
             run = attempt["run"]
             check_retail_path(attempt)

@@ -180,6 +180,17 @@ def check_candidate(args: argparse.Namespace) -> dict:
     sdk = read_sdk_recipe(args.sdk_recipe) if args.sdk_recipe else {}
     runtime = read_runtime_data(args.runtime_data_manifest) if args.runtime_data_manifest else {}
 
+    manifests = {"bds": bds, "loader": loader, "sdk_recipe": sdk, "runtime_data": runtime}
+    return compare_declarations(image, metadata, manifests, args.protocol, getattr(args, "candidate_profile", None),
+                                image_sha256=args.image_sha256, metadata_sha256=args.metadata_sha256)
+
+
+def compare_declarations(image: dict, metadata: dict, manifests: dict, protocol: int,
+                         candidate_profile: Path | None, *, image_sha256: str | None = None,
+                         metadata_sha256: str | None = None) -> dict:
+    """Apply the same version and digest pins to fresh or archived observations."""
+    bds, loader = manifests["bds"], manifests["loader"]
+    sdk, runtime = manifests["sdk_recipe"], manifests["runtime_data"]
     version = image["file_version"]
     if not isinstance(version, str) or not re.fullmatch(IMAGE_VERSION, version):
         raise ValueError("the image has no four-component file version")
@@ -189,7 +200,7 @@ def check_candidate(args: argparse.Namespace) -> dict:
         ("authenticode", "Valid", image["authenticode"]),
         ("publisher", "Microsoft Corporation", image["publisher"]),
         ("product_version", version, image["product_version"]),
-        ("mojang_protocol", args.protocol, metadata["protocol"]),
+        ("mojang_protocol", protocol, metadata["protocol"]),
         ("bds_package_image", version, bds.get("image_version")),
         ("loader_bds_package", bds.get("version"), loader.get("bds_package")),
         ("loader_sdk_version", loader.get("version"), sdk.get("version")),
@@ -201,7 +212,6 @@ def check_candidate(args: argparse.Namespace) -> dict:
     ]
     project = ImageProfile.read(PROJECT_PROFILE)
     profiles = {}
-    candidate_profile = getattr(args, "candidate_profile", None)
     if candidate_profile:
         profiles["candidate"] = ImageProfile.read(candidate_profile)
     # A review for another release cannot reassign the project's executable to a different protocol.
@@ -211,14 +221,14 @@ def check_candidate(args: argparse.Namespace) -> dict:
         checks.extend([
             (f"{source}_image_version", profile.bds_image_version, version),
             (f"{source}_image_sha256", profile.bds_image_sha256, image["sha256"]),
-            (f"{source}_declared_protocol", profile.protocol, args.protocol),
+            (f"{source}_declared_protocol", profile.protocol, protocol),
             (f"{source}_archive_protocol", profile.protocol, metadata["protocol"]),
             (f"{source}_metadata_sha256", profile.metadata_sha256, metadata["sha256"]),
         ])
-    if args.image_sha256:
-        checks.append(("image_sha256", args.image_sha256, image["sha256"]))
-    if args.metadata_sha256:
-        checks.append(("metadata_sha256", args.metadata_sha256, metadata["sha256"]))
+    if image_sha256:
+        checks.append(("image_sha256", image_sha256, image["sha256"]))
+    if metadata_sha256:
+        checks.append(("metadata_sha256", metadata_sha256, metadata["sha256"]))
 
     observations = []
     for name, expected, observed in checks:
@@ -235,8 +245,7 @@ def check_candidate(args: argparse.Namespace) -> dict:
     else:
         outcome = "manifests_match"
     return {"outcome": outcome, "image": image, "metadata": metadata,
-            "manifests": {"bds": bds, "loader": loader, "sdk_recipe": sdk, "runtime_data": runtime},
-            "checks": observations}
+            "manifests": manifests, "checks": observations}
 
 
 def sha256_argument(value: str) -> str:

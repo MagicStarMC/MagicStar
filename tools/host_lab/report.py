@@ -20,6 +20,7 @@ from evidence import (MIN_OVERLAP_SECONDS, checked, decode_error, digest, live_c
                       records, replay_case, soak_case, world_case)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from package_backend import DIGEST, ROOT, targets, verify
 from native_tick_capture import ARCHIVE, capture_summary
 from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
@@ -547,6 +548,43 @@ def previous_trial(lab: Path, target, spec: dict) -> dict:
     return history
 
 
+def check_preflight(profiles: dict, key: str, checks: dict, server: dict):
+    target = profiles[key]
+    installed, image = server["files"], checks["image"]
+    if (checks["archive"] != server["archive_sha256"] or image["sha256"].upper() != target.sha256
+            or image["machine"] != "0x8664" or checks["protocol"] != target.protocol
+            or checks["loader"] != target.loader or image["authenticode"] != "Valid"
+            or image["publisher"] != "Microsoft Corporation"
+            or checks["loader_dll"] != installed[target.install + "/LeviLamina/LeviLamina.dll"]
+            or checks["runtime_data"] != installed["bedrock_runtime_data"]):
+        raise ValueError("preflight and deployed candidate mismatch")
+    for member in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll"):
+        path = "MagicStar/" + member
+        if ((member != "msrak.dll" and not checks["files"].get(path))
+                or checks["files"].get(path) != installed.get(target.install + "/" + path)):
+            raise ValueError("preflight and installed companions differ")
+    rejected = checks["wrong_targets"]
+    if (len(rejected) != len(profiles) - 1 or not all(row["error"] for row in rejected)
+            or {row["other"] for row in rejected} != profiles.keys() - {key}):
+        raise ValueError("missing archive rejection")
+    if checks["strict"] == "blocked":
+        if checks["checks"] or "manifests" in checks or "metadata" in checks:
+            raise ValueError("mixed strict and supporting evidence")
+        return
+    if checks["strict"] != "manifests_match" or not checks["checks"]:
+        raise ValueError("unsupported preflight verdict")
+    # A hand-edited aggregate must not elevate a signed historical image to
+    # a release match. Repeat the original comparisons without opening BDS.
+    pin = ROOT / read_json(ROOT / "config/backends/targets.json")["targets"][key]["image"]
+    manifests = checks["manifests"]
+    confirmed = compare_declarations(image, checks["metadata"], manifests, target.protocol,
+                                     None if pin == PROJECT_PROFILE else pin)
+    if (confirmed["outcome"] != "manifests_match" or confirmed["checks"] != checks["checks"]
+            or manifests["loader"]["version"] != target.loader
+            or manifests["runtime_data"]["version"] != target.runtime):
+        raise ValueError("strict preflight cannot be reproduced")
+
+
 def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
     profiles = targets()
     if (set(config["hosts"]) != set(profiles) or tuple(VERSIONS) != CLIENTS or len(profiles) != 5
@@ -582,19 +620,8 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
                 raise ValueError("missing or changed early item definitions")
             host["native_samples"] = source_inventory(lab, config, spec, target, run)
             if audit:
-                checks = audit[key]
-                if (checks["archive"] != host["server"]["archive_sha256"] or
-                        checks["image"]["sha256"].upper() != target.sha256 or
-                        checks["protocol"] != target.protocol or checks["loader"] != target.loader or
-                        checks["loader_dll"] != host["server"]["files"][target.install + "/LeviLamina/LeviLamina.dll"] or
-                        ("bedrock_runtime_data" in host["server"]["files"] and
-                         checks["runtime_data"] != host["server"]["files"]["bedrock_runtime_data"]) or
-                        checks["image"]["authenticode"] != "Valid" or
-                        checks["image"]["publisher"] != "Microsoft Corporation" or
-                        len(checks["wrong_targets"]) != 4 or not all(row["error"] for row in checks["wrong_targets"]) or
-                        {row["other"] for row in checks["wrong_targets"]} != profiles.keys() - {key}):
-                    raise ValueError("preflight and deployed candidate mismatch")
-                host["preflight"] = checks
+                check_preflight(profiles, key, audit[key], host["server"])
+                host["preflight"] = audit[key]
             pair = tuple(spec["clients"])
             if len(pair) != 2 or not set(pair).issubset(CLIENTS):
                 raise ValueError("invalid stability pair")

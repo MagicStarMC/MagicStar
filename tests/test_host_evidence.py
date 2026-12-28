@@ -14,7 +14,9 @@ from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
                       world_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
-                    outcome, reader_index, retail_observation, route_summary, same_candidate, targets, trade_lines)
+                    check_preflight, outcome, reader_index, retail_observation, route_summary, same_candidate,
+                    targets, trade_lines)
+from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
@@ -521,6 +523,39 @@ world_done
         for extra in ({"client_executable": {"sha256": "b" * 64}}, {"via": "join-control"}):
             host["retail_attempts"] = [paid70, dict(rejoin70, **extra)]
             self.assertTrue(trade_lines([host])[-2].endswith("未确认 | 未确认 | 已核对 | 未确认 |"))
+
+    def test_archived_preflight_requires_actual_comparisons_and_matching_companions(self):
+        profiles = targets()
+        host = profiles["2660"]
+        metadata = {"sha256": json.loads(PROJECT_PROFILE.read_bytes())["metadata_sha256"], "protocol": host.protocol}
+        image = {"sha256": host.sha256.lower(), "machine": "0x8664", "authenticode": "Valid",
+                 "publisher": "Microsoft Corporation", "product_version": host.image, "file_version": host.image}
+        files = {"MagicStar/" + key: "a" * 64
+                 for key in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll")}
+        server = {"archive_sha256": "b" * 64, "files": {"mods/" + k: v for k, v in files.items()}}
+        server["files"].update({"mods/LeviLamina/LeviLamina.dll": "c" * 64, "bedrock_runtime_data": "d" * 64})
+        rejected = [{"other": name, "error": "mismatch"} for name in profiles if name != host.name]
+        audit = dict(strict="blocked", checks=[], loader=host.loader, protocol=host.protocol, image=image,
+                     archive=server["archive_sha256"], files=files, loader_dll="c" * 64, runtime_data="d" * 64,
+                     wrong_targets=rejected)
+        check_preflight(profiles, host.name, audit, server)
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            check_preflight(profiles, host.name, dict(audit, strict="manifests_match"), server)
+        package = host.image.rsplit(".", 1)[0]
+        manifests = {"bds": {"image_version": host.image, "version": package},
+                     "loader": {"version": host.loader, "runtime_data": host.runtime, "bds_package": package},
+                     "sdk_recipe": {"version": host.loader, "runtime_data": host.runtime},
+                     "runtime_data": {"version": host.runtime}}
+        strict = compare_declarations(image, metadata, manifests, host.protocol, None)
+        self.assertEqual(strict["outcome"], "manifests_match")
+        audit.update(strict=strict["outcome"], metadata=metadata, manifests=manifests, checks=strict["checks"])
+        check_preflight(profiles, host.name, audit, server)
+        for change in ({"checks": strict["checks"][:-1]}, {"wrong_targets": rejected[:-1]},
+                       {"metadata": dict(metadata, sha256="0" * 64)}, {"strict": "blocked"},
+                       {"files": {**files, "MagicStar/LegacyLogin.dll": "0" * 64}},
+                       {"image": dict(image, file_version=None)}):
+            with self.assertRaises(ValueError):
+                check_preflight(profiles, host.name, {**audit, **change}, server)
 
     def test_report_fails_closed_on_a_missing_or_repeated_pair(self):
         hosts = {975, 1001, 2168, 2193, 2225}
