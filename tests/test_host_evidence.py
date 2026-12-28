@@ -7,10 +7,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
 from decode_replay import diagnostics
-from evidence import gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, world_observations
+from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
+                      world_observations)
 from report import VERSIONS, outcome, reader_index, route_summary
 from run_world import Access, checked_port, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
@@ -171,6 +173,18 @@ world_done
             with self.assertRaises(ValueError):
                 memory_peaks(invalid)
 
+    def test_soak_needs_five_real_minutes_on_both_clocks(self):
+        first = {"proof": {"start": "2026-01-01T00:00:00+00:00"}, "spawn_ms": 0, "end_ms": 301000,
+                 "protocol": 712, "checks": {"completed": True}}
+        limit = 300_000_000_000
+        for delay, ns, valid in ((1000, limit, True), (1001, limit, False), (1000, limit - 1, False)):
+            second = dict(first, protocol=2225, spawn_ms=delay)
+            with patch("evidence.soak_client", side_effect=[first, second]), patch(
+                    "evidence.server_clock", return_value={"elapsed_ns": ns, "elapsed": 300, "two_players": True}):
+                trial = soak_case(self.root, "stable", (712, 2225))
+                self.assertEqual(trial["minimum_overlap_seconds"], 300)
+                self.assertEqual(trial["status"] == "passed", valid)
+
     def test_tick_estimate_requires_two_active_clients(self):
         first = b"Gametime is 200\nThere are 2/6 players online:\n" + b" " * 20
         (self.root / "server.log").write_bytes(first + b"Gametime is 800\n")
@@ -179,6 +193,7 @@ world_done
                                    for ns, offset in [(0, 0), (30_000_000_000, len(first))]))
         estimate = server_clock(self.root, "mixed")
         self.assertEqual(estimate["tps_mean"], 20)
+        self.assertEqual(estimate["elapsed_ns"], 30_000_000_000)
         self.assertTrue(estimate["two_players"])
         (self.root / "server.log").write_bytes(first[:-20] + b"Player connected: x\nGametime is 800\n")
         polluted = server_clock(self.root, "mixed")
@@ -315,7 +330,24 @@ world_done
         control = dict(run, status="failed", missing_or_failed=["spawn"], world=denied)
         summary = route_summary(924, "other", [], [control], [])
         self.assertEqual(summary["raknet_probe"], "failed")
+        self.assertEqual(summary["interaction"], "blocked")
+        self.assertEqual(summary["scoreboard_hud"], "blocked")
         self.assertEqual(summary["rejected_controls"][0]["reason"], 53)
+        blocked = dict(evidence, network_settings=False, start_game=False, spawn=False, status_before_settings=1,
+                       settings_request_only=True)
+        failure = {"status": "failed", "missing_or_failed": ["spawn"], "play": blocked, "return": None}
+        summary = route_summary(2259, "same", [failure], [], [])
+        self.assertEqual(summary["transaction"], "blocked")
+        self.assertEqual(summary["resource_packs"], "blocked")
+        self.assertEqual(summary["raknet_probe"], "failed")
+        managed = {"files": {"mods/MagicStar/msrak.dll": "a" * 64}}
+        summary = route_summary(2259, "same", [failure], [], [], managed)
+        self.assertEqual(summary["raknet_probe"], "expected-rejection")
+        self.assertEqual(summary["online"], "blocked")
+        for extra in ({"status_before_settings": 2}, {"settings_request_only": False}):
+            other = dict(failure, play={**blocked, **extra})
+            self.assertEqual(route_summary(2259, "same", [other], [], [], managed)["raknet_probe"], "failed")
+        self.assertEqual(route_summary(2225, "same", [failure], [], [], managed)["raknet_probe"], "failed")
         with self.assertRaisesRegex(ValueError, "verdict"):
             route_summary(712, "same", [], [dict(run, missing_or_failed=["place"])], [])
         with self.assertRaisesRegex(ValueError, "missing gameplay"):

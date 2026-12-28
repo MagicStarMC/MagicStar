@@ -24,6 +24,9 @@ from package_backend import check_installation, verified_definitions, targets, T
 from tick_trial import tick_trial
 
 LIMITER = Path(__file__).with_name("limited_probe.py")
+# Reusing an identity after four seconds still produced disconnect 44 on
+# 26.60. Keep the extra time outside the measured interval.
+IDENTITY_REUSE_DELAY = 8
 
 
 def digest(path: Path) -> str:
@@ -408,10 +411,9 @@ class World:
                     raise ValueError("online lab accepts only showcase and stop")
                 elif action == "ticks" and len(args) == 1:
                     for round_id in range(1, 6):
-                        # AB then BA starts B again. Leave the measured interval
-                        # before reusing a synthetic identity (BDS reason 44).
+                        # AB then BA starts B again.
                         if round_id > 1:
-                            time.sleep(4)
+                            time.sleep(IDENTITY_REUSE_DELAY)
                         pair = [self.target.protocol, int(args[0])]
                         if round_id % 2 == 0:
                             pair.reverse()
@@ -431,7 +433,7 @@ class World:
                     # batch between rounds also tests persistence across joins.
                     for mode in (("play", "return") if action == "matrix" else (action,)):
                         if action == "matrix" and mode == "return" and len(versions) == 1:
-                            time.sleep(3)
+                            time.sleep(IDENTITY_REUSE_DELAY)
                         for version in versions:
                             if not self.running():
                                 break

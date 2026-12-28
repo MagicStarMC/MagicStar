@@ -16,8 +16,8 @@ import subprocess
 import sys
 
 from build_probe import CLIENTS
-from evidence import (checked, decode_error, digest, live_case, paired_case, read_json, records, replay_case,
-                      soak_case, world_case)
+from evidence import (MIN_OVERLAP_SECONDS, checked, decode_error, digest, live_case, paired_case, read_json,
+                      records, replay_case, soak_case, world_case)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_backend import DIGEST, ROOT, targets, verify
@@ -35,7 +35,8 @@ VERSIONS = {
     898: "1.21.130", 924: "1.26.0", 944: "1.26.10", 975: "1.26.20", 1001: "1.26.30",
     2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60", 2259: "1.26.70",
 }
-RESULT = {"passed": "通过", "failed": "失败", "blocked": "受阻", "not-run": "未测", "retested": "复测通过"}
+RESULT = {"passed": "通过", "failed": "失败", "blocked": "受阻", "not-run": "未测",
+          "retested": "复测通过", "expected-rejection": "按预期拒绝"}
 PACKET_COLUMNS = ("direction", "source", "source_sha256", "action", "output", "output_sha256")
 
 
@@ -307,16 +308,18 @@ def attempts(run: Path, client: int, labels: list[str], check) -> list[dict]:
     return complete
 
 
-def route_record(run: Path | None, version: int, profile, labels: list[str], replay: dict, retail: list[dict]) -> dict:
+def route_record(run: Path | None, version: int, profile, labels: list[str], replay: dict, retail: list[dict],
+                 server: dict | None = None) -> dict:
     trade = attempts(run, version, labels, live_case) if run else []
     world = attempts(run, version, labels, world_case) if run else []
     return {"client": version, "patch": VERSIONS[version],
             "native": version == profile.protocol, "replay": replay,
             "trade_attempts": trade, "world_attempts": world,
-            **route_summary(version, replay["reader"]["probe"], trade, world, retail)}
+            **route_summary(version, replay["reader"]["probe"], trade, world, retail, server)}
 
 
-def route_summary(version: int, probe: str, trade: list[dict], world: list[dict], retail: list[dict]) -> dict:
+def route_summary(version: int, probe: str, trade: list[dict], world: list[dict], retail: list[dict],
+                  server: dict | None = None) -> dict:
     for trials in (trade, world):
         for trial in trials:
             if trial["status"] != ("failed" if trial["missing_or_failed"] else "passed"):
@@ -344,12 +347,23 @@ def route_summary(version: int, probe: str, trade: list[dict], world: list[dict]
         connection = "not-run"
     elif any(p.get("network_settings") and p.get("start_game") and p["spawn"] for p in traces):
         connection = "passed"
+    elif (version == 2259 and server and "mods/MagicStar/msrak.dll" in server["files"]
+          and all(p.get("settings_request_only") and p.get("status_before_settings") == 1 and
+                  not p["spawn"] and not p["start_game"] for p in traces)):
+        # The managed 2660 build reserves 2259 for NetherNet. Count only the
+        # exact RakNet refusal, never a timeout or a failed login.
+        connection = "expected-rejection"
     else:
         connection = "failed"
     initialized = [p for p in traces if p.get("start_game")]
     packs = ("passed" if all(p.get("pack_exchange") for p in initialized) else "failed") if initialized else "blocked"
-    return {"raknet_probe": connection, "resource_packs": packs, "transaction": outcome(trade), "interaction": outcome(world),
-            "scoreboard_hud": controls, "rejected_controls": controls_rejected,
+    # A denied transport is a connection failure. It cannot tell us whether
+    # a gameplay operation on another transport would work.
+    transaction = outcome(trade) if not trade or any(t["play"]["spawn"] for t in trade) else "blocked"
+    interaction = outcome(world) if not world or any(t["world"]["spawn"] for t in world) else "blocked"
+    return {"raknet_probe": connection, "resource_packs": packs, "transaction": transaction,
+            "interaction": interaction, "scoreboard_hud": "blocked" if interaction == "blocked" else controls,
+            "rejected_controls": controls_rejected,
             "retail_entry": "NetherNet" if version == 2259 else "RakNet",
             "retail": outcome(retail_runs) if retail_runs else "blocked",
             "online": outcome(online) if online else "blocked",
@@ -449,7 +463,7 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
         for version in CLIENTS:
             replay = replay_proof(lab, config, readers[target.protocol, version], dest)
             route = route_record(run, version, target, spec["labels"], replay,
-                                 [r for r in host["retail_attempts"] if r["same_binary"]])
+                                 [r for r in host["retail_attempts"] if r["same_binary"]], host["server"])
             directory = lab / config["replay"] / str(target.protocol) / str(version)
             route["standalone"] = compare_capture(stock.get(version), directory, target.protocol, version, differences)
             if run and version in stock:
@@ -531,7 +545,7 @@ def markdown(hosts: list[dict], total: int) -> str:
         f"方块和维度通过 {passed('interaction')}/120。"
         f"同一候选包的正式客户端进服通过 {passed('retail')}/120，开启在线验证后进服通过 {passed('online')}/120。",
         "",
-        f"双人并发交易和反序重连通过 {passed_hosts('paired_trades')}/5，至少 30 分钟双协议同服通过 "
+        f"双人并发交易和反序重连通过 {passed_hosts('paired_trades')}/5，至少 {MIN_OVERLAP_SECONDS // 60} 分钟双协议同服通过 "
         f"{passed_hosts('endurance')}/5。均为隔离世界的合成探针。实机栏仅记录正式客户端进世界。"
         "同一协议不同补丁没有逐个验证。缺少对应设备或正式传输入口时记为受阻。未测表示没有执行该检查。",
         "",
@@ -559,6 +573,7 @@ def markdown(hosts: list[dict], total: int) -> str:
         "- 每份 JSON 的 routes 以客户端协议为键，保留重试、未满足条件、包序列摘要、探针及对应日志字节区间。"
         "实机证据与探针分开，旧 DLL 的实机记录不计入当前候选。对照客户端补丁采用探针协议库声明。",
         "- 2259 正式客户端需要 NetherNet。回环 RakNet 探针成功不能证明正式入口可达。"
+        "带托管入口的 2660 收到 2259 的 RakNet #193 后只回复 #2 状态 1，记为按预期拒绝，不计入进服或玩法通过。"
         "在线栏只承认可核对的在线验证实机记录。候选包尚未达到公开发布门槛。",
         "",
     ]
@@ -634,7 +649,7 @@ def markdown(hosts: list[dict], total: int) -> str:
                       if observation["status"] == "passed" else
                       f"解码未通过，读取器拒绝的列表长度为 {observation['rejected_bytes']}")
             lines.extend([f"1.21.20 Windows 客户端与原生协议探针同服，{observation['run']} 的 #63 {detail}。", ""])
-        lines += ["| 客户端 | 协议 | 路径 | 回放 | 原版物品表 | 探针入服 | 资源包 | 交易重连 | 方块维度 | 附加显示 | 实机 | 在线 |",
+        lines += ["| 客户端 | 协议 | 路径 | 回放 | 原版物品表 | RakNet 探针 | 资源包 | 交易重连 | 方块维度 | 附加显示 | 实机 | 在线 |",
                   "| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for row in h["routes"].values():
             ref = row["standalone"]

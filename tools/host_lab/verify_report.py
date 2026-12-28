@@ -9,7 +9,7 @@ import io
 from pathlib import Path
 import re
 
-from evidence import checked, read_json
+from evidence import checked, read_json, soak_summary
 from stock_images import PRIVATE
 from report import CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, markdown, route_summary, targets
 
@@ -88,6 +88,14 @@ def verify_report(root: Path):
             raise ValueError("target or client matrix changed")
         host["routes"] = {str(client): routes[str(client)] for client in CLIENTS}
         hosts.append(host)
+        soak = host["endurance"]
+        if soak["status"] != "not-run":
+            if soak != soak_summary(soak["clients"], soak["clock"]):
+                raise ValueError("unverified two-player interval")
+            for player in soak["clients"]:
+                version = player["protocol"]
+                if clients[str(version)]["files"][f"{version}.exe"] != player["proof"]["probe"]:
+                    raise ValueError("unexpected endurance probe")
         for client in CLIENTS:
             pair = target.protocol, client
             case = routes[str(client)]
@@ -102,7 +110,7 @@ def verify_report(root: Path):
                     or (replay["status"] == "passed") != (not core["errors"] and not reader["errors"])):
                 raise ValueError(f"invalid replay ledger {pair}")
             summary = route_summary(client, reader["probe"], case["trade_attempts"], case["world_attempts"],
-                                    [r for r in host["retail_attempts"] if r["same_binary"]])
+                                    [r for r in host["retail_attempts"] if r["same_binary"]], host["server"])
             if case["patch"] != VERSIONS[client] or any(case[k] != v for k, v in summary.items()):
                 raise ValueError(f"invalid route summary {pair}")
             stock = case["standalone"]

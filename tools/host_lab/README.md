@@ -59,7 +59,7 @@ first matrix 712 2225
 batch matrix all
 ground world all
 mixed pair 712 2225
-endurance soak 712 2225 1818
+endurance soak 712 2225 318
 stop
 ```
 
@@ -69,7 +69,7 @@ stop
 - `matrix` 先完成整批协议的 `play`，再按相同顺序分别 `return`。这样为 BDS 释放上次登录身份留出时间，同时能核对其他玩家加入后原背包是否仍然正确。
 - `world` 由探针发出放置和破坏动作，控制台两次执行 `testforblock`。同时切换侧栏分数和 HUD。换维度后等待正确列到达，再请求非空子区块并返回主世界。
 - `pair` 两个协议使用相同的请求序号，面对不同的农民，各自持有 4 和 9 个绿宝石。两组交易请求的时间范围必须重叠。两人完成后反序重连，各自核实余额、成交和合成产物。
-- `soak` 同时连接两个不同协议的探针。每 30 秒刷新手持物和测试方块。跳过登录时恢复的旧物品栈，等下一次服务端更新后再丢弃。每端都需观测对方的移动、装备和掉落物。持续时间按双方实际重叠的时段核算。使用 1818 秒为先后进服留出余量，30 分钟内不要插入其他客户端。
+- `soak` 同时连接两个不同协议的探针。每 30 秒刷新手持物和测试方块。跳过登录时恢复的旧物品栈，等下一次服务端更新后再丢弃。每端都需观测对方的移动、装备和掉落物。持续时间按双方实际重叠的时段核算。要求探针重叠时间和服务端双人采样都达到 5 分钟。示例使用 318 秒为先后进服留出余量，期间保持两名玩家在线。
 - `bench ticks 712` 在同一进程交替进行五轮原生与 712 探针测试，记录官方 `level_tick` 分布。依赖 [BDS 诊断命令](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/script?view=minecraft-bedrock-experimental) 和[诊断文件保留设置](https://learn.microsoft.com/en-us/minecraft/creator/documents/bedrockserver/server-properties?view=minecraft-bedrock-stable)。隔离服须关闭自动采集，并给 `diagnostics-capture-max-files` 留出高于当前文件数和新增采样数的余量。本机设置为 1000。工具在启动每轮前检查余量，防止轮转旧记录。
 - `shop showcase leatherworker` 或 `shop showcase farmer` 要求隔离服只有一个正式客户端在线，且没有探针。工具摆放交易摊位、发放测试物品并生成村民。交易仍由客户端完成。使用 `--access online` 启动时必须配套 `online-mode=true`，禁止合成探针。只在整个实机回合结束后退出服务端。
 

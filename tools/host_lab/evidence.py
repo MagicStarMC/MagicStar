@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
@@ -114,6 +114,18 @@ def records(directory: Path, protocol: int, scenario: str) -> tuple[dict, str, l
         proof["network_settings"] = ("down", 143) in last and ("up", 193) in last
         proof["start_game"] = ("down", 11) in last
         proof["pack_exchange"] = pack_exchange(protocol, packets)
+        if not proof["network_settings"] and ("down", 2) in last:
+            row = next(p for p in packets if p["direction"] == "down" and p["id"] == "2")
+            status = directory / "wire/down-002-01.bin"
+            checked(status, row["sha256"])
+            body = status.read_bytes()
+            if len(body) != 4:
+                raise ValueError("invalid PlayStatus length")
+            proof["status_before_settings"] = int.from_bytes(body, "big", signed=True)
+            proof["settings_request_only"] = (
+                [(p["direction"], int(p["id"]), int(p["bytes"])) for p in packets]
+                == [("up", 193, 4), ("down", 2, 4)]
+                and packets[0]["sha256"] == hashlib.sha256(protocol.to_bytes(4, "big")).hexdigest())
         proof["disconnect_packet"] = ("down", 5) in last
         disconnect = directory / "wire/down-005-01.bin"
         if proof["disconnect_packet"] and disconnect.exists():
@@ -381,7 +393,8 @@ def server_clock(root: Path, label: str) -> dict:
             populations.append(int(population[1]))
     if len(points) != len(clock):
         return {"status": "unavailable", "clock": digest(path), "samples": len(points)}
-    seconds = (points[-1][0] - points[0][0]) * 1e-9
+    elapsed_ns = points[-1][0] - points[0][0]
+    seconds = elapsed_ns / 1_000_000_000
     ticks = points[-1][1] - points[0][1]
     windows = [(t2-t1) / ((b-a) * 1e-9) for (a, t1), (b, t2) in zip(points, points[1:]) if b-a >= 25e9]
     # A short third login can fall entirely between two list commands.
@@ -389,8 +402,11 @@ def server_clock(root: Path, label: str) -> dict:
     return {"status": "observed", "clock": digest(path), "samples": len(points), "ticks": ticks,
             "extra_logins": joins, "observed_populations": sorted(set(populations)),
             "two_players": not joins and len(populations) == len(clock) - 1 and set(populations) == {2},
-            "elapsed": round(seconds, 3), "tps_mean": round(ticks / seconds, 3),
+            "elapsed_ns": elapsed_ns, "elapsed": round(seconds, 3), "tps_mean": round(ticks / seconds, 3),
             "min_tps_window": round(min(windows), 3) if windows else None}
+
+
+MIN_OVERLAP_SECONDS = 5 * 60
 
 
 def soak_case(root: Path, label: str, clients: tuple[int, int]) -> dict:
@@ -398,14 +414,23 @@ def soak_case(root: Path, label: str, clients: tuple[int, int]) -> dict:
         raise ValueError("require two client protocols")
     items = ("minecraft:leather", "minecraft:emerald")
     observations = [soak_client(root / f"{label}-p{v}-soak", v, items[i], items[1-i]) for i, v in enumerate(clients)]
-    clock = server_clock(root, label)
-    overlap = 0
+    return soak_summary(observations, server_clock(root, label))
+
+
+def soak_summary(observations: list[dict], clock: dict) -> dict:
+    if len(observations) != 2 or observations[0]["protocol"] == observations[1]["protocol"]:
+        raise ValueError("expected two different client protocols")
+    overlap = timedelta()
     if all(o["end_ms"] and o["spawn_ms"] is not None for o in observations):
-        starts = [datetime.fromisoformat(o["proof"]["start"]).timestamp() for o in observations]
-        first = max(t + o["spawn_ms"] / 1000 for t, o in zip(starts, observations))
-        last = min(t + o["end_ms"] / 1000 for t, o in zip(starts, observations))
-        overlap = max(0, last - first)
-    passed = (overlap >= 1800 and clock.get("two_players") and clock.get("elapsed", 0) >= 1800
-              and all(all(o["checks"].values()) for o in observations))
+        starts = [datetime.fromisoformat(o["proof"]["start"]) for o in observations]
+        first = max(t + timedelta(milliseconds=o["spawn_ms"]) for t, o in zip(starts, observations))
+        last = min(t + timedelta(milliseconds=o["end_ms"]) for t, o in zip(starts, observations))
+        overlap = max(timedelta(), last - first)
+    # Round for display only. Rounding an interval just short of five minutes
+    # must not turn it into a passing run on either clock.
+    passed = (overlap >= timedelta(seconds=MIN_OVERLAP_SECONDS) and clock.get("two_players")
+              and clock.get("elapsed_ns", 0) >= MIN_OVERLAP_SECONDS * 1_000_000_000
+              and all(o["checks"] and all(o["checks"].values()) for o in observations))
     return {"status": "passed" if passed else "failed", "clients": observations, "clock": clock,
-            "estimated_overlap_seconds": round(overlap, 3)}
+            "minimum_overlap_seconds": MIN_OVERLAP_SECONDS,
+            "estimated_overlap_seconds": round(overlap.total_seconds(), 3)}
