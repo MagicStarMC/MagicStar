@@ -1,7 +1,13 @@
 // The standalone link probe has no hooks. Only the dual-transport build can
 // load the secondary transport into the pinned server process.
 #if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "MagicStar/BackendProfile.h"
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+#include "MagicStar/Runtime/CompatibilityPolicy.h"
+#include "ll/api/io/Logger.h"
+#else
 #include "MagicStar/MagicStar.h"
+#endif
 #include <Windows.h>
 #include "MagicStar/Native/ManagedRakLab.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
@@ -16,7 +22,9 @@
 #include <fstream>
 #include <thread>
 #endif
+#if __has_include("mc/deps/certificates/WebKey.h")
 #include "mc/deps/certificates/WebKey.h"
+#endif
 #include "mc/deps/json/Value.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkSystem.h"
@@ -62,6 +70,12 @@ static bool loadTransport(std::filesystem::path const& path) {
     return true;
 }
 static ListenerLifetime lifetime;
+static ll::mod::NativeMod* ownerMod;
+static std::string configuredName;
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+static CompatibilityPolicy compatibility;
+static std::string joinAddress;
+#endif
 #endif
 
 // Only this leaf handles the RakNet game-packet marker. All inner bytes,
@@ -81,7 +95,7 @@ class ManagedRakPeer final : public NetworkPeer {
     void observe(std::atomic_flag& once, const char* stage) noexcept {
         if (once.test_and_set(std::memory_order_relaxed)) return;
         try {
-            MagicStar::getInstance().getSelf().getLogger().info(
+            ownerMod->getLogger().info(
                 "MagicStar dual_transport status={} generation={}", stage, generation);
         } catch (...) {}
     }
@@ -275,7 +289,11 @@ public:
 #if MAGICSTAR_MANAGED_RAKNET_LAB
         if (lifetime.closed()) return retire();
 #endif
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+        if (!network.onNewIncomingConnection(id, std::shared_ptr<NetworkPeer>(accepted)))
+#else
         if (!network.onNewIncomingConnection(id, std::shared_ptr<NetworkPeer>(accepted), std::nullopt))
+#endif
             return route() == Route::Gone ? retire() : quarantine();
         std::weak_ptr<CompressedNetworkPeer> compression;
         {
@@ -348,12 +366,14 @@ void runSlots(NetworkSystem& network) noexcept {
     if (!armed || lifetime.closed() || pumping.test_and_set()) return;
     PumpGuard release;
     try {
+#ifndef MAGICSTAR_LEGACY_DISCOVERY
         auto& plugin = MagicStar::getInstance();
         auto callback = plugin.enterNativeCallback();
         if (!callback || lifetime.closed()) return;
+#endif
         const auto active = ll::service::getNetworkSystem();
         if (!active || &*active != &network) return;
-        auto& logger = plugin.getSelf().getLogger();
+        auto& logger = ownerMod->getLogger();
         auto* connector = network.mRemoteConnector.get();
         if (!slots) {
             if (!connector || !connector->isServer()) return;
@@ -365,18 +385,26 @@ void runSlots(NetworkSystem& network) noexcept {
             boundOwner = &network;
             primary = connector;
             scheduler = std::this_thread::get_id();
-            constexpr std::array legacy126{924, 944, 975, 1001, 2168, 2193};
+            constexpr std::array series126{924, 944, 975, 1001, 2168, 2193, 2225};
             constexpr std::array experimental120{622, 630, 649, 662, 671};
-            std::array<uint16_t, 1 + experimental120.size() + packet_adapters::kP121SupportedProtocols.size() + legacy126.size()> protocols{2225};
+            std::array<uint16_t, experimental120.size() + packet_adapters::kP121SupportedProtocols.size() + series126.size()> protocols{backend::kProtocol};
             int count = 1;
-            uint16_t advertised = 2225;
+            uint16_t advertised = backend::kProtocol;
             auto includeReady = [&](int protocol) {
+                if (protocol == backend::kProtocol) return;
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+                if (!compatibility.allows(protocol, backend::kProtocol)) return;
+#else
                 if (!plugin.IsLatestLoginProtocolReady(protocol)) return;
-                protocols[count++] = static_cast<uint16_t>(protocol);
                 if (protocol == 2193) advertised = 2193;
+#endif
+                protocols[count++] = static_cast<uint16_t>(protocol);
             };
             for (int protocol : packet_adapters::kP121SupportedProtocols) includeReady(protocol);
-            for (int protocol : legacy126) includeReady(protocol);
+            for (int protocol : series126) includeReady(protocol);
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+            const auto& host = joinAddress;
+#else
             char address[16]{};
             const auto length = GetEnvironmentVariableA("MAGICSTAR_RAKNET_IPV4", address, sizeof(address));
             std::string host = "127.0.0.1";
@@ -389,9 +417,11 @@ void runSlots(NetworkSystem& network) noexcept {
             if (host == "127.0.0.1") {
                 for (int protocol : experimental120) includeReady(protocol);
             }
+#endif
             slots.emplace(network, serverPort, advertised, protocols.data(), count, host);
             if (!lifetime.publish(slots->token(), MSStop)) {
-                logger.warn("MagicStar dual_transport status=unavailable reason=secondary_start primary=unchanged");
+                logger.warn("MagicStar dual_transport status=unavailable reason=secondary_start primary=unchanged "
+                            "check UDP port={} and the configured local IPv4 address", serverPort);
                 return;
             }
             logger.info("MagicStar dual_transport status={} port={} advertised={} protocols={} slots=2",
@@ -421,7 +451,7 @@ void runSlots(NetworkSystem& network) noexcept {
     } catch (...) {
         seal();
         try {
-            MagicStar::getInstance().getSelf().getLogger().warn(
+            ownerMod->getLogger().warn(
                 "MagicStar dual_transport status=cleanup_pending reason=network_callback_exception");
         } catch (...) {}
     }
@@ -436,23 +466,38 @@ LL_TYPE_INSTANCE_HOOK(
 }
 } // namespace
 
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+void arm(ll::mod::NativeMod& mod, const CompatibilityPolicy& policy, const NetherNetBinding& binding,
+         unsigned short port) noexcept {
+#else
 void arm() noexcept {
+#endif
     if (armed || lifetime.closed()) return;
     try {
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+        compatibility = policy;
+        joinAddress = binding.address;
+        configuredName = binding.name;
+#else
         auto& mod = MagicStar::getInstance().getSelf();
         std::ifstream properties("server.properties");
-        const auto port = labServerPort(properties);
-        if (!port) {
-            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_properties");
+        const auto binding = netherNetBinding(properties);
+        if (!binding) {
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_properties "
+                                 "requires transport=nethernet, online-mode=true, allow-list=true and server-port");
             return;
         }
+        const auto port = binding->port;
+        configuredName = binding->name;
+#endif
         if (!loadTransport(std::filesystem::absolute(mod.getModDir() / "msrak.dll")) ||
             ManagedNetworkEvents::hook() != 0) {
             seal();
             mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=transport_dependency");
             return;
         }
-        serverPort = *port;
+        ownerMod = &mod;
+        serverPort = port;
         armed = true;
 #ifdef MAGICSTAR_TESTED_RAKNET_PAIR
         mod.getLogger().info("MagicStar managed_raknet {}", MAGICSTAR_TESTED_RAKNET_PAIR);
@@ -476,7 +521,9 @@ void publishServerStatus(Level& level) noexcept {
     const auto token = lifetime.token();
     if (!token) return;
     if (auto handler = ll::service::getServerNetworkHandler()) {
-        auto& name = handler->mServerName.get();
+        // 26.32 can publish an empty handler name even for a named server.
+        auto& runtimeName = handler->mServerName.get();
+        auto& name = runtimeName.empty() ? configuredName : runtimeName;
         auto& world = level.getLevelData().mLevelName.get();
         // Go copies the bounded text while the server thread owns this snapshot.
         MSSetServerStatus(token, level.getActivePlayerCount(), handler->mMaxNumPlayers,

@@ -26,6 +26,10 @@ class Target:
     protocol: int
     install: str
 
+    @property
+    def managed_raknet(self) -> bool:
+        return self.name in ("2632", "2640", "2651", "2660")
+
     def matches_plugin(self, binary: bytes) -> bool:
         # A loader like 26.51.1 is also a suffix of the BDS version 1.26.51.1.
         # Require each embedded profile string to stand on its own.
@@ -77,12 +81,13 @@ def write_if_changed(path: Path, content: str) -> None:
         path.write_bytes(data)
 
 
-def prepare(target: Target, directory: Path) -> Path:
+def prepare(target: Target, directory: Path, *, preamble: str = "") -> Path:
     project = directory / target.name
     # A fresh project per SDK also isolates xmake's configuration cache and modpacker output.
     script = ROOT / ("xmake.lua" if target.name == "2660" else "backends/host/xmake.lua")
     write_if_changed(project / "xmake.lua",
                      'set_toolchains("clang-cl")\nset_runtimes("MD")\n'
+                     f'{preamble}'
                      f'magicstar_host_version = "{target.version}"\n'
                      f'magicstar_host_loader = "{target.loader}"\n'
                      f'includes({json.dumps(script.as_posix(), ensure_ascii=False)})\n')
@@ -100,11 +105,12 @@ def build(target: Target, project: Path, *, repo: str | None = None, offline: bo
         options.append("--levimc_repo=" + repo)
     if offline:
         options.extend(["--policies=network.mode:private,package.precompiled:n", "--ccache=n"])
+    if transport and not target.managed_raknet:
+        raise ValueError("managed RakNet requires a NetherNet-capable host")
+    if target.managed_raknet:
+        options.append("--managed_raknet_lab=" + (transport.resolve().as_posix() if transport else ""))
     if target.name == "2660":
-        options.extend(["--managed_raknet_lab=" + (transport.resolve().as_posix() if transport else ""),
-                        "--mixed_native_lanes=" + ("y" if transport else "n")])
-    elif transport:
-        raise ValueError("managed RakNet is only verified on the 2660 host")
+        options.append("--mixed_native_lanes=" + ("y" if transport else "n"))
     # xmake otherwise discovers the parent checkout when invoked below build/.
     env = dict(os.environ, XMAKE_CONFIGDIR=str(project), XMAKE_JOBS=str(jobs))
     subprocess.run(["xmake", "f", "-P", ".", *options], cwd=project, env=env, check=True)

@@ -18,9 +18,12 @@ CLIENTS = (685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859,
 class Transport(Enum):
     RAKNET = "raknet"
     NETHERNET = "nethernet"
+    DUAL = "dual"  # BDS topology only, each client always selects one wire transport.
 
 
 def render(version: int, module: Path, transport: Transport = Transport.RAKNET) -> str:
+    if transport == Transport.DUAL:
+        raise ValueError("a probe requires exactly one transport")
     if version not in CLIENTS:
         raise ValueError("unknown protocol")
     source = TEMPLATE.read_text(encoding="utf-8")
@@ -147,6 +150,6 @@ if __name__ == "__main__":
     parser.add_argument("module", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path)
-    parser.add_argument("--transport", choices=[t.value for t in Transport], default=Transport.RAKNET.value)
+    parser.add_argument("--transport", choices=["raknet", "nethernet"], default=Transport.RAKNET.value)
     args = parser.parse_args()
     build(args.module, args.version, args.output, args.cache, Transport(args.transport))

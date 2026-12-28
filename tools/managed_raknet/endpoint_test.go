@@ -141,8 +141,14 @@ func TestProtocolSet(t *testing.T) {
 	if validProtocols(2225, []uint16{2225, 618}) {
 		t.Fatal("unexpected 1.20.30 admission")
 	}
+	for protocol, version := range map[uint16]string{1001: "1.26.32", 2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60"} {
+		if advertisedVersion(protocol) != version || !validProtocols(protocol, []uint16{protocol, 712}) ||
+			validProtocols(protocol, []uint16{712}) || validProtocols(protocol, []uint16{protocol, 2259}) {
+			t.Fatalf("invalid backend policy for %d", protocol)
+		}
+	}
 	if !validProtocols(2193, all) || !validProtocols(2225, all) || validProtocols(819, all) ||
-		validProtocols(2193, []uint16{2225}) || validProtocols(2193, []uint16{2193}) ||
+		validProtocols(2193, []uint16{2225}) ||
 		validProtocols(2225, []uint16{2225, 2259}) || validProtocols(2225, []uint16{2225, 2225}) {
 		t.Fatal("invalid listener policy")
 	}

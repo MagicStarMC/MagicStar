@@ -14,7 +14,7 @@ namespace magicstar {
 using namespace translation;
 
 bool MagicStar::loadSharedDefinitions() {
-    mWorldDefinitions = native::loadDefinitions(getSelf().getConfigDir() / "start-game.definitions");
+    mWorldDefinitions = native::loadDefinitions(getSelf().getConfigDir(), getSelf().getModDir());
     if (!mWorldDefinitions) {
         getSelf().getLogger().error("MagicStar missing or mismatched vanilla world or item definitions");
         return false;

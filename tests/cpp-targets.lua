@@ -97,17 +97,22 @@ local function add_translation_sources()
 end
 
 if is_plat("windows") then
-    target("magicstar_backend_replay")
-        set_kind("binary")
-        set_default(false)
-        set_languages("c++20")
-        set_exceptions("cxx")
-        add_defines("NOMINMAX")
-        add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
-        add_includedirs(src)
-        add_translation_sources()
-        add_files(path.join(suites, "../tools/backend_replay.cpp"))
-    target_end()
+    for _, executable in ipairs({
+        {"magicstar_backend_replay", "../tools/backend_replay.cpp"},
+        {"magicstar_runtime_data_test", "RuntimeDataTests.cpp"}
+    }) do
+        target(executable[1])
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            set_exceptions("cxx")
+            add_defines("NOMINMAX")
+            add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
+            add_includedirs(src)
+            add_translation_sources()
+            add_files(path.join(suites, executable[2]))
+        target_end()
+    end
 
     -- Keep the old inline codecs out of the new executable to avoid ODR violations.
     for _, variant in ipairs({"shared", "reference"}) do

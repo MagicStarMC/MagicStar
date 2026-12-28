@@ -73,6 +73,9 @@ func ReadProperties(raw []byte) (Properties, error) {
 		}
 		seen[key] = true
 	}
+	if p.IP == "" {
+		p.IP = "127.0.0.1"
+	}
 	return p, nil
 }
 
@@ -110,7 +113,7 @@ func Open(p Properties, host int, port uint16, guid uint64) (*Discovery, error) 
 		}
 		ip, err := netip.ParseAddr(p.IP)
 		if err != nil || !ip.IsValid() || ip.IsMulticast() || ip.Zone() != "" ||
-			(!ip.IsLoopback() && !p.Online) || port == p.Port || port < 1024 {
+			(!ip.IsLoopback() && !p.Online) || port == p.Port || port == p.PortV6 || port < 1024 {
 			return nil, errors.New("invalid discovery address or protocol settings")
 		}
 		var identity *operatorIdentity

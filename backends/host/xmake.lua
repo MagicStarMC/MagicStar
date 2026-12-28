@@ -7,6 +7,11 @@ option("levimc_repo")
     set_default(os.getenv("MAGICSTAR_LEVIMC_REPO") or "https://github.com/LiteLDev/xmake-repo.git")
     set_showmenu(true)
 option_end()
+option("managed_raknet_lab")
+    set_default("")
+    set_showmenu(true)
+    set_description("Directory with the tested msrak.h and msrak.dll pair")
+option_end()
 add_repositories("levimc-repo " .. (get_config("levimc_repo") or "https://github.com/LiteLDev/xmake-repo.git"))
 add_requires("levilamina " .. magicstar_host_loader, {configs = {target_type = "server"}})
 add_requires("levibuildscript 0.6.1")
@@ -24,6 +29,12 @@ target("MagicStar")
     if magicstar_host_loader == "26.32.0" or magicstar_host_loader == "26.40.6" or magicstar_host_loader == "26.51.9" then
         add_defines("MAGICSTAR_LEGACY_DISCOVERY")
         add_files("Discovery.cpp")
+        local transport = get_config("managed_raknet_lab") or ""
+        if transport ~= "" then
+            add_includedirs(transport)
+            add_files("../../tools/managed_raknet/native/ManagedRakPeer.cpp")
+            add_defines("MAGICSTAR_MANAGED_RAKNET_LAB=1")
+        end
     end
     add_files("Host.cpp", "Login.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
               "../../src/MagicStar/MemoryOperators.cpp",

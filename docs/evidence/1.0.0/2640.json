@@ -1,0 +1,1228 @@
+{
+  "archive": "b6c17066e7c36dac73496c45edc73ebcf400e8e2bc0fd4294e9dc8e3ba74c7ad",
+  "changed_members": [
+    "MagicStar/THIRD_PARTY_NOTICES.md",
+    "MagicStar/backend.json"
+  ],
+  "measured_archive": "e4866bc9ef454fcc7ec7db72c3ecc07e6576ea65aeb25697a8bc1dffddabe8d2",
+  "mixed": {
+    "access": "probes",
+    "clean_exit": true,
+    "ended": "2026-12-28T13:30:51.456682+00:00",
+    "endurance": {
+      "clients": [
+        {
+          "checks": {
+            "changed_held": true,
+            "complete_player_list": true,
+            "completed": true,
+            "drops": true,
+            "equipment": true,
+            "heartbeat": true,
+            "movement": true,
+            "own_drop_ack": true,
+            "spawn": true
+          },
+          "end_ms": 318336,
+          "equipment_updates": 18,
+          "heartbeats": 11,
+          "own_held_updates": 11,
+          "peer_movements_at_least": 6200,
+          "proof": {
+            "case": "mixed-p712-soak",
+            "client_platform": 7,
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:27:33.300489+00:00",
+            "events": "c9654d4691fb55d5f2d7721266920fbd1fc308838542ed694eaa7d08f825b3f8",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                1,
+                1
+              ],
+              "remaining": [
+                0,
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                13060,
+                13061
+              ]
+            },
+            "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+            "sampled_packets": 465,
+            "server_bytes": [
+              9857,
+              15449
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:22:13.579698+00:00",
+            "start_game": true,
+            "trace": "002745016210c06fd02901b58b86a48a5069971109c0c3c9cee4e4c3238801e6"
+          },
+          "protocol": 712,
+          "seconds": 318.0,
+          "spawn_ms": 336
+        },
+        {
+          "checks": {
+            "changed_held": true,
+            "complete_player_list": true,
+            "completed": true,
+            "drops": true,
+            "equipment": true,
+            "heartbeat": true,
+            "movement": true,
+            "own_drop_ack": true,
+            "spawn": true
+          },
+          "end_ms": 320567,
+          "equipment_updates": 20,
+          "heartbeats": 11,
+          "own_held_updates": 11,
+          "peer_movements_at_least": 6300,
+          "proof": {
+            "case": "mixed-p2259-soak",
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:27:36.445148+00:00",
+            "events": "777c8e8e59d1f1d5d501571b36e2d1e8f24a5a26f60266f7c56830763af72b3e",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                2,
+                1
+              ],
+              "remaining": [
+                0,
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                26118,
+                19
+              ]
+            },
+            "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+            "sampled_packets": 474,
+            "server_bytes": [
+              10577,
+              15571
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:22:14.604625+00:00",
+            "start_game": true,
+            "trace": "7ef13d46beb28c0832d7fbeb70e2f4fcf755647152f41f5e6cf0c1d2abcc1f52"
+          },
+          "protocol": 2259,
+          "seconds": 318.001,
+          "spawn_ms": 2566
+        }
+      ],
+      "clock": {
+        "clock": "bb5d5dd24299c04ba0ed7da896d6d3e407245617129ea3da3cd98445c5effe89",
+        "elapsed": 315.874,
+        "elapsed_ns": 315874159600,
+        "extra_logins": 0,
+        "min_tps_window": 19.97,
+        "observed_populations": [
+          2
+        ],
+        "samples": 12,
+        "status": "observed",
+        "ticks": 6316,
+        "tps_mean": 19.995,
+        "two_players": true
+      },
+      "estimated_overlap_seconds": 314.745,
+      "minimum_overlap_seconds": 300,
+      "status": "passed"
+    },
+    "first_start": true,
+    "listeners_sha256": "ad409bb95023be1c349264503cf2ea7e6c77b3077bcbc06b371c8e267e5fc412",
+    "log_sha256": "1995adea244d2a2a3346028a59be7403af582f0a3c3757114fb299f494700159",
+    "paired": [
+      {
+        "clients": [
+          {
+            "missing_or_failed": [],
+            "observations": {
+              "close_reopen": true,
+              "complete_player_list": true,
+              "craft_persisted": true,
+              "entity_trade_window": true,
+              "first_response_bytes": 28,
+              "first_response_sha256": "85261ea363a973544b01d11b17ccb6c5506c3d798bd44f4db454eb826ab07435",
+              "initial_emeralds": 4,
+              "input": true,
+              "leather_move": true,
+              "leather_persisted": true,
+              "legacy_windows": true,
+              "level_chunk": true,
+              "offer": [
+                1,
+                6,
+                0
+              ],
+              "peer": true,
+              "reconnect": true,
+              "request_interval_ns": [
+                1798464094147793200,
+                1798464094892046300
+              ],
+              "responses": {
+                "-11": 0,
+                "-13": 0,
+                "-15": 0,
+                "-3": 0,
+                "-5": 0,
+                "-7": 17,
+                "-9": 0
+              },
+              "section": true,
+              "spawn": true,
+              "trade_ack": true,
+              "trade_persisted": true,
+              "trade_refused": true,
+              "trade_uses": true
+            },
+            "play": {
+              "case": "mixed-p712-pair",
+              "client_platform": 7,
+              "code": 0,
+              "disconnect_packet": false,
+              "end": "2026-12-28T13:21:36.054551+00:00",
+              "events": "dc4e1e1f11875f1208aca5754962a1b9f723591126ab01f5411c1c572eb652c8",
+              "network_settings": true,
+              "pack_exchange": true,
+              "player_list": {
+                "complete": true,
+                "decode_failures": [],
+                "entries": [
+                  1,
+                  1,
+                  1
+                ],
+                "remaining": [
+                  0,
+                  0,
+                  0
+                ],
+                "sizes": [
+                  13060,
+                  13060,
+                  13061
+                ]
+              },
+              "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+              "sampled_packets": 249,
+              "server_bytes": [
+                5591,
+                8286
+              ],
+              "spawn": true,
+              "start": "2026-12-28T13:21:29.745537+00:00",
+              "start_game": true,
+              "trace": "62dcd2f1112bf8efcbc568603909dda712192034229be1dfb626c2e898aded49"
+            },
+            "return": {
+              "case": "mixed-p712-return",
+              "client_platform": 7,
+              "code": 0,
+              "disconnect_packet": false,
+              "end": "2026-12-28T13:21:57.010152+00:00",
+              "events": "2ea9641a52ca487f221edbb96c66ebd34c9011651f42ad1465bd10f2081992e3",
+              "network_settings": true,
+              "pack_exchange": true,
+              "player_list": {
+                "complete": true,
+                "decode_failures": [],
+                "entries": [
+                  1,
+                  1
+                ],
+                "remaining": [
+                  0,
+                  0
+                ],
+                "sizes": [
+                  13060,
+                  13060
+                ]
+              },
+              "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+              "sampled_packets": 102,
+              "server_bytes": [
+                8894,
+                9857
+              ],
+              "spawn": true,
+              "start": "2026-12-28T13:21:55.410207+00:00",
+              "start_game": true,
+              "trace": "00ef0f89a25a1cb7b3d43950eb486f27c4685a6d14ad7cfb79d168250c540397"
+            },
+            "status": "passed"
+          },
+          {
+            "missing_or_failed": [],
+            "observations": {
+              "close_reopen": true,
+              "complete_player_list": true,
+              "craft_persisted": true,
+              "entity_trade_window": true,
+              "first_response_bytes": 27,
+              "initial_emeralds": 9,
+              "input": true,
+              "leather_move": true,
+              "leather_persisted": true,
+              "level_chunk": true,
+              "offer": [
+                1,
+                6,
+                0
+              ],
+              "peer": true,
+              "reconnect": true,
+              "request_interval_ns": [
+                1798464094221324400,
+                1798464094966078000
+              ],
+              "responses": {
+                "-11": 0,
+                "-13": 0,
+                "-15": 0,
+                "-3": 0,
+                "-5": 0,
+                "-7": 17,
+                "-9": 0
+              },
+              "section": true,
+              "spawn": true,
+              "trade_ack": true,
+              "trade_persisted": true,
+              "trade_refused": true,
+              "trade_uses": true
+            },
+            "play": {
+              "case": "mixed-p2259-pair",
+              "code": 0,
+              "disconnect_packet": false,
+              "end": "2026-12-28T13:21:36.134287+00:00",
+              "events": "f53d5073c9a47ce67a33dd72d5cfc19ff15c48c10ef65449b88ee10859437364",
+              "network_settings": true,
+              "pack_exchange": true,
+              "player_list": {
+                "complete": true,
+                "decode_failures": [],
+                "entries": [
+                  1,
+                  2,
+                  1
+                ],
+                "remaining": [
+                  0,
+                  0,
+                  0
+                ],
+                "sizes": [
+                  13060,
+                  26118,
+                  19
+                ]
+              },
+              "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+              "sampled_packets": 271,
+              "server_bytes": [
+                5591,
+                8286
+              ],
+              "spawn": true,
+              "start": "2026-12-28T13:21:29.833892+00:00",
+              "start_game": true,
+              "trace": "718b09ca0caabbf944451b4ed260f04a0cd757e010ecb007d001ccdb690acb80"
+            },
+            "return": {
+              "case": "mixed-p2259-return",
+              "code": 0,
+              "disconnect_packet": false,
+              "end": "2026-12-28T13:21:54.844940+00:00",
+              "events": "65956bbf98fbb9bbf04c4499d417bdbf753f5a3e5d4a67ba8d4269103b4c76d7",
+              "network_settings": true,
+              "pack_exchange": true,
+              "player_list": {
+                "complete": true,
+                "decode_failures": [],
+                "entries": [
+                  1,
+                  1
+                ],
+                "remaining": [
+                  0,
+                  0
+                ],
+                "sizes": [
+                  13060,
+                  13060
+                ]
+              },
+              "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+              "sampled_packets": 134,
+              "server_bytes": [
+                8286,
+                8894
+              ],
+              "spawn": true,
+              "start": "2026-12-28T13:21:51.158036+00:00",
+              "start_game": true,
+              "trace": "12628b867401225b769ce304c68725c70830769cf7276f503c245c37ba3596f9"
+            },
+            "status": "passed"
+          }
+        ],
+        "concurrent_requests": true,
+        "protocols": [
+          712,
+          2259
+        ],
+        "reverse_reconnect": true,
+        "status": "passed"
+      }
+    ],
+    "port": 50842,
+    "primary_port": 50840,
+    "probes": {
+      "2259": {
+        "2259.exe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+        "2259.go": "87c279f20a812eed0aabc1657da1a05c46481d504b712b416dba4b874ac741e9",
+        "go.mod": "2c08730566f78258be08e552d56cb30809cb623ab062e87e10ac929e4afe3180",
+        "go.sum": "2312b51345b1bbca012b145648a6aa517457a0f904ea0f3ee12bd2a135ecc114",
+        "version.go": "19ebaf218b2a715b9894a921bebcd5690f46562969ca2f0505a56c38b2af2960"
+      },
+      "712": {
+        "712.events.go": "137712a2ca96fa566a3e7903aa0ed29107cd8eb45f11d3a7286cec0bcf38ff38",
+        "712.exe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+        "712.go": "59ea4d6a4e26986df765fb318636ee1a5cd3d18d5ea0840f575c36afc4757531",
+        "go.mod": "ab941669479723a2f65d8edd7f3c12dc3439c40f85bb30a228a1a59ddf634a4d",
+        "go.sum": "941ee890d1cc1706111057ef8b823f4366bb698b0bb7b65dd05e532c570fb795",
+        "item_stack.go": "ea2c7afb611691aea61ed40ffdb105a7e7eecda6d926bd119039028dc9890cfd",
+        "recipe.go": "208f3531ce815353ec0fb464f6bf3c0502a22ca8c023f7e84a980d50443a625a",
+        "version.go": "d5ffde7e3ab6110ccf6d82cfba117f74f9fe5b96df7426c05b81bf7286eebd0c"
+      }
+    },
+    "runtime": {
+      "MagicStar/LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "MagicStar/MagicStar.dll": "6b4216df9b2ee0e1f2758eab05af54361a53a720c17755658110a2314ee1aa87",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    },
+    "sessions": 14,
+    "started": "2026-12-28T13:21:08.846613+00:00",
+    "survivor": [
+      {
+        "checks": {
+          "all_joined": true,
+          "movement": true,
+          "roster": true,
+          "same_actor_seen_twice": true,
+          "single_survivor": true,
+          "visitor_reappeared": true
+        },
+        "online": [
+          2,
+          1,
+          2,
+          1
+        ],
+        "returning": 712,
+        "sessions": [
+          {
+            "case": "keepnn-p2259-soak",
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:28:51.187006+00:00",
+            "events": "9ed26dba4344d2976061471d174fb7cfec84fc7fb9f9e75e087912d46e8347fb",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "remaining": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                13060,
+                13059,
+                19,
+                13059,
+                19
+              ]
+            },
+            "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+            "sampled_packets": 295,
+            "server_bytes": [
+              15571,
+              18521
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:27:52.522399+00:00",
+            "start_game": true,
+            "trace": "150c68b9391019fb7eea7c33a183718ef45a05aa44b07de6dd7006537822fc3b"
+          },
+          {
+            "case": "keepnn-1-p712-soak",
+            "client_platform": 7,
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:28:03.774584+00:00",
+            "events": "060a0642d08c806c2b0909bd951d34bc862e67ceb334da9469804ff4e21216b4",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                2
+              ],
+              "remaining": [
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                26119
+              ]
+            },
+            "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+            "sampled_packets": 195,
+            "server_bytes": [
+              16102,
+              17175
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:27:55.193833+00:00",
+            "start_game": true,
+            "trace": "a36821a3ebbd3f109d0a3d9250ac00052c6506f65562a5f5fe5cacbe8c557b2b"
+          },
+          {
+            "case": "keepnn-2-p712-soak",
+            "client_platform": 7,
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:28:27.328791+00:00",
+            "events": "d0950b44434b5b1e261f7514e2affd5df30c194bba0e838ec548e1313a34c576",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                2
+              ],
+              "remaining": [
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                26119
+              ]
+            },
+            "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+            "sampled_packets": 175,
+            "server_bytes": [
+              17273,
+              18346
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:28:18.789570+00:00",
+            "start_game": true,
+            "trace": "b07c8fb8511177638a7fcb30c5e34f0e294390be5a2ef1375d8fc85d291602bc"
+          }
+        ],
+        "status": "passed",
+        "staying": 2259
+      },
+      {
+        "checks": {
+          "all_joined": true,
+          "movement": true,
+          "roster": true,
+          "same_actor_seen_twice": true,
+          "single_survivor": true,
+          "visitor_reappeared": true
+        },
+        "online": [
+          2,
+          1,
+          2,
+          1
+        ],
+        "returning": 2259,
+        "sessions": [
+          {
+            "case": "keeprk-p712-soak",
+            "client_platform": 7,
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:30:03.824838+00:00",
+            "events": "7b79b46bb7dfde9fe553ddaed2680d730721a611949d125a34961d652bf67a67",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "remaining": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                13060,
+                13061,
+                18,
+                13061,
+                18
+              ]
+            },
+            "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+            "sampled_packets": 262,
+            "server_bytes": [
+              18521,
+              21114
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:29:07.204266+00:00",
+            "start_game": true,
+            "trace": "31e432bf6e3743f15825b393fbaeebbd1d6a3a59a3133efbb0f3db572103bc39"
+          },
+          {
+            "case": "keeprk-1-p2259-soak",
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:29:18.724881+00:00",
+            "events": "9bcc313594e02be6335bffce750dcf552908dbd5208684d83bc28c8f39f2c183",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                2
+              ],
+              "remaining": [
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                26118
+              ]
+            },
+            "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+            "sampled_packets": 187,
+            "server_bytes": [
+              19241,
+              19959
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:29:07.832228+00:00",
+            "start_game": true,
+            "trace": "395f3ed2b505cb692d554654ebb674eadbff11c81f14067eef9a227363ce4c5c"
+          },
+          {
+            "case": "keeprk-2-p2259-soak",
+            "code": 0,
+            "disconnect_packet": false,
+            "end": "2026-12-28T13:29:44.570476+00:00",
+            "events": "dff94d630b81b2b5d15540250bdfe456eeabeab977651aead77f12de02c621ab",
+            "network_settings": true,
+            "pack_exchange": true,
+            "player_list": {
+              "complete": true,
+              "decode_failures": [],
+              "entries": [
+                1,
+                2
+              ],
+              "remaining": [
+                0,
+                0
+              ],
+              "sizes": [
+                13060,
+                26118
+              ]
+            },
+            "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+            "sampled_packets": 207,
+            "server_bytes": [
+              20056,
+              20774
+            ],
+            "spawn": true,
+            "start": "2026-12-28T13:29:33.749034+00:00",
+            "start_game": true,
+            "trace": "cd9c71b9a758cb17cc4d89df30ecb509a02dac72119e3503db42e514961959cc"
+          }
+        ],
+        "status": "passed",
+        "staying": 712
+      }
+    ],
+    "topology": "dual",
+    "transports": {
+      "2259": "nethernet",
+      "712": "raknet"
+    },
+    "worlds": {
+      "2259": {
+        "missing_or_failed": [],
+        "observations": {
+          "block_checks": 2,
+          "break": true,
+          "clean_decode": true,
+          "complete_player_list": true,
+          "correction_bytes": [
+            37
+          ],
+          "dimensions": true,
+          "hud_messages": 2,
+          "loading": true,
+          "place": true,
+          "score_messages": 2,
+          "spawn": true,
+          "terrain": true
+        },
+        "status": "passed",
+        "world": {
+          "case": "mixed-p2259-world",
+          "code": 0,
+          "disconnect_packet": false,
+          "end": "2026-12-28T13:30:30.504784+00:00",
+          "events": "41b549d0761d8c4a2ac899262c9c24f38a59533680c021dd966de50fb128357a",
+          "network_settings": true,
+          "pack_exchange": true,
+          "player_list": {
+            "complete": true,
+            "decode_failures": [],
+            "entries": [
+              1,
+              1
+            ],
+            "remaining": [
+              0,
+              0
+            ],
+            "sizes": [
+              13060,
+              13060
+            ]
+          },
+          "probe": "22556c8eb981fb0b440a385f79ef7d1c64146d6f3eb08d17e3ac5f978203add7",
+          "sampled_packets": 216,
+          "server_bytes": [
+            21114,
+            22755
+          ],
+          "spawn": true,
+          "start": "2026-12-28T13:30:19.845036+00:00",
+          "start_game": true,
+          "trace": "3d0c7e8ffe27f0a31098546ea7956a67cb86e472960e7def3457b3c2a78d8e4c"
+        }
+      },
+      "712": {
+        "missing_or_failed": [],
+        "observations": {
+          "block_checks": 2,
+          "break": true,
+          "clean_decode": true,
+          "complete_player_list": true,
+          "correction_bytes": [
+            27
+          ],
+          "dimensions": true,
+          "hud_messages": 2,
+          "loading": true,
+          "place": true,
+          "score_messages": 2,
+          "spawn": true,
+          "terrain": true
+        },
+        "status": "passed",
+        "world": {
+          "case": "mixed-p712-world",
+          "client_platform": 7,
+          "code": 0,
+          "disconnect_packet": false,
+          "end": "2026-12-28T13:30:39.502369+00:00",
+          "events": "e8c78a566fa89709fa34320579dcd70cdf3016e1da07a0f60453ba34731622c1",
+          "network_settings": true,
+          "pack_exchange": true,
+          "player_list": {
+            "complete": true,
+            "decode_failures": [],
+            "entries": [
+              1,
+              1
+            ],
+            "remaining": [
+              0,
+              0
+            ],
+            "sizes": [
+              13060,
+              13060
+            ]
+          },
+          "probe": "103264cb6a14fd0d98b43a96c63e614f76cd8ea1844101d12301f1f266b0bfe2",
+          "sampled_packets": 208,
+          "server_bytes": [
+            22755,
+            24714
+          ],
+          "spawn": true,
+          "start": "2026-12-28T13:30:31.070502+00:00",
+          "start_game": true,
+          "trace": "e62b21c5c4bd6ca4bdeddca39e79dca71f19a06c837106e0c41a4b4606ffaec1"
+        }
+      }
+    }
+  },
+  "release_start": {
+    "access": "online",
+    "clean_exit": true,
+    "discovery": {
+      "get_join": {
+        "bytes": 134,
+        "code": 200,
+        "sha256": "d7c22a204bbf2f69d6dc020bb9e7e6ddad80bde34489b5f8949e006da58e8d14"
+      },
+      "probe_settings_exit": 0,
+      "udp": {
+        "bytes": 138,
+        "sha256": "41f962a173739c273be5180820b8cb1798a99c2a1351ed4bfb6d7e9d25058b18"
+      }
+    },
+    "ended": "2026-12-28T13:52:38.297385+00:00",
+    "first_start": true,
+    "listeners_sha256": "13c7b20eb9c22f63df90e53874796a1f97314d869ffb272d1e926945f06b1399",
+    "log_sha256": "c76a4cfd2e825692869f8b79849570b2a790ad0431accf2f9ab2c7811c0fcf4b",
+    "port": 50842,
+    "primary_port": 50840,
+    "runtime": {
+      "MagicStar/LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "MagicStar/MagicStar.dll": "9d5e5d922373a86e6bd0922b28b2a8c265fc713358cb8b81f00942d3097006bb",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    },
+    "started": "2026-12-28T13:52:21.900635+00:00",
+    "topology": "dual"
+  },
+  "replay": {
+    "1001": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 42,
+        "prefix": 6,
+        "project": 15
+      },
+      "errors": [],
+      "ledger": "f3d6bfbea50b8ebebfa5e9f504d3540a28243692f0c3eb894ac3921a3ccc721c",
+      "packets": 73,
+      "status": "passed"
+    },
+    "2168": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 52,
+        "prefix": 6,
+        "project": 5
+      },
+      "errors": [],
+      "ledger": "bae2a3d0b64252bf9067d2fc03b7ed21e8a60fc64b5205ce89b2696bdc087575",
+      "packets": 73,
+      "status": "passed"
+    },
+    "2193": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 46,
+        "prefix": 6,
+        "project": 11
+      },
+      "errors": [],
+      "ledger": "318be34af1eeade20442e6eceafff0fcf2ff8540abdcd10c6ab8de15263e9781",
+      "packets": 73,
+      "status": "passed"
+    },
+    "2225": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 43,
+        "prefix": 6,
+        "project": 14
+      },
+      "errors": [],
+      "ledger": "ef0026502da1c5b6369c0e02e852623152968695117c88dcfbf18946ff3269d4",
+      "packets": 73,
+      "status": "passed"
+    },
+    "2259": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 42,
+        "prefix": 6,
+        "project": 15
+      },
+      "errors": [],
+      "ledger": "67cf643e3008cfbc8ffe0b8cee1ede22ea780ee706740eeda48f82d6fda1ca4b",
+      "packets": 73,
+      "status": "passed"
+    },
+    "685": {
+      "actions": {
+        "match": 3,
+        "omit": 14,
+        "pass": 15,
+        "prefix": 8,
+        "project": 35
+      },
+      "errors": [],
+      "ledger": "42808aa8e594c0c1c61ae9bab772961c3469a8ff15dfcddae5c00763a1f00a1a",
+      "packets": 75,
+      "status": "passed"
+    },
+    "686": {
+      "actions": {
+        "match": 3,
+        "omit": 14,
+        "pass": 16,
+        "prefix": 8,
+        "project": 34
+      },
+      "errors": [],
+      "ledger": "2471d919e0a88afb32fd2c0a5b5be5f1dbc45153a8d63400b234f917c332f5ad",
+      "packets": 75,
+      "status": "passed"
+    },
+    "712": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 17,
+        "prefix": 8,
+        "project": 35
+      },
+      "errors": [],
+      "ledger": "13fe3206f0489c0ee51cef7e01c1d613c933a841138c4341c29114e4595e575a",
+      "packets": 75,
+      "status": "passed"
+    },
+    "729": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 17,
+        "prefix": 8,
+        "project": 35
+      },
+      "errors": [],
+      "ledger": "8b0cc9b559c7ecd2db2d5cd2c1b7f00125b84371cfe6930cdc1851deb0be0a72",
+      "packets": 75,
+      "status": "passed"
+    },
+    "748": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 17,
+        "prefix": 8,
+        "project": 35
+      },
+      "errors": [],
+      "ledger": "6778bd2a4fa9eff347e4bade4911e5c9a4eb89df025471de9f9ed9e7c71c63b3",
+      "packets": 75,
+      "status": "passed"
+    },
+    "766": {
+      "actions": {
+        "match": 4,
+        "omit": 12,
+        "pass": 18,
+        "prefix": 8,
+        "project": 33
+      },
+      "errors": [],
+      "ledger": "194f649cf37df9d408549c7c4aa83e4ec3d35d30e538cefbcbfc64cafb4626de",
+      "packets": 75,
+      "status": "passed"
+    },
+    "776": {
+      "actions": {
+        "match": 4,
+        "omit": 10,
+        "pass": 22,
+        "prefix": 6,
+        "project": 31
+      },
+      "errors": [],
+      "ledger": "3493eefba621c1b2ac679541558513bb0562d3de6810527b72faf6f0b889190f",
+      "packets": 73,
+      "status": "passed"
+    },
+    "786": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 23,
+        "prefix": 6,
+        "project": 31
+      },
+      "errors": [],
+      "ledger": "471773127cf469e0427dd92566a1b0e506be1b3c8b390ee4348f529e9e44ff7f",
+      "packets": 73,
+      "status": "passed"
+    },
+    "800": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 23,
+        "prefix": 6,
+        "project": 31
+      },
+      "errors": [],
+      "ledger": "c449622264da4a02aaf27aab45b777616080897a84d1b449ca87412f38416457",
+      "packets": 73,
+      "status": "passed"
+    },
+    "818": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 24,
+        "prefix": 6,
+        "project": 30
+      },
+      "errors": [],
+      "ledger": "17cde37c515d3857866dfb8035cb66665fad24c89b69e9eae5c783bbfd1afb14",
+      "packets": 73,
+      "status": "passed"
+    },
+    "819": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 24,
+        "prefix": 6,
+        "project": 30
+      },
+      "errors": [],
+      "ledger": "a66b9886a9d8d6231dd3078f9b00c58be3cf4be0614e37d45f885d33a030cb81",
+      "packets": 73,
+      "status": "passed"
+    },
+    "827": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 25,
+        "prefix": 6,
+        "project": 29
+      },
+      "errors": [],
+      "ledger": "d42b765af2f21fae533d90709b2399a6912393be704dd1c3bee005e395df2ff2",
+      "packets": 73,
+      "status": "passed"
+    },
+    "844": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 27,
+        "prefix": 6,
+        "project": 27
+      },
+      "errors": [],
+      "ledger": "96d8c054185f9110de41b5bd797a2001e60f05d300b33c2af057d392f61359bf",
+      "packets": 73,
+      "status": "passed"
+    },
+    "859": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 27,
+        "prefix": 6,
+        "project": 27
+      },
+      "errors": [],
+      "ledger": "8dc90fcc23858f9a7466eb9836a2b8825edf3bb9e2125a58a4515ba640ef17bc",
+      "packets": 73,
+      "status": "passed"
+    },
+    "860": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 27,
+        "prefix": 6,
+        "project": 27
+      },
+      "errors": [],
+      "ledger": "8dc90fcc23858f9a7466eb9836a2b8825edf3bb9e2125a58a4515ba640ef17bc",
+      "packets": 73,
+      "status": "passed"
+    },
+    "898": {
+      "actions": {
+        "match": 4,
+        "omit": 8,
+        "pass": 31,
+        "prefix": 6,
+        "project": 24
+      },
+      "errors": [],
+      "ledger": "532115a394d66ad4471431992787f839a86ca10a2efd2c8c82328f7acf468c4f",
+      "packets": 73,
+      "status": "passed"
+    },
+    "924": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 34,
+        "prefix": 6,
+        "project": 23
+      },
+      "errors": [],
+      "ledger": "181efef1234b28191c28fab9b3de0a80f571db1c1445efa1f2cfea97848f14a9",
+      "packets": 73,
+      "status": "passed"
+    },
+    "944": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 38,
+        "prefix": 6,
+        "project": 19
+      },
+      "errors": [],
+      "ledger": "17e00bbc086bb19f5035295b2001d204f84933d88aead9e0f17272a1e57cb342",
+      "packets": 73,
+      "status": "passed"
+    },
+    "975": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 40,
+        "prefix": 6,
+        "project": 17
+      },
+      "errors": [],
+      "ledger": "a86f7348b4a81d37f032a5b509fad9abce6fe616c40f4c371f031ac3b64b24e3",
+      "packets": 73,
+      "status": "passed"
+    }
+  },
+  "replay_binary": "11e55fb26844f1b635b1d8645d10f9b551ae5925aa33666ca0a0a6a977e055a9",
+  "retail": {
+    "access": "online",
+    "clean_exit": true,
+    "ended": "2026-12-28T12:44:32.274446+00:00",
+    "first_start": true,
+    "listeners_sha256": "a3a1be0a988c47a173b9a571491ceee5677799868b9642500b10f77c9e7f24b3",
+    "log_sha256": "f54934ef2b059e6bb4997fedd65224a61fa4abb9cd29a20c63dfaaae8df2ddd6",
+    "port": 50842,
+    "primary_port": 50840,
+    "runtime": {
+      "MagicStar/LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "MagicStar/MagicStar.dll": "9d5e5d922373a86e6bd0922b28b2a8c265fc713358cb8b81f00942d3097006bb",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    },
+    "same_account": true,
+    "simultaneous": false,
+    "spawns": [
+      2259,
+      2259,
+      712,
+      712
+    ],
+    "started": "2026-12-28T12:37:15.449215+00:00",
+    "topology": "dual"
+  },
+  "screens": {
+    "2259": {
+      "before": "e8f2b77cae2c788256607e40337862cee21e65d96abc7c5877b7d17109e187ac",
+      "rejoin": "7ff08984f0bf3e4b3eda280129629819260f007263ca9b69456e8530d3c69904",
+      "trade": "4f726f5d577cddc034dc9efdc15cf5a9f37fa586afc53e8c448012dc3488e821"
+    },
+    "712": {
+      "before": "a99b6e7f5782c82e5850742fc18722b6978e267c547ed8399c46ac45aaaace73",
+      "rejoin": "27efea1ee229ac2282b0439bfac20fbe3ca84b7ca947e332e90d7139763e5584",
+      "trade": "1bf94e561b5d0b9de12e922b2eac655542ed57e9b86036b9b7e45f563faefabc"
+    }
+  },
+  "target": {
+    "image": "1.26.40.8",
+    "install": "plugins",
+    "loader": "26.40.6",
+    "name": "2640",
+    "protocol": 2168,
+    "runtime": "26.40.8-server.9",
+    "sha256": "E7775E636B9FDCBC354823D92D0C22C12738A2141D12557D856744293D258372",
+    "version": "1.0.0"
+  }
+}

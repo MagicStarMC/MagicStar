@@ -26,7 +26,7 @@ def fake_image(pins):
 class Candidate(unittest.TestCase):
     def setUp(self):
         self.project = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.target = pack.targets()["2651"]
+        self.target = replace(pack.targets()["2651"], version="1.0.0-test")
         self.archive = self.project / "candidate.zip"
         self.mod = self.project / "bin/MagicStar"
         self.mod.mkdir(parents=True)
@@ -37,16 +37,28 @@ class Candidate(unittest.TestCase):
                                                                  version=self.target.version, entry="MagicStar.dll")))
         (self.mod / "extra-private-file").write_text("should never be published")
         self.exports = self.enterContext(patch.object(pack, "check_exports"))
+        self.data = self.project / "runtime-data"
+        self.data.mkdir()
+        self.enterContext(patch.object(pack, "DATA_ROOT", self.data))
+        pins = {}
+        for name, (size, _) in pack.TABLES.items():
+            sample = bytes(size)
+            (self.data / Path(name).name).write_bytes(sample)
+            pins[name] = (size, sha256(sample).hexdigest())
+        self.enterContext(patch.object(pack, "TABLES", pins))
 
     def test_whitelist_digests_and_abi(self):
         receipt = pack.package(self.target, self.project, self.archive, self.login)
         self.assertEqual(receipt["profile"]["protocol"], 2193)
+        self.assertEqual(receipt["required_local_input"], {})
+        self.assertEqual(receipt["format"], 2)
+        self.assertTrue(pack.TABLES.keys() <= receipt["files"].keys())
         self.assertEqual(self.exports.call_count, 2)
         with ZipFile(self.archive) as archive:
             self.assertEqual(set(archive.namelist()), set(pack.MEMBERS))
         self.assertEqual(pack.verify(self.target, self.archive), receipt)
         with self.assertRaisesRegex(ValueError, "profile"):
-            pack.verify(pack.targets()["2640"], self.archive)
+            pack.verify(replace(pack.targets()["2640"], version=self.target.version), self.archive)
         with self.assertRaises(FileExistsError):
             pack.package(self.target, self.project, self.archive, self.login)
         with ZipFile(self.archive, "a") as archive:
@@ -112,9 +124,31 @@ class Candidate(unittest.TestCase):
         pack.package(self.target, self.project, self.archive, self.login)
         self.assertTrue(self.archive.exists())
 
+    def test_table_pins_are_independent_of_the_generated_receipt(self):
+        (self.data / definitions.COMPONENTS).write_bytes(b"x" * definitions.COMPONENT_SIZE)
+        with self.assertRaisesRegex(ValueError, "runtime table mismatch"):
+            pack.package(self.target, self.project, self.archive, self.login)
+        self.assertFalse(self.archive.exists())
+
+    def test_probe_only_binary_cannot_be_packaged(self):
+        with (self.mod / "MagicStar.dll").open("ab") as library:
+            library.write(b"MAGICSTAR_ISOLATED_FIXTURE")
+        with self.assertRaisesRegex(ValueError, "test-only"):
+            pack.package(self.target, self.project, self.archive, self.login)
+
+    def test_stable_dual_host_requires_both_halves_even_for_a_single_lane_build(self):
+        target = pack.targets()["2651"]
+        manifest = self.mod / "manifest.json"
+        manifest.write_bytes(pack.server_manifest(target.version))
+        with self.assertRaisesRegex(ValueError, "missing the managed transport"):
+            pack.package(target, self.project, self.archive, self.login)
+        self.assertFalse(self.archive.exists())
+
     def test_missing_transport_pair(self):
-        with self.assertRaisesRegex(ValueError, "2660"):
-            pack.package(self.target, self.project, self.archive, self.login, self.project)
+        self.assertEqual({p.name for p in pack.targets().values() if p.managed_raknet},
+                         {"2632", "2640", "2651", "2660"})
+        with self.assertRaisesRegex(ValueError, "NetherNet-capable"):
+            pack.package(replace(self.target, name="2620"), self.project, self.archive, self.login, self.project)
         with (self.mod / "MagicStar.dll").open("ab") as library:
             library.write(b"msrak-pair-sha256:" + b"a" * 64)
         with self.assertRaisesRegex(ValueError, "transport companion"):

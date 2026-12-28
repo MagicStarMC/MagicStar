@@ -40,7 +40,8 @@ def now() -> str:
 
 
 def write_json(path: Path, data: dict) -> None:
-    with path.open("x", encoding="utf-8") as stream:
+    # Keep archived SHA-256 values stable when Git checks out the reports on another OS.
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(data, stream, indent=2, sort_keys=True)
         stream.write("\n")
 
@@ -91,10 +92,15 @@ def properties(server: Path) -> dict[str, str]:
 
 
 def network_settings(access: Access, transport: Transport, port: int) -> dict[str, str]:
-    required = {"server-ip": "127.0.0.1", "transport": transport.value, "enable-lan-visibility": "false",
+    primary = Transport.NETHERNET if transport == Transport.DUAL else transport
+    required = {"server-ip": "127.0.0.1", "transport": primary.value, "enable-lan-visibility": "false",
                 "online-mode": "true" if access == Access.ONLINE else "false"}
-    if transport == Transport.NETHERNET:
-        required.update({"max-players": "1", "server-udp-ports": f"127.0.0.1:{port}:{port}",
+    if primary == Transport.NETHERNET:
+        data = port + 10 if transport == Transport.DUAL else port
+        if data > 65535:
+            raise ValueError("no port for loopback WebRTC")
+        required.update({"max-players": "2" if transport == Transport.DUAL else "1",
+                         "server-udp-ports": f"127.0.0.1:{data}:{data}",
                          "allow-list": "true" if access == Access.ONLINE else "false"})
     return required
 
@@ -104,17 +110,22 @@ def checked_port(server: Path, access: Access = Access.PROBES, transport: Transp
     port = int(settings["server-port"])
     required = network_settings(access, transport, port)
     if transport == Transport.RAKNET:
-        required.update({"allow-list": "false", "server-udp-ports": f"127.0.0.1:{port}:{port}"})
+        restricted = access == Access.ONLINE and settings.get("allow-list") == "true"
+        required.update({"allow-list": "true" if restricted else "false",
+                         "server-udp-ports": f"127.0.0.1:{port}:{port}"})
     required.update({"level-type": "FLAT", "allow-cheats": "true"})
     if (not 1024 < port < 65535 or not re.fullmatch("mslab-[a-z0-9-]{1,48}", settings["level-name"])
             or any(settings.get(key) != value for key, value in required.items())):
         raise ValueError("only an explicitly isolated loopback test world is supported")
     allowed = json.loads((server / "allowlist.json").read_bytes())
     identities = {f"MSV040A{v}" for v in CLIENTS}
-    if transport == Transport.NETHERNET and access == Access.ONLINE:
-        if (len(allowed) != 1 or not re.fullmatch(r"[A-Za-z0-9 _-]{1,32}", allowed[0]["name"])
-                or allowed[0]["name"] in identities or allowed[0].get("ignoresPlayerLimit") is not False):
-            raise ValueError("one retail account required for the online NetherNet world")
+    if access == Access.ONLINE and settings["allow-list"] == "true":
+        if (len(allowed) not in ((1, 2) if transport == Transport.DUAL else (1,))
+                or len({entry["name"] for entry in allowed}) != len(allowed)
+                or any(not re.fullmatch(r"[A-Za-z0-9 _-]{1,32}", entry["name"])
+                       or entry["name"] in identities or entry.get("ignoresPlayerLimit") is not False
+                       for entry in allowed)):
+            raise ValueError("one retail account required, up to two for a dual world")
     elif not allowed or any(row["name"] not in identities for row in allowed):
         raise ValueError("unexpected accounts in lab allowlist")
     return port
@@ -156,6 +167,22 @@ def pong_receipt(packet: bytes, protocol: int, port: int) -> dict:
             "sha256": hashlib.sha256(packet).hexdigest()}
 
 
+def managed_announcement(packet: bytes, protocol: int, port: int) -> dict:
+    # This listener is IPv4-only. It publishes the same port in both fields.
+    # go-raknet uses signed server IDs, including negative decimal text.
+    if (not 35 < len(packet) <= 1024 or packet[0] != 28 or packet[17:33] != OFFLINE_MAGIC
+            or int.from_bytes(packet[33:35], "big") != len(packet) - 35):
+        raise ValueError("missing or malformed managed RakNet status")
+    fields = packet[35:].decode("utf-8").split(";")
+    guid = int.from_bytes(packet[9:17], "big")
+    if (len(fields) != 13 or fields[0] != "MCPE" or not fields[1] or fields[2] != str(protocol)
+            or not fields[3] or fields[4:6] != ["0", "2"] or not fields[7]
+            or fields[6] not in (str(guid), str(int.from_bytes(packet[9:17], "big", signed=True)))
+            or fields[10:] != [str(port), str(port), ""]):
+        raise ValueError("managed RakNet status does not describe this world")
+    return {"protocol": protocol, "port": port, "bytes": len(packet), "sha256": hashlib.sha256(packet).hexdigest()}
+
+
 def read_announcement(port: int) -> bytes:
     stamp = time.monotonic_ns().to_bytes(8, "big")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
@@ -178,20 +205,30 @@ def ready_marker(protocol: int, transport: Transport) -> str:
 
 class World:
     def __init__(self, target: Target, server: Path, probes: Path, output: Path, access: Access = Access.PROBES,
-                 transport: Transport = Transport.RAKNET):
+                 transport: Transport = Transport.RAKNET, *, nethernet_probes: Path | None = None):
         self.target = target
         self.access = access
         self.transport = transport
         self.root = server.resolve(strict=True)
         self.probes = probes.resolve(strict=True)
+        self.nethernet_probes = nethernet_probes.resolve(strict=True) if nethernet_probes else None
+        if transport == Transport.DUAL and (not target.managed_raknet or
+                (access == Access.PROBES and not self.nethernet_probes)):
+            raise ValueError("dual world needs a capable host and separate probe directories")
         self.output = output.resolve()
         self.log = self.output / "server.log"
         self.port = checked_port(self.root, self.access, self.transport)
         self.join_port = 0
         self.mod = self.root / target.install / "MagicStar"
         check_installation(target, self.root)
-        verified_definitions(self.mod / "config/start-game.definitions")
-        verified_components(self.mod / "config" / COMPONENTS)
+        def table(name):
+            local = self.mod / "config" / name
+            return local if local.exists() else self.mod / "data" / name
+
+        self.blocks = table("start-game.definitions")
+        self.items = table(COMPONENTS)
+        verified_definitions(self.blocks)
+        verified_components(self.items)
         if any(not (self.mod / name).is_file() for name in ("MagicStar.dll", "LegacyLogin.dll")):
             raise ValueError("install a complete test candidate before starting")
 
@@ -209,14 +246,14 @@ class World:
     def serve(self):
         program = self.root / "bedrock_server_mod.exe"
         files = [program, self.root / "bedrock_runtime_data", self.root / "server.properties", self.root / "allowlist.json",
-                 self.mod / "config/start-game.definitions", self.mod / "config" / COMPONENTS, self.mod / "manifest.json",
+                 self.blocks, self.items, self.mod / "manifest.json",
                  self.mod / "MagicStar.dll", self.mod / "LegacyLogin.dll",
                  self.root / self.target.install / "LeviLamina/LeviLamina.dll"]
         for name in ("msrak.dll", "config/config.json"):
             if (self.mod / name).exists():
                 files.append(self.mod / name)
         loader_config = self.mod.parent / "LeviLamina/config/Config.json"
-        if self.transport == Transport.NETHERNET and loader_config.is_file():
+        if self.transport != Transport.RAKNET and loader_config.is_file():
             files.append(loader_config)
         bound = {str(path.relative_to(self.root).as_posix()): digest(path) for path in files}
         settings = properties(self.root)
@@ -230,6 +267,23 @@ class World:
         if self.transport == Transport.RAKNET:
             # RakNet may ignore server-ip. Enforce admission on the actual peer.
             env["MAGICSTAR_LOOPBACK_ONLY"] = "isolated"
+        elif self.transport == Transport.DUAL:
+            if not (self.mod / "msrak.dll").is_file():
+                raise ValueError("missing managed RakNet companion")
+            fixture = b"MAGICSTAR_ISOLATED_FIXTURE" in (self.mod / "MagicStar.dll").read_bytes()
+            if fixture != (self.access == Access.PROBES):
+                raise ValueError("use the isolated fixture only for offline probes, and the release for online runs")
+            if fixture:
+                env["MAGICSTAR_ISOLATED_FIXTURE"] = "loopback"
+            path = self.mod / "config/config.json"
+            if path.exists():
+                config = json.loads(path.read_bytes())
+                if config.get("dualTransport", {}).get("enabled") is not True:
+                    raise ValueError("dual transport was not enabled in the existing configuration")
+                self.join_port = config.get("netherNetJoinPort", 0)
+            if self.target.protocol != 2225:
+                self.join_port = self.join_port or self.port + 2
+            signaling_ports(self.port, self.join_port)
         else:
             config = json.loads((self.mod / "config/config.json").read_bytes())
             if config.get("dualTransport", {}).get("enabled") is not False:
@@ -247,14 +301,18 @@ class World:
             try:
                 write_json(self.output / "launch.json", dict(started=now(), pid=self.process.pid,
                            target=self.target.name, host=self.target.protocol, port=self.port, files=bound,
-                           access=self.access.value, network=network, join_port=self.join_port))
+                           access=self.access.value, network=network, join_port=self.join_port,
+                           topology=self.transport.value))
                 deadline = time.monotonic() + 100
                 while self.running() and time.monotonic() < deadline:
                     status = self.server_log()
                     if "is not allowed" in status and "allowlist without online" in status:
                         raise RuntimeError("unsupported allow-list in the offline test world")
                     if "Server started" in status and ready in status:
-                        break
+                        if self.transport != Transport.DUAL or "dual_transport status=loopback_bound" in status:
+                            break
+                        if "dual_transport status=unavailable" in status:
+                            raise RuntimeError("dual listener unavailable")
                     time.sleep(.25)
                 else:
                     raise RuntimeError("BDS did not reach Server started")
@@ -275,15 +333,33 @@ class World:
                 print("stopped", self.process.pid, self.process.returncode, flush=True)
 
     def check_listeners(self):
-        query = ("Get-NetTCPConnection -State Listen" if self.transport == Transport.NETHERNET
-                 else "Get-NetUDPEndpoint")
+        endpoints = self.endpoints("Get-NetUDPEndpoint" if self.transport == Transport.RAKNET
+                                   else "Get-NetTCPConnection -State Listen")
+        if self.transport == Transport.DUAL:
+            verify_signaling(endpoints, self.port, self.join_port)
+            udp = self.endpoints("Get-NetUDPEndpoint")
+            port = self.join_port or self.port
+            selected = [row["LocalAddress"] for row in udp if row["LocalPort"] == port]
+            if selected != ["127.0.0.1"] or f"status=loopback_bound port={port} " not in self.server_log():
+                raise RuntimeError("expected a loopback-only managed UDP listener on the join port")
+            advertised = 2193 if self.target.protocol == 2225 else self.target.protocol
+            packet = read_announcement(port)
+            status = managed_announcement(packet, advertised, port)
+            with (self.output / "announcement.bin").open("xb") as stream:
+                stream.write(packet)
+            write_json(self.output / "listeners.json", {"tcp": endpoints, "udp": udp, "status": status})
+            return
+        self.check_primary(endpoints)
+
+    def endpoints(self, query):
         command = (f"$ErrorActionPreference='Stop'; {query} -OwningProcess {self.process.pid} | "
                    "Select-Object LocalAddress,LocalPort | ConvertTo-Json -Compress")
         output = sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
                                  creationflags=sp.CREATE_NO_WINDOW)
         endpoints = json.loads(output)
-        if not isinstance(endpoints, list):
-            endpoints = [endpoints]
+        return endpoints if isinstance(endpoints, list) else [endpoints]
+
+    def check_primary(self, endpoints):
         if self.transport == Transport.NETHERNET:
             verify_signaling(endpoints, self.port, self.join_port)
             if self.join_port and f"MagicStar NetherNet join discovery port={self.join_port}" not in self.server_log():
@@ -310,12 +386,17 @@ class World:
             raise ValueError("this NetherNet lab uses the 2259 probe only")
         if protocol not in CLIENTS or mode not in {"move", "play", "return", "soak", "world", "pair"}:
             raise ValueError("unknown protocol or scenario")
-        executable = self.probes / f"{protocol}.exe"
+        probes = self.nethernet_probes if self.transport == Transport.DUAL and protocol == 2259 else self.probes
+        executable = probes / f"{protocol}.exe"
         expected = json.loads(executable.with_suffix(".sha256.json").read_bytes())
         if digest(executable) != expected[executable.name]:
             raise ValueError("probe digest mismatch")
         folder.mkdir()
+        transport = self.transport
+        if transport == Transport.DUAL:
+            transport = Transport.NETHERNET if protocol == 2259 else Transport.RAKNET
         write_json(folder / "case.json", dict(protocol=protocol, mode=mode, seconds=seconds, started=now(),
+                   transport=transport.value, port=self.join_port or self.port, server_pid=self.process.pid,
                    server_offset=self.log.stat().st_size, client=expected))
         with (folder / "events.log").open("xb") as stream:
             return sp.Popen([sys.executable, "-B", str(LIMITER), str(executable), str(folder / "wire"),
@@ -332,7 +413,7 @@ class World:
         print(folder.name, "spawn" if "spawn " in events else "no-spawn",
               "move" if "leather_returned" in events else "-", "trade" if "trade_applied" in events else "-",
               "reopen" if "reopen_confirmed" in events else "-", "craft" if "craft_applied" in events else "-",
-              events.splitlines()[-1][:150] if events else "no-events", flush=True)
+              events.splitlines()[-1].split(" ", 1)[0] if events else "no-events", flush=True)
 
     def world_interactions(self, process, folder: Path, name: str):
         def await_event(event, seconds):
@@ -478,6 +559,38 @@ class World:
                 process.wait(timeout=seconds + 35)
             self.finish(process, folder)
 
+    def survivor(self, label: str, returning: int):
+        if self.transport != Transport.DUAL or returning not in (712, 2259):
+            raise ValueError("survivor needs a dual world and either 712 or 2259")
+        staying = 2259 if returning == 712 else 712
+        anchor = self.output / f"{label}-p{staying}-soak"
+        keeper = self.client(anchor, staying, "soak", 55)
+        try:
+            deadline = time.monotonic() + 28
+            while b"spawn " not in (anchor / "events.log").read_bytes():
+                if keeper.poll() is not None or time.monotonic() >= deadline:
+                    raise ValueError("surviving client did not spawn")
+                time.sleep(.2)
+            for attempt in (1, 2):
+                if keeper.poll() is not None or not self.running():
+                    raise ValueError("surviving connection closed before rejoin")
+                visitor = self.output / f"{label}-{attempt}-p{returning}-soak"
+                process = self.client(visitor, returning, "soak", 7)
+                try:
+                    deadline = time.monotonic() + 28
+                    while process.poll() is None and time.monotonic() < deadline:
+                        if b"spawn " in (visitor / "events.log").read_bytes():
+                            self.command("list")
+                            break
+                        time.sleep(.15)
+                finally:
+                    self.finish(process, visitor)
+                self.command("list")
+                if attempt == 1:
+                    time.sleep(IDENTITY_REUSE_DELAY)
+        finally:
+            self.finish(keeper, anchor)
+
     def showcase(self, label: str, profession: str):
         if profession not in {"leatherworker", "farmer"}:
             raise ValueError("unknown profession")
@@ -526,6 +639,8 @@ class World:
                             raise ValueError("ticks needs one non-native client")
                         for v in pair:
                             tick_trial(self, f"{label}-{round_id}", v, properties(self.root))
+                elif action == "survivor" and len(args) == 1:
+                    self.survivor(label, int(args[0]))
                 elif action == "soak" and len(args) == 3:
                     self.soak(label, list(map(int, args[:2])), int(args[2]))
                 elif action == "pair":
@@ -544,7 +659,7 @@ class World:
                                 break
                             self.run_case(label, version, mode)
                 else:
-                    raise ValueError("expected play, move, return, matrix, world, pair, soak, ticks, showcase or stop")
+                    raise ValueError("expected play, move, return, matrix, world, pair, survivor, soak, ticks, showcase or stop")
                 print("batch_finished", label, flush=True)
             except (IndexError, ValueError, OSError) as error:
                 print("case_error", error, flush=True)
@@ -559,10 +674,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--access", choices=[mode.value for mode in Access], default=Access.PROBES.value)
     parser.add_argument("--transport", choices=[t.value for t in Transport], default=Transport.RAKNET.value)
+    parser.add_argument("--nethernet-probes", type=Path, help="separate 2259 NetherNet probe for dual runs")
     args = parser.parse_args()
     with lease():
         world = World(profiles[args.target], args.server, args.probes, args.output, Access(args.access),
-                      Transport(args.transport))
+                      Transport(args.transport), nethernet_probes=args.nethernet_probes)
         with world.serve():
             world.interact()
 

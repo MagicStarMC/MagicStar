@@ -1,10 +1,41 @@
 # 构建与维护
 
+[下载安装包](../README.md#安装)即可使用插件。下面的命令面向从源码生成发布包的维护者。
+
 ## Windows x64 Release
 
-构建 1.0.0-pre.1 多后端预发布版请按[目标清单与安装说明](multi-backend.md)选择五个精确的 SDK、BDS 与运行数据组合。每个目标都有独立构建目录和候选包。所有 xmake 构建串行执行，单次最多使用四个任务。
+[目标清单](../config/backends/targets.json)和[版本对照](multi-backend.md#版本对照)固定五组独立的加载器、BDS、运行数据与安装目录。使用 Windows x64、xmake 3.0 以上、LLVM、Visual Studio C++ 工具、Windows SDK、Python 3.11 以上、Go、Zig 和 Git。所有 xmake 构建串行运行，单次不超过四个任务。每条命令出错时先停止，修复原因后再继续。
 
-发布包从隔离工程生成，包含配套的 `LegacyLogin.dll` 和 `backend.json`。请用[多后端校验命令](multi-backend.md#核验下载)检查下载文件。下面的根目录工程与旧打包器只用于回归对照，不生成五后端预发布包。历史版本见[后端记录](backend-candidates.md)。
+### 生成发布包
+
+在无空格的 ASCII 路径中操作。为目标准备匹配的 SDK、LeviBuildScript 和 prelink。离线环境可给 `build_backend.py` 传入 `--offline --repo <本地仓库>` 并设置对应的 xmake 包目录和 PATH。历史 SDK 在全新机器上的可获取性未逐一验证。
+
+一次生成五个后端共用的协议表。已有带历史记录的 CloudburstMC/Data 时跳过克隆，直接传入仓库路径。输出必须是新目录。
+
+```powershell
+git clone --mirror https://github.com/CloudburstMC/Data.git ./lab/CloudburstData.git
+python -B tools/protocol_codegen/runtime_data.py ./lab/CloudburstData.git build/runtime-data
+```
+
+生成器核对六个固定提交及其输入摘要。输出的 98 项方块定义共 72,860 字节，早期物品组件共 180,529 字节。工具和运行时分别核对完整摘要。生成过程不需要访问玩家流量或存档。
+
+以 26.40.6 为例，目标 2632、2640、2651、2660 使用同一份经过测试的传输库和头文件。生成传输库的命令还使用 26.60 SDK 做独立链接检查。执行时需要在 PATH 中提供 `llvm-readobj`、`llvm-dlltool` 和 `clang-cl`。重复构建请选择新的输出目录。
+
+```powershell
+python -B tools/check_managed_raknet.py --output build/msrak-1
+python -B tools/build_backend.py 2640 -j 2 --transport build/msrak-1
+./tools/legacy_login/build.ps1 -HostBuild build/hosts/2640
+python -B tools/package_backend.py 2640 build/MagicStar-LL-26.40.6-windows-x64.zip --transport build/msrak-1 --server ./lab/2640
+python -B tools/package_backend.py 2640 build/MagicStar-LL-26.40.6-windows-x64.zip --verify --server ./lab/2640
+```
+
+26.20.7 使用目标 2620，编译和打包时省去 `--transport`。其他目标分别在 `build/hosts/<目标>` 下生成清单、DLL、头文件与 xmake 配置。登录组件可通过 `--login` 指向同一份测试通过的 `LegacyLogin.dll`。不要把服务器工作目录直接压缩发布。
+
+检查内容包括 BDS 原始文件与备份的摘要、加载器版本、包内文件白名单、清单、PE 架构与导出、运行数据摘要以及 `msrak.dll` 和编译头文件的配对标记。离线生成的测试库不含完整测试标记，不能用于发布。探针专用工程使用不同目录和版本，正式打包器会拒绝带探针标记的插件。
+
+### 根目录对照构建
+
+根目录工程保留用于 26.60 的历史对照。打包五个后端时使用上面的独立构建命令。下方对照构建没有启用独立工程的共享世界宏。
 
 需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
@@ -20,7 +51,7 @@ xmake build -j 4 MagicStar
 if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
-以上命令在本分支构建 `1.0.0-pre.1`。单入口构建的清单版本为 `1.0.0-dev.single`。要复现正式版，请使用 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2)。打包工具从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，并检查 DLL 配对摘要、架构和导出表。
+根目录对照构建的单入口清单版本为 `1.0.0-dev.single`。复现历史版本可从 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2) 开始。
 
 ### 1.20 回环实验
 
@@ -59,7 +90,7 @@ python tools/check_release_zip.py MagicStar-server-windows-x64.zip --dll bin/Mag
 
 ### 安装自检
 
-如果插件没加载，或者启动时提示 BDS 版本不对，先从源码目录运行：
+多后端包请按[安装排障](multi-backend.md#连接排障)核对日志，或使用本页的 `package_backend.py --verify --server` 命令。仅针对根目录 26.60 对照工程，可额外运行下方工具。
 
 ```powershell
 python tools/check_server_setup.py "你的 BDS 目录"

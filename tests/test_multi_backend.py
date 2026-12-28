@@ -39,9 +39,10 @@ class BackendBuild(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     hosts.build(target, project, jobs=n)
             with self.assertRaises(ValueError):
-                hosts.build(target, project, transport=self.root)
+                hosts.build(self.targets["2620"], project, transport=self.root)
             run.assert_not_called()
-            hosts.build(target, project, jobs=2)
+            hosts.build(target, project, transport=self.root, jobs=2)
+            self.assertIn("--managed_raknet_lab=" + self.root.resolve().as_posix(), run.call_args_list[0].args[0])
             self.assertEqual(len(run.call_args_list), 2)
             for call in run.call_args_list:
                 self.assertEqual(call.args[0][2:4], ["-P", "."])

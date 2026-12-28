@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 336" width="1200" height="336" role="img" aria-labelledby="title desc">
-  <title id="title">MagicStar 1.0 · Pre-release 01</title>
+  <title id="title">MagicStar 1.0.0 · Stable</title>
   <desc id="desc">一颗金色像素星连接草原、冰川、赤岩、森林和紫晶五座岛，象征五个 LeviLamina 后端共享一个转换核心。</desc>
   <defs>
     <linearGradient id="night" x2="1" y2=".35">
@@ -62,7 +62,7 @@
   </g>
   <g font-family="Consolas, 'Courier New', monospace" font-weight="bold">
     <path fill="#f8d15a" d="M74 74h6v6h6v6h-6v6h-6v-6h-6v-6h6Z"/>
-    <text fill="#ffdd8c" x="102" y="91" font-size="22" letter-spacing="3.2">1.0.0  /  PRE-RELEASE 01</text>
+    <text fill="#ffdd8c" x="102" y="91" font-size="22" letter-spacing="3.2">1.0.0  /  STABLE</text>
     <use xlink:href="#letters" transform="translate(68 137) scale(11)" fill="#0c5352"/>
     <use xlink:href="#letters" transform="translate(68 129) scale(11)" fill="#e6fff7"/>
     <g clip-path="url(#accent)">

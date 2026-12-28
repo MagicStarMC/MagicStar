@@ -18,6 +18,15 @@ import (
 
 var sample = Status{Name: "MS Lab", Protocol: 2168, Version: "1.26.40", Level: "flat", Players: 0, MaxPlayers: 8}
 
+func TestMissingBindStaysLocal(t *testing.T) {
+	for _, raw := range []string{"transport=nethernet\n", "server-ip=\nonline-mode=true\n"} {
+		p, err := ReadProperties([]byte(raw))
+		if err != nil || p.IP != "127.0.0.1" {
+			t.Fatal(p, err)
+		}
+	}
+}
+
 func TestPropertiesAndOptIn(t *testing.T) {
 	raw := "# local\r\ntransport=nethernet\r\nserver-ip=127.0.0.1\r\nserver-port=50840\r\nserver-portv6=50841\r\nonline-mode=false"
 	p, err := ReadProperties([]byte(raw))
@@ -46,7 +55,7 @@ func TestPropertiesAndOptIn(t *testing.T) {
 	for _, tc := range []struct {
 		v    int
 		port uint16
-	}{{975, 50940}, {2225, 50940}, {2168, p.Port}, {2168, 80}} {
+	}{{975, 50940}, {2225, 50940}, {2168, p.Port}, {2168, p.PortV6}, {2168, 80}} {
 		if _, err = Open(p, tc.v, tc.port, 0); err == nil {
 			t.Fatal(tc)
 		}
@@ -128,6 +137,25 @@ func TestOnlyEmptyMatchingNativePong(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOccupiedJoinPortDoesNotTakeOwnership(t *testing.T) {
+	existing, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer existing.Close()
+	port := existing.Addr().(*net.TCPAddr).AddrPort().Port()
+	p := Properties{IP: "127.0.0.1", Transport: "nethernet", Port: 19132, PortV6: 19133, Online: true}
+	if service, err := Open(p, 2168, port, 0); err == nil {
+		service.Close()
+		t.Fatal("accepted an occupied TCP join port")
+	}
+	conn, err := net.DialTimeout("tcp4", existing.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal("failed discovery disturbed the previous listener", err)
+	}
+	conn.Close()
 }
 
 func TestJoinCompatibility(t *testing.T) {

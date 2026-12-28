@@ -73,9 +73,23 @@ func isExperimental120(protocol uint16) bool {
 	return slices.Contains(experimental120[:], protocol)
 }
 
+func advertisedVersion(protocol uint16) string {
+	switch protocol {
+	case 1001:
+		return "1.26.32"
+	case 2168:
+		return "1.26.40"
+	case 2193:
+		return "1.26.50"
+	case 2225:
+		return "1.26.60"
+	}
+	return ""
+}
+
 func validProtocols(advertised uint16, protocols []uint16) bool {
-	if (advertised != 2193 && advertised != 2225) || len(protocols) > maxListenerProtocols ||
-		!slices.Contains(protocols, 2225) || !slices.Contains(protocols, advertised) {
+	if advertisedVersion(advertised) == "" || len(protocols) > maxListenerProtocols ||
+		!slices.Contains(protocols, advertised) {
 		return false
 	}
 	for i, protocol := range protocols {
@@ -156,10 +170,7 @@ func (e *endpoint) setOnline(owner uint64, online int) {
 }
 
 func (e *endpoint) publishStatusLocked(next serverStatus) {
-	version := "1.26.60"
-	if e.advertised == 2193 {
-		version = "1.26.50"
-	}
+	version := advertisedVersion(e.advertised)
 	l := e.listener
 	bound := l.Addr().(*net.UDPAddr).Port
 	// The field after the mode is the discovery flag, not a numeric game type.

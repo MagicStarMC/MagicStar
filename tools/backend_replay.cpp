@@ -143,7 +143,12 @@ int main(int argc, char** argv) try {
     if (!Route{host, 712}.known()) throw std::runtime_error("unknown host protocol");
     const fs::path source(argv[2]);
     const fs::path input(argv[3]);
-    auto definitions = magicstar::native::loadDefinitions(argv[4]);
+    const fs::path blocks(argv[4]);
+    const auto tables = blocks.parent_path();
+    if (blocks.filename() != "start-game.definitions" || !fs::is_regular_file(blocks) ||
+        !fs::is_regular_file(tables / "legacy-item-components.bin"))
+        throw std::runtime_error("expected start-game.definitions and legacy-item-components.bin together");
+    auto definitions = magicstar::native::loadDefinitions(tables, tables);
     if (!definitions || definitions->items.empty())
         throw std::runtime_error("expected pinned definitions and legacy-item-components.bin in the same directory");
     auto cache = std::make_shared<magicstar::TranslationCache>(24U * 1024U * 1024U);

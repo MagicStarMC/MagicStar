@@ -252,9 +252,11 @@ public:
         }
         auto config = std::make_shared<HostSettings>();
         config->policy = options.compatibility;
+#if !MAGICSTAR_MANAGED_RAKNET_LAB
         if (options.dualTransportRequested)
             logger.warn("MagicStar managed dual transport is unavailable on this loader");
-        config->definitions = native::loadDefinitions(mod.getConfigDir() / "start-game.definitions");
+#endif
+        config->definitions = native::loadDefinitions(mod.getConfigDir(), mod.getModDir());
         if (!config->definitions) {
             logger.error("MagicStar missing or mismatched vanilla world or item definitions");
             return false;
@@ -274,11 +276,9 @@ public:
             return false;
         }
 #ifdef MAGICSTAR_LEGACY_DISCOVERY
-        const auto joinPort = config->policy.allows(2259, backend::kProtocol) ? options.netherNetJoinPort : 0;
-        if (!startDiscovery(mod, joinPort)) {
-            logger.error("MagicStar server discovery could not start, check the companion DLL and BDS ports");
-            return false;
-        }
+        if (!startDiscovery(mod, options))
+            logger.warn("MagicStar discovery unavailable, check LegacyLogin.dll and the configured TCP port. "
+                        "The primary BDS transport is unchanged.");
 #endif
         settings.store(std::move(config));
         if (native::localWorldOnly()) logger.info("MagicStar local lab admission enabled");

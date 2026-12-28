@@ -4,8 +4,9 @@ MagicStar 的文档按使用场景分组。先看目标，再看对应的验证�
 
 ## 使用者
 
-- [1.0 里程碑](releases/1.0.0-pre.1.md) 查看重构范围、五个目标和已知限制。
-- [安装包与兼容范围](../README.md#安装) 按服务器的加载器版本选择 ZIP，先[准备本地数据](multi-backend.md#准备本地数据)。
+- [下载安装包](../README.md#安装) 按加载器版本选择一个 ZIP，解压到对应目录即可。
+- [给新旧客户端共用一个地址](multi-backend.md#开启双入口) 查看本机端口、网卡选择和升级方法。
+- [1.0 正式版实测](releases/1.0.0.md) 查看双入口与单入口的验证范围和限制。
 - [连接排障](#连接排障) 根据日志定位加入失败的阶段。
 - [26.65 与 26.70 兼容说明](p2259-compatibility.md) 了解原生协议和 26.70 入口条件。
 - [1.20 实验记录](bedrock-1.20.80-lab.md) 了解 1.20.40 至 1.20.80 的回环实验边界。
@@ -13,7 +14,7 @@ MagicStar 的文档按使用场景分组。先看目标，再看对应的验证�
 
 ## 开发者
 
-- [多后端预发布版](multi-backend.md) 选择五个精确的 SDK、BDS 与运行数据组合，查看[120 组合证据](evidence/multi-backend/README.md)。
+- [多后端版本对照](multi-backend.md#版本对照) 列出五个加载器、BDS 与运行数据组合。另见[重构里程碑](releases/1.0.0-pre.1.md)和[历史 120 组合证据](evidence/multi-backend/README.md)。
 - [构建与维护](build.md) 配置 SDK、构建插件、生成传输库并运行离线测试。
 - [开发交接流程](agent-workflow.md) 接手工作树、记录证据和区分实验包与正式包。
 - [托管 RakNet 实验](managed-raknet-lab.md) 了解双入口实验的隔离要求。

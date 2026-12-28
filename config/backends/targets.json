@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-pre.1",
+  "version": "1.0.0",
   "targets": {
     "2620": {"loader": "26.20.7", "runtime": "26.20.5-server.7", "image": "config/backends/2620-image.json", "install": "plugins"},
     "2632": {"loader": "26.32.0", "runtime": "26.32.2-server.4", "image": "config/backends/2632-image.json", "install": "plugins"},

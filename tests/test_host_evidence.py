@@ -18,7 +18,8 @@ from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, actor_paddin
                     check_preflight, outcome, overview, reader_index, registry_publication, retail_observation,
                     route_summary, same_candidate, targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
-from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
+from run_world import (Access, OFFLINE_MAGIC, checked_port, managed_announcement, network_settings,
+                       pong_receipt, verify_signaling, World)
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
@@ -708,6 +709,28 @@ level-name=mslab-pinned
             path.write_text(settings)
             with self.assertRaises(ValueError):
                 checked_port(self.root)
+
+    def test_dual_world_requires_two_slots_and_separate_local_webrtc_port(self):
+        props = network_settings(Access.PROBES, Transport.DUAL, 50832)
+        self.assertEqual(props["transport"], "nethernet")
+        self.assertEqual(props["server-udp-ports"], "127.0.0.1:50842:50842")
+        self.assertEqual(props["max-players"], "2")
+        self.assertEqual(props["allow-list"], "false")
+        self.assertEqual(network_settings(Access.ONLINE, Transport.DUAL, 50832)["allow-list"], "true")
+        with self.assertRaises(ValueError):
+            network_settings(Access.PROBES, Transport.DUAL, 65530)
+        with self.assertRaisesRegex(ValueError, "one transport"):
+            render(712, self.root, Transport.DUAL)
+
+    def test_dual_world_needs_a_named_pong_on_the_client_port(self):
+        header = b"\x1c" + bytes(8) + (1234).to_bytes(8, "big") + OFFLINE_MAGIC
+        body = b"MCPE;MS;1001;1.26.32;0;2;1234;flat;Survival;1;50834;50834;"
+        packet = lambda b: header + len(b).to_bytes(2, "big") + b
+        self.assertEqual(managed_announcement(packet(body), 1001, 50834)["port"], 50834)
+        for bad in (b"", body.replace(b"MS", b""), body.replace(b"50834", b"50832"),
+                    body.replace(b"1234", b"2345"), body.replace(b"1001", b"2225")):
+            with self.assertRaises(ValueError):
+                managed_announcement(packet(bad), 1001, 50834)
 
     def test_supplemental_raknet_text_needs_network_byte_count_and_matching_server(self):
         header = b"\x1c" + bytes(8) + (1234).to_bytes(8, "big") + OFFLINE_MAGIC

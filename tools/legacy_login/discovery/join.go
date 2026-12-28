@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -50,7 +51,9 @@ func listen(ip netip.Addr, port, upstream uint16, identity *operatorIdentity) (*
 		slots:     make(chan struct{}, 32),
 		identity:  identity,
 	}
-	if identity != nil {
+	// All supported Windows hosts must own the upstream connection,
+	// including those that already provide their own operator identity.
+	if runtime.GOOS == "windows" || identity != nil {
 		j.transport.DialContext = dialOwnBDS
 	}
 	j.server = &http.Server{

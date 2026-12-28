@@ -22,9 +22,15 @@ int main(int argc, char** argv) {
     require(std::filesystem::create_directory(root), "refusing to overwrite an existing directory");
     Log log;
     const auto defaults = root / "default.json";
-    require(!loadRuntimeConfig(defaults, log).dualTransportRequested && log.warnings == 0, "defaults");
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    constexpr bool autoEnable = true;
+#else
+    constexpr bool autoEnable = false;
+#endif
+    require(loadRuntimeConfig(defaults, log).dualTransportRequested == autoEnable && log.warnings == 0, "defaults");
     const auto saved = nlohmann::json::parse(std::ifstream(defaults));
-    require(saved.at("dualTransport").at("enabled") == false, "generated default must be disabled");
+    require(saved.at("dualTransport").at("enabled") == autoEnable, "generated default must match this build");
+    require(loadRuntimeConfig(defaults, log).dualTransportRequested == autoEnable, "reload first-run settings");
 
     const auto check = [&](std::string_view name, std::string_view field, bool requested, int warnings) {
         const auto path = root / name;

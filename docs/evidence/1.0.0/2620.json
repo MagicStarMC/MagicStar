@@ -1,0 +1,391 @@
+{
+  "archive": "700a6f29a7fd2dba691f6399a42dd9e7c69b26a6cc3b42ce9ca43f03a943f306",
+  "changed_members": [
+    "MagicStar/THIRD_PARTY_NOTICES.md",
+    "MagicStar/backend.json"
+  ],
+  "measured_archive": "ad8704e567e0a1a641b6ad7df1fd7f649173ca48535e39769229194ab285034a",
+  "mixed": null,
+  "release_start": {
+    "access": "online",
+    "clean_exit": true,
+    "discovery": {
+      "udp": {
+        "bytes": 154,
+        "sha256": "a877abdfe31238a92f44de164634e957372f1894ab568c0d788ee4f6a68c7439"
+      }
+    },
+    "ended": "2026-12-28T13:51:48.571101+00:00",
+    "first_start": true,
+    "listeners_sha256": "307816d88883af71e7554216ae986d32e6e08d899c057d8d7bd805ba186fc3b0",
+    "log_sha256": "7504511d7290022efaf432515bc539b17ac002e902c9a639b84867795992e140",
+    "port": 50820,
+    "primary_port": 50820,
+    "runtime": {
+      "MagicStar/LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "MagicStar/MagicStar.dll": "1104aa7b6664271d8189c318e703c821e734a588bc329b89d78ec1f69f97ebac",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/msrak.dll": null
+    },
+    "started": "2026-12-28T13:51:26.461717+00:00",
+    "topology": "raknet"
+  },
+  "replay": {
+    "1001": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 48,
+        "prefix": 6,
+        "project": 12
+      },
+      "errors": [],
+      "ledger": "79c82ffca533e05a468dd95f6ba41a757d38f46a6e95dfce1fbea56dcd7db406",
+      "packets": 76,
+      "status": "passed"
+    },
+    "2168": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 43,
+        "prefix": 6,
+        "project": 17
+      },
+      "errors": [],
+      "ledger": "267d87ef3cb7fd17e30b9eed5b2d395563b8e54df9d8066a9fffec38be919ba8",
+      "packets": 76,
+      "status": "passed"
+    },
+    "2193": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 41,
+        "prefix": 6,
+        "project": 19
+      },
+      "errors": [],
+      "ledger": "4e39b40d4f8649fe55367a18fd1ad4a32abea4e0b047591493064e30783cc60b",
+      "packets": 76,
+      "status": "passed"
+    },
+    "2225": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 40,
+        "prefix": 6,
+        "project": 20
+      },
+      "errors": [],
+      "ledger": "6143669576db58a62af3e4dc28370c3eac3e1b6ed3a3cab17857953746c2bb8f",
+      "packets": 76,
+      "status": "passed"
+    },
+    "2259": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 39,
+        "prefix": 6,
+        "project": 21
+      },
+      "errors": [],
+      "ledger": "c136cff96749a2f14220d14dfbb8dd77064666c9d9199b034e0bf1d6dd4bd26c",
+      "packets": 76,
+      "status": "passed"
+    },
+    "685": {
+      "actions": {
+        "match": 3,
+        "omit": 14,
+        "pass": 20,
+        "prefix": 8,
+        "project": 33
+      },
+      "errors": [],
+      "ledger": "58994e69ec218a8c9ab1f2819c9ec7b2a9f4241a6e2d74018cc2423331731b11",
+      "packets": 78,
+      "status": "passed"
+    },
+    "686": {
+      "actions": {
+        "match": 3,
+        "omit": 14,
+        "pass": 21,
+        "prefix": 8,
+        "project": 32
+      },
+      "errors": [],
+      "ledger": "426b30d398a0d62bdef755e79c9b5746cb6566db004bb02a2aeab694becb7de7",
+      "packets": 78,
+      "status": "passed"
+    },
+    "712": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 22,
+        "prefix": 8,
+        "project": 33
+      },
+      "errors": [],
+      "ledger": "dd7a1fbeb52ae61ca3a7d8bcf3de497ea2a64c2466a4970fbc79bd0ae28798b4",
+      "packets": 78,
+      "status": "passed"
+    },
+    "729": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 23,
+        "prefix": 8,
+        "project": 32
+      },
+      "errors": [],
+      "ledger": "57d54e1bffa249ffdde5e3f64aa65371f8f4c01b3e57c66cc0787433eaa7bd1f",
+      "packets": 78,
+      "status": "passed"
+    },
+    "748": {
+      "actions": {
+        "match": 3,
+        "omit": 12,
+        "pass": 23,
+        "prefix": 8,
+        "project": 32
+      },
+      "errors": [],
+      "ledger": "f028f509362816d359e766c3928236644269375bf23f8b167237c2a8dad510d2",
+      "packets": 78,
+      "status": "passed"
+    },
+    "766": {
+      "actions": {
+        "match": 4,
+        "omit": 12,
+        "pass": 24,
+        "prefix": 8,
+        "project": 30
+      },
+      "errors": [],
+      "ledger": "39090890ba54afea76cb3d926100d54b6629676a7b2834dfbc0052c058ef6fe7",
+      "packets": 78,
+      "status": "passed"
+    },
+    "776": {
+      "actions": {
+        "match": 4,
+        "omit": 10,
+        "pass": 28,
+        "prefix": 6,
+        "project": 28
+      },
+      "errors": [],
+      "ledger": "bf55c9d4ed87996bc210f4828be23ad5aa83760da2f9e214990ae995cb89fe5a",
+      "packets": 76,
+      "status": "passed"
+    },
+    "786": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 29,
+        "prefix": 6,
+        "project": 28
+      },
+      "errors": [],
+      "ledger": "544eb4ebefac5bb70310ec5a6e93ec2ecdfa64f7b8d6421d9a9008af684ba6ee",
+      "packets": 76,
+      "status": "passed"
+    },
+    "800": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 29,
+        "prefix": 6,
+        "project": 28
+      },
+      "errors": [],
+      "ledger": "38fa5fb6eb1080ed4805e4876955accb4cfee18785711344fe8b98aacf018b97",
+      "packets": 76,
+      "status": "passed"
+    },
+    "818": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 31,
+        "prefix": 6,
+        "project": 26
+      },
+      "errors": [],
+      "ledger": "dbf7c6e5c8f8b2cb5f08d9ee2cb1c4e8238a339da4bdc7e268a1b13f5560f075",
+      "packets": 76,
+      "status": "passed"
+    },
+    "819": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 31,
+        "prefix": 6,
+        "project": 26
+      },
+      "errors": [],
+      "ledger": "25cd4b781c1bb2c1e610692420e554487fb9e5b6ee3f0b38ad5364d7e0990ead",
+      "packets": 76,
+      "status": "passed"
+    },
+    "827": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 32,
+        "prefix": 6,
+        "project": 25
+      },
+      "errors": [],
+      "ledger": "74769b80f0163e83ba4d7cf4805e46acef019485d978321ad40a29b1516500c7",
+      "packets": 76,
+      "status": "passed"
+    },
+    "844": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 34,
+        "prefix": 6,
+        "project": 23
+      },
+      "errors": [],
+      "ledger": "4dda43d5ba91a070bb13eeb3d48f3421deaa378cd8c4b01bfed0197fdc6d7f39",
+      "packets": 76,
+      "status": "passed"
+    },
+    "859": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 34,
+        "prefix": 6,
+        "project": 23
+      },
+      "errors": [],
+      "ledger": "f832d763a310fe89f387f3690b86a052365b867982c4546fcbea8a6ff6601931",
+      "packets": 76,
+      "status": "passed"
+    },
+    "860": {
+      "actions": {
+        "match": 4,
+        "omit": 9,
+        "pass": 34,
+        "prefix": 6,
+        "project": 23
+      },
+      "errors": [],
+      "ledger": "f832d763a310fe89f387f3690b86a052365b867982c4546fcbea8a6ff6601931",
+      "packets": 76,
+      "status": "passed"
+    },
+    "898": {
+      "actions": {
+        "match": 4,
+        "omit": 8,
+        "pass": 40,
+        "prefix": 6,
+        "project": 18
+      },
+      "errors": [],
+      "ledger": "cf43adc20857a8155412ec8d3cb53bc38a64446dc81379d226d77bbcbc62a96a",
+      "packets": 76,
+      "status": "passed"
+    },
+    "924": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 43,
+        "prefix": 6,
+        "project": 17
+      },
+      "errors": [],
+      "ledger": "1e76ba977dc896ace6870a762c881ad92fec650633cd9c04bec4aa629e8f0ca9",
+      "packets": 76,
+      "status": "passed"
+    },
+    "944": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 46,
+        "prefix": 6,
+        "project": 14
+      },
+      "errors": [],
+      "ledger": "44c2710a6bd84efb5f61d3f6a3d58aefb49e3c1a81d73000371589812016b2d0",
+      "packets": 76,
+      "status": "passed"
+    },
+    "975": {
+      "actions": {
+        "match": 4,
+        "omit": 6,
+        "pass": 53,
+        "prefix": 6,
+        "project": 7
+      },
+      "errors": [],
+      "ledger": "715d5c0711b4ef5c4a0925ccc17bacd839bb394bf767e5ca1fb3d976d9daa218",
+      "packets": 76,
+      "status": "passed"
+    }
+  },
+  "replay_binary": "11e55fb26844f1b635b1d8645d10f9b551ae5925aa33666ca0a0a6a977e055a9",
+  "retail": {
+    "access": "online",
+    "clean_exit": true,
+    "ended": "2026-12-28T13:06:37.568210+00:00",
+    "first_start": true,
+    "listeners_sha256": "033e037ecd1f35ddc6c72196ce8ed19edbbc0411b89723cd746d1991daee6ca2",
+    "log_sha256": "c13a9655b9dc9d90ddb463dc9fb202c3f1bda5cfcde611f237877f920c417809",
+    "port": 50820,
+    "primary_port": 50820,
+    "runtime": {
+      "MagicStar/LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "MagicStar/MagicStar.dll": "1104aa7b6664271d8189c318e703c821e734a588bc329b89d78ec1f69f97ebac",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/msrak.dll": null
+    },
+    "same_account": true,
+    "simultaneous": false,
+    "spawns": [
+      712,
+      712
+    ],
+    "started": "2026-12-28T13:03:45.909420+00:00",
+    "topology": "raknet"
+  },
+  "screens": {
+    "712": {
+      "before": "2f88e99d8f83712d9ad4b731d05d217457840fe6d8621902e8cc1e9b89c4b971",
+      "rejoin": "d56d57144be8918e2eaced17e9a4a2bb492aabe49e2cefa3ad5b6bbfb1901d3b",
+      "trade": "f0f6d03e77d07fc06a62519ec23047f9f78229f778518d2815743c0e83bec2a9"
+    }
+  },
+  "target": {
+    "image": "1.26.20.5",
+    "install": "plugins",
+    "loader": "26.20.7",
+    "name": "2620",
+    "protocol": 975,
+    "runtime": "26.20.5-server.7",
+    "sha256": "6E87A27FFB89EA178F257C39D0718A763930366DF991DFE0A6561C19109FF7A8",
+    "version": "1.0.0"
+  }
+}

@@ -1,6 +1,37 @@
-# MagicStar 1.0 预发布版 · 五个 LeviLamina 后端
+# MagicStar 1.0 安装与连接
 
-本分支为 Windows x64 构建独立插件。先匹配下表，再看[按协议列出的验证结果](evidence/multi-backend/README.md)。当前包只供隔离测试。正式服请保留当前已验收的版本与世界备份。
+**首次安装只需要对应版本的一个 ZIP。** 如果你看到过提取 StartGame、克隆数据仓库的说明，那是 [1.0.0-pre.1 的旧流程](https://github.com/MagicStarMC/MagicStar/blob/v1.0.0-pre.1/docs/multi-backend.md)。从 [1.0.0 正式版](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0)起，两份协议表已经放进每个安装包。
+
+## 安装与回退
+
+1. 停服。备份世界、`server.properties` 和原有 `MagicStar` 目录。
+2. [按 LeviLamina 版本下载 ZIP](../README.md#安装)，把其中的 `MagicStar` 文件夹直接解压到下表所列的 `plugins` 或 `mods` 目录。升级时合并目录并一起更新同包文件，保留自己的 `config/`。
+3. 启动服务器。26.20 至 26.51 查找 `MagicStar host ready`，26.60 查找 `MagicStar enabled: canonical p2225`。先用熟悉的客户端进入世界。要同时接入新旧客户端，再看[双入口设置](#开启双入口)。
+
+以 26.40.6 为例，解压后检查下面的路径。若出现 `MagicStar/MagicStar/`，把内层文件夹放到 `plugins/` 下。
+
+```text
+plugins/
+└─ MagicStar/
+   ├─ MagicStar.dll
+   ├─ LegacyLogin.dll
+   ├─ msrak.dll
+   ├─ manifest.json
+   ├─ backend.json
+   ├─ data/
+   │  ├─ start-game.definitions
+   │  └─ legacy-item-components.bin
+   └─ config/                         首次启动时生成
+      └─ config.json
+```
+
+26.20 没有 `msrak.dll`。26.60 改放在 `mods/` 下。保留随包提供的许可与声明文件。ZIP 不包含服务器、加载器、世界或账号信息。
+
+**从预发布版升级**时，已有的 `config/config.json` 不会被重写。插件对两份数据分别优先检查 `config/` 中的旧文件，缺少时读取 `data/`。如果旧文件校验失败，先停服备份，再把出错文件移出插件目录，让插件使用随包版本。不要移走 26.32 的 `config/nethernet-operator.dpapi`。
+
+**回退**时停服，恢复同一后端的整套旧插件、配置及原有身份文件。若世界已发生异常写入，恢复相应世界备份。重启后检查进服、背包与交易余额。
+
+## 版本对照
 
 | 系列 | 目标 | LeviLamina | 官方 BDS | 服务端运行数据 | 协议 | 安装位置 |
 | --- | --- | --- | --- | --- | ---: | --- |
@@ -12,134 +43,95 @@
 
 26.32 和 26.51 分别用于验证 26.30 和 26.50 协议系列。二进制没有在字面版本 26.30.x 或 26.50.x 上验收。同一协议号不足以判断 DLL 可否互换。
 
-26.20、26.32、26.40 的签名镜像没有提供严格预检要求的版本资源。前两者另缺发布版协议元数据归档。原始摘要、签名、可核对的源码目录或历史归档各自记录，不据此解除发布限制。报告可在没有 BDS 和客户端的机器上复查。
+## 开启双入口
 
-```powershell
-python -B tools/host_lab/verify_report.py docs/evidence/multi-backend
+适用于 26.32.0、26.40.6、26.51.9 和 26.60.9。1.21.20 通过 RakNet 连接，26.70 通过 NetherNet 连接。两个入口都把玩家交给同一 BDS 进程，玩家权限、白名单和世界保存由 BDS 管理。
+
+以下是本机测试示例。先把玩家加入允许名单，再停服修改 `server.properties`。已有键要原位修改，不要在文件末尾重复添加。已有端口可以保留，确保 WebRTC 数据使用的 UDP 端口与 RakNet 分开。
+
+```properties
+online-mode=true
+allow-list=true
+transport=nethernet
+server-ip=127.0.0.1
+server-port=19132
+server-portv6=19133
+server-udp-ports=127.0.0.1:19142:19142
+enable-lan-visibility=false
 ```
 
-## 实机验证范围
+新安装包会自动生成启用双入口的配置。旧配置没有 `dualTransport` 或此前选择了关闭时，在 `MagicStar/config/config.json` 中加入或修改 `"dualTransport": {"enabled": true}`，其他配置保留。重启后两种客户端都填下表同一行的玩家地址。
 
-同一组客户端协议可能有多个补丁。下面只列本机实际打开游戏、启用在线认证、完成皮匠成交并重连核账的路径。两个版本使用各自的隔离世界，未在一台电脑上同时运行两个客户端。
+| 后端 | 示例玩家地址 | 端口如何选择 |
+| --- | --- | --- |
+| 26.32、26.40、26.51 | `127.0.0.1:19134` | 原生信令已占用 TCP 19132，插件为客户端共用 TCP 和 UDP 19134 |
+| 26.60 | `127.0.0.1:19132` | 原生信令用 TCP 19132，托管 RakNet 用 UDP 19132 |
+| 26.20 | `127.0.0.1:19132` | 请使用 `transport=raknet`。该 BDS 未提供可用的原生 NetherNet 监听，26.70 游戏客户端无法通过该入口加入 |
 
-| 服务端 | 1.21.20.3（712） | 1.26.70.3（2259） | 传输限制 |
-| --- | --- | --- | --- |
-| 26.20.7 | RakNet 直连 | 受阻 | 指定 NetherNet 后未检测到该 BDS 进程的 TCP 信令监听 |
-| 26.32.0 | RakNet 直连 | NetherNet 兼容端口 | 需要稳定的运营方身份，旧版公告缺失时在原端口补充 |
-| 26.40.6 | RakNet 直连 | NetherNet 兼容端口 | 原生列表响应为空或无法识别新版查询 |
-| 26.51.9 | RakNet 直连 | NetherNet 兼容端口 | 实机沿用原始 STUN 设置，探针另做回环对照 |
-| 26.60.9 | RakNet 直连 | 原生 NetherNet | 本轮 NetherNet 回环使用空 STUN 列表，测试后恢复 |
+26.32、26.40、26.51 的 `netherNetJoinPort` 为 0 时，双入口通常使用 `server-port + 2`，避开原生端口、IPv6 端口和越界值。以 **`dual_transport status=… port=…`** 为准。若需固定玩家端口，设为 1024 至 65535 内的空闲整数。例如希望玩家沿用 19132，可将 BDS 的 `server-port` 调到空闲的 19134，另设 `"netherNetJoinPort": 19132`。端口冲突时插件会给出提示，不会尝试占用其他服务的端口。
 
-26.70 来自本机的 LeviLauncher 实例。Windows 对该 EXE 的签名检查结果为 `HashMismatch`。报告保留其文件摘要、在线登录记录和界面核账结果，不据此认定 EXE 与微软分发文件相同。一次回环成功无法证明公网或 NAT 环境下可达。
+不需要双入口时，设 `dualTransport.enabled=false` 后重启。使用 RakNet 主入口时由 BDS 直接监听。旧三个后端仅使用 NetherNet 兼容信令时仍可显式设置 `netherNetJoinPort`，设为 0 则关闭兼容端口。
 
-本机没有安装 26.60 游戏客户端。26.60 进 26.20 的协议和玩法请查 [2225 探针记录](evidence/multi-backend/2620.json)。另两个已安装客户端 26.40.5 和 26.50.4 在选服前停在列表加载，26.40.5 的市场还出现过 `C-0010`。二者均没有向该测试服发起登录。微软列出的 [connect 深层链接](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/deep-links?view=minecraft-bedrock-experimental#connect)取决于游戏版本及系统注册。本机直接将链接传给单独的 26.40.5 EXE 只打开主菜单，不能当作可靠的直连方式。
+### 其他设备加入
 
-## 准备本地数据
+- `127.0.0.1` 只适合本机。26.32、26.40、26.51 可将 `server-ip` 改成服务器实际持有的 IPv4 地址，同时调整 `server-udp-ports`。不要使用通配地址、域名或网关的公网地址作为网卡绑定地址。
+- 26.60 沿用独立的 RakNet 绑定。要让其他设备访问，在**启动 BDS 的进程环境**中把 `MAGICSTAR_RAKNET_IPV4` 设成上述本机 IPv4 地址。启动后核对 `ipv4_bound` 日志。未配置时副入口默认只监听回环。
+- 玩家只填写一个地址和端口。网络侧要保证信令 TCP、RakNet UDP 和 WebRTC 数据路径均可达。托管 RakNet 最多同时接收两个连接，BDS 的 `max-players` 限制全世界。公网、NAT 和跨设备连接未在本轮验收。
 
-[v1.0.0-pre.1](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0-pre.1) 的五个 ZIP 使用同一组数据。它们须由服主在本地准备。若没有原生 StartGame 包体或此前提取的定义文件，**先保留现有服务器版本**。不要从不明来源下载其他服务器的配置、身份文件或抓包。
+### 26.70 客户端的 NetherNet 入口
 
-下载[此版源码](https://github.com/MagicStarMC/MagicStar/archive/refs/tags/v1.0.0-pre.1.zip)，用 Python 3.11 或更新版本在解压后的源码根目录执行命令。
+26.32、26.40、26.51 的兼容端口会回答新版服务器列表请求，只把加入请求发给当前进程的 BDS。客户端首次连接可能需要确认服务器身份，请核对地址和端口。
 
-1. 准备自己测试服上协议 2193 或 2225 的一个原生 `StartGame`（#11）未压缩包体，以下假定已保存为 `./lab/011-01.bin`。也可传入已经提取的同版 `start-game.definitions`。工具只从中提取通过固定摘要检查的 98 项定义。完整流量文件、登录包、存档和 BDS 的 EXE 均不可作为输入。
+- 26.32 原生应答缺少新版客户端要求的服务器身份。插件按 [Mojang 接入指南 §5.2](https://github.com/Mojang/bedrock-protocol-docs/blob/main/additional_docs/NetherNetOnboardingGuide.md#52-producing-the-server-assertion-in-the-answer)为同一进程的原生应答补充运营方声明，保留 BDS 的 DTLS 指纹。已有的身份声明原样保留。首次连接可能出现信任提示，应先核对连接目标。
+- 26.32 首次启用兼容端口时在 `plugins/MagicStar/config/nethernet-operator.dpapi` 创建身份文件。它使用 [Windows DPAPI 当前用户保护](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)。升级和回退时保留文件与服务账号，和世界一起做受控的私密备份。更换机器或账号不保证可直接解密。读取失败时不会覆盖旧身份，先检查账号和备份。移除文件后首次启动会创建新身份，玩家需要重新核实。不要把该文件加入仓库、安装包或报告。
+- 26.32 使用 RakNet 时，只有本机回包的服务器 GUID 匹配且原生公告为空，插件才会在原端口补充公告。无需启用局域网可见性。
 
-   ```powershell
-   python -B tools/extract_host_definitions.py ./lab/011-01.bin ./local-config/start-game.definitions
-   ```
+## 兼容范围
 
-2. 兼容 1.21.0 至 1.21.50 协议组时，还需使用带历史记录的 [CloudburstMC/Data](https://github.com/CloudburstMC/Data) 仓库。已有仓库可以跳过克隆，直接传入其目录。生成器校验五次提交的源数据，只写入新文件。
-
-   ```powershell
-   git clone --mirror https://github.com/CloudburstMC/Data.git ./lab/CloudburstData.git
-   python -B tools/protocol_codegen/legacy_components.py ./lab/CloudburstData.git ./local-config/legacy-item-components.bin
-   ```
-
-3. 将生成的文件放进目标插件的 `MagicStar/config/`。定义文件应为 72,860 字节，组件文件应为 180,529 字节。任一命令失败都应停止安装，先核对输入协议、文件和 Git 历史。缺少定义文件会阻止加载。缺少组件文件时早期客户端退回仅下发表内 ID 的路径，不适用完整的验证结论。
-
-### 核验下载
-
-将五份 ZIP 和 `SHA256SUMS.txt` 放在同一目录，安装 LLVM 并确保 `llvm-readobj` 在 PATH 中，即可逐个核对包清单、PE 架构、导出和实测 DLL 摘要。
-
-```powershell
-python -B tools/stage_prerelease.py ./downloads
-```
-
-只有一个 ZIP 时，可按下例检查 26.40.6。将 `./server` 替换为对应的隔离服务端根目录。若未准备早期物品组件，可省略 `--components` 及其文件名。
-
-```powershell
-python -B tools/package_backend.py 2640 ./downloads/MagicStar-LL-26.40.6-windows-x64.zip --verify --server ./server --definitions ./local-config/start-game.definitions --components ./local-config/legacy-item-components.bin
-```
-
-[里程碑记录](releases/1.0.0-pre.1.md)列出了实测包与预发布包的对应关系。归档记录的候选 ZIP 摘要和下载文件的摘要不同，DLL 内容一致。
-
-## 构建和打包
-
-环境要求见[构建文档](build.md)。[目标清单](../config/backends/targets.json)通过各自的镜像清单固定协议号与 BDS 摘要。每个目标在 `build/hosts/<目标>` 生成配置、头文件、对象文件和插件。仓库根的单独 xmake 工程保留 26.60 旧入口，供回归对照。
-
-所有 xmake 构建串行运行，每个构建最多四个任务。示例使用本地 26.51 镜像和已取得的原版 StartGame 样本。在 PowerShell 中逐步运行，遇到非零退出码立即停止。
-
-```powershell
-python -B tools/build_backend.py 2651 -j 1
-./tools/legacy_login/build.ps1 -HostBuild build/hosts/2651
-python -B tools/extract_host_definitions.py ./lab/p2193/011-01.bin ./lab/start-game.definitions
-python -B tools/protocol_codegen/legacy_components.py ./lab/CloudburstData.git ./lab/legacy-item-components.bin
-python -B tools/package_backend.py 2651 build/MagicStar-LL-26.51.9-windows-x64.zip --server ./lab/2651 --definitions ./lab/start-game.definitions --components ./lab/legacy-item-components.bin
-python -B tools/package_backend.py 2651 build/MagicStar-LL-26.51.9-windows-x64.zip --verify --server ./lab/2651 --definitions ./lab/start-game.definitions --components ./lab/legacy-item-components.bin
-```
-
-本机验证使用各目标已有的 SDK 缓存、相应的 LeviBuildScript 规则和 prelink。离线复现时传入 `--offline --repo <对应版本的本地仓库>`，按缓存实际位置设置 xmake 的包目录和 PATH。没有在空机器上验证全部历史依赖仍能从网上取得。打包时也可用 `--login <已构建的 LegacyLogin.dll>` 指向同一个经过验证的旧版登录组件。
-
-仅在 2660 需要托管 RakNet 组件时执行以下命令。生成目录应为新路径。构建和打包必须引用同一套头文件与 DLL。
-
-```powershell
-python -B tools/check_managed_raknet.py --output build/msrak-candidate
-python -B tools/build_backend.py 2660 -j 1 --transport build/msrak-candidate
-./tools/legacy_login/build.ps1 -HostBuild build/hosts/2660
-python -B tools/package_backend.py 2660 build/MagicStar-LL-26.60.9-windows-x64.zip --transport build/msrak-candidate --server ./lab/2660 --definitions ./lab/start-game.definitions --components ./lab/legacy-item-components.bin
-```
-
-## 安装与回退
-
-1. 在隔离目录安装匹配的 BDS、加载器与运行数据。停服后完整备份世界、插件目录及配置。使用上面的 `--verify --server ... --definitions ...` 校验候选包。保留原始 BDS 或预加载器保存的 `.bak`。两者同时存在时必须都匹配。
-2. 将 ZIP 内的 `MagicStar` 目录放到表中对应位置，避免多套一层同名目录。保留 `manifest.json`、`backend.json`、`MagicStar.dll`、`LegacyLogin.dll` 和许可文件。带托管入口的 2660 同时保留配套 `msrak.dll`。包名、SHA-256、插件内嵌版本、PE 导出和文件清单均可独立核对。
-3. 按[本地数据说明](#准备本地数据)安装 `config/start-game.definitions`。请勿放入整个 #11 包或其他未通过校验的样本。
-4. 需要支持协议 685 至 766 时，放入 `config/legacy-item-components.bin`。686 复用 685 的字段定义。组件版本记录在[注册表报告](../tools/protocol_codegen/generated/wave1-registry.json)。
-5. 先单独测试原生客户端，再测试已启用的跨版客户端。开启 1.21 和 26.x 的配置示例如下。禁用列表只影响跨版连接。旧四个后端不能启用托管双入口。正式客户端 2259 还需要 NetherNet。不要将探针测试的离线设置、测试世界或环境变量用于对外服务。
-6. 出现重复发包、物品计数异常、身份错配或启动校验失败时停服。恢复同一后端的上一套完整 DLL、清单、配置和定义文件。若有持久化异常，使用该后端的世界备份。重新检查启动日志、同版本进服和背包。不要热切换正在使用的转换器。
+`config/config.json` 示例适用于三个有兼容信令端口的后端。26.60 省略 `netherNetJoinPort`，26.20 保留单入口。保存后重启。
 
 ```json
 {
   "compatibility": {"1.21": true, "1.26": true, "disabledProtocols": []},
   "translationCache": true,
   "translationCacheMiB": 24,
-  "dualTransport": {"enabled": false}
+  "dualTransport": {"enabled": true},
+  "netherNetJoinPort": 0
 }
 ```
 
-## 26.70 客户端的 NetherNet 入口
+`1.26` 对应游戏里的 26.x。将 `disabledProtocols` 设为 `[2259]` 可关闭 26.70 跨版连接。禁用规则按协议组生效，原生客户端不受影响。想保留双入口，请确保 2259 和需要接入的旧版协议都已启用。
 
-26.32、26.40 和 26.51 可在原生 NetherNet 模式下启用兼容信令。客户端填写插件的 TCP 端口，BDS 仍在自己的端口处理 WebRTC 和游戏连接。两个端口属于同一进程。该配置不会在这三个旧后端同时启动 RakNet。需要接入 1.21.20 时，本轮验证单独启动了 RakNet 世界。26.60 有独立的传输设置，不使用下面的兼容端口。
+## 连接排障
 
-以下是本机在线测试用的 26.40 示例。将已有玩家加入测试服的允许名单，停服后修改 `server.properties`，另在 `plugins/MagicStar/config/config.json` 的顶层加入 `"netherNetJoinPort": 50940`。保留 `dualTransport.enabled=false`。
+| 现象或日志 | 处理方法 |
+| --- | --- |
+| DLL 未加载、版本不匹配 | 按上表核对 BDS、LeviLamina 和运行数据，重新解压整个对应 ZIP |
+| `missing or mismatched` | 检查同包的 `data/` 是否完整，再检查 `config/` 下的旧定义文件 |
+| `reason=server_properties` | 检查在线认证、允许名单、主传输和端口，每项保留一行，端口只填写十进制数字 |
+| `reason=port_conflict` 或 `discovery failed` | 核对兼容端口、TCP 占用、绑定地址和 26.32 身份文件 |
+| `reason=secondary_start` | 核对本机 IPv4、UDP 占用及 WebRTC 数据端口。主入口照常运行 |
+| `reason=transport_dependency` | 从同一 ZIP 恢复完整 DLL，重新启动，避免热切换 |
+| 服务器可见，进服失败 | 重新选中目标服务器，核对玩家地址、端口、允许名单及本机网络。反馈时附上脱敏后的最后几行日志 |
+| 服务器页无法加载 | 若页面仍有“我的服务器”，可从这里选择已保存的服务器。客户端尚未发起连接时，插件无法代替客户端加载市场或列表 |
 
-```ini
-transport=nethernet
-server-ip=127.0.0.1
-server-port=50840
-server-udp-ports=127.0.0.1:50840:50840
-enable-lan-visibility=false
-online-mode=true
-allow-list=true
-max-players=1
+## 核验下载
+
+需要核对下载时，使用 Windows 自带的 PowerShell，比较目标 ZIP 的结果与 [SHA256SUMS.txt](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/SHA256SUMS.txt) 中同名文件的一行。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\MagicStar-LL-26.40.6-windows-x64.zip
 ```
 
-启动日志应出现 `MagicStar NetherNet join discovery port=50940`。在 26.70 中连接 `127.0.0.1:50940`。默认值 0 关闭兼容端口，启用时只接受 1024 到 65535 且不同于 BDS 原端口的整数。显式指定 `server-ip`，非回环地址必须开启在线验证。此处仅验收回环连接，未验证公网、NAT 穿透或自定义信令服务。
+## 实机验证范围
 
-- 26.40 的原端口可能返回空公告。26.40 和 26.51 不能直接识别带新版查询参数的服务器列表请求。插件按实际世界名、人数、协议和模式提供状态，只向配置的本机 BDS 转交加入请求。玩家登录、白名单、交易和游戏流量由 BDS 处理。
-- 26.32 原生应答缺少新版客户端要求的服务器身份。插件按 [Mojang 接入指南 §5.2](https://github.com/Mojang/bedrock-protocol-docs/blob/main/additional_docs/NetherNetOnboardingGuide.md#52-producing-the-server-assertion-in-the-answer)为同一进程的原生应答补充运营方声明，保留 BDS 的 DTLS 指纹。已有的身份声明原样保留。首次连接可能出现信任提示，应先核对连接目标。
-- 26.32 首次启用兼容端口时在 `plugins/MagicStar/config/nethernet-operator.dpapi` 创建身份文件。它使用 [Windows DPAPI 当前用户保护](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)。升级和回退时保留文件与服务账号，和世界一起做受控的私密备份。更换机器或账号不保证可直接解密。读取失败时不会覆盖旧身份，先检查账号和备份。移除文件后首次启动会创建新身份，玩家需要重新核实。不要把该文件加入仓库、安装包或报告。
-- 26.32 使用 RakNet 时，只有本机回包的服务器 GUID 匹配且原生公告为空，插件才会在原端口补充公告。无需启用局域网可见性。
+[1.0.0 同服记录](releases/1.0.0.md)列出客户端、传输方式、同世界重连、并发探针和未验证项。[预发布版 120 组合报告](evidence/multi-backend/README.md)保留原有逐包回放、独立解码和同传输对照，不能替代跨传输并发实测。
 
-26.20 的限制出现在信令监听阶段。兼容端口依赖已有的原生 WebRTC 服务，无法独立承载游戏数据。[26.60 的托管组件](managed-raknet-lab.md)给已有 NetherNet 的 BDS 增加 RakNet 接入。把它装到只有 RakNet 的旧服上并不能提供 NetherNet。要接入 26.70，仍需另行验证该旧版的原生传输支持或开发能完成身份验证和连接清理的传输接入。
+26.20、26.32、26.40 的签名镜像仍缺少严格预检要求的版本资源。前两者另缺发布版协议元数据归档。原始摘要、签名、源码目录或历史归档在报告中分开记录。这些预检项保持未通过，安装时仍校验目标加载器、BDS 摘要和 ABI。
+
+## 构建和打包
+
+[开发者构建文档](build.md)包括数据重建、按目标编译和完整包校验。使用发布 ZIP 的服主可以跳过这些步骤。
 
 ## 如何移植和验证
 

@@ -78,10 +78,24 @@ int main() {
     }
     const std::string good =
         "online-mode=true\nallow-list=true\ntransport=nethernet\nserver-port=19132\n";
-    auto port = [](std::string text) {
+    auto parse = [](const std::string& text) {
         std::istringstream input(text);
-        return labServerPort(input);
+        return netherNetBinding(input);
     };
+    auto port = [&](const std::string& text) -> std::optional<std::uint16_t> {
+        if (const auto binding = parse(text)) return binding->port;
+        return {};
+    };
+    const auto defaults = parse(good);
+    require(defaults && defaults->address == "127.0.0.1" && defaults->joinPort(0) == 19134, "automatic endpoint");
+    require(defaults->name == "Dedicated Server" && parse(good + "server-name=MS Local\n")->name == "MS Local",
+            "non-empty RakNet pong even when the native server handler has no name");
+    require(defaults->joinPort(50940) == 50940 && !defaults->joinPort(19132) &&
+            !defaults->joinPort(19133) && !defaults->joinPort(1023), "reserved or conflicting join port");
+    require(parse(good + "server-portv6=19134\n")->joinPort(0) == 19135, "skip occupied IPv6 number");
+    require(NetherNetBinding{65535, 65533}.joinPort(0) == 65532, "automatic port near upper bound");
+    require(!parse(good + "server-ip=127.0.0.1\nserver-ip=0.0.0.0\n"), "ambiguous address");
+    require(!parse(good + "server-portv6=65536\n"), "invalid IPv6 port");
     require(port("# isolated\n" + good + "server-portv6=19133\n") == 19132, "valid lab");
     require(!port(""), "missing file");
     const auto prefix = good.substr(0, good.find("server-port="));

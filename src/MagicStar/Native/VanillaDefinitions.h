@@ -8,14 +8,25 @@
 
 namespace magicstar::native {
 
-inline std::shared_ptr<const translation::Definitions> loadDefinitions(const std::filesystem::path& path) {
+inline std::shared_ptr<const translation::Definitions> loadDefinitions(
+    const std::filesystem::path& configDir, const std::filesystem::path& modDir
+) {
+    // Respect each existing local override independently. Corrupt overrides
+    // must fail the same size and digest checks as the packaged tables.
+    const auto source = [&](const char* name) {
+        const auto local = configDir / name;
+        std::error_code error;
+        if (std::filesystem::exists(local, error) || error) return local;
+        return modDir / "data" / name;
+    };
+    const auto path = source("start-game.definitions");
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
     if (!stream || stream.tellg() != 72860) return {};
     std::string encoded(72860, '\0');
     stream.seekg(0);
     if (!stream.read(encoded.data(), encoded.size()) ||
         Sha256Lowercase(encoded) != "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247") return {};
-    const auto legacy = path.parent_path() / "legacy-item-components.bin";
+    const auto legacy = source("legacy-item-components.bin");
     std::error_code error;
     if (!std::filesystem::exists(legacy, error)) {
         if (error) return {};

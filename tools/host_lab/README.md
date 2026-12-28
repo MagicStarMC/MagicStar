@@ -102,9 +102,46 @@ python -B tools/host_lab/run_world.py 2660 ./lab/2660 ./lab/nethernet ./lab/sign
 
 在隔离世界排查信令超时，可对照测试空 STUN 列表。先备份该实例的 LeviLamina 配置并核对摘要，停服后只修改 `targeted.netherNetPatch.stunServers`。记录对照前后的运行条件，实验结束后核对备份并恢复原文件，验证恢复后的摘要。这只能证明本机回环路径，不能证明跨网可达。
 
+## 1.0 双入口同服回归
+
+[正式版记录](../../docs/releases/1.0.0.md)包含三类独立运行。每次只启动一个 BDS，使用相同的程序目录、独立的平坦世界和新的输出目录。在更换插件或世界前先执行 `stop` 并确认干净退出。每次保留启动清单、监听、日志与退出摘要。
+
+1. **正式包在线测试**使用 `--transport dual --access online`，只允许自己的测试账号。先用一个客户端登录、交易、退出、重连核账，再依次换另一个客户端。全程复用同一 BDS 和世界，不重置物品。只有一台客户端时，不能据此认定双正版同时在线。
+2. **双探针测试**使用单独编译的回环测试 DLL 和合成身份。712 用 RakNet，2259 用 NetherNet，两者都连接同一 BDS 的同一玩家端口。单个探针不能选择 `dual`。
+3. **最终 ZIP 启动检查**重新解压发布包，保留在线认证和允许名单，在没有旧配置和玩家的情况下核实自动配置、同进程监听、公告与正常停服。
+
+四个双入口目标都用 `server-ip=127.0.0.1`、`transport=nethernet`、`max-players=2`、`enable-lan-visibility=false`。本机隔离工具要求 WebRTC UDP 使用主端口加 10，例如 26.40 的 `server-port=50840` 对应 `server-udp-ports=127.0.0.1:50850:50850`。两个玩家均填 50842。正式包使用 `online-mode=true`、`allow-list=true`。26.20 只运行 RakNet 实机与启动检查。
+
+在独立测试目录用 [构建说明](../../docs/build.md#生成发布包) 的同一套依赖构建测试 DLL。将 `build/fixtures/2640/bin/MagicStar/MagicStar.dll` 只放进隔离服的对应插件目录，其他 DLL 和数据仍取自该版本正式包。确认仅有回环地址、禁止 LAN、没有转发、用户名单仅含两个合成身份，再使用上文的离线设置。测试 DLL 带独立标记，由工具在受限子进程中启用。启动器拒绝混用，打包器拒绝分发这个 DLL。
+
+```powershell
+python -B tools/host_lab/build_dual_fixture.py 2640 --transport build/msrak-1 -j 2
+python -B tools/host_lab/run_world.py 2640 ./lab/2640 ./lab/probes ./lab/dual-2640 --transport dual --nethernet-probes ./lab/nethernet
+```
+
+分别按前文生成 712 和 2259 探针。确认服务端就绪后按顺序运行下列命令。两组之间留出至少 15 秒释放身份。两次 `survivor` 分别指定退出后重连的一端，另一端须保持原连接，同时核对双方的玩家列表、移动和控制台人数变化。
+
+```text
+mixed pair 712 2259
+mixed soak 712 2259 318
+keepnn survivor 712
+keeprk survivor 2259
+mixed world 2259 712
+stop
+```
+
+`dual_report.py` 从受控目录复核进程、协议、传输、启动回执、分项日志、重连与截图摘要。每次安装的 `installed.json` 需记录安装包名称和 SHA-256、版本、运行模式、是否首次启动、加载后的配置与各运行库的摘要。最终启动目录另用 `release-check.json` 记录 `udp` 公告的 `bytes` 和 `sha256`。双入口还要记录同端口 `GET /v1/join` 响应的 `get_join` 对象（`code`、`bytes`、`sha256`）与 712 网络设置探针的退出码 `probe_settings_exit`。若实机 ZIP 与最终包不同，使用 `--measured-archive` 提供原包，仅允许变更第三方声明与其清单。任何运行库、数据或插件清单变更都要重新实测。原始记录留在本地。
+
+在源码根目录可用下面的命令复核已发布的脱敏记录。第二条命令还需要 LLVM 和同一目录中的五个 ZIP 及 `SHA256SUMS.txt`。这两条命令仅供开发者复核，服主无需执行。
+
+```powershell
+python -B tools/verify_stable_release.py
+python -B tools/verify_stable_release.py ./downloads
+```
+
 ## 包回放和性能
 
-先按[多后端构建文档](../../docs/multi-backend.md)准备定义文件和同目录下的 `legacy-item-components.bin`。每个服务端使用与其协议匹配的原生包体目录，例如 `p2193/011-01.bin`。输入包按客户端协议放在 `input/<协议>/`，包括 #30、#47、#144 和 #147。默认不包含传输握手和登录原文。可选的 `reconnect/` 放置早到的 #50 和 #30。每次回放使用新的输出目录。
+先按[构建文档](../../docs/build.md#生成发布包)准备 `start-game.definitions`和同目录下的 `legacy-item-components.bin`。每个服务端使用与其协议匹配的原生包体目录，例如 `p2193/011-01.bin`。输入包按客户端协议放在 `input/<协议>/`，包括 #30、#47、#144 和 #147。默认不包含传输握手和登录原文。可选的 `reconnect/` 放置早到的 #50 和 #30。每次回放使用新的输出目录。
 
 ```powershell
 xmake build -P tests/pure -j 1 magicstar_tests

@@ -1,5 +1,10 @@
 #include "Discovery.h"
 #include "MagicStar/BackendProfile.h"
+#include "MagicStar/Native/RuntimeConfig.h"
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+#include "MagicStar/Native/ManagedRakLab.h"
+#include "MagicStar/Native/RakLabAdmission.h"
+#endif
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/server/ServerStoppingEvent.h"
 #include "ll/api/event/world/ServerLevelTickEvent.h"
@@ -40,6 +45,9 @@ struct Publisher {
     void publish(Level& level) {
         std::scoped_lock guard(mutex);
         if (mode == Mode::Inactive || ticks++ % 20 != 0) return;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (mode == Mode::NetherNet) lab::publishServerStatus(level);
+#endif
         auto handler = ll::service::getServerNetworkHandler();
         if (!handler) return;
         const nlohmann::json status{
@@ -64,6 +72,9 @@ struct Publisher {
     void close() {
         std::scoped_lock guard(mutex);
         if (mode == Mode::Inactive) return;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+        if (mode == Mode::NetherNet && lab::ownsListener()) lab::seal();
+#endif
         stop();
         mode = Mode::Inactive;
     }
@@ -84,7 +95,30 @@ void stopDiscovery() {
     publisher.reset();
 }
 
-bool startDiscovery(ll::mod::NativeMod& mod, unsigned short joinPort) {
+bool startDiscovery(ll::mod::NativeMod& mod, const native::RuntimeConfig& options) {
+    const bool modern = options.compatibility.allows(2259, backend::kProtocol);
+    unsigned short joinPort = modern ? options.netherNetJoinPort : 0;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    std::optional<lab::NetherNetBinding> binding;
+    if (options.dualTransportRequested && modern) {
+        std::ifstream properties("server.properties");
+        binding = lab::netherNetBinding(properties);
+        if (!binding) {
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_properties "
+                                 "requires transport=nethernet, online-mode=true, allow-list=true and server-port");
+        } else if (binding->address == "0.0.0.0" || binding->address.find(':') != std::string::npos) {
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_ip "
+                                 "set server-ip to a specific local IPv4 address");
+            binding.reset();
+        } else if (const auto selected = binding->joinPort(joinPort)) {
+            joinPort = *selected;
+        } else {
+            mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=port_conflict "
+                                 "netherNetJoinPort={} cannot use the native BDS ports", joinPort);
+            return false;
+        }
+    }
+#endif
     if (backend::kProtocol != 1001 && !joinPort) return true;
     if (publisher) return false;
     auto module = companion(mod.getModDir());
@@ -101,7 +135,10 @@ bool startDiscovery(ll::mod::NativeMod& mod, unsigned short joinPort) {
     }
     const auto mode = static_cast<Mode>(start(backend::kProtocol, joinPort, guid));
     if (mode == Mode::Inactive) return true;
-    if (mode != Mode::RakNet && mode != Mode::NetherNet) return false;
+    if (mode != Mode::RakNet && mode != Mode::NetherNet) {
+        mod.getLogger().warn("MagicStar discovery failed for port={} (check TCP bind address, port and operator identity)", joinPort);
+        return false;
+    }
     current->mode = mode;
     publisher = current;
     auto& bus = ll::event::EventBus::getInstance();
@@ -113,6 +150,9 @@ bool startDiscovery(ll::mod::NativeMod& mod, unsigned short joinPort) {
         stopDiscovery();
         return false;
     }
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    if (binding && mode == Mode::NetherNet) lab::arm(mod, options.compatibility, *binding, joinPort);
+#endif
     if (auto level = ll::service::getLevel()) current->publish(*level);
     if (mode == Mode::NetherNet)
         mod.getLogger().info("MagicStar NetherNet join discovery port={}", joinPort);

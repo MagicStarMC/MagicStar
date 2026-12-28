@@ -20,8 +20,16 @@ struct RuntimeConfig {
 #endif
 };
 
+inline RuntimeConfig firstRunConfig() {
+    RuntimeConfig defaults;
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+    defaults.dualTransportRequested = true;
+#endif
+    return defaults;
+}
+
 inline bool writeDefaultConfig(const std::filesystem::path& path) {
-    const RuntimeConfig defaults;
+    const auto defaults = firstRunConfig();
     nlohmann::ordered_json config{
         {"compatibility", {{"1.21", defaults.compatibility.enable121}, {"1.26", defaults.compatibility.enable126},
                            {"disabledProtocols", defaults.compatibility.disabledProtocols}}},
@@ -72,10 +80,10 @@ RuntimeConfig loadRuntimeConfig(const std::filesystem::path& path, Logger& logge
         if (!std::filesystem::exists(path)) {
             if (writeDefaultConfig(path)) {
                 logger.info("MagicStar created config/config.json with default settings");
-                return settings;
+                return firstRunConfig();
             }
             if (!std::filesystem::exists(path)) {
-                logger.warn("MagicStar could not create config/config.json, using defaults");
+                logger.warn("MagicStar could not create config/config.json, leaving the secondary listener off");
                 return settings;
             }
         }

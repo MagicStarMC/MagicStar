@@ -1,4 +1,4 @@
-"""Prepare the optional, local early 1.21 component definitions without shipping game data."""
+"""Encode early 1.21 item component metadata from pinned CloudburstMC/Data inputs."""
 from __future__ import annotations
 
 import argparse

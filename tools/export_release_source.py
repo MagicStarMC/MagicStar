@@ -37,6 +37,8 @@ REQUIRED_CONTENTS = PUBLIC_FILES | {
     'tools/legacy_login/discovery/operator_windows.go', 'tools/legacy_login/discovery/peer_windows.go',
     'tools/legacy_login/go.mod', 'tools/legacy_login/go.sum',
     'tools/build_backend.py', 'tools/package_backend.py', 'tools/host_lab/probe.go.in',
+    'tools/protocol_codegen/runtime_data.py', 'tools/host_lab/build_dual_fixture.py',
+    'tools/host_lab/IsolatedDualBinding.inl',
     'licenses/COPYING', 'licenses/COPYING.LESSER', 'licenses/CloudburstMC-Data-APACHE-2.0.txt',
     'licenses/JSPrismarine-MIT.txt', 'licenses/fmt-MIT.txt', 'tests/pure/xmake.lua',
     'tools/xmake/backend_profile.lua',

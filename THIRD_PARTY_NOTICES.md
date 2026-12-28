@@ -120,11 +120,10 @@ LeviLamina release [26.20.7](https://github.com/LiteLDev/LeviLamina/tree/v26.20.
 [26.40.6](https://github.com/LiteLDev/LeviLamina/tree/v26.40.6) or
 [26.51.9](https://github.com/LiteLDev/LeviLamina/tree/v26.51.9). Refer to the
 specific release for its license and EULA. The plugin does not ship BDS,
-LeviLamina, the preloader or server runtime data. The older compatibility tables
-use the registry and wire-format facts described below. The 26.32 and 26.40
-local test packages additionally require exact native registry or definition
-inputs. These inputs are **not included** in the public source archive or
-distributed under MagicStar's license. See [the backend matrix](docs/backend-candidates.md).
+LeviLamina, the preloader or the Bedrock runtime symbol data. The compatibility
+tables use the registry and wire-format facts described below. The separate
+[historical backend experiments](docs/backend-candidates.md) used additional
+local inputs which are excluded from the source archive.
 
 - **LeviLamina 26.60.9** (Copyright 2024 LeviMC). MagicStar uses its SDK and
   dynamically links to `LeviLamina.dll`, which is installed separately. Its
@@ -175,11 +174,21 @@ and input hashes are listed in the same report. Two 1.21.30.03 server captures
 disagree with the pmmp mace flag. The generator records their packet digests
 and applies the vanilla flag to protocol 729.
 
-`tools/protocol_codegen/legacy_components.py` reads the pinned
-`item_components.nbt` inputs from the operator's local CloudburstMC/Data
-repository. The source tree and candidate ZIPs exclude these files and the
-derived component catalog. The early protocol encoder binds the metadata to
-each client's announced item IDs at runtime.
+Starting with v1.0.0, each Windows package contains two generated protocol
+tables in `MagicStar/data/`. [The generator](tools/protocol_codegen/runtime_data.py)
+verifies both source and output hashes. Neither table contains player data,
+packet captures, game executables, textures or audio.
+
+- `legacy-item-components.bin` records item identifiers, component types and
+  network NBT values for 685/686, 712, 729, 748 and 766. The
+  [component encoder](tools/protocol_codegen/legacy_components.py) converts the
+  five historical CloudburstMC/Data snapshots identified above. It omits item
+  numeric IDs, which are supplied by the registry sent to each client.
+- `start-game.definitions` encodes 98 block definitions from
+  [CloudburstMC/Data e5c84599](https://github.com/CloudburstMC/Data/tree/e5c84599b43b2670e9c22ae3d032f925a7d9590c)
+  in Bedrock network byte order with length-prefixed names. Credit goes to
+  CloudburstMC/Data contributors. The [Apache 2.0 license](licenses/CloudburstMC-Data-APACHE-2.0.txt)
+  accompanying that revision is included in every package.
 
 The pinned [BedrockBlockUpgradeSchema](https://github.com/opencollab-incubator/BedrockBlockUpgradeSchema/tree/0686edd229b93e9318579ce819d031eb8319a33b)
 rule `0291_1.21.0.25_beta_to_1.21.20.24_beta.json` is included under CC0-1.0.

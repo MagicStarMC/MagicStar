@@ -1,10 +1,10 @@
 format = 4
 id = "github.com/MagicStarMC/MagicStar"
-version = "1.0.0-pre.1"
+version = "1.0.0"
 
 [info]
 name = "MagicStar"
-description = "MagicStar 1.0 preview for LeviLamina 26.60.9. Requires local StartGame definitions. Other host builds are available on GitHub."
+description = "Cross-version play for LeviLamina 26.60.9 with bundled protocol tables and dual transport. Four other server builds are available on GitHub."
 tags = ["utility", "protocol", "multiversion"]
 logo = "https://raw.githubusercontent.com/MagicStarMC/MagicStar/main/assets/magicstar-icon.png"
 

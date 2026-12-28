@@ -5,6 +5,23 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0) - 2026-12-28
+
+### Installation
+
+- Each Windows x64 ZIP now includes its runtime libraries, 98 block definitions and the five early item component tables. No capture, source checkout or data generator is needed for installation. Select the package by the exact LeviLamina version in the [installation guide](docs/multi-backend.md).
+- First startup writes defaults. Upgrades preserve the existing configuration, operator identity and individually verified local table overrides. Invalid overrides fail validation.
+
+### Shared worlds
+
+- LeviLamina 26.32.0, 26.40.6 and 26.51.9 now accept managed RakNet and NetherNet in one BDS world on a common player port. The default is the BDS port plus two. LeviLamina 26.60.9 keeps its shared BDS port. The 26.20.7 package remains RakNet only.
+- Added server list fallback for empty announcements, binding diagnostics, per-connection routing and reconnect checks. Dual ingress requires online authentication and the BDS allowlist. Each managed RakNet listener has two slots.
+
+### Verification
+
+- Replayed 8,892 packet steps across 120 routes. One account completed 18 authenticated joins across nine client and server combinations. The mixed RakNet and NetherNet sessions used separate loopback probes. Two simultaneous retail accounts and public network traversal remain untested.
+- See the [1.0.0 report](docs/releases/1.0.0.md) for the transaction retry, the 26.20 performance warning and outstanding metadata checks.
+
 ## [1.0.0-pre.1](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0-pre.1) - 2026-12-28
 
 ### Project milestone

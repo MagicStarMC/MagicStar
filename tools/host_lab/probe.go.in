@@ -177,11 +177,15 @@ func main() {
     go func() {
         ticker:=time.NewTicker(50*time.Millisecond);defer ticker.Stop()
         position:=pos
-        for t:=uint64(1);;t++ {
+        // A teleport can arrive on the eighth iteration. Count sent inputs,
+        // otherwise the one-shot section request or a heartbeat gets skipped.
+        var t uint64
+        for {
             select {
             case <-done:return
             case position=<-destinations: continue
             case <-ticker.C:
+                t++
                 step:=float32(0)
                 if mode=="soak" {
                     if t%200<20 {step=0.03} else if t%200>=100 && t%200<120 {step=-0.03}
