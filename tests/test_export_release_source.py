@@ -25,7 +25,16 @@ class SourceManifestTests(unittest.TestCase):
                      "tools/managed_raknet/msrak.dll", "tools/managed_raknet/server.log"):
             self.assertFalse(export.public_file(name))
 
-    def test_selects_code_but_not_raw_runtime_captures_or_builds(self):
+    def test_selects_active_builds_and_excludes_legacy_dispatch_and_private_captures(self):
+        for name in ("backends/host/Host.cpp", "backends/host/Login.cpp", "backends/host/Connection.h",
+                     "backends/host/xmake.lua", "tools/host_lab/probe.go.in", "config/backends/targets.json",
+                     "tools/build_backend.py", "tools/package_backend.py"):
+            with self.subTest(name=name):
+                self.assertTrue(export.public_file(name))
+                self.assertIn(name, export.REQUIRED_CONTENTS)
+                self.assertTrue((export.ROOT / name).is_file())
+        for name in ("packets", "standalone"):
+            self.assertTrue(export.public_file(f"docs/evidence/multi-backend/{name}.csv.gz"))
         for name in (
             "backends/package.py",
             "backends/common/src/MagicStar/Native/NetworkIdentity.cpp",
@@ -33,10 +42,9 @@ class SourceManifestTests(unittest.TestCase):
             "backends/2632/src/MagicStar/main.cpp",
             "backends/2640/config/backend-profile.lua",
             "backends/2651/tooth.json",
-        ):
-            with self.subTest(name=name):
-                self.assertTrue(export.public_file(name))
-        for name in (
+            "backends/host/local.cpp",
+            "docs/evidence/multi-backend/raw.csv.gz",
+            "tools/host_lab/login.go.in",
             "backends/2632/runtime/config/p1001-client-items.bin",
             "backends/2640/runtime/config/p2168-start-game.definitions",
             "backends/2640/runtime/config/metadata.json",
@@ -51,7 +59,7 @@ class SourceManifestTests(unittest.TestCase):
                 self.assertFalse(export.public_file(name))
 
     def test_windows_path_batches_round_trip_without_empty_archive(self):
-        names = [f"backends/2632/src/Example {i:04d} 🧪.h" for i in range(1200)]
+        names = [f"src/MagicStar/Example {i:04d} 🧪.h" for i in range(1200)]
         groups = list(export.path_groups(names, 180))
         self.assertGreater(len(groups), 1)
         self.assertEqual([item for group in groups for item in group], names)

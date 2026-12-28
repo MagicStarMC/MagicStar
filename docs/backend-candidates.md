@@ -49,10 +49,10 @@ BDS 镜像。0.3.0 四个目标在各自的隔离服启动时保持 `online-mode
 官方协议元数据压缩包；[单独的原版来源检查](legacy-2632-inputs.md)不替代完整预检。
 26.40 另行核对了[微软原始分发包](https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-1.26.40.8.zip)、[Mojang 元数据](https://github.com/Mojang/bedrock-protocol-docs/releases/tag/v1.26.40)、LeviLamina DLL 和运行时数据。原版镜像摘要与项目固定值一致；协议 2168 对应 971 份 schema、229 个包号。这些来源证据不修改严格预检结果。
 
-## 构建和离线回归
+## 复查 0.3.0 构建和离线回归
 
-先按[构建文档](build.md)安装工具链。默认构建仍只生成 26.60 插件。不同版本必须使用各自
-的 SDK。下例在仓库根执行，Python 需要 3.11 或以上。
+以下命令仅适用于保留旧构建脚本的历史提交 `207a733`。当前开发版请使用[多后端构建与验证](multi-backend.md)，
+避免把 0.3.0 的运行数据和目录结构用于新插件。历史环境需要 Python 3.11 或以上，默认构建只生成 26.60 插件。
 
 ```powershell
 python -B backends/package.py --version 26.51.9

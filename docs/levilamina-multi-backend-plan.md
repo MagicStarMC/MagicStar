@@ -138,7 +138,7 @@
 
 按原生 ABI 分包，共用源码和发布版本号。每个 Windows x64 包标明 LL 精确版本、BDS 版本、原生协议、安装目录、附属文件和 SHA-256。沿用[候选检查](../tools/check_backend_candidate.py)与文件白名单。旧目标历史安装目录为 plugins，26.60 为 mods，按实际加载器复核。需要旧链或托管 RakNet 的包分别校验 LegacyLogin.dll、msrak.dll 的导出和加载。缺必需组件时禁用对应能力并说明原因。
 
-所有 xmake 构建串行运行，每次至多四个任务。[旧打包脚本](../backends/package.py)内部构建尚未显式限流。阶段 1 先修正并审计包装脚本，之前只允许用该脚本打包已有产物。不得放宽镜像或运行数据校验来消除失败。
+所有 xmake 构建串行运行，每次至多四个任务。阶段 1 已给旧打包脚本限流。五目标验证后，原 `backends/package.py` 由[隔离构建](../tools/build_backend.py)和[分目标打包](../tools/package_backend.py)取代。可在提交 `207a733` 查阅旧脚本。不得放宽镜像或运行数据校验来消除失败。
 
 ### 测试和证据
 

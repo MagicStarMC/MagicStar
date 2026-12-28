@@ -1,6 +1,7 @@
 """Export reviewed public paths from one commit, with no repository history."""
 
 import argparse
+import gzip
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 import re
@@ -14,7 +15,7 @@ PUBLIC_FILES = {
     'manifest.json', 'lip.toml', 'tooth.json', 'xmake.lua', 'assets/magicstar-icon.png',
 }
 README_ART = {'assets/readme/magicstar-cover.jpg', 'assets/readme/magicstar-single-port.jpg'}
-LEGACY_PROFILES = {'2632', '2640', '2651'}
+REPORT_LEDGERS = {f'docs/evidence/multi-backend/{name}.csv.gz' for name in ('packets', 'standalone')}
 PUBLIC_DIRECTORIES = {'config', 'docs', 'licenses', 'src', 'tests', 'tools'}
 PUBLIC_SUFFIXES = {'.cpp', '.go', '.gradle', '.h', '.hpp', '.json', '.lua', '.md', '.mod',
                    '.ps1', '.py', '.sum', '.toml', '.tsv', '.txt'}
@@ -25,6 +26,11 @@ CREDENTIAL_MARKERS = re.compile(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-
                                rb'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')
 REQUIRED_CONTENTS = PUBLIC_FILES | {
     'config/backend-image.json', 'config/backend-profile.lua', 'docs/build.md',
+    'config/backends/targets.json', 'config/backends/2620-image.json',
+    'backends/2632/config/backend-image.json', 'backends/2640/config/backend-image.json',
+    'backends/2651/config/backend-image.json', 'backends/2632/tooth.json',
+    'backends/host/Host.cpp', 'backends/host/Login.cpp', 'backends/host/Connection.h', 'backends/host/xmake.lua',
+    'tools/build_backend.py', 'tools/package_backend.py', 'tools/host_lab/probe.go.in',
     'licenses/COPYING', 'licenses/COPYING.LESSER', 'licenses/CloudburstMC-Data-APACHE-2.0.txt',
     'licenses/JSPrismarine-MIT.txt', 'licenses/fmt-MIT.txt', 'tests/pure/xmake.lua',
     'tools/xmake/backend_profile.lua',
@@ -46,22 +52,7 @@ def git(*args):
 
 def public_file(name):
     path = PurePosixPath(name)
-    if path.parts[:1] == ('backends',):
-        if any(part.startswith('.') or part in {'build', 'bin', '__pycache__', 'runtime'}
-               for part in path.parts):
-            return False
-        if name == 'backends/package.py':
-            return True
-        if path.parts[1:2] == ('tests',):
-            return path.suffix in {'.cpp', '.h'}
-        if len(path.parts) < 3 or path.parts[1] not in LEGACY_PROFILES | {'common'}:
-            return False
-        return (path.parts[2] == 'src' and path.suffix in {'.cpp', '.h', '.hpp'}) or (
-            path.parts[1] in LEGACY_PROFILES and '/'.join(path.parts[2:]) in {
-                'config/backend-image.json', 'config/backend-profile.lua',
-                'manifest.json', 'tooth.json', 'xmake.lua',
-            })
-    return name in REQUIRED_CONTENTS or name in README_ART or (
+    return name in REQUIRED_CONTENTS or name in README_ART or name in REPORT_LEDGERS or (
         len(path.parts) > 1
         and path.parts[0] in PUBLIC_DIRECTORIES
         and not any(part.startswith('.') or part in {'build', 'bin', '__pycache__'} for part in path.parts)
@@ -119,6 +110,11 @@ def archive(commit):
             raise ValueError(f'Missing public files: {", ".join(sorted(missing))}')
         for name in sorted(entries - README_ART - {'assets/magicstar-icon.png', '.gitignore', '.gitattributes'}):
             content = bundle.read(name)
+            if name in REPORT_LEDGERS:
+                with gzip.GzipFile(fileobj=BytesIO(content)) as stream:
+                    content = stream.read((64 << 20) + 1)
+                if len(content) > 64 << 20 or not content.startswith(b'host,client,'):
+                    raise ValueError(f'Unexpected report ledger: {name}')
             if LOCAL_REFERENCES.search(content) or CREDENTIAL_MARKERS.search(content):
                 raise ValueError(f'Review private references in {name}')
     return payload, len(files)
