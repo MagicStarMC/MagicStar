@@ -200,6 +200,21 @@ def retail_observation(lab: Path, target, entry: dict) -> dict:
             "section_sha256": hashlib.sha256(section).hexdigest(), "screenshots": shots, "run": receipt}
 
 
+def same_candidate(host: dict, attempt: dict) -> bool:
+    server, run = host["server"], attempt["run"]
+    if (not server or host["source"] != attempt["source"]
+            or server["archive_sha256"] != run["archive_sha256"]):
+        return False
+    root = host["target"]["install"] + "/MagicStar/"
+    required = ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "config/start-game.definitions",
+                "config/" + COMPONENTS)
+    files = run["files"]
+    return (files.get(root + "config/" + COMPONENTS) == COMPONENT_DIGEST
+            and files.get(root + "config/start-game.definitions") == DIGEST
+            and all(files.get(root + k) and files[root + k] == server["files"].get(root + k) for k in required)
+            and files.get(root + "msrak.dll") == server["files"].get(root + "msrak.dll"))
+
+
 def roster_observation(lab: Path, target, spec: dict, attempts: list[dict]) -> dict:
     # Keep the native observer out of the solo retail count. The earlier
     # diagnostic reader prints shapes before the regular packet trace hook.
@@ -453,10 +468,7 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
         host["prior"] = [previous_trial(lab, target, trial) for trial in spec.get("prior", [])]
         for record in spec.get("retail", []):
             observed = retail_observation(lab, target, record)
-            observed["same_binary"] = bool(host["server"] and host["source"] == observed["source"] and
-                                            host["server"]["archive_sha256"] == observed["run"]["archive_sha256"] and
-                                            observed["run"]["files"].get(
-                                                f"{target.install}/MagicStar/config/{COMPONENTS}") == COMPONENT_DIGEST)
+            observed["same_binary"] = same_candidate(host, observed)
             host["retail_attempts"].append(observed)
         host["roster_observations"] = [roster_observation(lab, target, s, host["retail_attempts"])
                                        for s in spec.get("roster_observations", [])]
@@ -527,6 +539,44 @@ def performance_lines(hosts: list[dict]) -> list[str]:
     return lines
 
 
+def trade_lines(hosts: list[dict]) -> list[str]:
+    lines = ["## 1.21.20 交易和重连", "",
+             "前两列包长来自 712 探针最后一次进服，按原版 / 插件服字节数列出。"
+             "移动皮革的 #148 只剔除临时栈 ID，#65 只剔除实体 ID。其他字段逐项比较。"
+             "实机列单独核对开启在线验证后的截图与进出服日志。成交需从 12 张皮革、8 颗绿宝石"
+             "变为 6 张皮革、9 颗绿宝石。重连需在同一测试世界保留余额和皮匠交易进度。", "",
+             "| LeviLamina | #148 背包响应 | #65 交易事件 | 正版成交 | 正版重连核账 |",
+             "| --- | --- | --- | --- | --- |"]
+    for host in hosts:
+        samples = host["routes"]["712"]["standalone"].get("live", [])
+        packets = samples[-1].get("merchant", {}) if samples else {}
+        columns = []
+        for key in ("148-01.bin", "065-01.bin"):
+            if entry := packets.get(key):
+                match = "一致" if entry["same_after_id_normalization"] else "有差异"
+                columns.append(f"{entry['stock_bytes']} / {entry['output_bytes']}，{match}")
+            else:
+                columns.append("无配对样本")
+        paid, restored = {}, False
+        for attempt in host["retail_attempts"]:
+            run = attempt["run"]
+            if (attempt["protocol"] != 712 or not attempt["same_binary"] or run["access"] != "online"
+                    or attempt["status"] != "passed"):
+                continue
+            events = set(attempt["observed"])
+            key = run["run"], attempt["build"]
+            start, end = attempt["server_bytes"]
+            if {"leatherworker-offers", "leather-12-to-6", "emerald-8-to-9", "trade-progress"} <= events:
+                paid[key] = end
+            if (key in paid and paid[key] <= start and
+                    {"reconnect", "leather-6", "emerald-9", "trade-progress-persisted"} <= events):
+                restored = True
+        columns.extend(["已核对" if passed else "未确认" for passed in (paid, restored)])
+        target = host["target"]
+        lines.append(f"| [{target['loader']}]({target['name']}.json) | " + " | ".join(columns) + " |")
+    return [*lines, ""]
+
+
 def markdown(hosts: list[dict], total: int) -> str:
     rows = [r for h in hosts for r in h["routes"].values()]
     passed = lambda key: sum(row[key] in {"passed", "retested"} for row in rows)
@@ -584,6 +634,7 @@ def markdown(hosts: list[dict], total: int) -> str:
         "在线栏只承认可核对的在线验证实机记录。候选包尚未达到公开发布门槛。",
         "",
     ]
+    lines.extend(trade_lines(hosts))
     lines.extend(["## 手写分支与生成数据", "",
                   "下表只统计共享转换和注册表目录中的协议 case 标签、host 的显式等值或不等值判断、"
                   "以该协议为边界的范围判断。每个位置计一次。范围是多版本共用的，不应乘以客户端数。"

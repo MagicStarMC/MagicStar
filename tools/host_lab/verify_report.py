@@ -11,7 +11,8 @@ import re
 
 from evidence import checked, read_json, soak_summary
 from stock_images import PRIVATE
-from report import CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, markdown, route_summary, targets
+from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, markdown, route_summary,
+                    same_candidate, targets)
 
 
 def csv_rows(path: Path, header):
@@ -97,6 +98,13 @@ def verify_report(root: Path):
             raise ValueError("target or client matrix changed")
         host["routes"] = {str(client): routes[str(client)] for client in CLIENTS}
         hosts.append(host)
+        for attempt in host["retail_attempts"]:
+            run = attempt["run"]
+            start, end = attempt["server_bytes"]
+            if (attempt["same_binary"] != same_candidate(host, attempt)
+                    or not 0 <= start < end <= run["server_bytes"] or not attempt["screenshots"]
+                    or (run["access"] == "online" and run["network"]["online-mode"] != "true")):
+                raise ValueError("unverified retail build or session")
         soak = host["endurance"]
         if soak["status"] != "not-run":
             if soak != soak_summary(soak["clients"], soak["clock"]):

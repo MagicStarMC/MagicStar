@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
 from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
                       world_observations)
-from report import VERSIONS, outcome, reader_index, route_summary
+from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, outcome, reader_index, route_summary,
+                    same_candidate, trade_lines)
 from run_world import Access, checked_port, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
@@ -369,6 +370,35 @@ world_done
             route_summary(712, "same", [], [dict(run, missing_or_failed=["place"])], [])
         with self.assertRaisesRegex(ValueError, "missing gameplay"):
             route_summary(712, "same", [], [dict(run, observations={"place": False})], [])
+
+    def test_retail_candidate_needs_deployed_files_and_archive(self):
+        files = {"mods/MagicStar/" + key: "a" * 64
+                 for key in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll")}
+        files["mods/MagicStar/config/start-game.definitions"] = DIGEST
+        files["mods/MagicStar/config/" + COMPONENTS] = COMPONENT_DIGEST
+        server = {"archive_sha256": "b" * 64, "files": files}
+        host = {"target": {"install": "mods"}, "source": "revision", "server": server}
+        attempt = {"source": "revision", "run": server}
+        self.assertTrue(same_candidate(host, attempt))
+        for path in files:
+            other = {**server, "files": {**files, path: "c" * 64}}
+            self.assertFalse(same_candidate(host, dict(attempt, run=other)))
+        self.assertFalse(same_candidate(host, dict(attempt, source="older")))
+        self.assertFalse(same_candidate(host, dict(attempt, run=dict(server, archive_sha256="d" * 64))))
+
+    def test_online_reconcile_requires_same_world_build_and_nonoverlapping_log(self):
+        trade = {"protocol": 712, "build": "1.21.20.3", "status": "passed", "same_binary": True,
+                 "run": {"run": "online", "access": "online"}, "server_bytes": [10, 20],
+                 "observed": ["leatherworker-offers", "leather-12-to-6", "emerald-8-to-9", "trade-progress"]}
+        rejoin = dict(trade, server_bytes=[20, 30],
+                      observed=["reconnect", "leather-6", "emerald-9", "trade-progress-persisted"])
+        host = {"target": {"loader": "26.51.9", "name": "2651"}, "routes": {"712": {"standalone": {}}},
+                "retail_attempts": [trade, rejoin]}
+        self.assertIn("已核对 | 已核对", trade_lines([host])[-2])
+        for extra in ({"run": {"run": "other", "access": "online"}}, {"server_bytes": [19, 30]},
+                      {"same_binary": False}, {"build": "other"}, {"status": "failed"}, {"observed": ["reconnect"]}):
+            host["retail_attempts"] = [trade, {**rejoin, **extra}]
+            self.assertIn("已核对 | 未确认", trade_lines([host])[-2])
 
     def test_report_fails_closed_on_a_missing_or_repeated_pair(self):
         hosts = {975, 1001, 2168, 2193, 2225}

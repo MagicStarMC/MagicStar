@@ -2,6 +2,7 @@
 
 *.dll binary
 *.exe binary
+*.gz binary
 *.jpg binary
 *.png binary
 *.zip binary
