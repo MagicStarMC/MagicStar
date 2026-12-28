@@ -27,16 +27,18 @@ EXPORTS = {
     TRANSPORT: {"MSListenIPv4", "MSListenProtocol", "MSStop", "MSSetOnline", "MSSetServerStatus",
                 "MSClaim", "MSClaimExcept", "MSDrop", "MSCompleted", "MSRead", "MSEnqueue"},
 }
+DISCOVERY_EXPORTS = {"MSStartDiscoveryV1", "MSUpdateDiscoveryV1", "MSStopDiscoveryV1"}
 PAIR = re.compile(rb"msrak-pair-sha256:[0-9a-f]{64}")
 
 
-def check_exports(name: str, path: Path) -> None:
+def check_exports(name: str, path: Path) -> set[str]:
     # Parse the PE on disk. Never load a DLL into the packager's process.
     output = subprocess.run(["llvm-readobj", "--coff-exports", str(path)], capture_output=True,
                             text=True, encoding="utf-8", errors="replace", check=True).stdout
     found = set(re.findall(r"^\s*Name: (\S+)", output, flags=re.MULTILINE))
     if missing := EXPORTS[name] - found:
         raise ValueError(f"{name} missing exports {sorted(missing)}")
+    return found
 
 
 def check_installation(target: Target, server: Path) -> None:
@@ -73,6 +75,7 @@ def verify(target: Target, archive: Path) -> dict:
         members = checked_members(bundle, limits)
         check_manifest(bundle, members[MANIFEST], target.version)
         hashes = {}
+        exports = {}
         for name in limits:
             if name == RECEIPT:
                 continue
@@ -80,12 +83,16 @@ def verify(target: Target, archive: Path) -> dict:
                 hashes[name] = checked_dll_digest(bundle, members[name])
                 local = Path(tmp) / Path(name).name
                 local.write_bytes(bundle.read(name))
-                check_exports(name, local)
+                exports[name] = check_exports(name, local)
             else:
                 hashes[name] = sha256(bundle.read(name)).hexdigest()
         binary = (Path(tmp) / "MagicStar.dll").read_bytes()
         if not target.matches_plugin(binary):
             raise ValueError("plugin does not match the archive profile")
+        # Historical candidates predate the discovery ABI. Require its
+        # complete export set whenever the native binding references it.
+        if b"MSStartDiscoveryV1" in binary and not DISCOVERY_EXPORTS.issubset(exports[LOGIN]):
+            raise ValueError("incompatible server discovery companion")
         stamps = set(PAIR.findall(binary))
         if len(stamps) != int(TRANSPORT in members):
             raise ValueError("missing or unexpected managed transport companion")

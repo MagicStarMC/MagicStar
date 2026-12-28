@@ -1,4 +1,7 @@
 #include "Connection.h"
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+#include "Discovery.h"
+#endif
 #include "MagicStar/BackendProfile.h"
 #include "MagicStar/Native/BackendAbiValidator.h"
 #include "MagicStar/Native/LocalWorld.h"
@@ -270,12 +273,25 @@ public:
             logger.error("MagicStar network hook installation failed");
             return false;
         }
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+        const auto joinPort = config->policy.allows(2259, backend::kProtocol) ? options.netherNetJoinPort : 0;
+        if (!startDiscovery(mod, joinPort)) {
+            logger.error("MagicStar server discovery could not start, check the companion DLL and BDS ports");
+            return false;
+        }
+#endif
         settings.store(std::move(config));
         if (native::localWorldOnly()) logger.info("MagicStar local lab admission enabled");
         logger.info("MagicStar host ready protocol={} mode=shared", backend::kProtocol);
         return true;
     }
-    bool disable() { settings.store(nullptr); return true; }
+    bool disable() {
+        settings.store(nullptr);
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+        stopDiscovery();
+#endif
+        return true;
+    }
     bool unload() { return !hooks.mayHavePublished(); }
 private:
     native::ResidentHooks hooks;

@@ -101,6 +101,17 @@ class Candidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest"):
             pack.verify(self.target, different)
 
+    def test_discovery_binding_cannot_ship_with_the_login_only_dll(self):
+        with (self.mod / "MagicStar.dll").open("ab") as library:
+            library.write(b"MSStartDiscoveryV1\0")
+        self.exports.return_value = {"VerifyLegacyLoginV1", "MSStartDiscoveryV1"}
+        with self.assertRaisesRegex(ValueError, "discovery companion"):
+            pack.package(self.target, self.project, self.archive, self.login)
+        self.assertFalse(self.archive.exists())
+        self.exports.return_value |= pack.DISCOVERY_EXPORTS
+        pack.package(self.target, self.project, self.archive, self.login)
+        self.assertTrue(self.archive.exists())
+
     def test_missing_transport_pair(self):
         with self.assertRaisesRegex(ValueError, "2660"):
             pack.package(self.target, self.project, self.archive, self.login, self.project)

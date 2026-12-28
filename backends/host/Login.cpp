@@ -16,7 +16,7 @@
 #include "mc/network/ServerNetworkHandler.h"
 #include "mc/network/packet/LoginPacket.h"
 
-#include <Windows.h>
+#include "Companion.h"
 
 namespace magicstar::host {
 namespace {
@@ -141,9 +141,7 @@ bool installLogin(ResidentHooks& hooks, const std::filesystem::path& directory) 
         hooks.ensure(NetworkHook::LegacyLogin, [] { return HandleLogin::hook(); })) return false;
 
     if (verifyLegacyLogin) return true;
-    const auto path = std::filesystem::absolute(directory / "LegacyLogin.dll");
-    if (!std::filesystem::is_regular_file(path)) return false;
-    const auto module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto module = companion(directory);
     const auto verify = module ? reinterpret_cast<VerifyLegacyLogin>(GetProcAddress(module, "VerifyLegacyLoginV1")) : nullptr;
     if (!verify || hooks.ensure(NetworkHook::LegacyOnlineValidation, [] { return ValidateLogin::hook(); })) return false;
     verifyLegacyLogin = verify;

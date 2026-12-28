@@ -21,7 +21,11 @@ target("MagicStar")
     set_languages("c++20")
     set_symbols("debug")
     add_includedirs(path.join(os.projectdir(), "generated"), "../../src")
-    add_files("*.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
+    if magicstar_host_loader == "26.32.0" or magicstar_host_loader == "26.40.6" or magicstar_host_loader == "26.51.9" then
+        add_defines("MAGICSTAR_LEGACY_DISCOVERY")
+        add_files("Discovery.cpp")
+    end
+    add_files("Host.cpp", "Login.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
               "../../src/MagicStar/MemoryOperators.cpp",
               "../../src/MagicStar/Native/BackendAbiValidator.cpp",
               "../../src/MagicStar/Native/BdsImageVerifier.cpp")
