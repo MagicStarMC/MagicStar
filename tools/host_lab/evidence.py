@@ -60,8 +60,8 @@ def replay_case(path: Path, host: int, client: int) -> dict:
             errors.append(source + "-no-output")
     if not {30, 47, 144, 147}.issubset(inputs) or not {11, 49, 52, 58, 80, 145, 148}.issubset(outputs):
         errors.append("incomplete-core")
-    if (162 in outputs) != (client >= 776):
-        errors.append("wrong-registry-layout")
+    if sum(row["output"].startswith("162-") for row in packets) != 1:
+        errors.append("missing-or-duplicate-registry")
     if client == 712 and (ledger.parent / "148-01.bin").stat().st_size != 28:
         errors.append("712-stack-response-size")
     for packet_id in (30, 47, 147):
@@ -69,6 +69,19 @@ def replay_case(path: Path, host: int, client: int) -> dict:
             errors.append(f"{packet_id}-different")
     return {"status": "failed" if errors else "passed", "errors": errors, "ledger": digest(ledger),
             "actions": dict(Counter(packet["action"] for packet in packets)), "packets": len(packets)}
+
+
+def pack_exchange(protocol: int, trace: list[dict]) -> bool:
+    # The lab uses an empty vanilla offer. Only credit a single download
+    # acknowledgement followed by a stack acknowledgement before StartGame.
+    messages = [p for p in trace if int(p["id"]) in (6, 7, 8, 11)]
+    if [(p["direction"], int(p["id"])) for p in messages] != [
+            ("down", 6), ("up", 8), ("down", 7), ("up", 8), ("down", 11)]:
+        return False
+    expected = ((b"\x03\x00\x00", b"\x04\x00\x00") if protocol <= 1001
+                else (b"\x02\x13downloadingfinished", b"\x03\x19resourcepackstackfinished"))
+    return all(int(p["bytes"]) == len(raw) and p["sha256"] == hashlib.sha256(raw).hexdigest()
+               for p, raw in zip(messages[1::2], expected))
 
 
 def records(directory: Path, protocol: int, scenario: str) -> tuple[dict, str, list[dict]]:
@@ -100,8 +113,33 @@ def records(directory: Path, protocol: int, scenario: str) -> tuple[dict, str, l
         proof["sampled_packets"] = len(packets)
         proof["network_settings"] = ("down", 143) in last and ("up", 193) in last
         proof["start_game"] = ("down", 11) in last
+        proof["pack_exchange"] = pack_exchange(protocol, packets)
         proof["disconnect_packet"] = ("down", 5) in last
-    return proof, log.read_text(encoding="utf-8", errors="replace"), packets
+        disconnect = directory / "wire/down-005-01.bin"
+        if proof["disconnect_packet"] and disconnect.exists():
+            row = next(p for p in packets if p["direction"] == "down" and p["id"] == "5")
+            checked(disconnect, row["sha256"])
+            reason = 0
+            for i, octet in enumerate(disconnect.read_bytes()[:5]):
+                reason |= (octet & 127) << (7 * i)
+                if not octet & 128:
+                    proof["disconnect_reason"] = (reason >> 1) ^ -(reason & 1)
+                    break
+        elif proof["disconnect_packet"]:
+            # Long trials retain just the digest of #5. Only identify the
+            # exact four-byte reply already captured in full on fast rejoin.
+            row = next(p for p in packets if p["direction"] == "down" and p["id"] == "5")
+            if row["bytes"] == "4" and row["sha256"] == hashlib.sha256(b"\x58\0\0\0").hexdigest():
+                proof["disconnect_reason"] = 44
+    events = log.read_text(encoding="utf-8", errors="replace")
+    proof["spawn"] = bool(re.search(rf"^spawn {protocol} \d+$", events, re.M))
+    if platform := re.search(r"^client_platform (\d+)$", events, re.M):
+        proof["client_platform"] = int(platform[1])
+    if re.search(r"^(?:shape |roster_decode_failed )", events, re.M):
+        proof["player_list"] = player_list(events, packets)
+    if failures := re.findall(r"decode packet \*packet\.(\w+)", events):
+        proof["decode_failures"] = dict(Counter(failures))
+    return proof, events, packets
 
 
 def gameplay(events: str, inventory: str, packets: list[dict], emeralds: int = 4) -> dict:
@@ -145,9 +183,20 @@ def gameplay(events: str, inventory: str, packets: list[dict], emeralds: int = 4
     }
 
 
+def player_list(events: str, packets: list[dict]) -> dict:
+    shapes = [tuple(map(int, row)) for row in re.findall(r"^shape (\d+) (\d+) (\d+)$", events, re.M)]
+    sizes = [int(p["bytes"]) for p in packets
+             if p["direction"] == "down" and int(p["id"]) == 63 and int(p["index"]) <= 16]
+    failed = list(map(int, re.findall(r"^roster_decode_failed (\d+)$", events, re.M)))
+    valid = (bool(sizes) and not failed and sizes == [size for size, _, _ in shapes]
+             and all(left == 0 for _, _, left in shapes) and any(count for _, count, _ in shapes))
+    return {"complete": valid, "sizes": sizes, "entries": [count for _, count, _ in shapes],
+            "remaining": [left for _, _, left in shapes], "decode_failures": failed}
+
+
 def decode_error(events: str) -> bool:
     return bool(re.search(r"remaining bytes|unread bytes|decode packet|decode error|error decoding|invalid packet|"
-                          r"unknown packet id|panic:|unexpected EOF|error reading packet", events, flags=re.I))
+                          r"unknown packet id|panic:|unexpected EOF|error reading packet|roster_decode_failed", events, flags=re.I))
 
 
 def leather_response_712(events: str) -> bytes:
@@ -185,6 +234,9 @@ def live_case(root: Path, label: str, protocol: int, scenario: str = "play", eme
     if scenario == "pair":
         times = [int(t) for t in re.findall(r"^response_ns -?\d+ (\d+)$", events, re.M)]
         metrics["peer"] = bool(re.search(r"^peer \d+$", events, re.M))
+        metrics["complete_player_list"] = first.get("player_list", {}).get("complete", False)
+        if protocol == 712:
+            metrics["legacy_windows"] = first.get("client_platform") == 7
         metrics["request_interval_ns"] = [min(times), max(times)] if times else []
         metrics["initial_emeralds"] = emeralds
     checks = [name for name, value in metrics.items() if isinstance(value, bool) and not value]
@@ -206,6 +258,8 @@ def live_case(root: Path, label: str, protocol: int, scenario: str = "play", eme
         checks.append("probe-exit")
     if decode_error(events + "\n" + inventory):
         checks.append("decoder-diagnostics")
+    if any(p and "player_list" in p and not p["player_list"]["complete"] for p in (first, second)):
+        checks.append("player-list-decode")
     return {"status": "passed" if not checks else "failed", "missing_or_failed": checks, "observations": metrics,
             "play": first, "return": second}
 
@@ -249,6 +303,8 @@ def world_case(root: Path, label: str, protocol: int) -> dict:
     if len(section) != end - begin:
         raise ValueError("truncated server log")
     metrics = world_observations(events, section.decode("utf-8", "replace"), packets, protocol)
+    if "player_list" in proof:
+        metrics["complete_player_list"] = proof["player_list"]["complete"]
     checks = [k for k, v in metrics.items() if isinstance(v, bool) and not v]
     if proof["code"]:
         checks.append("probe-exit")
@@ -296,6 +352,8 @@ def soak_client(path: Path, protocol: int, held: str, peer_item: str) -> dict:
                           and len(heartbeats) >= int(duration / 32)),
         "completed": bool(end and not proof["code"] and not decode_error(log)),
     }
+    if "player_list" in proof:
+        checks["complete_player_list"] = proof["player_list"]["complete"]
     return {"proof": proof, "checks": checks, "protocol": protocol, "seconds": round(duration, 3),
             "spawn_ms": int(spawn[1]) if spawn else None, "end_ms": int(end[1]) if end else None,
             "heartbeats": len(heartbeats), "peer_movements_at_least": max(steps, default=0),
@@ -326,8 +384,11 @@ def server_clock(root: Path, label: str) -> dict:
     seconds = (points[-1][0] - points[0][0]) * 1e-9
     ticks = points[-1][1] - points[0][1]
     windows = [(t2-t1) / ((b-a) * 1e-9) for (a, t1), (b, t2) in zip(points, points[1:]) if b-a >= 25e9]
+    # A short third login can fall entirely between two list commands.
+    joins = log[clock[0]["offset"]:clock[-1]["offset"]].count(b"Player connected:")
     return {"status": "observed", "clock": digest(path), "samples": len(points), "ticks": ticks,
-            "two_players": len(populations) == len(clock) - 1 and set(populations) == {2},
+            "extra_logins": joins, "observed_populations": sorted(set(populations)),
+            "two_players": not joins and len(populations) == len(clock) - 1 and set(populations) == {2},
             "elapsed": round(seconds, 3), "tps_mean": round(ticks / seconds, 3),
             "min_tps_window": round(min(windows), 3) if windows else None}
 

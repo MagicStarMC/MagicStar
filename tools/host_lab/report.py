@@ -1,0 +1,687 @@
+"""Build the 120-route ledger from pinned packets, candidate ZIPs and closed lab runs."""
+from __future__ import annotations
+
+import argparse
+import csv
+from dataclasses import asdict
+from datetime import datetime
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+
+from build_probe import CLIENTS
+from evidence import (checked, decode_error, digest, live_case, paired_case, read_json, records, replay_case,
+                      soak_case, world_case)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_backend import DIGEST, ROOT, targets, verify
+from native_tick_capture import ARCHIVE, capture_summary
+from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
+from stock_compare import COMPARISON_COLUMNS, compare_capture, compare_login, load_stock
+from public_registry import compare_public, public_tables
+from port_cost import footprint
+from tick_trial import memory_peaks, parse_capture
+
+VERSIONS = {
+    685: "1.21.0", 686: "1.21.2", 712: "1.21.20", 729: "1.21.30", 748: "1.21.40",
+    766: "1.21.50", 776: "1.21.60", 786: "1.21.70", 800: "1.21.80", 818: "1.21.90",
+    819: "1.21.93", 827: "1.21.100", 844: "1.21.111", 859: "1.21.120", 860: "1.21.124",
+    898: "1.21.130", 924: "1.26.0", 944: "1.26.10", 975: "1.26.20", 1001: "1.26.30",
+    2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60", 2259: "1.26.70",
+}
+RESULT = {"passed": "通过", "failed": "失败", "blocked": "受阻", "not-run": "未测", "retested": "复测通过"}
+PACKET_COLUMNS = ("direction", "source", "source_sha256", "action", "output", "output_sha256")
+
+
+def name(value: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,64}", value):
+        raise ValueError("unexpected run or case name")
+    return value
+
+
+def write_json(path: Path, value):
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(value, stream, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+        stream.write("\n")
+
+
+def reader_build(probe: Path) -> dict:
+    sources = read_json(probe.with_suffix(".sha256.json"))
+    mapping = read_json(probe.with_suffix(".json"))["Replace"]
+    modules = [Path(k).parent for k in mapping if Path(k).name == "main.go"]
+    if len(modules) != 1:
+        raise ValueError("missing or ambiguous probe module")
+    files = [modules[0] / k for k in ("go.mod", "go.sum", "version.go")]
+    files.extend(Path(p) for p in mapping.values())
+    files.append(probe)
+    if len(files) != len(sources) or {p.name for p in files} != sources.keys():
+        raise ValueError("unattributed probe source")
+    for path in files:
+        checked(path, sources[path.name])
+    build = subprocess.check_output(["go", "version", "-m", str(probe)], encoding="utf-8")
+    toolchain = re.search(r": (go1\.\d+\.\d+)\s*$", build.splitlines()[0])
+    dependency = re.search(r"(?m)^\s*dep\s+github.com/sandertv/gophertunnel\s+(v[\d.a-z-]+).*$", build)
+    if not toolchain or not dependency:
+        raise ValueError("unrecognized Go probe")
+    return {"go": toolchain[1], "gophertunnel": dependency[1],
+            "local_replacement": build[dependency.end():].lstrip().startswith("=>"), "files": sources}
+
+
+def reader_index(rows: list[dict], protocols: set[int]) -> dict:
+    keys = {(r["host"], r["client"]): r for r in rows}
+    expected = {(h, c) for h in protocols for c in CLIENTS}
+    if len(keys) != len(rows) or keys.keys() != expected:
+        raise ValueError("missing, duplicate or unrecognised replay route")
+    return keys
+
+
+def replay_proof(lab: Path, config: dict, reader: dict, dest) -> dict:
+    host, client = reader["host"], reader["client"]
+    root = lab / name(config["replay"])
+    directory = root / str(host) / str(client)
+    replay = replay_case(root, host, client)
+    independent = reader["reader"]
+    if replay != reader["replay"] or replay["ledger"] != independent["ledger"]:
+        raise ValueError("reader and replay describe different packets")
+    probe = lab / name(config["probes"]) / f"{client}.exe"
+    checked(probe, independent["probe"])
+    native = lab / config["samples"][str(host)]
+    rows = []
+    with (directory / "packets.csv").open(newline="") as stream:
+        for i, row in enumerate(csv.DictReader(stream), 1):
+            source = row["source"]
+            if row["direction"] == "up":
+                path = lab / config["input"] / str(client) / source
+                if row["action"] == "match":
+                    checked(lab / config["input"] / str(host) / source, row["output_sha256"])
+            else:
+                prefix = native / "reconnect"
+                path = prefix / source if prefix.is_dir() and source.startswith(("030-", "050-")) else native / source
+            checked(path, row["source_sha256"])
+            dest.writerow([host, client, i, *(row[k] for k in PACKET_COLUMNS)])
+            rows.append(row)
+    if independent["bodies"] != sum(bool(r["output"]) for r in rows):
+        raise ValueError("missing reader observations")
+    if independent["status"] != ("failed" if independent["errors"] else "passed"):
+        raise ValueError("inconsistent independent reader verdict")
+    return {"status": "passed" if not replay["errors"] and not independent["errors"] else "failed",
+            "core": replay, "reader": independent}
+
+
+def source_inventory(lab: Path, config: dict, spec: dict, target, run: Path) -> dict:
+    native = lab / name(spec["baseline"])
+    log = native / "run.log"
+    raw = log.read_bytes()
+    expected = f"Version: {target.image}(ProtocolVersion {target.protocol}) with LeviLamina-{target.loader}"
+    plugin = (native / "dll.sha").read_text().strip()
+    if (expected.encode() not in raw or b"Server started" not in raw or b"Quit correctly" not in raw
+            or not re.fullmatch("[a-f0-9]{64}", plugin)):
+        raise ValueError("native sample run is not attributable to this backend")
+    directory = lab / config["samples"][str(target.protocol)]
+    files = read_json(directory / "sources.json")
+    for key, row in files.items():
+        if not re.fullmatch(r"(?:reconnect/)?\d{3}-\d{2}\.bin", key):
+            raise ValueError("invalid native input")
+        origin = name(row["origin"])
+        if origin == "native-baseline":
+            source = native / f"p{target.protocol}" / key
+        else:
+            if not origin.endswith(tuple(f"-p{target.protocol}-{mode}" for mode in ("play", "world", "return"))):
+                raise ValueError("non-native reference case")
+            source = run / origin / "wire" / f"down-{Path(key).name}"
+        checked(directory / key, checked(source, row["sha256"]))
+    return {"run": native.name, "log": digest(log), "plugin": plugin, "sources": files}
+
+
+def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
+    package = verify(target, archive)
+    started, stopped = read_json(run / "launch.json"), read_json(run / "exit.json")
+    if (started["target"] != target.name or started["host"] != target.protocol
+            or started.get("access", "probes") != access or datetime.fromisoformat(started["started"]) >=
+            datetime.fromisoformat(stopped["ended"])):
+        raise ValueError(f"mismatched run {run.name}")
+    network = started.get("network")
+    if (access == "online" or network is not None) and network != {
+            "online-mode": "true" if access == "online" else "false", "transport": "raknet",
+            "server-ip": "127.0.0.1", "enable-lan-visibility": "false"}:
+        raise ValueError("inconsistent authentication or transport settings")
+    installed = started["files"]
+    for key in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll"):
+        item = f"MagicStar/{key}"
+        if package["files"].get(item) != installed.get(f"{target.install}/{item}"):
+            raise ValueError(f"installed {key} differs from the reported archive")
+    if installed.get(target.install + "/MagicStar/config/start-game.definitions") != DIGEST:
+        raise ValueError("unverified definition set")
+    log = run / "server.log"
+    checked(log, stopped["log_sha256"])
+    raw = log.read_bytes()
+    if not all(token in raw for token in (b"Server started", b"MagicStar local lab admission enabled")):
+        raise ValueError("missing boot or loopback guard")
+    udp = read_json(run / "listeners.json")["udp"]
+    if not any(e["LocalPort"] == started["port"] and e["LocalAddress"] in ("0.0.0.0", "127.0.0.1") for e in udp):
+        raise ValueError("test port was not observed")
+    return {"run": name(run.name), "files": installed, "archive": archive.name, "archive_sha256": digest(archive),
+            "started": started["started"], "stopped": stopped["ended"], "access": access,
+            "clean_exit": stopped["clean"] and stopped["code"] == 0 and b"Quit correctly" in raw,
+            "status_code": stopped["code"], "server_log": stopped["log_sha256"], "server_bytes": len(raw),
+            "port": started["port"], "network": network, "listeners_sha256": digest(run / "listeners.json")}
+
+
+def retail_observation(lab: Path, target, entry: dict) -> dict:
+    # The operator supplies only pre-reviewed screenshot labels and byte ranges.
+    # A matching login is never inferred from a probe's requested protocol.
+    run = lab / name(entry["run"])
+    package = ROOT / "build/host-candidates" / name(entry["candidate"]) / f"MagicStar-LL-{target.loader}-windows-x64.zip"
+    receipt = server_receipt(run, target, package, entry["access"])
+    start, end = entry["server_bytes"]
+    if not 0 <= start < end <= receipt["server_bytes"]:
+        raise ValueError("invalid retail interval")
+    section = (run / "server.log").read_bytes()[start:end]
+    protocol = entry["protocol"]
+    markers = re.findall(rb"Player (?:connected|Spawned|disconnected):", section)
+    if b"Player Spawned: MSV040A" in section or b"Player connected: MSV040A" in section:
+        raise ValueError("ambiguous synthetic login in the retail window")
+    if not re.search(rf"(?:client|protocol)={protocol}\b".encode(), section):
+        raise ValueError("missing retail routing log")
+    joined = markers == [b"Player connected:", b"Player Spawned:", b"Player disconnected:"]
+    shots = {name(k): digest(lab / "retail-ui" / f"{name(k)}.png") for k in entry["screenshots"]}
+    if not shots:
+        raise ValueError("supply a reviewed screenshot for each retail attempt")
+    return {"status": "passed" if joined else "failed", "protocol": protocol, "build": entry["build"],
+            "source": entry["revision"],
+            "observed": [name(k) for k in entry["observed"]], "server_bytes": [start, end],
+            "section_sha256": hashlib.sha256(section).hexdigest(), "screenshots": shots, "run": receipt}
+
+
+def roster_observation(lab: Path, target, spec: dict, attempts: list[dict]) -> dict:
+    # Keep the native observer out of the solo retail count. The earlier
+    # diagnostic reader prints shapes before the regular packet trace hook.
+    run = name(spec["run"])
+    receipt = next(r["run"] for r in attempts if r["run"]["run"] == run and r["protocol"] == 712)
+    start, end = spec["server_bytes"]
+    if not 0 <= start < end <= receipt["server_bytes"]:
+        raise ValueError("invalid roster interval")
+    span = (lab / run / "server.log").read_bytes()[start:end]
+    if not re.search(rb"\bclient=712\b", span):
+        raise ValueError("missing Windows client")
+    actor = f"MSV040A{target.protocol}".encode()
+    steps = [(event, player == actor) for event, player in re.findall(
+        rb"Player (connected|Spawned|disconnected): ([^,\s]+)", span)]
+    peer = [(b"connected", True), (b"Spawned", True), (b"disconnected", True)]
+    before_spawn = [(b"connected", False), *peer]
+    after_spawn = [(b"connected", False), (b"Spawned", False), *peer, (b"disconnected", False)]
+    if steps not in (before_spawn, after_spawn):
+        raise ValueError("unexpected interleaving of the retail client and observer")
+    folder = lab / name(spec["diagnostic"])
+    capture = name(spec["capture"])
+    log = folder / f"{capture}.log"
+    events = log.read_text(encoding="utf-8", errors="replace")
+    trace = folder / capture / "packets.csv"
+    with trace.open(newline="") as stream:
+        remote = [int(row["bytes"]) for row in csv.DictReader(stream)
+                  if row["direction"] == "down" and row["id"] == "12"]
+    shapes = [tuple(map(int, row)) for row in re.findall(r"^shape (\d+) (\d+) (\d+)$", events, re.M)]
+    rejected = list(map(int, re.findall(r"^roster_decode_failed (\d+)$", events, re.M)))
+    if not re.search(rf"^spawn {target.protocol} \d+$", events, re.M) or not (shapes or rejected):
+        raise ValueError("incomplete native observer log")
+    passed = (steps == after_spawn and not decode_error(events) and remote and
+              any(entries == 2 for _, entries, _ in shapes) and all(left == 0 for _, _, left in shapes)
+              and re.search(r"^peer \d+$", events, re.M) and re.search(r"^soak_done \d+$", events, re.M))
+    return {"status": "passed" if passed else "failed", "run": run, "archive": receipt["archive_sha256"],
+            "server_bytes": [start, end], "section_sha256": hashlib.sha256(span).hexdigest(),
+            "observer": target.protocol, "client": 712, "spawned": steps == after_spawn,
+            "reader": digest(folder / f"{target.protocol}.exe"), "source": digest(folder / f"{target.protocol}.go"),
+            "trace": digest(trace), "events": digest(log), "add_player_bytes": remote,
+            "roster": [{"bytes": size, "entries": entries, "remaining": left} for size, entries, left in shapes],
+            "rejected_bytes": rejected, "screenshots": {
+                name(k): digest(lab / "retail-ui" / f"{name(k)}.png") for k in spec["screenshots"]}}
+
+
+def ticks(run: Path, label: str, host: int, client: int) -> dict:
+    samples = []
+    for index in range(1, 6):
+        for version in ((host, client) if index % 2 else (client, host)):
+            folder = run / f"{label}-{index}-p{version}-ticks"
+            if not (folder / "exit.json").is_file():
+                return {"status": "blocked" if samples else "not-run", "samples": samples}
+            if not (folder / "ticks.json").is_file():
+                interrupted, _, _ = records(folder, version, "soak")
+                return {"status": "failed", "samples": samples, "interrupted": interrupted}
+            proof, events, trace = records(folder, version, "soak")
+            details = read_json(folder / "ticks.json")
+            archive = folder / ARCHIVE
+            checked(archive, details["capture"])
+            first, last = proof["server_bytes"]
+            section = (run / "server.log").read_bytes()[first:last].decode("utf-8", "replace")
+            duration, _ = parse_capture(section)
+            # Only a peer joining before stopcapture affects the measured
+            # interval. The probe remains connected for several more seconds.
+            population = section.partition("Diagnostics capture stopped")[0]
+            if (duration != details["duration"] or details["stats"]["samples"] < 180
+                    or not re.search(r"There are 1/\d+ players online", population)
+                    or population.count("Player connected:") != 1 or "Player disconnected:" in population
+                    or f"MSV040A{version}" not in population
+                    or details["protocol"] != version or details["host"] != host or proof["code"] or decode_error(events)
+                    or "soak_done" not in events or "spawn " not in events
+                    or not any(row["direction"] == "up" and row["id"] == "144" for row in trace)
+                    or details["stats"] != capture_summary(archive.read_bytes())):
+                raise ValueError("invalid tick evidence")
+            if ("memory_samples" in details or "sampled_peak_bytes" in details) and (
+                    memory_peaks(details.get("memory_samples", [])) != details.get("sampled_peak_bytes")):
+                raise ValueError("inconsistent memory peak")
+            samples.append({"trial": index, "case": proof, **details})
+    summaries = {}
+    for protocol in (host, client):
+        runs = [sample["stats"] for sample in samples if sample["protocol"] == protocol]
+        summaries[str(protocol)] = {metric: statistics.median(row[metric] for row in runs)
+                                    for metric in ("medianMs", "p95Ms", "meanMs")}
+        if all("sampled_peak_bytes" in s for s in samples):
+            peaks = [s["sampled_peak_bytes"] for s in samples if s["protocol"] == protocol]
+            summaries[str(protocol)]["sampled_peak_bytes"] = {
+                metric: statistics.median(p[metric] for p in peaks) for metric in ("private", "working_set")}
+    native = summaries[str(host)]["p95Ms"]
+    translated = summaries[str(client)]["p95Ms"]
+    return {"status": "passed", "samples": samples, "medians": summaries,
+            "p95_ratio": round(translated / native, 3) if native else None}
+
+
+def outcome(attempts: list[dict]) -> str:
+    if not attempts:
+        return "not-run"
+    last = attempts[-1]["status"]
+    if last == "passed" and any(t["status"] == "failed" for t in attempts[:-1]):
+        return "retested"
+    return last
+
+
+def attempts(run: Path, client: int, labels: list[str], check) -> list[dict]:
+    candidates = [check(run, name(label), client) for label in labels]
+    complete = [record for record in candidates if record["status"] != "not-run"]
+    complete.sort(key=lambda x: (x.get("world") or x["play"])["start"])
+    return complete
+
+
+def route_record(run: Path | None, version: int, profile, labels: list[str], replay: dict, retail: list[dict]) -> dict:
+    trade = attempts(run, version, labels, live_case) if run else []
+    world = attempts(run, version, labels, world_case) if run else []
+    return {"client": version, "patch": VERSIONS[version],
+            "native": version == profile.protocol, "replay": replay,
+            "trade_attempts": trade, "world_attempts": world,
+            **route_summary(version, replay["reader"]["probe"], trade, world, retail)}
+
+
+def route_summary(version: int, probe: str, trade: list[dict], world: list[dict], retail: list[dict]) -> dict:
+    for trials in (trade, world):
+        for trial in trials:
+            if trial["status"] != ("failed" if trial["missing_or_failed"] else "passed"):
+                raise ValueError("inconsistent gameplay verdict")
+            if trial["status"] == "passed" and any(
+                    not value for value in trial["observations"].values() if isinstance(value, bool)):
+                raise ValueError("missing gameplay observation")
+    retail_runs = [s for s in retail if s["protocol"] == version]
+    online = [s for s in retail_runs if s["run"]["access"] == "online"]
+    metrics = world[-1]["observations"] if world else {}
+    score, hud = metrics.get("score_messages", 0), metrics.get("hud_messages", 0)
+    controls = (("passed" if min(score, hud) >= 2 and metrics.get("clean_decode") else "failed")
+                if score or hud else "not-run")
+    traces = [p for t in trade for p in (t["play"], t["return"]) if p] + [w["world"] for w in world]
+    # A control using another module can demonstrate an explicit BDS
+    # rejection. Never credit it with admission or successful gameplay.
+    controls_rejected = []
+    for case in traces:
+        if case["probe"] != probe:
+            if case["spawn"] or case.get("start_game") or case.get("disconnect_reason") is None:
+                raise ValueError("different probe in the replay and live test")
+            controls_rejected.append({"case": case["case"], "probe": case["probe"],
+                                      "reason": case["disconnect_reason"]})
+    if not traces:
+        connection = "not-run"
+    elif any(p.get("network_settings") and p.get("start_game") and p["spawn"] for p in traces):
+        connection = "passed"
+    else:
+        connection = "failed"
+    initialized = [p for p in traces if p.get("start_game")]
+    packs = ("passed" if all(p.get("pack_exchange") for p in initialized) else "failed") if initialized else "blocked"
+    return {"raknet_probe": connection, "resource_packs": packs, "transaction": outcome(trade), "interaction": outcome(world),
+            "scoreboard_hud": controls, "rejected_controls": controls_rejected,
+            "retail_entry": "NetherNet" if version == 2259 else "RakNet",
+            "retail": outcome(retail_runs) if retail_runs else "blocked",
+            "online": outcome(online) if online else "blocked",
+            "device_reason": None if retail_runs else ("nethernet-client-unverified" if version == 2259
+                                                         else "no-matching-retail-observation")}
+
+
+def previous_trial(lab: Path, target, spec: dict) -> dict:
+    run = lab / name(spec["run"])
+    archive = ROOT / "build/host-candidates" / name(spec["candidate"]) / f"MagicStar-LL-{target.loader}-windows-x64.zip"
+    receipt = server_receipt(run, target, archive, "probes")
+    history = {"server": receipt, "source": spec["revision"], "trade_exceptions": {}, "world_exceptions": {}}
+    for client in CLIENTS:
+        for field, check in (("trade_exceptions", live_case), ("world_exceptions", world_case)):
+            trials = attempts(run, client, spec["labels"], check)
+            if any(t["status"] == "failed" for t in trials):
+                history[field][str(client)] = trials
+    if spec.get("soak"):
+        history["endurance"] = soak_case(run, name(spec["soak"]), tuple(spec["clients"]))
+    if spec.get("ticks"):
+        history["ticks"] = [ticks(run, name(label), target.protocol, 712) for label in spec["ticks"]]
+    return history
+
+
+def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
+    profiles = targets()
+    if (set(config["hosts"]) != set(profiles) or tuple(VERSIONS) != CLIENTS or len(profiles) != 5
+            or len(CLIENTS) != 24):
+        raise ValueError("expected five selected hosts and 24 unique client protocols")
+    readers = reader_index(read_json(lab / config["readers"]), {t.protocol for t in profiles.values()})
+    audit = read_json(lab / config["preflight"]) if config.get("preflight") else {}
+    stock = load_stock(lab, config["stock"]) if config.get("stock") else {}
+    public = public_tables(lab / config["public_data"]) if config.get("public_data") else {}
+    if not stock.keys() <= set(CLIENTS):
+        raise ValueError("unexpected standalone protocol")
+    costs = {rev: footprint(rev) for rev in {s["revision"] for s in config["hosts"].values()}}
+    bundles = []
+    for key, target in profiles.items():
+        spec = config["hosts"][key]
+        run = lab / name(spec["run"]) if spec.get("run") else None
+        host = {"target": asdict(target), "source": spec["revision"], "limitations": spec["limitations"],
+                "server": None, "retail_attempts": [], "performance": None, "ticks": {"status": "not-run"},
+                "paired_trades": {"status": "not-run"}, "endurance": {"status": "not-run"}, "routes": {}}
+        cost = costs[host["source"]]
+        binding = "shared_world" if target.protocol == 2225 else "common"
+        host["porting"] = {"baseline": cost["baseline"], "diff": cost["diff"],
+                           "generated_paths": cost["generated_paths"],
+                           "binding": binding, "client_checks": cost["native_client_checks"][binding],
+                           **cost["core_sites"][str(target.protocol)]}
+        if run:
+            candidate = ROOT / "build/host-candidates" / name(spec["candidate"])
+            archive = candidate / f"MagicStar-LL-{target.loader}-windows-x64.zip"
+            host["server"] = server_receipt(run, target, archive, "probes")
+            if host["server"]["files"].get(f"{target.install}/MagicStar/config/{COMPONENTS}") != COMPONENT_DIGEST:
+                raise ValueError("missing or changed early item definitions")
+            host["native_samples"] = source_inventory(lab, config, spec, target, run)
+            if audit:
+                checks = audit[key]
+                if (checks["archive"] != host["server"]["archive_sha256"] or
+                        checks["image"]["sha256"].upper() != target.sha256 or
+                        checks["protocol"] != target.protocol or checks["loader"] != target.loader or
+                        checks["loader_dll"] != host["server"]["files"][target.install + "/LeviLamina/LeviLamina.dll"] or
+                        ("bedrock_runtime_data" in host["server"]["files"] and
+                         checks["runtime_data"] != host["server"]["files"]["bedrock_runtime_data"]) or
+                        checks["image"]["authenticode"] != "Valid" or
+                        checks["image"]["publisher"] != "Microsoft Corporation" or
+                        len(checks["wrong_targets"]) != 4 or not all(row["error"] for row in checks["wrong_targets"]) or
+                        {row["other"] for row in checks["wrong_targets"]} != profiles.keys() - {key}):
+                    raise ValueError("preflight and deployed candidate mismatch")
+                host["preflight"] = checks
+            pair = tuple(spec["clients"])
+            if len(pair) != 2 or not set(pair).issubset(CLIENTS):
+                raise ValueError("invalid stability pair")
+            if spec.get("pair"):
+                host["paired_trades"] = paired_case(run, name(spec["pair"]), pair)
+            if spec.get("soak"):
+                host["endurance"] = soak_case(run, name(spec["soak"]), pair)
+            if spec.get("ticks"):
+                host["tick_history"] = [ticks(run, name(label), target.protocol, 712)
+                                        for label in spec.get("tick_history", [])]
+                host["ticks"] = ticks(run, name(spec["ticks"]), target.protocol, 712)
+            if spec.get("performance"):
+                bench = read_json(lab / spec["performance"])
+                if bench["host"] != target.protocol or bench["rounds"] != 5:
+                    raise ValueError("wrong performance run")
+                host["performance"] = bench
+        host["prior"] = [previous_trial(lab, target, trial) for trial in spec.get("prior", [])]
+        for record in spec.get("retail", []):
+            observed = retail_observation(lab, target, record)
+            observed["same_binary"] = bool(host["server"] and host["source"] == observed["source"] and
+                                            host["server"]["archive_sha256"] == observed["run"]["archive_sha256"] and
+                                            observed["run"]["files"].get(
+                                                f"{target.install}/MagicStar/config/{COMPONENTS}") == COMPONENT_DIGEST)
+            host["retail_attempts"].append(observed)
+        host["roster_observations"] = [roster_observation(lab, target, s, host["retail_attempts"])
+                                       for s in spec.get("roster_observations", [])]
+        for version in CLIENTS:
+            replay = replay_proof(lab, config, readers[target.protocol, version], dest)
+            route = route_record(run, version, target, spec["labels"], replay,
+                                 [r for r in host["retail_attempts"] if r["same_binary"]])
+            directory = lab / config["replay"] / str(target.protocol) / str(version)
+            route["standalone"] = compare_capture(stock.get(version), directory, target.protocol, version, differences)
+            if run and version in stock:
+                route["standalone"]["live"] = [
+                    compare_login(stock[version], run, version, trial["play"], comparison=(target.protocol, differences))
+                    for trial in route["trade_attempts"]]
+            if version in public:
+                route["public_projection"] = compare_public(public[version], directory / "162-01.bin")
+            if version == 686 and 685 in stock:
+                # These client builds share a public schema. A 685 capture
+                # is useful as a control, but never counts as a 686 run.
+                route["schema_control"] = {"protocol": 685, **compare_login(stock[685], run, version,
+                                           route["trade_attempts"][-1]["play"])} if run and route["trade_attempts"] else None
+            host["routes"][str(version)] = route
+        bundles.append(host)
+    return bundles
+
+
+def performance_lines(hosts: list[dict]) -> list[str]:
+    measured = [h for h in hosts if h.get("performance")]
+    if not measured:
+        return []
+    lines = ["## 性能对照", "",
+             "下表取每轮 512 批、每批 16 次调用的批均耗时，再取五轮分位数的中位数。"
+             "每格为 p50 / p95，单位为纳秒。#111 为实体增量广播的单份包体。"
+             "命中和未命中都要与无缓存输出逐字节相同。普通 C++ 分配次数、分配字节、最终帧长度和"
+             "每轮结果在各目标 JSON 的 performance 中。帧长不能代表底层所有内存复制。", "",
+             "| 服务端 | 路径 | 移动 #144 | 背包 #148 | 实体 #111 | 区块 #174 | 缓存命中 | 缓存未命中 |",
+             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    operations = ("movement-144", "inventory-148", "actor-delta-111", "subchunk-174", "subchunk-hit", "subchunk-miss")
+    for host in measured:
+        profile = host["performance"]
+        for path, table in sorted(profile["tables"].items()):
+            timing = [f"{table[k]['p50_ns']:.1f} / {table[k]['p95_ns']:.1f}" if k in table else "—"
+                      for k in operations]
+            label = ("基线" if path.startswith("reference-") else "共享") + " → " + path.split("-")[-1]
+            lines.append("| " + " | ".join([str(profile["host"]), label, *timing]) + " |")
+    lines.append("")
+    for host in measured:
+        profile = host["performance"]
+        comparison = profile.get("comparison", {})
+        if not comparison:
+            continue
+        lines.extend([f"协议 {profile['host']} → 712 与重构前 {profile['reference'][:12]} 比较。"
+                      "倍率为共享路径 p95 除以基线 p95，超过 1.10 的项目需复核。", "",
+                      "| 操作 | 输出相同 | p95 倍率 | 共享 / 基线分配次数 | 共享 / 基线分配字节 |",
+                      "| --- | --- | ---: | ---: | ---: |"])
+        for op, row in sorted(comparison.items()):
+            new = profile["tables"]["shared-712"][op]
+            old = profile["tables"]["reference-712"][op]
+            lines.append(f"| {op} | {'是' if row['same_output'] else '否'} | {row['p95_ratio']:.3f} | "
+                         f"{new['allocations']:g} / {old['allocations']:g} | "
+                         f"{new['allocated_bytes']:g} / {old['allocated_bytes']:g} |")
+        lines.append("")
+    warnings = [h["target"]["loader"] for h in hosts if (h["ticks"].get("p95_ratio") or 0) > 1.10]
+    if warnings:
+        lines.extend([f"整服诊断中 {', '.join(warnings)} 的 712 路径 p95 比原生高出 10% 以上，"
+                      "应保留候选状态并复测。单轮数据和先前尝试均保留在目标 JSON。", ""])
+    lines.extend(["其余四个旧后端没有对应的重构前共享实现，只记录当前包体开销和同进程原生对照。"
+                  "实服诊断采用一名探针客户端。移动输入、区块和广播的服级负载不能由单包微基准推断。", ""])
+    return lines
+
+
+def markdown(hosts: list[dict], total: int) -> str:
+    rows = [r for h in hosts for r in h["routes"].values()]
+    passed = lambda key: sum(row[key] in {"passed", "retested"} for row in rows)
+    passed_hosts = lambda key: sum(h[key]["status"] == "passed" for h in hosts)
+    compared = [r["standalone"] for r in rows if r["standalone"]["status"] == "compared"]
+    partial = [r for r in rows if r["standalone"]["status"] == "partial"]
+    matches = sum(r["item_match"] for r in compared)
+    ids = sum(all(c["matched"] + c["id_only"] == c["output"] == c["stock"] for c in r["items"].values())
+              for r in compared if not r["item_match"])
+    live = [s for r in compared for s in r.get("live", []) if s["status"] == "compared"]
+    lines = [
+        "# MagicStar 五个后端的 120 组合核验",
+        "",
+        f"共记录 {total:,} 个包级转换步骤。离线回放和独立解码通过 {sum(r['replay']['status'] == 'passed' for r in rows)}/120，"
+        f"探针资源包应答通过 {passed('resource_packs')}/120，交易与重连通过 {passed('transaction')}/120，"
+        f"方块和维度通过 {passed('interaction')}/120。"
+        f"同一候选包的正式客户端进服通过 {passed('retail')}/120，开启在线验证后进服通过 {passed('online')}/120。",
+        "",
+        f"双人并发交易和反序重连通过 {passed_hosts('paired_trades')}/5，至少 30 分钟双协议同服通过 "
+        f"{passed_hosts('endurance')}/5。均为隔离世界的合成探针。实机栏仅记录正式客户端进世界。"
+        "同一协议不同补丁没有逐个验证。缺少对应设备或正式传输入口时记为受阻。未测表示没有执行该检查。",
+        "",
+        "## 证据范围",
+        "",
+        "- [逐包记录](packets.csv.gz) 按服务端协议、客户端协议和序号索引。每步含方向、输入摘要、决策和输出摘要。"
+        "登录凭据不参与回放。旧移动输入缺少部分字段，标为转换的条目不计入逐字节相同。",
+        f"- [原版逐包对照](standalone.csv.gz) 的完整物品表覆盖 {len(compared)}/120 个组合，"
+        f"其中 {matches} 组名称、编号、标志和组件都一致，另有 {ids} 组只有物品编号差异。"
+        f"{len(partial)} 组只有原版合成配方 #52 对照，不计入物品表覆盖。"
+        f"sample 为 replay 时核对转换器输出，其余行比较插件服实发包。具有原版物品表的实服样本共 {len(live)} 次，"
+        f"其中 {sum(s['item_match'] for s in live)} 次实测的物品表语义一致。"
+        "按包号和同类包序号对齐，记录双方长度、摘要和首个不同字节的偏移。时间、栈 ID、实体和世界不同会产生字节差异。"
+        "单侧出现表示该轮没有配对样本。物品表按名称核对标识、标志和带类型的组件，忽略枚举次序。",
+        "- [读包器清单](clients.json)记录 Go 工具链、协议库版本、是否使用本地模块及构建输入摘要。"
+        "客户端版本表示协议组。使用本地模块时，上游版本号只代表基础依赖，不能单独复现测试二进制。",
+        "- 原版表只采用有独立 BDS 启停日志和微软签名镜像的样本。JSON 中的 native_samples 来自匹配的 "
+        "LeviLamina 原生路径，另行记录启动日志和采样插件摘要。上传、下发和原版对照均不包含登录原文。",
+        "- 898 和 26.x 另与固定修订的 CloudburstMC/Data 比较。public_projection 记录共同物品、仅一端具有的物品、"
+        "编号差异及组件差异。944 和 2259 沿用连接已公布的编号。客户端新增且服务端没有的物品不会被授权。"
+        "686 使用 685 的共用数据作对照。以上均不计入独立原版栏。",
+        "- 资源包栏检查空资源包的 #6、#8、#7、#8、#11 顺序及两次不同的确认包体，未测试自定义资源下载。"
+        "交易栏要求皮革移出并放回、未付费交易被拒、成交扣款、窗口重开、次数增加、金粒合成及重连核账。"
+        "方块栏要求控制台两次验证、下界和主世界的非空地形。附加显示栏同时要求计分板和 HUD 的更新与复原。",
+        "- 每份 JSON 的 routes 以客户端协议为键，保留重试、未满足条件、包序列摘要、探针及对应日志字节区间。"
+        "实机证据与探针分开，旧 DLL 的实机记录不计入当前候选。对照客户端补丁采用探针协议库声明。",
+        "- 2259 正式客户端需要 NetherNet。回环 RakNet 探针成功不能证明正式入口可达。"
+        "在线栏只承认可核对的在线验证实机记录。候选包尚未达到公开发布门槛。",
+        "",
+    ]
+    lines.extend(["## 手写分支与生成数据", "",
+                  "下表只统计共享转换和注册表目录中的协议 case 标签、host 的显式等值或不等值判断、"
+                  "以该协议为边界的范围判断。每个位置计一次。范围是多版本共用的，不应乘以客户端数。"
+                  "最后一列是原生接入文件中的客户端协议字面量判断。2660 的一处负责保留 2259 独立入口。"
+                  "JSON 的 porting 列出具体文件和行号。", "",
+                  "| 目标 | 原生接入 | 协议标签 | 等值判断 | 范围边界 | 客户端特例 |",
+                  "| --- | --- | ---: | ---: | ---: | ---: |"])
+    for host in hosts:
+        cost = host["porting"]
+        module = "SharedWorld" if cost["binding"] == "shared_world" else "backends/host"
+        lines.append(f"| {host['target']['name']} | {module} | {len(cost['cases'])} | {len(cost['host_equality'])} | "
+                     f"{len(cost['host_threshold'])} | {len(cost['client_checks'])} |")
+    if len({h["source"] for h in hosts}) == 1:
+        diff = hosts[0]["porting"]["diff"]
+        base = hosts[0]["porting"]["baseline"][:12]
+        lines.extend(["", f"相对 {base} 的五个目标合计差异，按候选源码提交统计。"
+                      "运行代码为手写 C++，生成数据为两份生成头文件和一份注册表报告，"
+                      "其余脚本、构建配置和文档另计。文件数与行数只列一次。", "",
+                      "| 类别 | 文件数 | 增加行 | 删除行 |", "| --- | ---: | ---: | ---: |"])
+        for key, label in (("runtime", "运行代码"), ("generated", "生成数据"),
+                           ("tests", "测试与回放"), ("other", "构建、工具和文档")):
+            changes = diff[key]
+            lines.append(f"| {label} | {changes['files']} | {changes['additions']} | {changes['deletions']} |")
+    lines.append("")
+    lines.extend(performance_lines(hosts))
+    for h in hosts:
+        t = h["target"]
+        lines += [f"## LeviLamina {t['loader']} · BDS {t['image']} · 协议 {t['protocol']}", "",
+                  f"[目标证据]({t['name']}.json) · 运行数据 {t['runtime']} · 本地源码 {h['source'][:12]}", ""]
+        if h["server"]:
+            lines.extend([f"候选包 SHA-256 \u0060{h['server']['archive_sha256']}\u0060。"
+                          f"服务端正常退出{'已确认' if h['server']['clean_exit'] else '未确认'}。", ""])
+        if verification := h.get("preflight"):
+            gate = "清单匹配" if verification["strict"] == "manifests_match" else "受阻"
+            lines.extend([f"严格预检{gate}。官方镜像签名和摘要已核实。另四个目标均拒绝此包。", ""])
+            supporting = verification.get("supporting", {})
+            if source := supporting.get("mojang_source"):
+                lines.extend([f"另核对 [Mojang 原始协议目录](https://github.com/Mojang/bedrock-protocol-docs/tree/"
+                              f"{source['revision']}/json) 及 {source['packet_count']} 个 {source['minecraft_version']} "
+                              "包定义。源码目录和发布版 metadata.zip 分开记录。", ""])
+            if supporting.get("outcome") == "legacy_inputs_verified_only":
+                lines.extend(["已核对 26.32 的 BDS、加载器和运行数据三个原始 ZIP，安装文件与对应归档成员一致。", ""])
+            if metadata := supporting.get("metadata"):
+                lines.extend([f"另核对 Mojang 发布的协议 {metadata['protocol']} 元数据，"
+                              f"包含 {metadata['packet_count']} 个包定义。", ""])
+        if h["limitations"]:
+            lines.extend([" ".join(h["limitations"]), ""])
+        if h["endurance"].get("clock"):
+            soak = h["endurance"]
+            lines.extend([f"双人交易与重连{RESULT[h['paired_trades']['status']]}，稳定性{RESULT[soak['status']]}。"
+                          f"两个探针同时在线约 {soak['estimated_overlap_seconds']:.1f} 秒，"
+                          f"游戏时间估算平均每秒 {soak['clock'].get('tps_mean', '未知')} tick。", ""])
+        if h["ticks"]["status"] == "passed":
+            stats = h["ticks"]["medians"]
+            lines.extend([f"十次实服诊断的 level_tick p95 中位数，原生 {stats[str(t['protocol'])]['p95Ms']} ms，"
+                          f"712 为 {stats['712']['p95Ms']} ms。采集完成仅表示样本有效，性能结论另列。", ""])
+            if "sampled_peak_bytes" in stats["712"]:
+                native = stats[str(t["protocol"])]["sampled_peak_bytes"]
+                translated = stats["712"]["sampled_peak_bytes"]
+                lines.extend([f"同进程每 250 毫秒采样一次。五轮工作集峰值中位数为原生 "
+                              f"{native['working_set'] / 2**20:.1f} MiB、712 {translated['working_set'] / 2**20:.1f} MiB。"
+                              f"私有提交量分别为 {native['private'] / 2**20:.1f} 与 {translated['private'] / 2**20:.1f} MiB。"
+                              "短于采样间隔的瞬时峰值可能没有记录。", ""])
+        if h["prior"]:
+            lines.extend(["前序测试的重连异常、复测、额外玩家进入时的计时和实机记录保留在 JSON 的 prior 与 "
+                          "retail_attempts 中，与当前候选分开统计。", ""])
+        for observation in h.get("roster_observations", []):
+            sizes = [s["bytes"] for s in observation["roster"] if s["entries"] == 2]
+            detail = (f"完整读取双人列表 {sizes[0]} 字节，另收到 #12 玩家实体"
+                      if observation["status"] == "passed" else
+                      f"解码未通过，读取器拒绝的列表长度为 {observation['rejected_bytes']}")
+            lines.extend([f"1.21.20 Windows 客户端与原生协议探针同服，{observation['run']} 的 #63 {detail}。", ""])
+        lines += ["| 客户端 | 协议 | 路径 | 回放 | 原版物品表 | 探针入服 | 资源包 | 交易重连 | 方块维度 | 附加显示 | 实机 | 在线 |",
+                  "| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for row in h["routes"].values():
+            ref = row["standalone"]
+            comparison = {True: "一致", False: "有差异", None: "受阻"}[ref.get("item_match")]
+            if comparison == "有差异" and all(
+                    c["matched"] + c["id_only"] == c["output"] == c["stock"] for c in ref["items"].values()):
+                comparison = "仅编号不同"
+            values = [row["patch"], str(row["client"]), "原生" if row["native"] else "跨版",
+                      RESULT[row["replay"]["status"]], comparison]
+            values.extend(RESULT[row[key]] for key in
+                          ("raknet_probe", "resource_packs", "transaction", "interaction", "scoreboard_hud", "retail", "online"))
+            lines.append("| " + " | ".join(values) + " |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def generate(manifest: Path, output: Path):
+    if output.exists():
+        raise FileExistsError(output)
+    config = read_json(manifest)
+    source = manifest.resolve().parent
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["host", "client", "step", *PACKET_COLUMNS])
+    comparisons = io.StringIO(newline="")
+    differences = csv.writer(comparisons, lineterminator="\n")
+    differences.writerow(COMPARISON_COLUMNS)
+    readers = {str(v): reader_build(source / name(config["probes"]) / f"{v}.exe") for v in CLIENTS}
+    hosts = collect(source, config, writer, differences)
+    text = buffer.getvalue()
+    total = text.count("\n") - 1
+    if sum(len(h["routes"]) for h in hosts) != 120:
+        raise ValueError("incomplete matrix")
+    output.mkdir(parents=True)
+    write_json(output / "clients.json", readers)
+    for h in hosts:
+        write_json(output / f"{h['target']['name']}.json", h)
+    (output / "packets.csv.gz").write_bytes(gzip.compress(text.encode(), mtime=0))
+    (output / "standalone.csv.gz").write_bytes(gzip.compress(comparisons.getvalue().encode(), mtime=0))
+    (output / "README.md").write_text(markdown(hosts, total), encoding="utf-8", newline="\n")
+    write_json(output / "checksums.json", {p.name: digest(p) for p in output.iterdir() if p.is_file()})
+    print("hosts", len(hosts), "routes", len(hosts) * len(CLIENTS), "packets", total)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    generate(args.manifest, args.output)

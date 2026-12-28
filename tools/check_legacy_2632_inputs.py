@@ -44,8 +44,13 @@ def git_id(kind, data):
 
 
 def check_schemas(archive):
+    return check_schema_tree(archive, revision=REVISION, tree=JSON_TREE, protocol=1001,
+                             version="1.26.30", packet_count=203)
+
+
+def check_schema_tree(archive, *, revision, tree, protocol, version, packet_count):
     """Verify the original Git tree, including its type index, without extracting files."""
-    prefix = f"bedrock-protocol-docs-{REVISION}/json/"
+    prefix = f"bedrock-protocol-docs-{revision}/json/"
     files = {}
     remaining = 2 << 20
     with ZipFile(archive) as source:
@@ -56,24 +61,24 @@ def check_schemas(archive):
             remaining -= info.file_size
             require(info.orig_filename == info.filename and name.isascii() and name.endswith(".json")
                     and "/" not in name and "\\" not in name and name not in files
-                    and 0 < info.file_size and remaining >= 0 and len(files) < 204,
+                    and 0 < info.file_size and remaining >= 0 and len(files) <= packet_count,
                     "Invalid or duplicate Mojang schema entry")
             files[name] = source.read(info)
     nodes = b"".join(b"100644 " + name.encode() + b"\0" + git_id(b"blob", data)
                      for name, data in sorted(files.items()))
-    require(len(files) == 204 and git_id(b"tree", nodes).hex() == JSON_TREE,
-            "Mojang json/ tree does not match the reviewed 26_u3 source")
+    require(len(files) == packet_count + 1 and git_id(b"tree", nodes).hex() == tree,
+            f"Mojang json/ tree does not match the reviewed {version} source")
     # __protocoldoc.json is the type index, not a packet schema.
     files.pop("__protocoldoc.json")
     ids = set()
     for data in files.values():
         schema = read_json(data)
         packet = schema["$metaProperties"]["[cereal:packet]"]
-        require(schema["x-protocol-version"] == 1001 and schema["x-minecraft-version"] == "1.26.30"
-                and type(packet) is int and packet >= 0 and packet not in ids, "Invalid 1001 packet schema")
+        require(schema["x-protocol-version"] == protocol and schema["x-minecraft-version"] == version
+                and type(packet) is int and packet >= 0 and packet not in ids, f"Invalid {protocol} packet schema")
         ids.add(packet)
-    return {"revision": REVISION, "json_git_tree": JSON_TREE, "protocol": 1001,
-            "minecraft_version": "1.26.30", "packet_count": len(ids)}
+    return {"revision": revision, "json_git_tree": tree, "protocol": protocol,
+            "minecraft_version": version, "packet_count": len(ids)}
 
 
 def check_inputs(args):

@@ -1,0 +1,383 @@
+"""A wire-level acknowledgement is insufficient proof of paid or persisted trades."""
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
+from decode_replay import diagnostics
+from evidence import gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, world_observations
+from report import VERSIONS, outcome, reader_index, route_summary
+from run_world import Access, checked_port, World
+from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
+from stock_compare import WireReader, compare_frames, compare_table, first_difference, leather_slots, merchant_event, table
+from stock_images import inventory, reference_build, reference_files
+from verify_report import ledger_hash
+from build_probe import CLIENTS, render
+
+
+PLAY = """spawn 712 224
+section [0 0 0] 1
+window 2 15 9
+offer 2 4770 1 6 0
+response -3 0
+ack -3 12 5 5 1
+ack -3 59 0 1 2
+response -5 0
+ack -5 12 5 6 1
+leather_returned
+response -7 35
+refused_without_payment
+response -9 0
+response -11 0
+trade_applied
+close_ack 2
+offer 3 4770 1 6 1
+close_ack 3
+reopen_confirmed true true
+response -13 0
+response -15 0
+craft_applied
+"""
+RETURN = """spawn 712 132
+inventory 2 minecraft:gold_ingot 1 2
+inventory 3 minecraft:gold_nugget 9 3
+inventory 5 minecraft:leather 6 4
+inventory 6 minecraft:emerald 3 5
+inventory 7 minecraft:bread 6 6
+return_done
+"""
+TRACE = [{"direction": direction, "id": packet}
+         for direction, packets in [("down", [11, 13, 47, 58, 80, 148, 174]), ("up", [30, 47, 144, 147, 175])]
+         for packet in packets]
+
+
+class Proof(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_positive_requires_inventory_and_uses(self):
+        metrics = gameplay(PLAY, RETURN, TRACE)
+        self.assertTrue(all(value for value in metrics.values() if isinstance(value, bool)))
+        for old, new, key in [
+            ("emerald 3", "emerald 4", "trade_persisted"), ("bread 6", "bread 5", "trade_persisted"),
+            ("leather 6", "leather 5", "leather_persisted"), ("gold_nugget 9", "gold_nugget 0", "craft_persisted")
+        ]:
+            with self.subTest(key=key, old=old):
+                self.assertFalse(gameplay(PLAY, RETURN.replace(old, new), TRACE)[key])
+        self.assertFalse(gameplay(PLAY.replace("offer 3", "offer 2"), RETURN, TRACE)["trade_uses"])
+        self.assertFalse(gameplay(PLAY.replace("-7 35", "-7 0"), RETURN, TRACE)["trade_refused"])
+
+    def test_pack_exchange_requires_distinct_ordered_replies(self):
+        def response(raw):
+            return {"id": "8", "direction": "up", "bytes": str(len(raw)), "sha256": hashlib.sha256(raw).hexdigest()}
+
+        info, stack, world = [{"id": str(i), "direction": "down"} for i in (6, 7, 11)]
+        for version, first, second in ((1001, b"\3\0\0", b"\4\0\0"),
+                                       (2168, b"\2\23downloadingfinished", b"\3\31resourcepackstackfinished")):
+            a, b = response(first), response(second)
+            self.assertTrue(pack_exchange(version, [info, a, stack, b, world]))
+            for wrong in ([info, b, stack, a, world], [info, a, stack, a, world], [info, a, world],
+                          [a, info, stack, b, world], [info, a, stack, b, b, world], [info, a, stack, b]):
+                self.assertFalse(pack_exchange(version, wrong))
+
+    def test_player_list_matches_every_sampled_frame(self):
+        frames = [{"direction": "down", "id": "63", "index": str(i), "bytes": str(size)}
+                  for i, size in enumerate((13060, 306358), 1)]
+        valid = "shape 13060 1 0\nshape 306358 2 0\n"
+        self.assertTrue(player_list(valid, frames)["complete"])
+        for broken in ("", valid.splitlines()[0], valid.replace("2 0", "2 8"),
+                       valid.replace("306358", "306356"), valid + "roster_decode_failed 57\n"):
+            self.assertFalse(player_list(broken, frames)["complete"])
+        self.assertFalse(player_list(valid, [])["complete"])
+
+    def test_partial_results_do_not_become_success(self):
+        self.assertEqual(live_case(self.root, "run", 712)["status"], "not-run")
+        metrics = gameplay(PLAY, "", TRACE)
+        self.assertTrue(metrics["trade_ack"])
+        self.assertFalse(metrics["trade_persisted"])
+        self.assertFalse(metrics["reconnect"])
+        self.assertFalse(gameplay(PLAY, RETURN, [])["section"])
+        self.assertFalse(gameplay(PLAY.replace("5 5 1", "5 6 1"), RETURN, TRACE)["leather_move"])
+
+    def test_dynamic_ids_are_fixed_but_stack_ids_are_varints(self):
+        stock = "ack -3 12 5 5 1\nack -3 59 0 1 4\n"
+        late = "ack -3 12 5 5 776\nack -3 59 0 1 783\n"
+        self.assertEqual(leather_response_712(stock).hex(),
+                         "010005020c00000000010505050200003b0000000001000001080000")
+        self.assertEqual(leather_response_712(late).hex(),
+                         "010005020c0000000001050505900c00003b00000000010000019e0c0000")
+        self.assertFalse(leather_response_712(late.splitlines()[0]))
+        baseline, other = leather_response_712(stock), leather_response_712(late)
+        self.assertEqual(leather_slots(baseline), leather_slots(other))
+        self.assertNotEqual(leather_slots(baseline), leather_slots(other[:12] + b"\x03" + other[13:]))
+        for bad in (baseline[:-1], baseline + b"\0", baseline[:5] + b"\x01" + baseline[6:]):
+            with self.assertRaises(ValueError):
+                leather_slots(bad)
+        event = bytes.fromhex("fdffffff1f0201f3ffffff1f0ee6010200")
+        self.assertEqual(merchant_event(event), merchant_event(event.replace(b"\xf3", b"\xfb")))
+        self.assertNotEqual(merchant_event(event), merchant_event(event[:-1] + b"\x01"))
+
+    def test_independent_reader_checks_every_file_in_order(self):
+        names = ["011-01.bin", "148-01.bin"]
+        valid = "decoded 011-01.bin\ndecoded 148-01.bin\n"
+        self.assertEqual(diagnostics(names, valid), [])
+        for malformed in ("", valid.splitlines()[0], valid.replace("decoded 148", "trailing 148"),
+                          valid + "log\n", valid.replace("148", "011")):
+            self.assertTrue(diagnostics(names, malformed))
+
+    def test_world_requires_both_authoritative_states_and_terrain(self):
+        events = """spawn 712 916
+place_request 123
+block_change 42
+placed_observed
+break_change 11
+broken_observed
+dimension 1
+dimension_ack 1
+nether_column 4137
+terrain 1
+dimension 0
+dimension_ack 0
+terrain 0
+world_done
+"""
+        server = "Successfully found the block at 2,-59,0.\n"
+        packets = [{"direction": way, "id": str(i), "bytes": "27"}
+                   for way, ids in [("up", [30, 144, 36, 36] + [175] * 3 + [312] * 4),
+                                    ("down", [11, 21, 21, 61, 61, 161] + [174] * 3)] for i in ids]
+        proof = world_observations(events, server * 2, packets, 712)
+        self.assertTrue(all(v for v in proof.values() if isinstance(v, bool)))
+        self.assertEqual(proof["correction_bytes"], [27])
+        self.assertFalse(world_observations(events, server, packets, 712)["break"])
+        self.assertFalse(world_observations(events.replace("terrain 1", ""), server * 2, packets, 712)["dimensions"])
+        self.assertFalse(world_observations(events + "9 unread bytes", server * 2, packets, 712)["clean_decode"])
+        self.assertFalse(world_observations(events, server * 2, packets[:-1], 712)["terrain"])
+
+    def test_nonoverlapping_balances(self):
+        self.assertFalse(gameplay(PLAY, RETURN, TRACE, 9)["trade_persisted"])
+        changed = RETURN.replace("emerald 3", "emerald 8")
+        self.assertTrue(gameplay(PLAY, changed, TRACE, 9)["trade_persisted"])
+        self.assertFalse(gameplay(PLAY, changed, TRACE, 4)["trade_persisted"])
+
+    def test_sampled_peaks_require_all_memory_observations(self):
+        pairs = [(100, 50), (75, 60)] * 24
+        self.assertEqual(memory_peaks(pairs), {"working_set": 100, "private": 60})
+        for invalid in (pairs[:-1], pairs + pairs, pairs[1:] + [(2, -1)], pairs[1:] + [(1,)]):
+            with self.assertRaises(ValueError):
+                memory_peaks(invalid)
+
+    def test_tick_estimate_requires_two_active_clients(self):
+        first = b"Gametime is 200\nThere are 2/6 players online:\n" + b" " * 20
+        (self.root / "server.log").write_bytes(first + b"Gametime is 800\n")
+        clock = self.root / "mixed-clock.jsonl"
+        clock.write_text("\n".join(json.dumps({"time_ns": ns, "offset": offset})
+                                   for ns, offset in [(0, 0), (30_000_000_000, len(first))]))
+        estimate = server_clock(self.root, "mixed")
+        self.assertEqual(estimate["tps_mean"], 20)
+        self.assertTrue(estimate["two_players"])
+        (self.root / "server.log").write_bytes(first[:-20] + b"Player connected: x\nGametime is 800\n")
+        polluted = server_clock(self.root, "mixed")
+        self.assertEqual(polluted["extra_logins"], 1)
+        self.assertEqual(polluted["tps_mean"], 20)
+        self.assertFalse(polluted["two_players"])
+        (self.root / "server.log").write_bytes(first.replace(b"2/6", b"1/6") + b"Gametime is 800\n")
+        self.assertFalse(server_clock(self.root, "mixed")["two_players"])
+        (self.root / "server.log").write_bytes(first + b"unrelated\n")
+        self.assertEqual(server_clock(self.root, "mixed")["status"], "unavailable")
+        clock.write_text(clock.read_text().replace("30000000000", "0"))
+        with self.assertRaisesRegex(ValueError, "unordered"):
+            server_clock(self.root, "mixed")
+
+    def test_standalone_and_live_samples_have_separate_packet_rows(self):
+        source = self.root / "a"
+        output = self.root / "b"
+        source.write_bytes(b"packet")
+        output.write_bytes(b"pack")
+        reference = ({"058-01.bin": source}, {"files": {"058-01.bin": hashlib.sha256(b"packet").hexdigest()}}, {})
+        ledger = io.StringIO()
+        for label in ("replay", "trial-p712-play"):
+            counts = compare_frames(reference, {"058-01.bin": output}, 2193, 712, label, csv.writer(ledger))
+            self.assertEqual(counts, {"different": 1})
+        rows = list(csv.reader(io.StringIO(ledger.getvalue())))
+        self.assertEqual([r[2] for r in rows], ["replay", "trial-p712-play"])
+        self.assertTrue(all(r[-1] == "4" for r in rows))
+
+    def test_standalone_audit_excludes_identity_and_requires_a_vanilla_boot(self):
+        raw = b"Version: 1.21.20.03\nServer started.\nQuit correctly\n"
+        self.assertEqual(reference_build(raw), "1.21.20.03")
+        for wrong in (raw + raw, raw[:-12], raw + b"[LeviLamina]", b"[MagicStar]" + raw):
+            with self.assertRaises(ValueError):
+                reference_build(wrong)
+        for file in ("down-011-01.bin", "down-162-01.bin", "down-003-01.bin", "up-147-01.bin", "001-01.bin"):
+            (self.root / file).touch()
+        self.assertEqual(set(inventory(self.root)), {"011-01.bin", "162-01.bin"})
+        (self.root / "011-01.bin").touch()
+        with self.assertRaises(ValueError):
+            inventory(self.root)
+
+    def test_historical_captures_require_matching_executable_and_complete_indices(self):
+        (self.root / "counts.json").write_text(json.dumps({"11": 1, "162": 1, "49": 2, "63": 1}))
+        for key in ("11-0", "162-0", "49-0", "49-1", "63-0"):
+            (self.root / (key + ".bin")).write_bytes(b"example")
+        image = {"sha256": "a" * 64}
+        entry = {"samples": ".", "layout": "zero-based", "receipt": "receipt.json"}
+        receipt = {"probe_code": 0, "stop_code": 0, "exe_sha256": "a" * 64}
+        path = self.root / entry["receipt"]
+        for invalid in (dict(receipt, exe_sha256="0" * 64), dict(receipt, probe_code=2), dict(receipt, stop_code=1)):
+            path.write_text(json.dumps(invalid))
+            with self.assertRaises(ValueError):
+                reference_files(self.root, entry, image)
+        path.write_text(json.dumps(receipt))
+        files = reference_files(self.root, entry, image)
+        self.assertEqual(files.keys(), {"011-01.bin", "162-01.bin", "049-01.bin", "049-02.bin"})
+        self.assertEqual(files["049-02.bin"].name, "49-1.bin")
+        (self.root / "49-1.bin").write_bytes(b"")
+        with self.assertRaises(ValueError):
+            reference_files(self.root, entry, image)
+
+    def test_partial_recipe_capture_does_not_claim_an_item_table(self):
+        path = self.root / "52.bin"
+        path.write_bytes(b"recipe")
+        packets = reference_files(self.root, {"layout": "recipe-only", "samples": "."}, {})
+        self.assertEqual(packets, {"052-01.bin": path})
+        ref = packets, {"files": {"052-01.bin": hashlib.sha256(path.read_bytes()).hexdigest()}}, None
+        stream = io.StringIO()
+        counts = compare_frames(ref, packets | {"162-01.bin": path}, 975, 2225, "replay", csv.writer(stream))
+        self.assertEqual(counts, {"equal": 1})
+        self.assertNotIn("162-01", stream.getvalue())
+
+    def test_registry_semantics_ignore_order_but_catch_aliases_and_flags(self):
+        a = b"\x0fminecraft:stone\x01\x00\x00\x04\x0a\x00\x00"
+        b = b"\x0eminecraft:dirt\x02\x00\x01\x04\x0a\x00\x00"
+        ref = table(WireReader(b"\x02" + a + b), "registry")
+        self.assertEqual(compare_table(ref, table(WireReader(b"\x02" + b + a), "registry"))["matched"], 2)
+        changed = table(WireReader(b"\x02" + a + b[:-5] + b"\x00" + b[-4:]), "registry")
+        self.assertEqual(compare_table(ref, changed)["different"], ["minecraft:dirt"])
+        self.assertEqual(compare_table(ref, changed)["id_only"], 0)
+        self.assertEqual(compare_table(ref, changed)["flag_or_version"], 1)
+        reassigned = {k: (v[0] + 2, *v[1:]) for k, v in ref.items()}
+        self.assertEqual(compare_table(ref, reassigned)["id_only"], 2)
+        for invalid in (a + a, a + b.replace(b"\x02", b"\x01"), a + b[:-1], a + b + b"\0"):
+            with self.assertRaises(ValueError):
+                table(WireReader(b"\x02" + invalid), "registry")
+        self.assertEqual(first_difference(b"prefix", b"prefer"), 4)
+        self.assertEqual(first_difference(b"prefix", b"pre"), 3)
+        self.assertEqual(first_difference(b"prefix", b"prefix"), "")
+
+    def test_diagnostics_paths_are_limited_to_both_known_bds_locations(self):
+        filename = "diagnostics_2026-12-28_12-08-54.mcstats"
+        for folder in CAPTURE_ROOTS:
+            self.assertEqual(capture_path(str(folder / filename)), folder / filename)
+            for bad in (folder / ".." / filename, folder / "other.mcstats", self.root / filename):
+                with self.assertRaisesRegex(ValueError, "diagnostic path"):
+                    capture_path(str(bad))
+
+    def test_tick_capture_is_scoped_and_cannot_rotate_existing_history(self):
+        start = "12:00:00.000 INFO [Server] Diagnostics capture started\n"
+        stop = "12:00:12.000 INFO [Server] Diagnostics capture stopped - saved to 'trial.mcstats'\n"
+        self.assertEqual(parse_capture(start + stop), (12, "trial.mcstats"))
+        with self.assertRaises(ValueError):
+            parse_capture(start + start + stop)
+        with self.assertRaises(ValueError):
+            verify_retention({"diagnostics-capture-max-files": "5"})
+        with self.assertRaises(ValueError):
+            verify_retention({"diagnostics-capture-auto-start": "true", "diagnostics-capture-max-files": "1000"})
+
+    def test_export_ledger_reconstructs_windows_source_and_rejects_gaps(self):
+        digest = "a" * 64
+        line = f"down,011-01.bin,{digest},pass,011-01.bin,{digest}\r\n"
+        header = "direction,source,source_sha256,action,output,output_sha256\r\n"
+        row = dict(step="1", direction="down", source="011-01.bin", source_sha256=digest,
+                   action="pass", output="011-01.bin", output_sha256=digest)
+        self.assertEqual(ledger_hash([row]), hashlib.sha256((header + line).encode()).hexdigest())
+        for bad in ([row, row], [dict(row, step="2")]):
+            with self.assertRaisesRegex(ValueError, "step"):
+                ledger_hash(bad)
+
+    def test_route_verdict_is_bound_to_the_probe_and_retail_binary(self):
+        evidence = {"probe": "same", "network_settings": True, "start_game": True, "spawn": True}
+        run = {"world": evidence, "observations": {"place": True}, "status": "passed", "missing_or_failed": []}
+        device = {"protocol": 712, "status": "passed", "run": {"access": "probes"}}
+        summary = route_summary(712, "same", [], [run], [device])
+        self.assertEqual(summary["retail"], "passed")
+        self.assertEqual(summary["online"], "blocked")
+        self.assertEqual(summary["transaction"], "not-run")
+        self.assertEqual(summary["interaction"], "passed")
+        self.assertEqual(route_summary(2259, "same", [], [], [device])["retail"], "blocked")
+        with self.assertRaisesRegex(ValueError, "different probe"):
+            route_summary(712, "other", [], [run], [])
+        denied = dict(evidence, spawn=False, start_game=False, disconnect_reason=53, case="trial-p924-world")
+        control = dict(run, status="failed", missing_or_failed=["spawn"], world=denied)
+        summary = route_summary(924, "other", [], [control], [])
+        self.assertEqual(summary["raknet_probe"], "failed")
+        self.assertEqual(summary["rejected_controls"][0]["reason"], 53)
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            route_summary(712, "same", [], [dict(run, missing_or_failed=["place"])], [])
+        with self.assertRaisesRegex(ValueError, "missing gameplay"):
+            route_summary(712, "same", [], [dict(run, observations={"place": False})], [])
+
+    def test_report_fails_closed_on_a_missing_or_repeated_pair(self):
+        hosts = {975, 1001, 2168, 2193, 2225}
+        rows = [{"host": h, "client": c} for h in hosts for c in CLIENTS]
+        self.assertEqual(tuple(VERSIONS), CLIENTS)
+        self.assertEqual(len(reader_index(rows, hosts)), 120)
+        for bad in [rows[1:], rows + rows[:1], rows[:-1] + rows[:1]]:
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                reader_index(bad, hosts)
+        bad, ok = {"status": "failed"}, {"status": "passed"}
+        self.assertEqual(outcome([]), "not-run")
+        self.assertEqual(outcome([bad, ok]), "retested")
+        self.assertEqual(outcome([ok, bad]), "failed")
+
+    def test_rejects_live_world_and_ambiguous_settings(self):
+        path = self.root / "server.properties"
+        props = """server-ip=127.0.0.1
+server-port=50851
+server-udp-ports=127.0.0.1:50851:50851
+enable-lan-visibility=false
+online-mode=false
+allow-list=false
+allow-cheats=true
+level-type=FLAT
+transport=raknet
+level-name=mslab-pinned
+"""
+        (self.root / "allowlist.json").write_text(json.dumps([{"name": "MSV040A712"}]))
+        path.write_text(props)
+        self.assertEqual(checked_port(self.root), 50851)
+        with self.assertRaises(ValueError):
+            checked_port(self.root, Access.ONLINE)
+        path.write_text(props.replace("online-mode=false", "online-mode=true"))
+        self.assertEqual(checked_port(self.root, Access.ONLINE), 50851)
+        with self.assertRaises(ValueError):
+            checked_port(self.root)
+        online = World.__new__(World)
+        online.access = Access.ONLINE
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            online.client(self.root, 712, "soak", 40)
+        for settings in (props + "online-mode=false\n", props.replace("127.0.0.1", "0.0.0.0"),
+                         props.replace("mslab-pinned", "normal"), props.replace("allow-list=false", "allow-list=true")):
+            path.write_text(settings)
+            with self.assertRaises(ValueError):
+                checked_port(self.root)
+
+    def test_generated_clients_keep_wire_boundaries(self):
+        (self.root / "main.go").write_text("")
+        self.assertEqual(len(set(CLIENTS)), 24)
+        for version in CLIENTS:
+            code = render(version, self.root)
+            self.assertNotIn("PROBE_", code)
+            self.assertEqual("DeviceOS:protocol.DeviceWin10," in code, version == 712)
+            self.assertEqual("s.Container.ContainerID" in code, version > 686)
+            self.assertEqual("ci.Container.ContainerID" in code, version > 712)
+            self.assertEqual("NumberOfCrafts:" in code, version > 686)
+            self.assertEqual("range v.ShapedRecipes" in code, version >= 2168)
+
+
+if __name__ == "__main__":
+    unittest.main()

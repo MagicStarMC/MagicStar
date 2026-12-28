@@ -1,0 +1,475 @@
+// Compiled by build_probe.py against a protocol-specific local lab module.
+// The wire probe is restricted to the loopback-only, synthetic-account world.
+package main
+
+import (
+    "bytes"
+    "context"
+    "crypto/sha256"
+    "encoding/json"
+    "fmt"
+    "net"
+    "os"
+    "path/filepath"
+    "strconv"
+    "sync"
+    "time"
+
+    "github.com/sandertv/gophertunnel/minecraft"
+    "github.com/sandertv/gophertunnel/minecraft/nbt"
+    "github.com/sandertv/gophertunnel/minecraft/protocol"
+    "github.com/sandertv/gophertunnel/minecraft/protocol/login"
+    "github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+const wire = PROBE_PROTOCOL
+
+type item struct {
+    Name string
+    Count int
+}
+type offer struct {
+    BuyA, Sell item
+    BuyCountA, BuyCountB, Tier, Uses int
+    NetID uint32
+}
+
+func readOffers(raw []byte) ([]offer, error) {
+    var decoded map[string]any
+    if err := nbt.UnmarshalEncoding(raw, &decoded, nbt.NetworkLittleEndian); err != nil { return nil, err }
+    buf, err := json.Marshal(decoded)
+    if err != nil { return nil, err }
+    var table struct { Recipes []offer }
+    err = json.Unmarshal(buf, &table)
+    return table.Recipes, err
+}
+
+func slot(container, index byte, stack int32) protocol.StackRequestSlotInfo {
+    var s protocol.StackRequestSlotInfo
+    s.Container.ContainerID, s.Slot, s.StackNetworkID = container, index, stack
+    return s
+}
+
+func place(count byte, from, to protocol.StackRequestSlotInfo) protocol.StackRequestAction {
+    action := &protocol.PlaceStackRequestAction{}
+    action.Count, action.Source, action.Destination = count, from, to
+    return action
+}
+
+func craft(id int32, recipe uint32, from protocol.StackRequestSlotInfo, quantity byte, to byte) []protocol.StackRequestAction {
+    use := &protocol.ConsumeStackRequestAction{}
+    use.Source, use.Count = from, 1
+    return []protocol.StackRequestAction{
+        &protocol.CraftRecipeStackRequestAction{RecipeNetworkID:recipe, NumberOfCrafts:1}, use,
+        place(quantity, slot(protocol.ContainerCreatedOutput, 50, id), slot(12, to, 0)),
+    }
+}
+
+// Check the writer boundary even when the client library skips the
+// malformed player list during spawn. Do not record identities or skins.
+func rosterShape(raw []byte) {
+    defer func(){if recover()!=nil {fmt.Println("roster_decode_failed",len(raw))}}()
+    body:=bytes.NewBuffer(raw)
+    list:=new(packet.PlayerList)
+    list.Marshal(protocol.NewReader(body,0,false))
+    fmt.Println("shape",len(raw),len(list.Entries),body.Len())
+}
+
+func decodeFile(pool packet.Pool, path string) {
+    file := filepath.Base(path)
+    defer func(){if recover()!=nil {fmt.Println("malformed",file)}}()
+    var id uint32
+    if _,err:=fmt.Sscanf(file,"%d-",&id); err!=nil || pool[id]==nil {fmt.Println("unknown",file);return}
+    raw,err:=os.ReadFile(path)
+    if err!=nil {fmt.Println("unreadable",file);return}
+    body:=bytes.NewBuffer(raw)
+    pool[id]().Marshal(protocol.NewReader(body,0,false))
+    if body.Len()!=0 {fmt.Println("trailing",file,body.Len());return}
+    fmt.Println("decoded",file)
+}
+
+func main() {
+    if len(os.Args)>=3 && os.Args[1]=="decode" {
+        if int(protocol.CurrentProtocol)!=wire {panic("protocol mismatch")}
+        pool:=packet.NewServerPool()
+        for _,path:=range os.Args[2:] {decodeFile(pool,path)}
+        return
+    }
+    if len(os.Args) != 4 || int(protocol.CurrentProtocol) != wire { panic("expected OUT 127.0.0.1:PORT SCENARIO") }
+    dir, addr, mode := os.Args[1],os.Args[2],os.Args[3]
+    host, port, err := net.SplitHostPort(addr)
+    if err != nil || host != "127.0.0.1" { panic("requires loopback") }
+    if _,err := strconv.ParseUint(port,10,16); err != nil { panic("invalid local port") }
+    if err=os.Mkdir(dir,0700); err!=nil { panic(err) }
+    PROBE_ENVELOPE
+    if mode=="stock" {mode="play"}
+    var mu sync.Mutex
+    count := map[uint32]int{}
+    trace,err := os.OpenFile(dir+"/packets.csv",os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+    if err!=nil {panic(err)}
+    defer trace.Close()
+    fmt.Fprintln(trace,"direction,id,index,bytes,sha256")
+    start := time.Now()
+    d:=minecraft.Dialer{
+        ErrorLog:probeLogger(os.Stderr),
+        // Synthetic per-protocol identifiers stay stable across a reconnect.
+        ClientData:login.ClientData{PROBE_PLATFORM DeviceID:"PROBE_DEVICE", ClientRandomID:7000000+wire,
+            PlayFabID:fmt.Sprintf("%016x",0x4d530000+wire),SelfSignedID:fmt.Sprintf("33a01a05-65c7-4d26-8bf4-%012d",wire)},
+        IdentityData:login.IdentityData{DisplayName:fmt.Sprintf("MSV040A%d",wire),Identity:fmt.Sprintf("ec801005-9427-4deb-89fa-%012d",wire)},
+        PacketFunc:func(h packet.Header, body []byte, src,dst net.Addr) {
+            id:=h.PacketID
+            if id==1 || id==3 || id==4 { return }
+            direction:="up"
+            idx:=id+2048
+            if _,p,_:=net.SplitHostPort(src.String()); p==port { direction="down"; idx=id }
+            mu.Lock(); defer mu.Unlock()
+            count[idx]++
+            n:=count[idx]
+            if n>16 && n%100!=0 {return}
+            fmt.Fprintf(trace,"%s,%d,%d,%d,%x\n",direction,id,n,len(body),sha256.Sum256(body))
+            if n>16 {return}
+            if id==63 && direction=="down" {rosterShape(body)}
+            switch id {
+            case 9, 63, 93, 10, 12: return
+            case 58, 174: if n>2 {return}
+            case 11, 52, 76, 122, 145, 162, 198: if n>1 || mode=="soak" || mode=="return" {return}
+            }
+            if mode=="soak" && id!=147 && id!=148 { return }
+            if err:=os.WriteFile(fmt.Sprintf("%s/%s-%03d-%02d.bin",dir,direction,id,n),body,0600);err!=nil{panic(err)}
+        },
+    }
+    ctx,cancel:=context.WithTimeout(context.Background(),25*time.Second);defer cancel()
+    c,e:=d.DialContext(ctx,"raknet",addr)
+    if e!=nil {fmt.Println("dial_error",e);return}
+    defer func() {
+        c.WritePacket(&packet.Disconnect{Reason:14,HideDisconnectionScreen:true})
+        c.Flush()
+        time.Sleep(180*time.Millisecond)
+        c.Close()
+        time.Sleep(950*time.Millisecond)
+    }()
+    if e=c.DoSpawnContext(ctx);e!=nil {fmt.Println("spawn_error",e);return}
+    finishLoading(c)
+    fmt.Println("spawn",wire,time.Since(start).Milliseconds())
+    if wire==712 {fmt.Println("client_platform",int(d.ClientData.DeviceOS))}
+    spawned:=time.Now()
+    pos:=c.GameData().PlayerPosition
+    // A fresh flat world initially advertises the "find spawn" sentinel at
+    // y=32769.62. The fixed lab seed has its floor at -60 and eyes at -58.38.
+    if pos[1]>320 {pos[1]=-58.38}
+    runtime:=c.GameData().EntityRuntimeID
+    names:=map[int32]string{0:"air"}
+    for _,i:=range c.GameData().Items {names[int32(i.RuntimeID)]=i.Name}
+    duration:=time.Duration(18)*time.Second
+    if mode=="world" {duration=14*time.Second}
+    if mode=="soak" {
+        seconds,err:=strconv.Atoi(os.Getenv("MS_SOAK_SECONDS"))
+        if err!=nil || seconds<5 || seconds>2400 {panic("invalid soak duration")}
+        duration=time.Duration(seconds)*time.Second
+    }
+    c.SetReadDeadline(time.Now().Add(duration))
+    done:=make(chan struct{})
+    destinations:=make(chan [3]float32,4)
+    blocks:=make(chan protocol.PlayerBlockAction,4)
+    defer close(done)
+    go func() {
+        ticker:=time.NewTicker(50*time.Millisecond);defer ticker.Stop()
+        position:=pos
+        for t:=uint64(1);;t++ {
+            select {
+            case <-done:return
+            case position=<-destinations: continue
+            case <-ticker.C:
+                step:=float32(0)
+                if mode=="soak" {
+                    if t%200<20 {step=0.03} else if t%200>=100 && t%200<120 {step=-0.03}
+                    position[2]+=step
+                }
+                input:=movementInput(position,step,t)
+                PROBE_TRAVEL
+                select {
+                case action:=<-blocks:
+                    PROBE_BREAK_FLAG
+                    input.BlockActions=PROBE_BLOCK_ACTIONS
+                default:
+                }
+                if c.WritePacket(input)!=nil{return}
+                if t==8 {
+                    request:=&packet.SubChunkRequest{Dimension:0,Position:protocol.SubChunkPos{0,-4,0},Offsets:[]protocol.SubChunkOffset{{0,0,0},{0,1,0}}}
+                    if err:=c.WritePacket(request);err!=nil{fmt.Println("section_error",err)}
+                }
+                if t%600==0 {fmt.Println("heartbeat",t,time.Since(start).Milliseconds())}
+            }
+        }
+    }()
+    var actor uint64
+    var win,kind byte
+    var trade offer
+    var gold uint32
+    var opening, moving, closed, deposited, completed, reopened, crafted bool
+    var inventory [36]protocol.ItemInstance
+    var placed, broken, tried, dropped, visited bool
+    var placedID uint32
+    var lastDrop int32
+    var peer uint64
+    var peerSteps int
+    var requestedNether bool
+    requestTerrain:=func(dimension,y int32) {
+        offsets:=[]protocol.SubChunkOffset{{0,0,0},{0,1,0}}
+        if dimension==1 {offsets=append(offsets,protocol.SubChunkOffset{0,-1,0},protocol.SubChunkOffset{0,-4,0})}
+        c.WritePacket(&packet.SubChunkRequest{Dimension:dimension,Position:protocol.SubChunkPos{0,y,0},Offsets:offsets})
+        c.Flush()
+    }
+    observeStep:=func(id uint64) {
+        if mode!="soak" || id!=peer || peer==0 {return}
+        peerSteps++
+        if peerSteps==1 || peerSteps%100==0 {fmt.Println("peer_move",id,peerSteps,time.Since(spawned).Milliseconds())}
+    }
+    stacks:=map[[2]byte]int32{}
+    send:=func(id int32,actions ...protocol.StackRequestAction) {
+        p:=&packet.ItemStackRequest{Requests:[]protocol.ItemStackRequest{{RequestID:id,Actions:actions,FilterCause:-1}}}
+        if err:=c.WritePacket(p);err!=nil {fmt.Println("request_error",id,err)}
+        c.Flush()
+    }
+    observeHeld:=func(s protocol.ItemInstance){
+        if mode!="soak" || s.Stack.Count==0 || s.StackNetworkID==lastDrop || peer==0 {return}
+        name:=names[s.Stack.NetworkID]
+        if name!="minecraft:leather" && name!="minecraft:emerald" {return}
+        fmt.Println("held",name,s.Stack.Count)
+        lastDrop=s.StackNetworkID
+        // A restored stack can be replaced by the controller while the first
+        // window opens. Wait for the next server update and its new stack ID.
+        if time.Since(spawned)<3*time.Second {return}
+        if dropped || opening {
+            for _,i:=range []byte{1,0} {
+                c.WritePacket(&packet.MobEquipment{EntityRuntimeID:runtime,NewItem:inventory[i],InventorySlot:i,HotBarSlot:i})
+                c.Flush()
+                time.Sleep(120*time.Millisecond)
+            }
+            return
+        }
+        opening=true
+        c.WritePacket(&packet.Interact{ActionType:packet.InteractActionOpenInventory,TargetEntityRuntimeID:runtime})
+        c.Flush()
+    }
+    closeWindow:=func(){
+        if closed{return};closed=true
+        fmt.Println("closing",win)
+        c.WritePacket(&packet.ContainerClose{WindowID:win,ContainerType:kind})
+        c.Flush()
+    }
+    interact:=func() {
+        fmt.Println("interact",actor,names[inventory[0].Stack.NetworkID],inventory[0].Stack.Count)
+        c.WritePacket(&packet.InventoryTransaction{TransactionData:&protocol.UseItemOnEntityTransactionData{
+            TargetEntityRuntimeID:actor,ActionType:protocol.UseItemOnEntityActionInteract,Position:pos,
+            HotBarSlot:0,HeldItem:inventory[0],
+            ClickedPosition:[3]float32{0,1,0}}})
+        c.Flush()
+    }
+    for {
+        pk,err:=c.ReadPacket()
+        if err!=nil {
+            if mode=="soak" && time.Since(start)>=duration {fmt.Println("soak_done",time.Since(start).Milliseconds())} else {fmt.Println("end",err)}
+            return
+        }
+        switch v:=pk.(type) {
+        case *packet.AddPlayer:
+            if peer==0 {
+                peer=v.EntityRuntimeID
+                fmt.Println("peer",peer)
+                observeHeld(inventory[0])
+            } else {fmt.Println("other_peer",v.EntityRuntimeID)}
+        case *packet.AddItemActor: fmt.Println("drop",v.EntityRuntimeID,names[v.Item.Stack.NetworkID],v.Item.Stack.Count)
+        case *packet.MobEquipment:
+            if mode=="soak" && v.EntityRuntimeID==peer {fmt.Println("equipment",peer,names[v.NewItem.Stack.NetworkID],v.NewItem.Stack.Count)}
+        case *packet.MovePlayer:
+            if mode=="pair" && v.EntityRuntimeID==runtime {
+                pos=v.Position
+                select {case destinations<-pos: default:}
+            }
+            observeStep(v.EntityRuntimeID)
+        case *packet.MoveActorAbsolute: observeStep(v.EntityRuntimeID)
+        case *packet.MoveActorDelta: observeStep(v.EntityRuntimeID)
+        case *packet.CorrectPlayerMovePrediction:
+            if (mode=="soak" || mode=="world") && v.PredictionType==0 {
+                select {case destinations<-v.Position: default:}
+            }
+        case *packet.UpdateBlock:
+            if mode!="world" || v.Layer!=0 {continue}
+            // On reconnect the previous dirt stack can arrive before the controller clears the anchor.
+            if !tried && time.Since(spawned)>500*time.Millisecond && v.Position==(protocol.BlockPos{2,-60,0}) &&
+               names[inventory[0].Stack.NetworkID]=="minecraft:dirt" {
+                tried=true
+                tx:=&protocol.UseItemTransactionData{ActionType:protocol.UseItemActionClickBlock,
+                    BlockPosition:v.Position,BlockFace:1,HotBarSlot:0,HeldItem:inventory[0],Position:pos,
+                    ClickedPosition:[3]float32{0.5,1,0.5},BlockRuntimeID:v.NewBlockRuntimeID}
+                PROBE_TRIGGER
+                fmt.Println("place_request",v.NewBlockRuntimeID)
+                c.WritePacket(&packet.InventoryTransaction{TransactionData:tx})
+                c.Flush()
+            } else if tried && v.Position==(protocol.BlockPos{2,-59,0}) {
+                if !placed {
+                    placed=true
+                    placedID=v.NewBlockRuntimeID
+                    fmt.Println("block_change",placedID)
+                    fmt.Println("placed_observed")
+                    go func(pos protocol.BlockPos){
+                        time.Sleep(1100*time.Millisecond)
+                        blocks<-protocol.PlayerBlockAction{Action:protocol.PlayerActionStartBreak,BlockPos:pos,Face:1}
+                    }(v.Position)
+                } else if !broken && v.NewBlockRuntimeID!=placedID {
+                    broken=true
+                    fmt.Println("break_change",v.NewBlockRuntimeID)
+                    fmt.Println("broken_observed")
+                }
+            }
+        case *packet.ChangeDimension:
+            fmt.Println("dimension",v.Dimension)
+            if mode!="world" {continue}
+            destinations<-v.Position
+            PROBE_LOADING_START
+            c.Flush()
+            time.Sleep(350*time.Millisecond)
+            c.WritePacket(&packet.PlayerAction{EntityRuntimeID:runtime,ActionType:protocol.PlayerActionDimensionChangeDone})
+            PROBE_LOADING_END
+            c.Flush()
+            fmt.Println("dimension_ack",v.Dimension)
+            if v.Dimension==1 {visited=true} else {requestTerrain(0,-4)}
+        case *packet.LevelChunk:
+            // The Nether can respond ChunkNotFound until the centre column arrives.
+            if mode=="world" && visited && !requestedNether && v.Dimension==1 && v.Position==(protocol.ChunkPos{0,0}) {
+                requestedNether=true
+                fmt.Println("nether_column",len(v.RawPayload))
+                requestTerrain(1,4)
+            }
+        case *packet.SubChunk:
+            for _,entry:=range v.SubChunkEntries {
+                fmt.Println("section",entry.Offset,entry.Result)
+                if mode=="world" && visited && entry.Result==1 {
+                    fmt.Println("terrain",v.Dimension)
+                    if v.Dimension==0 {fmt.Println("world_done");return}
+                }
+            }
+        case *packet.CraftingData:
+            for _,entry:=range v.Recipes {
+                if r,ok:=entry.(*protocol.ShapedRecipe);ok && r.RecipeID=="minecraft:gold_nugget" {gold=r.RecipeNetworkID}
+            }
+            fmt.Println("recipes",len(v.Recipes),gold)
+        case *packet.AddActor:
+            if (mode!="play" && mode!="move" && mode!="pair") || time.Since(spawned)<650*time.Millisecond {continue}
+            if actor==0 && (v.EntityType=="minecraft:villager_v2" || v.EntityType=="minecraft:villager") {
+                delta:=v.Position.Sub(pos)
+                if delta.Len()>3.7 {continue}
+                actor=v.EntityRuntimeID
+                time.Sleep(250*time.Millisecond)
+                interact()
+            }
+        case *packet.InventoryContent:
+            if v.WindowID==0 && len(v.Content)>=len(inventory) {
+                copy(inventory[:],v.Content)
+                observeHeld(inventory[0])
+                if mode=="soak" {continue}
+                for i:=2;i<=8;i++ {s:=inventory[i];fmt.Println("inventory",i,names[s.Stack.NetworkID],s.Stack.Count,s.StackNetworkID)}
+                if mode=="return" {fmt.Println("return_done");return}
+            }
+            if win!=0 && v.WindowID==uint32(win) {
+                if reopened {closeWindow();continue}
+                if moving {continue}
+                moving=true
+                a:=&protocol.TakeStackRequestAction{}
+                a.Count=1
+                a.Source=slot(12,5,inventory[5].StackNetworkID)
+                a.Destination=slot(59,0,0)
+                send(-3,a)
+            }
+        case *packet.InventorySlot:
+            if v.WindowID==0 && uint32(v.Slot)<36 {
+                inventory[v.Slot]=v.NewItem
+                s:=v.NewItem
+                if v.Slot==0 {observeHeld(s)}
+                fmt.Println("slot",v.Slot,names[s.Stack.NetworkID],s.Stack.Count,s.StackNetworkID)
+            }
+        case *packet.UpdateTrade:
+            recipes,err:=readOffers(v.SerialisedOffers)
+            if err!=nil {fmt.Println("offer_error",err);return}
+            for _,r:=range recipes {
+                if r.Tier==0 && r.BuyA.Name=="minecraft:emerald" && r.BuyCountA==1 && r.BuyCountB==0 && r.Sell.Name=="minecraft:bread" {
+                    fmt.Println("offer",v.WindowID,r.NetID,r.BuyCountA,r.Sell.Count,r.Uses)
+                    if trade.NetID==0 {trade=r}
+                    if reopened && r.Uses==trade.Uses+1 {fmt.Println("uses_verified",r.Uses)}
+                    break
+                }
+            }
+            if win==0 {win,kind=v.WindowID,v.WindowType; closed=false;fmt.Println("window",win,kind,len(recipes))}
+        case *packet.ItemStackResponse:
+            for _,response:=range v.Responses {
+                fmt.Println("response",response.RequestID,response.Status)
+                if mode=="pair" {fmt.Println("response_ns",response.RequestID,time.Now().UnixNano())}
+                for _,ci:=range response.ContainerInfo {
+                    for _,s:=range ci.SlotInfo {
+                        container:=ci.Container.ContainerID
+                        fmt.Println("ack",response.RequestID,container,s.Slot,s.Count,s.StackNetworkID)
+                        stacks[[2]byte{container,s.Slot}]=s.StackNetworkID
+                    }
+                }
+                if response.RequestID==-101 {closeWindow();continue}
+                if response.Status!=0 {
+                    if response.RequestID==-7 {fmt.Println("refused_without_payment")
+                    } else if response.RequestID==-15 {fmt.Println("craft_refused");closeWindow();continue
+                    } else {fmt.Println("operation_refused",response.RequestID);closeWindow();continue}
+                }
+                switch response.RequestID {
+                case -3:
+                    send(-5,place(1,slot(59,0,stacks[[2]byte{59,0}]),slot(12,5,stacks[[2]byte{12,5}])))
+                case -5:
+                    fmt.Println("leather_returned")
+                    if mode=="move" || trade.NetID==0 {closeWindow();continue}
+                    send(-7,&protocol.CraftRecipeStackRequestAction{RecipeNetworkID:trade.NetID, NumberOfCrafts:1})
+                case -7:
+                    if response.Status==0 {fmt.Println("unexpected_accept");closeWindow();continue}
+                    send(-9,place(1,slot(12,6,inventory[6].StackNetworkID),slot(47,4,0)))
+                case -9:
+                    deposited=true
+                    send(-11,craft(-11,trade.NetID,slot(47,4,stacks[[2]byte{47,4}]),byte(trade.Sell.Count),7)...)
+                case -11:
+                    completed=true;fmt.Println("trade_applied");closeWindow()
+                case -13:
+                    send(-15,craft(-15,gold,slot(protocol.ContainerCraftingInput,28,stacks[[2]byte{protocol.ContainerCraftingInput,28}]),9,3)...)
+                case -15:
+                    fmt.Println("craft_applied");closeWindow()
+                }
+            }
+        case *packet.ContainerOpen:
+            if mode=="soak" && opening && !dropped {
+                win,kind=v.WindowID,v.ContainerType
+                dropped=true
+                drop:=&protocol.DropStackRequestAction{}
+                drop.Count,drop.Source=1,slot(12,0,inventory[0].StackNetworkID)
+                send(-101,drop)
+                continue
+            }
+            if opening && !crafted {
+                win,kind=v.WindowID,v.ContainerType; closed=false; crafted=true
+                fmt.Println("inventory_open",win,kind)
+                send(-13,place(1,slot(12,2,inventory[2].StackNetworkID),slot(protocol.ContainerCraftingInput,28,0)))
+            }
+        case *packet.ContainerClose:
+            if !closed || v.WindowID!=win {continue}
+            fmt.Println("close_ack",v.WindowID)
+            win=0
+            if mode=="soak" {continue}
+            if crafted {fmt.Println("finished");return}
+            if !reopened {
+                time.Sleep(300*time.Millisecond)
+                reopened=true;interact()
+            } else {
+                fmt.Println("reopen_confirmed",deposited,completed)
+                if mode=="move" || gold==0 {return}
+                time.Sleep(250*time.Millisecond)
+                opening=true
+                c.WritePacket(&packet.Interact{ActionType:packet.InteractActionOpenInventory,TargetEntityRuntimeID:runtime})
+                c.Flush()
+            }
+        }
+    }
+}

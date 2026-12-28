@@ -1,0 +1,134 @@
+"""Check a published, redacted ledger without raw samples, DLLs, BDS or Minecraft."""
+import argparse
+from collections import Counter, defaultdict
+import csv
+from dataclasses import asdict
+import gzip
+import hashlib
+import io
+from pathlib import Path
+import re
+
+from evidence import checked, read_json
+from stock_images import PRIVATE
+from report import CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, markdown, route_summary, targets
+
+
+def csv_rows(path: Path, header):
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != list(header):
+            raise ValueError("unexpected packet columns")
+        for record in reader:
+            if None in record or None in record.values():
+                raise ValueError("incomplete packet row")
+            yield record
+
+
+def ledger_hash(rows: list[dict]) -> str:
+    # The Windows replay writes CRLF to a text stream. The archive uses
+    # portable LF plus host/client/step; reconstruct each original ledger.
+    encoded = io.StringIO(newline="")
+    writer = csv.writer(encoded, lineterminator="\r\n")
+    writer.writerow(PACKET_COLUMNS)
+    for index, row in enumerate(rows, 1):
+        if int(row["step"]) != index:
+            raise ValueError("missing, duplicate or reordered step")
+        writer.writerow([row[key] for key in PACKET_COLUMNS])
+    return hashlib.sha256(encoded.getvalue().encode()).hexdigest()
+
+
+def verify_report(root: Path):
+    profiles = targets()
+    checks = read_json(root / "checksums.json")
+    required = {"README.md", "clients.json", "packets.csv.gz", "standalone.csv.gz", *(f"{k}.json" for k in profiles)}
+    if checks.keys() != required:
+        raise ValueError("incomplete or unexpected report inventory")
+    for key, checksum in checks.items():
+        checked(root / key, checksum)
+    clients = read_json(root / "clients.json")
+    if clients.keys() != set(map(str, CLIENTS)):
+        raise ValueError("incomplete reader provenance")
+    ledgers = defaultdict(list)
+    for row in csv_rows(root / "packets.csv.gz", ("host", "client", "step", *PACKET_COLUMNS)):
+        ledgers[int(row["host"]), int(row["client"])].append(row)
+    expected = {(t.protocol, p) for t in profiles.values() for p in CLIENTS}
+    if len(expected) != 120 or ledgers.keys() != expected:
+        raise ValueError("missing or unexpected packet pairs")
+    comparisons = defaultdict(Counter)
+    paired = set()
+    for row in csv_rows(root / "standalone.csv.gz", COMPARISON_COLUMNS):
+        pair = (int(row["host"]), int(row["client"]))
+        sample = pair, row["sample"]
+        packet = sample, row["packet"]
+        if (packet in paired or pair not in expected or not re.fullmatch(r"\d{3}-\d{2}\.bin", row["packet"])
+                or int(row["packet"][:3]) in PRIVATE):
+            raise ValueError("duplicate or unexpected standalone pair")
+        paired.add(packet)
+        a, b = row["stock_sha256"], row["output_sha256"]
+        for checksum, size in ((a, row["stock_size"]), (b, row["output_size"])):
+            if (checksum or size) and (not re.fullmatch(r"[0-9a-f]{64}", checksum) or not size.isdecimal()):
+                raise ValueError("missing packet size or digest")
+        if a == b and row["stock_size"] != row["output_size"]:
+            raise ValueError("identical packet hashes with different lengths")
+        observation = ("stock-only" if not b else "output-only" if not a else "equal" if a == b else "different")
+        if not (a or b) or row["observation"] != observation:
+            raise ValueError("inconsistent standalone classification")
+        if observation == "different":
+            if not 0 <= int(row["first_byte_difference"]) <= min(int(row["stock_size"]), int(row["output_size"])):
+                raise ValueError("invalid difference offset")
+        elif row["first_byte_difference"]:
+            raise ValueError("unexpected difference offset")
+        comparisons[sample][observation] += 1
+    hosts = []
+    for key, target in profiles.items():
+        host = read_json(root / f"{key}.json")
+        routes = host["routes"]
+        if host["target"] != asdict(target) or set(routes) != set(map(str, CLIENTS)):
+            raise ValueError("target or client matrix changed")
+        host["routes"] = {str(client): routes[str(client)] for client in CLIENTS}
+        hosts.append(host)
+        for client in CLIENTS:
+            pair = target.protocol, client
+            case = routes[str(client)]
+            ledger = ledgers[pair]
+            replay = case["replay"]
+            core, reader = replay["core"], replay["reader"]
+            if (case["client"] != client or case["native"] != (client == target.protocol)
+                    or clients[str(client)]["files"][f"{client}.exe"] != reader["probe"]
+                    or len(ledger) != core["packets"] or core["actions"] != Counter(r["action"] for r in ledger)
+                    or ledger_hash(ledger) != core["ledger"] or core["ledger"] != reader["ledger"]
+                    or sum(bool(r["output"]) for r in ledger) != reader["bodies"]
+                    or (replay["status"] == "passed") != (not core["errors"] and not reader["errors"])):
+                raise ValueError(f"invalid replay ledger {pair}")
+            summary = route_summary(client, reader["probe"], case["trade_attempts"], case["world_attempts"],
+                                    [r for r in host["retail_attempts"] if r["same_binary"]])
+            if case["patch"] != VERSIONS[client] or any(case[k] != v for k, v in summary.items()):
+                raise ValueError(f"invalid route summary {pair}")
+            stock = case["standalone"]
+            if stock["status"] in {"compared", "partial"}:
+                if stock["status"] == "partial" and (
+                        stock.get("item_match") is not None or stock["layout"] != "recipe-only"
+                        or sum(stock["packets"].values()) != 1):
+                    raise ValueError("partial stock capture cannot prove an item table")
+                if comparisons.pop((pair, "replay"), None) != stock["packets"]:
+                    raise ValueError(f"invalid standalone summary {pair}")
+                live = stock.get("live", [])
+                if [s["case"] for s in live] != [t["play"]["case"] for t in case["trade_attempts"]]:
+                    raise ValueError("live samples are not in trial order")
+                for record in live:
+                    if record["status"] in {"compared", "partial"} and (
+                            comparisons.pop((pair, record["case"]), None) != record["packets"]):
+                        raise ValueError(f"invalid live comparison {pair}")
+    if comparisons:
+        raise ValueError("unattributed stock comparisons")
+    total = sum(map(len, ledgers.values()))
+    if (root / "README.md").read_bytes() != markdown(hosts, total).encode():
+        raise ValueError("rendered report differs from route evidence")
+    print("verified", len(hosts), "hosts", len(expected), "routes", total, "steps", len(paired), "comparisons")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    verify_report(parser.parse_args().report)
