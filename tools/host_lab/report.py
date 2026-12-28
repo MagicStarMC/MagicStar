@@ -537,6 +537,9 @@ def markdown(hosts: list[dict], total: int) -> str:
     ids = sum(all(c["matched"] + c["id_only"] == c["output"] == c["stock"] for c in r["items"].values())
               for r in compared if not r["item_match"])
     live = [s for r in compared for s in r.get("live", []) if s["status"] == "compared"]
+    deltas = [s["actor_delta"] for s in compared + live if s.get("actor_delta", {}).get("stock", {}).get("packets")]
+    paired_deltas = [d for d in deltas if d["output"]["packets"]]
+    padded = sum(all(side["reserved_set"] == side["packets"] for side in d.values()) for d in paired_deltas)
     lines = [
         "# MagicStar 五个后端的 120 组合核验",
         "",
@@ -560,6 +563,10 @@ def markdown(hosts: list[dict], total: int) -> str:
         f"其中 {sum(s['item_match'] for s in live)} 次实测的物品表语义一致。"
         "按包号和同类包序号对齐，记录双方长度、摘要和首个不同字节的偏移。时间、栈 ID、实体和世界不同会产生字节差异。"
         "单侧出现表示该轮没有配对样本。物品表按名称核对标识、标志和带类型的组件，忽略枚举次序。",
+        f"- 975 之前的实体增量包 #111，双方均有样本的 {len(paired_deltas)} 次对照中，"
+        f"{padded} 次所有包的七个保留位都与原版一致。按每个包的标志独立检查坐标和旋转长度，"
+        "不同实体的坐标与角度不要求相同。缺少任一侧的样本不计为通过。"
+        "975 起原第十位承载插值完成标志，单测另验其往返语义。",
         "- [读包器清单](clients.json)记录 Go 工具链、协议库版本、是否使用本地模块及构建输入摘要。"
         "客户端版本表示协议组。使用本地模块时，上游版本号只代表基础依赖，不能单独复现测试二进制。",
         "- 原版表只采用有独立 BDS 启停日志和微软签名镜像的样本。JSON 中的 native_samples 来自匹配的 "

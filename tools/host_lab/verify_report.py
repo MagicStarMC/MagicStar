@@ -56,6 +56,7 @@ def verify_report(root: Path):
     if len(expected) != 120 or ledgers.keys() != expected:
         raise ValueError("missing or unexpected packet pairs")
     comparisons = defaultdict(Counter)
+    delta_flags = defaultdict(list)
     paired = set()
     for row in csv_rows(root / "standalone.csv.gz", COMPARISON_COLUMNS):
         pair = (int(row["host"]), int(row["client"]))
@@ -79,6 +80,14 @@ def verify_report(root: Path):
                 raise ValueError("invalid difference offset")
         elif row["first_byte_difference"]:
             raise ValueError("unexpected difference offset")
+        for side in ("stock", "output"):
+            mask = row[side + "_delta_flags"]
+            if pair[1] < 975 and row["packet"].startswith("111-") and row[side + "_sha256"]:
+                if not re.fullmatch("[0-9a-f]{4}", mask):
+                    raise ValueError("missing packed actor delta flags")
+                delta_flags[sample, side].append(int(mask, 16))
+            elif mask:
+                raise ValueError("unexpected packed actor delta flags")
         comparisons[sample][observation] += 1
     hosts = []
     for key, target in profiles.items():
@@ -128,7 +137,16 @@ def verify_report(root: Path):
                     if record["status"] in {"compared", "partial"} and (
                             comparisons.pop((pair, record["case"]), None) != record["packets"]):
                         raise ValueError(f"invalid live comparison {pair}")
-    if comparisons:
+                for record in [stock, *live]:
+                    if client >= 975 or record["status"] != "compared":
+                        continue
+                    sample = pair, record.get("case", "replay")
+                    for side in ("stock", "output"):
+                        flags = delta_flags.pop((sample, side), [])
+                        if record["actor_delta"][side] != {
+                                "packets": len(flags), "reserved_set": sum(m >> 9 == 127 for m in flags)}:
+                            raise ValueError(f"invalid actor delta evidence {pair}")
+    if comparisons or delta_flags:
         raise ValueError("unattributed stock comparisons")
     total = sum(map(len, ledgers.values()))
     if (root / "README.md").read_bytes() != markdown(hosts, total).encode():

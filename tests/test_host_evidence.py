@@ -16,7 +16,8 @@ from evidence import (gameplay, leather_response_712, live_case, pack_exchange, 
 from report import VERSIONS, outcome, reader_index, route_summary
 from run_world import Access, checked_port, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
-from stock_compare import WireReader, compare_frames, compare_table, first_difference, leather_slots, merchant_event, table
+from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
+                           legacy_delta_flags, legacy_deltas, merchant_event, table)
 from stock_images import inventory, reference_build, reference_files
 from verify_report import ledger_hash
 from build_probe import CLIENTS, render
@@ -265,6 +266,22 @@ world_done
         counts = compare_frames(ref, packets | {"162-01.bin": path}, 975, 2225, "replay", csv.writer(stream))
         self.assertEqual(counts, {"equal": 1})
         self.assertNotIn("162-01", stream.getvalue())
+
+    def test_legacy_actor_delta_bit_nine_is_reserved(self):
+        sample = self.root / "delta"
+        sample.write_bytes(bytes.fromhex("0560fed9"))
+        other = self.root / "short-mask"
+        other.write_bytes(bytes.fromhex("810160fc33"))
+        self.assertEqual(legacy_deltas({"111-01.bin": sample, "111-02.bin": other, "012-01.bin": sample}),
+                         {"packets": 2, "reserved_set": 1})
+        ref = ({"111-01.bin": sample}, {"files": {"111-01.bin": hashlib.sha256(sample.read_bytes()).hexdigest()}}, {})
+        ledger = io.StringIO()
+        compare_frames(ref, {"111-01.bin": other}, 975, 712, "trial", csv.writer(ledger))
+        self.assertEqual(next(csv.reader(ledger.getvalue().splitlines()))[-3:-1], ["fe60", "fc60"])
+        self.assertEqual(legacy_delta_flags(bytes.fromhex("810141ff0000803f")), 0xff41)
+        for malformed in ("0160fe", "0160fed900", "0101fe000000"):
+            with self.assertRaisesRegex(ValueError, "MoveActorDelta"):
+                legacy_delta_flags(bytes.fromhex(malformed))
 
     def test_registry_semantics_ignore_order_but_catch_aliases_and_flags(self):
         a = b"\x0fminecraft:stone\x01\x00\x00\x04\x0a\x00\x00"

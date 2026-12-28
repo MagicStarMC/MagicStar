@@ -167,8 +167,11 @@ Delivery actorDelta(Route route, std::string_view body) {
     if (!in.finished()) return {Action::Malformed};
     std::string output(body.substr(0, prefix));
     if (route.client <= 1001) {
+        // BDS leaves all unused bits set. Bit 9 was reserved through 944
+        // and became ForceCompletion in 975.
+        const unsigned reserved = route.client < 975 ? 0xfeU : 0xfcU;
         output.push_back(static_cast<char>(flags));
-        output.push_back(static_cast<char>((flags >> 8) | 0xfcU));
+        output.push_back(static_cast<char>((flags >> 8) | reserved));
         for (auto value : values) output.append(value);
     } else {
         for (auto value : values) {

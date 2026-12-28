@@ -601,6 +601,8 @@ void checkTerrain() {
         section.bytes.append(2, '\0');
         const auto packet = terrain(toModern, {174, section.bytes}, forward, &cache);
         require(packet.action == Action::Replace, "classic subchunk with nonempty v9 storage");
+        require(terrain(toModern, {174, section.bytes}, forward, nullptr).bytes == packet.bytes,
+                "uncached storage must retain the same private suffix");
         const auto roundTrip = terrain(toClassic, *Frame::primary(packet.bytes), reverse, &cache);
         require(roundTrip.bytes == Frame::encode(174, section.bytes), "subchunk cache must not share private suffixes");
         section.bytes[3] = 2;
@@ -611,6 +613,17 @@ void checkTerrain() {
     require(delta.action == Action::Replace &&
             actorDelta({2225, 975}, Frame::primary(delta.bytes)->body).bytes == Frame::encode(111, hex("0160fc2a")),
             "reserved actor delta flags on 975");
+    const auto motion = Frame::primary(delta.bytes)->body;
+    for (int client : {685, 712, 860, 898, 924, 944}) {
+        require(actorDelta({2225, client}, motion).bytes == Frame::encode(111, hex("0160fe2a")),
+                "pre-975 BDS sets all seven reserved actor delta bits");
+    }
+    require(actorDelta({975, 712}, hex("0160fc2a")).bytes == Frame::encode(111, hex("0160fe2a")),
+            "compressed host and client use different completion masks");
+    auto completion = actorDelta({975, 2225}, hex("0160fe2a"));
+    require(completion.action == Action::Replace && completion.bytes != delta.bytes &&
+            actorDelta({2225, 1001}, Frame::primary(completion.bytes)->body).bytes ==
+                Frame::encode(111, hex("0160fe2a")), "975 completion must survive modern encoding");
 }
 
 } // namespace

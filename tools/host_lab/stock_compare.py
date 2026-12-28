@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol_codegen")
 from compare_924_944 import ComponentReader
 
 COMPARISON_COLUMNS = ("host", "client", "sample", "packet", "observation", "stock_size", "output_size",
-                      "stock_sha256", "output_sha256", "first_byte_difference")
+                      "stock_sha256", "output_sha256", "stock_delta_flags", "output_delta_flags",
+                      "first_byte_difference")
 NAME = re.compile(r"minecraft:[a-z0-9_.]+")
 
 
@@ -184,6 +185,23 @@ def merchant_event(raw: bytes) -> tuple:
     return event, flag, interaction, reader.stream.read()
 
 
+def legacy_delta_flags(raw: bytes) -> int:
+    reader = WireReader(raw)
+    reader.unsigned(64)
+    flags = reader.scalar("H")
+    size = 4 * (flags & 7).bit_count() + (flags & 0x38).bit_count()
+    if len(reader.stream.read()) != size:
+        raise ValueError("invalid packed MoveActorDelta fields")
+    return flags
+
+
+def legacy_deltas(files: dict) -> dict:
+    # The first nine bits describe this particular motion. Only the reserved
+    # bits of independent pre-975 captures should match across entities.
+    flags = [legacy_delta_flags(path.read_bytes()) for key, path in files.items() if key.startswith("111-")]
+    return {"packets": len(flags), "reserved_set": sum(f >> 9 == 0x7f for f in flags)}
+
+
 def semantics(stock: dict, registry: dict, output: dict, client: int) -> dict:
     if registry is None:
         return {"item_match": None, "reason": "stock-recipe-only"}
@@ -197,7 +215,10 @@ def semantics(stock: dict, registry: dict, output: dict, client: int) -> dict:
                 a, b = stock[name].read_bytes(), output[name].read_bytes()
                 transaction[name] = {"stock_bytes": len(a), "output_bytes": len(b),
                                      "same_after_id_normalization": decode(a) == decode(b)}
-    return {"items": result, "merchant": transaction, "item_match": same}
+    summary = {"items": result, "merchant": transaction, "item_match": same}
+    if client < 975:
+        summary["actor_delta"] = {"stock": legacy_deltas(stock), "output": legacy_deltas(output)}
+    return summary
 
 
 def compare_login(reference, run: Path, client: int, proof: dict, *, comparison=None) -> dict:
@@ -251,9 +272,11 @@ def compare_frames(reference, output: dict, host: int, client: int, sample: str,
         else:
             comparison = "different"
             offset = first_difference(a.read_bytes(), b.read_bytes())
+        packed = client < 975 and name.startswith("111-")
+        flags = [f"{legacy_delta_flags(p.read_bytes()):04x}" if packed and p else "" for p in (a, b)]
         counts[comparison] += 1
         dest.writerow([host, client, sample, name, comparison, a.stat().st_size if a else "",
-                       b.stat().st_size if b else "", source, target, offset])
+                       b.stat().st_size if b else "", source, target, *flags, offset])
     return dict(counts)
 
 

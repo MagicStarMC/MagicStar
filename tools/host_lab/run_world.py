@@ -261,7 +261,9 @@ class World:
         self.command("scoreboard objectives setdisplay sidebar")
         self.command(f"execute as {name} in nether run tp @s 0.5 73 0.5")
         if await_event("dimension 1", 3):
-            await_event("terrain 1", 5)
+            # A fresh Nether may take over five seconds to send column 0,0
+            # even to the native client. The probe has a 14-second deadline.
+            await_event("terrain 1", 8)
         if process.poll() is None and self.running():
             self.command(f"execute as {name} in overworld run tp @s 0.5 -60 0.5")
 
@@ -326,7 +328,7 @@ class World:
             time.sleep(.1)
         for process, folder in cases:
             self.finish(process, folder)
-        time.sleep(3)
+        time.sleep(IDENTITY_REUSE_DELAY)
         for v in reversed(pair):
             if not self.running():
                 return

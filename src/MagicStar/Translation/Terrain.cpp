@@ -50,8 +50,12 @@ struct PaletteWriter {
             if (auto hit = cache->find(pair, 174, storage)) return AppendChunkBytes(out, *hit->body);
         }
         std::string converted;
-        if (!view.rewritePalettePrefix([&](std::uint32_t id) { return blocks.display(id); }, converted) ||
-            !AppendChunkBytes(out, converted)) return false;
+        if (!view.rewritePalettePrefix([&](std::uint32_t id) { return blocks.display(id); }, converted)) return false;
+        if (!cache && out.empty()) {
+            out.swap(converted);
+            return out.size() <= kP2225ChunkBodyBudget;
+        }
+        if (!AppendChunkBytes(out, converted)) return false;
         if (cache) cache->remember(pair, 174, storage, {std::make_shared<const std::string>(std::move(converted)), {}});
         return true;
     }
@@ -128,6 +132,7 @@ Delivery subChunks(const PaletteWriter& writer, std::string_view body) {
     if (header.cached) return {Action::Unsupported};
     const auto centerY = std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4)));
     std::string output;
+    output.reserve(body.size());
     if (route.client <= 1001) P1001ChunkTarget::WriteHeader(header, output);
     else UncachedVarintChunkEnvelope::WriteHeader(header, output);
     for (std::uint32_t i = 0; i < header.count; ++i) {
