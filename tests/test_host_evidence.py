@@ -10,10 +10,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
+from benchmark import BASELINE, CACHE, COMMON, compare_tables, verify_benchmark
 from decode_replay import diagnostics
-from evidence import (gameplay, leather_response_712, live_case, pack_exchange, paired_summary, player_list, server_clock, soak_case,
-                      world_observations)
-from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
+from evidence import (gameplay, leather_response_712, live_case, pack_exchange, paired_summary, player_list, server_clock,
+                      soak_case, world_observations)
+from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, actor_padding_change, check_nethernet, check_retail_path,
                     check_preflight, outcome, overview, reader_index, retail_observation, route_summary, same_candidate,
                     targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
@@ -333,6 +334,33 @@ world_done
         for malformed in ("0160fe", "0160fed900", "0101fe000000"):
             with self.assertRaisesRegex(ValueError, "MoveActorDelta"):
                 legacy_delta_flags(bytes.fromhex(malformed))
+
+    def test_actor_padding_note_requires_both_frame_hashes(self):
+        def measurement(frame):
+            return {"actor-delta-111": {"output_sha256": hashlib.sha256(bytes.fromhex(frame)).hexdigest()}}
+
+        tables = {"shared-712": measurement("6f810160ff33"), "reference-712": measurement("6f8101600133")}
+        body = bytes.fromhex("810160ff33")
+        self.assertEqual(actor_padding_change({"tables": tables}, body),
+                         {"reference_flags": 0x160, "shared_flags": 0xff60})
+        self.assertIsNone(actor_padding_change({"tables": tables}, body[:-1] + b"2"))
+        tables["reference-712"] = measurement("6f8101600033")
+        self.assertIsNone(actor_padding_change({"tables": tables}, body))
+
+    def test_benchmark_checks_cache_output_and_recomputes_all_ratios(self):
+        row = {"p50_ns": 2, "p95_ns": 4, "p50_rounds_ns": [2] * 5, "p95_rounds_ns": [4] * 5,
+               "frame_bytes": 12, "allocations": 1, "allocated_bytes": 16,
+               "input_sha256": "1" * 64, "output_sha256": "2" * 64}
+        tables = {"shared-712": {op: dict(row) for op in COMMON | CACHE},
+                  "reference-712": {op: dict(row) for op in COMMON}}
+        bench = {"host": 2225, "reference": BASELINE, "rounds": 5, "operations_per_batch": 16,
+                 "batches_per_round": 512, "tables": tables, "comparison": compare_tables(tables)}
+        verify_benchmark(bench, 2225)
+        for change in ({"p95_rounds_ns": [4] * 4}, {"p50_ns": 3}, {"output_sha256": "3" * 64}):
+            with patch.dict(tables["shared-712"]["subchunk-hit"], change), self.assertRaises(ValueError):
+                verify_benchmark(bench, 2225)
+        with patch.dict(bench["comparison"]["inventory-148"], {"p95_ratio": 2}), self.assertRaises(ValueError):
+            verify_benchmark(bench, 2225)
 
     def test_registry_semantics_ignore_order_but_catch_aliases_and_flags(self):
         a = b"\x0fminecraft:stone\x01\x00\x00\x04\x0a\x00\x00"

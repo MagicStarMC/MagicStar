@@ -15,6 +15,7 @@ import statistics
 import subprocess
 import sys
 
+from benchmark import verify_benchmark
 from build_probe import CLIENTS, Transport
 from evidence import (MIN_OVERLAP_SECONDS, checked, decode_error, digest, live_case, paired_case, read_json,
                       records, replay_case, soak_case, world_case)
@@ -24,7 +25,7 @@ from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from package_backend import DIGEST, ROOT, targets, verify
 from native_tick_capture import ARCHIVE, capture_summary
 from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
-from stock_compare import COMPARISON_COLUMNS, compare_capture, compare_login, load_stock
+from stock_compare import COMPARISON_COLUMNS, WireReader, compare_capture, compare_login, legacy_delta_flags, load_stock
 from public_registry import compare_public, public_tables
 from port_cost import footprint
 from run_world import Access, network_settings, pong_receipt, ready_marker, verify_signaling
@@ -605,6 +606,23 @@ def check_preflight(profiles: dict, key: str, checks: dict, server: dict):
         raise ValueError("strict preflight cannot be reproduced")
 
 
+def actor_padding_change(bench: dict, body: bytes) -> dict | None:
+    # Only attribute a difference to padding if the two complete measured
+    # frame digests can be reproduced by changing just the seven unused bits.
+    flags = legacy_delta_flags(body)
+    reader = WireReader(body)
+    reader.unsigned(64)
+    pos = reader.stream.tell()
+    frame = bytes([111]) + body
+    old = frame[:1 + pos] + (flags & 0x1ff).to_bytes(2, "little") + frame[3 + pos:]
+    tables = bench["tables"]
+    if flags >> 9 != 0x7f or any(
+            hashlib.sha256(value).hexdigest() != tables[path]["actor-delta-111"]["output_sha256"]
+            for path, value in (("shared-712", frame), ("reference-712", old))):
+        return None
+    return {"reference_flags": flags & 0x1ff, "shared_flags": flags}
+
+
 def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
     profiles = targets()
     if (set(config["hosts"]) != set(profiles) or tuple(VERSIONS) != CLIENTS or len(profiles) != 5
@@ -655,9 +673,12 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
                 host["ticks"] = ticks(run, name(spec["ticks"]), target.protocol, 712)
             if spec.get("performance"):
                 bench = read_json(lab / spec["performance"])
-                if bench["host"] != target.protocol or bench["rounds"] != 5:
-                    raise ValueError("wrong performance run")
+                verify_benchmark(bench, target.protocol)
                 host["performance"] = bench
+                if bench["reference"]:
+                    sample = lab / config["replay"] / str(target.protocol) / "712/111-01.bin"
+                    if sample.is_file() and (change := actor_padding_change(bench, sample.read_bytes())):
+                        host["actor_padding"] = change
         host["prior"] = [previous_trial(lab, target, trial) for trial in spec.get("prior", [])]
         for record in spec.get("retail", []):
             observed = retail_observation(lab, target, record)
@@ -728,6 +749,10 @@ def performance_lines(hosts: list[dict]) -> list[str]:
                          f"{new['allocations']:g} / {old['allocations']:g} | "
                          f"{new['allocated_bytes']:g} / {old['allocated_bytes']:g} |")
         lines.append("")
+        if change := host.get("actor_padding"):
+            lines.extend([f"#111 的输出差异已定位到 712 的七个保留位。回放首包的标志从基线 "
+                          f"`0x{change['reference_flags']:04X}` 变为共享路径的 `0x{change['shared_flags']:04X}`。"
+                          "只清零这七位就能复现基线整帧的 SHA-256，其余字段不变。原版保留位对照见上文。", ""])
     warnings = [h["target"]["loader"] for h in hosts if (h["ticks"].get("p95_ratio") or 0) > 1.10]
     if warnings:
         lines.extend([f"整服诊断中 {', '.join(warnings)} 的 712 路径 p95 比原生高出 10% 以上，"

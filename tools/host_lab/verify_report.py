@@ -9,6 +9,7 @@ import io
 from pathlib import Path
 import re
 
+from benchmark import verify_benchmark
 from evidence import checked, paired_summary, read_json, soak_summary
 from stock_images import PRIVATE
 from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
@@ -157,6 +158,13 @@ def verify_report(root: Path):
                     or (run["access"] == "online" and run["network"]["online-mode"] != "true")):
                 raise ValueError("unverified retail build or session")
         verify_sessions(host, clients)
+        if bench := host.get("performance"):
+            verify_benchmark(bench, target.protocol)
+        if change := host.get("actor_padding"):
+            if (target.protocol != 2225 or not bench or bench["comparison"]["actor-delta-111"]["same_output"]
+                    or not 0 <= change["reference_flags"] <= 0x1ff
+                    or change["shared_flags"] != (change["reference_flags"] | 0xfe00)):
+                raise ValueError("invalid actor delta padding comparison")
         for client in CLIENTS:
             pair = target.protocol, client
             case = routes[str(client)]
@@ -198,6 +206,9 @@ def verify_report(root: Path):
                     sample = pair, record.get("case", "replay")
                     for side in ("stock", "output"):
                         flags = delta_flags.pop((sample, side), [])
+                        if (client == 712 and sample[1] == "replay" and side == "output" and host.get("actor_padding")
+                                and (not flags or flags[0] != host["actor_padding"]["shared_flags"])):
+                            raise ValueError("benchmark and replay use different actor flags")
                         if record["actor_delta"][side] != {
                                 "packets": len(flags), "reserved_set": sum(m >> 9 == 127 for m in flags)}:
                             raise ValueError(f"invalid actor delta evidence {pair}")

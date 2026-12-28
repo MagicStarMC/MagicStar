@@ -9,6 +9,7 @@ import io
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -92,17 +93,47 @@ def compare(host: int, native: Path, inputs: Path, terrain: Path, binaries: Path
             column = sample(programs[variant], host, client, native, inputs / str(client) / "144-01.bin", terrain, n)
             measurements[variant, client].append(column)
     tables = {f"{v}-{c}": summarize(runs, v) for (v, c), runs in measurements.items()}
-    comparison = {}
-    if host == 2225:
-        for name in sorted(COMMON):
-            new, old = tables["shared-712"][name], tables["reference-712"][name]
-            if new["input_sha256"] != old["input_sha256"]:
-                raise ValueError("incomparable source bodies")
-            comparison[name] = {"same_output": new["output_sha256"] == old["output_sha256"],
-                                "p95_ratio": round(new["p95_ns"] / old["p95_ns"], 3)}
     return {"host": host, "binaries": {name: digest(exe) for name, exe in programs.items()},
             "rounds": 5, "batches_per_round": 512, "operations_per_batch": 16,
-            "reference": BASELINE if host == 2225 else None, "tables": tables, "comparison": comparison}
+            "reference": BASELINE if host == 2225 else None, "tables": tables, "comparison": compare_tables(tables)}
+
+
+def compare_tables(tables: dict) -> dict:
+    if "reference-712" not in tables:
+        return {}
+    comparison = {}
+    for name in sorted(COMMON):
+        new, old = tables["shared-712"][name], tables["reference-712"][name]
+        if new["input_sha256"] != old["input_sha256"] or old["p95_ns"] <= 0:
+            raise ValueError("incomparable benchmark measurements")
+        comparison[name] = {"same_output": new["output_sha256"] == old["output_sha256"],
+                            "p95_ratio": round(new["p95_ns"] / old["p95_ns"], 3)}
+    return comparison
+
+
+def verify_benchmark(bench: dict, host: int):
+    tables = bench["tables"]
+    secondary = "reference-712" if host == 2225 else "shared-2225"
+    if (bench["host"] != host or tables.keys() != {"shared-712", secondary}
+            or bench["reference"] != (BASELINE if host == 2225 else None)
+            or (bench["rounds"], bench["batches_per_round"], bench["operations_per_batch"]) != (5, 512, 16)):
+        raise ValueError("wrong benchmark target, baseline or workload")
+    for path, table in tables.items():
+        shared = path.startswith("shared-")
+        if table.keys() != (COMMON | CACHE if shared else COMMON):
+            raise ValueError("incomplete benchmark operations")
+        for row in table.values():
+            lo, hi = row["p50_rounds_ns"], row["p95_rounds_ns"]
+            if (len(lo) != 5 or len(hi) != 5 or not all(0 <= a <= b and math.isfinite(b) for a, b in zip(lo, hi))
+                    or (statistics.median(lo), statistics.median(hi)) != (row["p50_ns"], row["p95_ns"])
+                    or not all(math.isfinite(row[k]) and row[k] >= 0 for k in METRICS)
+                    or not all(re.fullmatch("[0-9a-f]{64}", row[k]) for k in ("input_sha256", "output_sha256"))):
+                raise ValueError("invalid benchmark rounds or medians")
+        if shared and any(table[name][k] != table["subchunk-174"][k]
+                          for name in CACHE for k in ("input_sha256", "output_sha256", "frame_bytes")):
+            raise ValueError("cache comparison changed the measured frame")
+    if bench["comparison"] != compare_tables(tables):
+        raise ValueError("incorrect benchmark comparison")
 
 
 def main():
