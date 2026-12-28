@@ -23,9 +23,10 @@ type joinServer struct {
 	transport *http.Transport
 	status    atomic.Pointer[[]byte]
 	slots     chan struct{}
+	identity  *operatorIdentity
 }
 
-func listen(ip netip.Addr, port, upstream uint16) (*joinServer, error) {
+func listen(ip netip.Addr, port, upstream uint16, identity *operatorIdentity) (*joinServer, error) {
 	network := "tcp4"
 	if ip.Is6() {
 		network = "tcp6"
@@ -47,6 +48,10 @@ func listen(ip netip.Addr, port, upstream uint16) (*joinServer, error) {
 		listener: l, upstream: "http://" + netip.AddrPortFrom(ip, upstream).String(),
 		transport: &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 8192},
 		slots:     make(chan struct{}, 32),
+		identity:  identity,
+	}
+	if identity != nil {
+		j.transport.DialContext = dialOwnBDS
 	}
 	j.server = &http.Server{
 		Handler: j, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 6 * time.Second,
@@ -126,8 +131,15 @@ func (j *joinServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	// Keep the native response and status, including negotiation failures.
-	// Authenticated Bedrock traffic never traverses this HTTP handler.
+	// Never sign a client offer, a negotiation error or a response from
+	// another process. The application connection stays entirely in BDS.
+	if j.identity != nil && response.StatusCode == http.StatusOK && bytes.HasPrefix(answer, []byte("v=0")) {
+		answer, err = j.identity.signAnswer(answer)
+		if err != nil || len(answer) > maxSDP {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", response.Header.Get("Content-Type"))
 	w.WriteHeader(response.StatusCode)
 	w.Write(answer)

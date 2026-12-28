@@ -140,7 +140,7 @@ func TestJoinCompatibility(t *testing.T) {
 	}))
 	defer native.Close()
 	upstream := native.Listener.Addr().(*net.TCPAddr).AddrPort()
-	j, err := listen(netip.MustParseAddr("127.0.0.1"), 0, upstream.Port())
+	j, err := listen(netip.MustParseAddr("127.0.0.1"), 0, upstream.Port(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

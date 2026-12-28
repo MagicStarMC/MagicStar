@@ -113,7 +113,14 @@ func Open(p Properties, host int, port uint16, guid uint64) (*Discovery, error) 
 			(!ip.IsLoopback() && !p.Online) || port == p.Port || port < 1024 {
 			return nil, errors.New("invalid discovery address or protocol settings")
 		}
-		d.http, err = listen(ip, port, p.Port)
+		var identity *operatorIdentity
+		if host == 1001 {
+			identity, err = loadOperatorIdentity("plugins/MagicStar/config/nethernet-operator.dpapi")
+			if err != nil {
+				return nil, err
+			}
+		}
+		d.http, err = listen(ip, port, p.Port, identity)
 		if err != nil {
 			return nil, err
 		}
