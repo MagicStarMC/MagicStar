@@ -762,6 +762,31 @@ def trade_lines(hosts: list[dict]) -> list[str]:
     return [*lines, ""]
 
 
+def overview(hosts: list[dict]) -> list[str]:
+    lines = ["## 各目标实测范围", "",
+             "每个后端测试 24 组协议。探针玩法要求同一组的资源包、交易重连、方块维度和附加显示均已通过或复测通过。"
+             "实机栏只列同包直连、启用在线认证并完成出生的客户端协议号。"
+             "双人时长只统计通过验证的两名探针重叠时间。清单匹配仅代表输入通过严格预检。", "",
+             "| LeviLamina | BDS | 探针玩法 | 2259 NetherNet 探针 | 在线实机 | 双人时长 | 严格预检 |",
+             "| --- | --- | ---: | --- | --- | ---: | --- |"]
+    success = {"passed", "retested"}
+    for host in hosts:
+        target, routes = host["target"], host["routes"]
+        verified = sum(all(r[field] in success for field in
+                           ("resource_packs", "transaction", "interaction", "scoreboard_hud"))
+                       for r in routes.values())
+        clients = "、".join(str(r["client"]) for r in routes.values() if r["online"] in success) or "无"
+        soak = host["endurance"]
+        duration = (f"{soak['estimated_overlap_seconds']:.1f} 秒" if soak["status"] == "passed"
+                    else RESULT[soak["status"]])
+        preflight = host.get("preflight", {}).get("strict")
+        gate = {None: "未测", "blocked": "受阻", "manifests_match": "清单匹配"}[preflight]
+        transport = RESULT[routes["2259"]["nethernet_probe"]]
+        lines.append(f"| [{target['loader']}]({target['name']}.json) | {target['image']} | {verified}/24 | "
+                     f"{transport} | {clients} | {duration} | {gate} |")
+    return [*lines, ""]
+
+
 def markdown(hosts: list[dict], total: int) -> str:
     rows = [r for h in hosts for r in h["routes"].values()]
     passed = lambda key: sum(row[key] in {"passed", "retested"} for row in rows)
@@ -787,6 +812,7 @@ def markdown(hosts: list[dict], total: int) -> str:
         f"{passed_hosts('endurance')}/5。均为隔离世界的合成探针。实机栏仅记录 Windows 游戏客户端进世界。"
         "同一协议不同补丁没有逐个验证。缺少对应设备或正式传输入口时记为受阻。未测表示没有执行该检查。",
         "",
+        *overview(hosts),
         "## 证据范围",
         "",
         "- [逐包记录](packets.csv.gz) 按服务端协议、客户端协议和序号索引。每步含方向、输入摘要、决策和输出摘要。"
@@ -839,15 +865,17 @@ def markdown(hosts: list[dict], total: int) -> str:
         lines.append(f"| {host['target']['name']} | {module} | {len(cost['cases'])} | {len(cost['host_equality'])} | "
                      f"{len(cost['host_threshold'])} | {len(cost['client_checks'])} |")
     lines.extend(["", "下表按各候选的源码提交分别与重构前基线比较。每行是仓库在该修订的完整差异，"
-                  "多个后端共用的改动不可相加。各栏依次为涉及的文件数、增加行数、删除行数。", "",
-                  "| 源码 | 基线 | 目标 | 运行代码 | 生成数据 | 测试与回放 | 构建、工具和文档 |",
-                  "| --- | --- | --- | ---: | ---: | ---: | ---: |"])
+                  "多个后端共用的改动不可相加。各栏依次为涉及的文件数、增加行数、删除行数。"
+                  "已退役实验目录包含旧源码、旧表和专项测试，单列以免把整套旧表的移除算成业务代码精简。"
+                  "生成数据指当前两份映射头文件及注册表报告，路径见 generated_paths。", "",
+                  "| 源码 | 基线 | 目标 | 运行代码 | 生成数据 | 测试与回放 | 已退役实验目录 | 构建、工具和文档 |",
+                  "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"])
     revisions = {h["source"]: h["porting"] for h in hosts}
     for revision, cost in revisions.items():
         targets_used = "、".join(h["target"]["name"] for h in hosts if h["source"] == revision)
         columns = [revision[:12], cost["baseline"][:12], targets_used]
-        for key in ("runtime", "generated", "tests", "other"):
-            changes = cost["diff"][key]
+        for key in ("runtime", "generated", "tests", "retired", "other"):
+            changes = cost["diff"].get(key, {"files": 0, "additions": 0, "deletions": 0})
             columns.append(f"{changes['files']} / +{changes['additions']} / -{changes['deletions']}")
         lines.append("| " + " | ".join(columns) + " |")
     lines.append("")
@@ -857,7 +885,7 @@ def markdown(hosts: list[dict], total: int) -> str:
         lines += [f"## LeviLamina {t['loader']} · BDS {t['image']} · 协议 {t['protocol']}", "",
                   f"[目标证据]({t['name']}.json) · 运行数据 {t['runtime']} · 本地源码 {h['source'][:12]}", ""]
         if h["server"]:
-            lines.extend([f"候选包 SHA-256 \u0060{h['server']['archive_sha256']}\u0060。"
+            lines.extend([f"候选包 \u0060{h['server']['archive']}\u0060 的 SHA-256 为 \u0060{h['server']['archive_sha256']}\u0060。"
                           f"服务端正常退出{'已确认' if h['server']['clean_exit'] else '未确认'}。", ""])
         if announcement := (h["server"] or {}).get("announcement"):
             lines.extend([f"RakNet 原端口返回 {announcement['bytes']} 字节公告包，"

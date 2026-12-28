@@ -21,6 +21,9 @@ def git(*args: str) -> str:
 def category(path: str) -> str:
     if path in GENERATED:
         return "generated"
+    if path.startswith(("backends/common/", "backends/2632/", "backends/2640/", "backends/2651/",
+                        "backends/tests/")) or path == "backends/package.py":
+        return "retired"
     if path.startswith("tools/legacy_login/") and path.endswith(".go"):
         return "tests" if path.endswith("_test.go") else "runtime"
     if path.startswith(("src/MagicStar/", "backends/host/")) and path.endswith((".cpp", ".h")):
@@ -36,8 +39,14 @@ def footprint(revision: str) -> dict:
     bases = defaultdict(lambda: dict(files=0, additions=0, deletions=0))
     for line in git("diff", "--numstat", "--no-renames", BASELINE, revision, "--").splitlines():
         added, deleted, path = line.split("\t", 2)
+        # The emitted report includes compressed ledgers and would count
+        # itself if this command were run against the delivery commit.
+        if path.startswith("docs/evidence/multi-backend/"):
+            continue
         entry = bases[category(path)]
         entry["files"] += 1
+        if (added, deleted) == ("-", "-"):
+            continue
         entry["additions"] += int(added)
         entry["deletions"] += int(deleted)
 

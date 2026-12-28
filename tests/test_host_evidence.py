@@ -14,7 +14,7 @@ from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
                       world_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
-                    check_preflight, outcome, reader_index, retail_observation, route_summary, same_candidate,
+                    check_preflight, outcome, overview, reader_index, retail_observation, route_summary, same_candidate,
                     targets, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
@@ -523,6 +523,19 @@ world_done
         for extra in ({"client_executable": {"sha256": "b" * 64}}, {"via": "join-control"}):
             host["retail_attempts"] = [paid70, dict(rejoin70, **extra)]
             self.assertTrue(trade_lines([host])[-2].endswith("未确认 | 未确认 | 已核对 | 未确认 |"))
+
+    def test_summary_separates_playable_probe_from_retail_entry(self):
+        routes = {str(p): dict(client=p, online="blocked", nethernet_probe="not-run", transaction="passed",
+                               interaction="passed", scoreboard_hud="passed", resource_packs="passed")
+                  for p in CLIENTS}
+        routes["2259"]["nethernet_probe"] = "blocked"
+        routes["712"].update(online="retested", transaction="retested")
+        host = {"target": {"loader": "26.20.7", "name": "2620", "image": "1.26.20.5"}, "routes": routes,
+                "endurance": {"status": "not-run"}, "preflight": {"strict": "blocked"}}
+        self.assertIn("24/24 | 受阻 | 712 | 未测 | 受阻", overview([host])[-2])
+        routes["2259"].update(online="passed", nethernet_probe="passed", interaction="failed")
+        host["endurance"] = {"status": "failed", "estimated_overlap_seconds": 330}
+        self.assertIn("23/24 | 通过 | 712、2259 | 失败 | 受阻", overview([host])[-2])
 
     def test_archived_preflight_requires_actual_comparisons_and_matching_companions(self):
         profiles = targets()
