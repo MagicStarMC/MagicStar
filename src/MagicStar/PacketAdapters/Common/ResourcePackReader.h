@@ -132,15 +132,16 @@ struct ResourcePacksInfoView {
   std::size_t packs_offset;
   std::uint32_t pack_count;
 };
+enum class PackCountEncoding { VarUInt, Little16 };
 [[nodiscard]] inline std::optional<ResourcePacksInfoView> ReadResourcePacksInfo(
-    std::string_view body) {
+    std::string_view body, PackCountEncoding encoding = PackCountEncoding::VarUInt) {
   if (body.size() > kResourcePackBodyBudget) return std::nullopt;
   detail::ResourcePackCursor cursor(body);
   for (unsigned flag = 0; flag < 4; ++flag) cursor.boolean();
   cursor.skip(16);
   cursor.string();
   auto count_offset = cursor.offset();
-  auto packs = cursor.var32();
+  auto packs = encoding == PackCountEncoding::Little16 ? cursor.fixed(2) : cursor.var32();
   auto packs_offset = cursor.offset();
   if (!cursor.count(packs, 32)) return std::nullopt;
   for (std::uint32_t pack = 0; pack < packs && cursor.valid(); ++pack) {

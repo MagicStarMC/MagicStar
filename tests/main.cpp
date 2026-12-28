@@ -48,6 +48,7 @@ void runP121CodecTests();
 void RunP121BootstrapWave2Tests();
 void RunP121BootstrapWave3Tests();
 void RunP121InventoryWave3Tests();
+void runMultiBackendTests();
 void RunP121MovementWave3Tests();
 void runP121ActorWave3Tests();
 void runChatCommands2193Tests();
@@ -118,6 +119,7 @@ int main() {
         magicstar::tests::RunP121BootstrapWave2Tests();
         magicstar::tests::RunP121BootstrapWave3Tests();
         magicstar::tests::RunP121InventoryWave3Tests();
+        magicstar::tests::runMultiBackendTests();
         magicstar::tests::RunP121MovementWave3Tests();
         magicstar::tests::runP121ActorWave3Tests();
         magicstar::tests::runChatCommands2193Tests();

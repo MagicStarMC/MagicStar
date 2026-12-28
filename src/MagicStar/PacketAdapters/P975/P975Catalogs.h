@@ -69,6 +69,8 @@ inline const P975ItemRegistryFact* P975CatalogName(std::string_view name) {
 template <typename Binding>
 inline P975CatalogReference P975CatalogId(std::int32_t id, const Binding& binding) {
   if (binding.TargetId(id)) return P975CatalogReference::Representable;
+  if constexpr (requires { binding.KnowsHostId(id); })
+    return binding.KnowsHostId(id) ? P975CatalogReference::KnownUnavailable : P975CatalogReference::Unknown;
   static const auto sorted = [] {
     std::array<const P975ItemRegistryFact*, kP975ItemRegistryFacts.size()> rows{};
     for (std::size_t i = 0; i < rows.size(); ++i) rows[i] = &kP975ItemRegistryFacts[i];
@@ -161,11 +163,86 @@ class P975CreativeWriter {
   Projector project_;
   std::uint32_t groups_ = 0;
 };
-template <typename Binding, typename Projector>
-class P975CraftingWriter {
+// Brewing and material-reducer tails have the same grammar on all five hosts.
+// Both the grouped and the flat recipe writers use the same ID filtering.
+template <typename Binding>
+class RecipeTail {
  public:
+  explicit RecipeTail(const Binding& binding) : binding_(binding) {}
+  void BeginTail() {}
+  void TailVector(unsigned fields, std::uint32_t, std::string_view) { FlushTuples(); tail_fields_ = fields; }
+  void TailTuple(unsigned fields, const std::array<std::int32_t, 6>& values, std::string_view) {
+    P2225InventoryWriter tuple;
+    bool unavailable = false;
+    for (unsigned i = 0; i < fields; ++i) {
+      auto value = values[i];
+      if (fields == 3 || i % 2 == 0) {
+        const auto status = P975CatalogId(value, binding_);
+        if (status == P975CatalogReference::Unknown) unsupported = true;
+        if (status == P975CatalogReference::KnownUnavailable) unavailable = true;
+        value = binding_.TargetId(value).value_or(0);
+      }
+      P975Signed32(tuple, value);
+    }
+    if (unavailable) {
+      if (fields == 6) ++diagnostics.filtered_potions; else ++diagnostics.filtered_containers;
+    } else { P975CatalogAppend(tuple, tuples_, too_large); ++retained_tuples_; }
+  }
+  void Reducers(std::uint32_t, std::string_view) { FlushTuples(); }
+  void ReducerInput(std::int32_t input, std::string_view, std::uint32_t, std::string_view count_bytes) {
+    FlushReducer(); reducer_pending_ = true; reducer_unavailable_ = false;
+    const auto bits = std::bit_cast<std::uint32_t>(input);
+    const auto id = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(bits >> 16));
+    ObserveReducer(P975CatalogId(id, binding_));
+    const auto mapped = static_cast<std::uint16_t>(binding_.TargetId(id).value_or(0));
+    P975Signed32(reducer_, std::bit_cast<std::int32_t>((static_cast<std::uint32_t>(mapped) << 16) | (bits & 65535)));
+    reducer_.append(count_bytes);
+  }
+  void ReducerOutput(std::int32_t id, std::int32_t count, std::string_view) {
+    ObserveReducer(P975CatalogId(id, binding_));
+    P975Signed32(reducer_, binding_.TargetId(id).value_or(0)); P975Signed32(reducer_, count);
+  }
+  void Clear(bool clear, std::string_view bytes) {
+    clears_catalog = clear;
+    FlushReducer(); tail.var32(retained_reducers_); P975CatalogAppend(reducers_, tail, too_large); tail.append(bytes);
+  }
+  void EndTail(std::string_view) {}
+  P975CatalogDiagnostics diagnostics;
+  P2225InventoryWriter tail;
+  bool unsupported = false, too_large = false;
+  bool clears_catalog = false;
+ protected:
+  const Binding& binding_;
+ private:
+  void ObserveReducer(P975CatalogReference status) {
+    if (status == P975CatalogReference::Unknown) unsupported = true;
+    if (status == P975CatalogReference::KnownUnavailable) reducer_unavailable_ = true;
+  }
+  void FlushTuples() {
+    if (!tail_fields_) return;
+    tail.var32(retained_tuples_); P975CatalogAppend(tuples_, tail, too_large);
+    tuples_ = {}; retained_tuples_ = 0; tail_fields_ = 0;
+  }
+  void FlushReducer() {
+    if (!reducer_pending_) return;
+    if (reducer_unavailable_) ++diagnostics.filtered_reducers;
+    else { P975CatalogAppend(reducer_, reducers_, too_large); ++retained_reducers_; }
+    reducer_ = {}; reducer_pending_ = false;
+  }
+  P2225InventoryWriter tuples_, reducer_, reducers_;
+  bool reducer_pending_ = false, reducer_unavailable_ = false;
+  unsigned tail_fields_ = 0;
+  std::uint32_t retained_tuples_ = 0, retained_reducers_ = 0;
+};
+template <typename Binding, typename Projector>
+class P975CraftingWriter : public RecipeTail<Binding> {
+  using RecipeTail<Binding>::binding_;
+ public:
+  using RecipeTail<Binding>::unsupported;
+  using RecipeTail<Binding>::too_large;
+  using RecipeTail<Binding>::diagnostics;
   P975CraftingWriter(const Binding& binding, Projector project, P975RecipeCatalog* additions)
-      : binding_(binding), project_(project), additions_(additions) {}
+      : RecipeTail<Binding>(binding), project_(project), additions_(additions) {}
   void BeginFamily(std::uint32_t, std::uint32_t count, std::string_view) { diagnostics.source_recipes += count; }
   void BeginRecipe(std::uint32_t tag) {
     recipe_ = {}; unavailable_ = false; absent_unlock_ = false; name_ = {};
@@ -255,48 +332,7 @@ class P975CraftingWriter {
     }
     return true;
   }
-  void BeginTail() {}
-  void TailVector(unsigned fields, std::uint32_t, std::string_view) { FlushTuples(); tail_fields_ = fields; }
-  void TailTuple(unsigned fields, const std::array<std::int32_t, 6>& values, std::string_view) {
-    P2225InventoryWriter tuple;
-    bool unavailable = false;
-    for (unsigned i = 0; i < fields; ++i) {
-      auto value = values[i];
-      if (fields == 3 || i % 2 == 0) {
-        const auto status = P975CatalogId(value, binding_);
-        if (status == P975CatalogReference::Unknown) unsupported = true;
-        if (status == P975CatalogReference::KnownUnavailable) unavailable = true;
-        value = binding_.TargetId(value).value_or(0);
-      }
-      P975Signed32(tuple, value);
-    }
-    if (unavailable) {
-      if (fields == 6) ++diagnostics.filtered_potions; else ++diagnostics.filtered_containers;
-    } else { P975CatalogAppend(tuple, tuples_, too_large); ++retained_tuples_; }
-  }
-  void Reducers(std::uint32_t, std::string_view) { FlushTuples(); }
-  void ReducerInput(std::int32_t input, std::string_view, std::uint32_t, std::string_view count_bytes) {
-    FlushReducer(); reducer_pending_ = true; reducer_unavailable_ = false;
-    const auto bits = std::bit_cast<std::uint32_t>(input);
-    const auto id = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(bits >> 16));
-    ObserveReducer(P975CatalogId(id, binding_));
-    const auto mapped = static_cast<std::uint16_t>(binding_.TargetId(id).value_or(0));
-    P975Signed32(reducer_, std::bit_cast<std::int32_t>((static_cast<std::uint32_t>(mapped) << 16) | (bits & 65535)));
-    reducer_.append(count_bytes);
-  }
-  void ReducerOutput(std::int32_t id, std::int32_t count, std::string_view) {
-    ObserveReducer(P975CatalogId(id, binding_));
-    P975Signed32(reducer_, binding_.TargetId(id).value_or(0)); P975Signed32(reducer_, count);
-  }
-  void Clear(bool clear, std::string_view bytes) {
-    clears_catalog = clear;
-    FlushReducer(); tail.var32(retained_reducers_); P975CatalogAppend(reducers_, tail, too_large); tail.append(bytes);
-  }
-  void EndTail(std::string_view) {}
-  P975CatalogDiagnostics diagnostics;
-  P2225InventoryWriter recipes, tail;
-  bool unsupported = false, too_large = false;
-  bool clears_catalog = false;
+  P2225InventoryWriter recipes;
  private:
   int EarlyProtocol() const {
     if constexpr (requires { binding_.protocol(); }) {
@@ -309,31 +345,13 @@ class P975CraftingWriter {
     if (status == P975CatalogReference::Unknown) unsupported = true;
     if (status == P975CatalogReference::KnownUnavailable) unavailable_ = true;
   }
-  void ObserveReducer(P975CatalogReference status) {
-    if (status == P975CatalogReference::Unknown) unsupported = true;
-    if (status == P975CatalogReference::KnownUnavailable) reducer_unavailable_ = true;
-  }
-  void FlushTuples() {
-    if (!tail_fields_) return;
-    tail.var32(retained_tuples_); P975CatalogAppend(tuples_, tail, too_large);
-    tuples_ = {}; retained_tuples_ = 0; tail_fields_ = 0;
-  }
-  void FlushReducer() {
-    if (!reducer_pending_) return;
-    if (reducer_unavailable_) ++diagnostics.filtered_reducers;
-    else { P975CatalogAppend(reducer_, reducers_, too_large); ++retained_reducers_; }
-    reducer_ = {}; reducer_pending_ = false;
-  }
-  const Binding& binding_;
   Projector project_;
   P975RecipeCatalog* additions_;
   enum class UnlockLayout { Standard, Omitted, SkippingIngredients };
   UnlockLayout unlock_layout_ = UnlockLayout::Standard;
   std::string_view name_;
-  P2225InventoryWriter recipe_, tuples_, reducer_, reducers_;
-  bool unavailable_ = false, absent_unlock_ = false, reducer_pending_ = false, reducer_unavailable_ = false;
-  unsigned tail_fields_ = 0;
-  std::uint32_t retained_tuples_ = 0, retained_reducers_ = 0;
+  P2225InventoryWriter recipe_;
+  bool unavailable_ = false, absent_unlock_ = false;
 };
 template <CreativeCatalogLayout layout, typename Binding, typename Projector>
 [[nodiscard]] inline P2225InventoryConversionStatus ConvertP2225CreativeCatalogWithLayout(

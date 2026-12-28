@@ -71,8 +71,6 @@ struct P2225ActorEnvelope {
   [[nodiscard]] bool hasPlayerEquipment() const { return item_end && passenger_end; }
 };
 
-enum class ActorMetadataSelector { LegacyTypeOnly, TypeAndSelector };
-
 template <auto ProjectBlock>
 [[nodiscard]] inline std::optional<std::string> ProjectClassicActorMetadata(
     std::string_view body, const std::vector<P2225ActorMetadataEntry>& metadata,

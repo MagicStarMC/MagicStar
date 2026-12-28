@@ -5,6 +5,7 @@
 #include "MagicStar/Translation/InventoryOutput.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace magicstar::translation {
 
@@ -34,6 +35,7 @@ struct Writer {
     detail::P2225InventoryWriter& out;
     int target;
     std::uint8_t limit;
+    std::vector<std::uint32_t>* requestIds{};
 
     Read CheckStatus(std::uint8_t status) const {
         if (status <= 67) return Read::Valid;
@@ -51,6 +53,12 @@ struct Writer {
         else out.zero();
     }
     void Response(std::string_view header, std::optional<std::uint32_t> containers) const {
+        if (requestIds) {
+            std::size_t offset = 1;
+            const auto id = wire::readVarUInt<std::uint32_t>(header, offset);
+            if (!id || requestIds->size() >= 512) out.unsupported();
+            else requestIds->push_back(*id);
+        }
         const bool success = header.front() == '\0';
         if (!success && target <= 686) {
             out.one();
@@ -101,7 +109,8 @@ struct Writer {
 } // namespace stack_response
 
 [[nodiscard]] inline packet_adapters::P2225InventoryConversionStatus TranslateStackResponse(
-    int server, int client, std::string_view body, std::string& output) {
+    int server, int client, std::string_view body, std::string& output,
+    std::vector<std::uint32_t>* requests = nullptr) {
     using namespace packet_adapters;
     using Status = P2225InventoryConversionStatus;
     using namespace stack_response;
@@ -110,11 +119,15 @@ struct Writer {
     if (!source || (!sourceLayout(client) && !P121ReadinessBit(client) &&
                     client != 924 && client != 944 && client != 2259)) return Status::Unsupported;
     detail::P2225InventoryWriter writer;
-    const Writer visitor{writer, client, std::min(containerLimit(client), containerLimit(server))};
+    std::vector<std::uint32_t> observed;
+    const Writer visitor{writer, client, std::min(containerLimit(client), containerLimit(server)),
+                         requests ? &observed : nullptr};
     const auto status = detail::ReadStackResponse(body, *source, visitor);
     if (status == Read::Malformed) return Status::Malformed;
     if (status == Read::Unsupported) return Status::Unsupported;
-    return writer.finish(output);
+    const auto result = writer.finish(output);
+    if (result == Status::Converted && requests) requests->swap(observed);
+    return result;
 }
 
 } // namespace magicstar::translation

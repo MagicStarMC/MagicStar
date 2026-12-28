@@ -39,6 +39,26 @@ template <typename Digest>
   return projected == detail::kBlockIntroducedIn944 ? std::nullopt : projected;
 }
 
+namespace detail {
+[[nodiscard]] inline std::optional<std::int16_t> ProjectLegacyItemId(
+    const P944ItemIdentity& fact, int protocol, const P121RegistryDelta* delta) {
+  if (protocol == 944) return fact.source_id;
+  if (fact.name == kItemIntroducedIn944) return std::nullopt;
+  if (!delta) return fact.target_id;
+  const auto& removed = delta->removedItems;
+  const auto gone = std::lower_bound(removed.begin(), removed.end(), fact.name,
+      [](const auto& row, std::string_view name) { return row.name < name; });
+  if (gone != removed.end() && gone->name == fact.name) return std::nullopt;
+  const auto& ranges = delta->changedItemIds;
+  const auto changed = std::lower_bound(ranges.begin(), ranges.end(), fact.target_id,
+      [](const auto& range, std::int16_t id) { return range.lastBaseId < id; });
+  if (changed != ranges.end() && changed->firstBaseId <= fact.target_id) {
+    return static_cast<std::int16_t>(changed->firstTargetId + fact.target_id - changed->firstBaseId);
+  }
+  return fact.target_id;
+}
+}  // namespace detail
+
 class P944ItemBinding {
  public:
   P944ItemBinding(const P944ItemBinding&) = delete;
@@ -112,20 +132,7 @@ class P944ItemBinding {
   }
 
   [[nodiscard]] std::optional<std::int16_t> ProjectId(const detail::P944ItemIdentity& fact) const {
-    if (protocol_ == 944) return fact.source_id;
-    if (fact.name == detail::kItemIntroducedIn944) return std::nullopt;
-    if (!delta_) return fact.target_id;
-    const auto& removed = delta_->removedItems;
-    const auto gone = std::lower_bound(removed.begin(), removed.end(), fact.name,
-        [](const auto& row, std::string_view name) { return row.name < name; });
-    if (gone != removed.end() && gone->name == fact.name) return std::nullopt;
-    const auto& ranges = delta_->changedItemIds;
-    const auto changed = std::lower_bound(ranges.begin(), ranges.end(), fact.target_id,
-        [](const auto& range, std::int16_t id) { return range.lastBaseId < id; });
-    if (changed != ranges.end() && changed->firstBaseId <= fact.target_id) {
-      return static_cast<std::int16_t>(changed->firstTargetId + fact.target_id - changed->firstBaseId);
-    }
-    return fact.target_id;
+    return detail::ProjectLegacyItemId(fact, protocol_, delta_);
   }
 
   explicit P944ItemBinding(int protocol, const detail::P121RegistryDelta* delta)
@@ -175,7 +182,7 @@ struct P944ComponentField {
 // These edits apply to reviewed vanilla definitions. The caller first pins the
 // complete native registry, so custom item schemas never reach these rules.
 [[nodiscard]] inline bool ConvertP944ItemComponents(
-    std::string_view name, std::string_view body, std::string& output, int protocol) {
+    std::string_view name, std::string_view body, std::string& output, int protocol, int source = 2225) {
   const auto apple = name == "minecraft:apple";
   const auto spear = name.ends_with("_spear");
   const auto windCharge = name == "minecraft:wind_charge";
@@ -229,8 +236,20 @@ struct P944ComponentField {
   if (apple || spear) {
     if (!modifiers) return false;
     const auto start_using = FindP944ComponentField(modifiers->value, "start_using");
-    if (!start_using || !string_is(*start_using, "always")) return false;
-    patch(start_using->encoded, {});
+    if (source >= 1001) {
+      if (!start_using || !string_is(*start_using, "always")) return false;
+      if (protocol < 1001) patch(start_using->encoded, {});
+    } else {
+      if (start_using) return false;
+      if (protocol >= 1001) {
+        const auto duration = FindP944ComponentField(modifiers->value, "use_duration");
+        if (!duration) return false;
+        std::string field;
+        named_tag(field, 8, "start_using");
+        field.append("\x06" "always");
+        patch(duration->encoded.substr(0, 0), std::move(field));
+      }
+    }
     if (apple && protocol <= 844) {
       if (const auto emit = FindP944ComponentField(modifiers->value, "emit_vibrations")) {
         if (emit->value.type != 1) return false;
@@ -239,23 +258,35 @@ struct P944ComponentField {
     }
   }
   if (spear) {
-    const auto repairable = FindP944ComponentField(components->value, "minecraft:repairable");
-    if (!repairable) return false;
-    const auto repairs = FindP944ComponentField(repairable->value, "repair_items");
-    unsigned count = 0;
-    if (!repairs || !VisitNetworkNbtList(repairs->value, [&](NetworkNbtValueView repair) {
-          const auto amount = FindP944ComponentField(repair, "repair_amount");
-          if (!amount || amount->value.type != 8) return false;
-          std::string replacement;
-          named_tag(replacement, 10, "repair_amount");
-          named_tag(replacement, 8, "expression");
-          replacement.append(amount->value.payload);
-          named_tag(replacement, 2, "version");
-          replacement.append("\x0d\0\0", 3);  // LE short 13 and compound end.
-          patch(amount->encoded, std::move(replacement));
-          ++count;
-          return true;
-        }) || count != 2) return false;
+    if ((source >= 2168) != (protocol >= 2168)) {
+      const auto repairable = FindP944ComponentField(components->value, "minecraft:repairable");
+      if (!repairable) return false;
+      const auto repairs = FindP944ComponentField(repairable->value, "repair_items");
+      unsigned count = 0;
+      if (!repairs || !VisitNetworkNbtList(repairs->value, [&](NetworkNbtValueView repair) {
+            const auto amount = FindP944ComponentField(repair, "repair_amount");
+            if (!amount) return false;
+            std::string replacement;
+            if (protocol < 2168) {
+              if (amount->value.type != 8) return false;
+              named_tag(replacement, 10, "repair_amount");
+              named_tag(replacement, 8, "expression");
+              replacement.append(amount->value.payload);
+              named_tag(replacement, 2, "version");
+              replacement.append("\x0d\0\0", 3);  // LE short 13 and compound end.
+            } else {
+              const auto expression = FindP944ComponentField(amount->value, "expression");
+              const auto version = FindP944ComponentField(amount->value, "version");
+              if (!expression || expression->value.type != 8 || !version || version->value.type != 2 ||
+                  version->value.payload != std::string_view("\x0d\0", 2)) return false;
+              named_tag(replacement, 8, "repair_amount");
+              replacement.append(expression->value.payload);
+            }
+            patch(amount->encoded, std::move(replacement));
+            ++count;
+            return true;
+          }) || count != 2) return false;
+    }
     if (protocol == 898) {
       static constexpr std::pair<std::string_view, unsigned> knockbackDurations[] = {
           {"minecraft:copper_spear", 100}, {"minecraft:diamond_spear", 80},

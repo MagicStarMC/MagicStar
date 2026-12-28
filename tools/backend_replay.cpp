@@ -1,0 +1,182 @@
+// Offline projection of sanitized, locally captured vanilla packet bodies.
+// The transport and the authentication exchange are deliberately not replayed.
+#include "MagicStar/Translation/Session.h"
+#include "MagicStar/Native/PacketBodyDigest.h"
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace magicstar::translation;
+using magicstar::native::Sha256Lowercase;
+
+std::string load(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() < 0 || input.tellg() > 8 * 1024 * 1024)
+        throw std::runtime_error("missing or oversized sample " + path.string());
+    std::string bytes(static_cast<std::size_t>(input.tellg()), 0);
+    input.seekg(0);
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+        throw std::runtime_error("incomplete sample " + path.string());
+    return bytes;
+}
+
+std::string name(unsigned id, unsigned index = 1) {
+    return std::to_string(1000 + id).substr(1) + "-" + std::to_string(100 + index).substr(1) + ".bin";
+}
+
+std::string syntheticLogin(int protocol) {
+    std::string login("\x01\0\0", 3);
+    login.push_back(static_cast<char>(protocol >> 8));
+    login.push_back(static_cast<char>(protocol));
+    login.append("\x0a\x01\0\0\0x\x01\0\0\0y", 11);
+    return login;
+}
+
+constexpr const char* describe(Action action) {
+    switch (action) {
+    case Action::Pass: return "pass";
+    case Action::Replace: return "project";
+    case Action::Omit: return "omit";
+    case Action::Reply: return "reject";
+    case Action::Unsupported: return "unsupported";
+    default: return "malformed";
+    }
+}
+
+class Replay {
+    Route route;
+    Session session;
+    fs::path output;
+    std::map<unsigned, unsigned> counts;
+    std::ofstream ledger;
+    bool failed{};
+
+    void save(Frame frame) {
+        auto path = output / name(frame.id, ++counts[frame.id]);
+        std::ofstream file(path, std::ios::binary);
+        file.write(frame.body.data(), static_cast<std::streamsize>(frame.body.size()));
+        if (!file) throw std::runtime_error("cannot write " + path.string());
+        ledger << ',' << path.filename().string() << ',' << *Sha256Lowercase(frame.body);
+    }
+
+    void saveFramed(std::string_view bytes) {
+        auto frame = Frame::primary(bytes);
+        if (!frame) throw std::runtime_error("invalid projected header");
+        save(*frame);
+    }
+
+public:
+    Replay(Route selected, const std::shared_ptr<const Definitions>& definitions,
+           magicstar::TranslationCache& cache, fs::path directory)
+        : route(selected), session(route, definitions, Sha256Lowercase, &cache), output(std::move(directory)) {
+        if (!fs::create_directories(output)) throw std::runtime_error("use a fresh output directory");
+        ledger.open(output / "packets.csv");
+        if (!ledger) throw std::runtime_error("cannot write packet ledger");
+        ledger << "direction,source,source_sha256,action,output,output_sha256\n";
+    }
+
+    void login() {
+        auto input = syntheticLogin(route.client);
+        if (session.receive(input) != Action::Replace || input != syntheticLogin(route.host))
+            throw std::runtime_error("version-prefix mismatch");
+    }
+
+    void outgoing(unsigned id, unsigned index, const std::string& bytes) {
+        const Frame source{id, bytes};
+        auto publication = session.prepare(source);
+        const auto action = publication.packet.action;
+        for (const auto& pending : publication.before) {
+            ledger << "down," << name(id, index) << ',' << *Sha256Lowercase(bytes) << ",prefix";
+            saveFramed(pending);
+            ledger << '\n';
+        }
+        ledger << "down," << name(id, index) << ',' << *Sha256Lowercase(bytes) << ',' << describe(action);
+        if (action == Action::Pass || action == Action::Replace) {
+            if (action == Action::Pass) save(source);
+            else saveFramed(publication.packet.bytes);
+            session.sent(id, publication);
+        } else {
+            ledger << ",,";
+            if (action != Action::Omit) failed = true;
+        }
+        ledger << '\n';
+    }
+
+    void incoming(unsigned id, const fs::path& root) {
+        auto body = load(root / std::to_string(route.client) / name(id));
+        auto frame = Frame::encode(id, body);
+        const auto action = session.receive(frame);
+        const auto wire = Frame::primary(frame);
+        const bool valid = (action == Action::Replace || action == Action::Pass) && wire && wire->id == id;
+        // Pre-766 clients lack several camera fields and do not emit the same
+        // collision flag. Their movement fixtures have separate semantic tests.
+        const bool compare = id != 144 || route.client >= 766;
+        const bool matches = valid && (!compare || wire->body == load(root / std::to_string(route.host) / name(id)));
+        if (!matches) failed = true;
+        ledger << "up," << name(id) << ',' << *Sha256Lowercase(body) << ','
+               << (matches ? compare ? "match" : "project" : "mismatch") << ",,";
+        if (valid) ledger << *Sha256Lowercase(wire->body);
+        ledger << '\n';
+    }
+
+    bool complete() const {
+        return !failed && counts.contains(11) && counts.contains(49) && counts.contains(58) &&
+            counts.contains(80) && counts.contains(148) && counts.contains(47) &&
+            (counts.contains(162) != magicstar::packet_adapters::P121EmbedsItemRegistry(route.client));
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    if (argc != 6) {
+        std::cerr << "backend_replay HOST_PROTOCOL SERVER_SAMPLES CLIENT_INPUTS DEFINITIONS OUTPUT\n";
+        return 2;
+    }
+    const int host = std::stoi(argv[1]);
+    if (!Route{host, 712}.known()) throw std::runtime_error("unknown host protocol");
+    const fs::path source(argv[2]);
+    const fs::path input(argv[3]);
+    auto defs = load(argv[4]);
+    if (Sha256Lowercase(defs) != "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247")
+        throw std::runtime_error("unrecognised definition set");
+    auto definitions = readDefinitions(defs);
+    magicstar::TranslationCache cache(24U * 1024U * 1024U);
+    unsigned failures = 0;
+    auto run = [&](int client) {
+        Replay replay({host, client}, definitions, cache, fs::path(argv[5]) / std::to_string(client));
+        auto send = [&](unsigned id, unsigned index = 1) {
+            replay.outgoing(id, index, load(source / name(id, index)));
+        };
+        send(143);
+        replay.login();
+        for (unsigned id : {2, 6, 7, 124, 63, 10, 344, 313, 337, 11, 165, 162, 43, 60, 59, 188,
+                            187, 72, 122, 119, 160, 198, 320, 338, 29, 145, 302, 49, 48, 52, 76,
+                            45, 121, 58, 123, 39, 314, 70, 42, 199, 13, 111, 172, 21, 25, 27}) {
+            if (fs::is_regular_file(source / name(id))) send(id);
+        }
+        send(49, 5);
+        replay.incoming(144, input);
+        replay.incoming(30, input);
+        send(80);
+        if (fs::is_regular_file(source / name(44))) send(44);
+        replay.incoming(147, input);
+        send(148);
+        replay.incoming(47, input);
+        send(47);
+        if (!replay.complete()) ++failures;
+        std::cout << host << ',' << client << ',' << (replay.complete() ? "projected" : "incomplete") << '\n';
+    };
+    for (int client : magicstar::packet_adapters::kP121SupportedProtocols) run(client);
+    for (int client : clients26) run(client);
+    return failures ? 1 : 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 2;
+}

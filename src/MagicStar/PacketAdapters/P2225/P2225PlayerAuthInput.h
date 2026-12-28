@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
+#include "MagicStar/PacketAdapters/Common/MovementFields.h"
 #include "MagicStar/PacketAdapters/P1001/P1001InventoryTransaction.h"
 
 #include <array>
@@ -181,8 +182,8 @@ validateP2225OrdinaryPlayerAuthInputBody(std::string_view body) {
 
 template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Modern,
           typename InteractionPrefix, typename StackRequestPrefix>
-[[nodiscard]] inline PlayerAuthInputConversionStatus convertLegacyPlayerAuthInputToP2225(
-    std::string_view frame, std::string& output,
+[[nodiscard]] inline PlayerAuthInputConversionStatus convertLegacyPlayerAuthInput(
+    int host, std::string_view frame, std::string& output,
     InteractionPrefix interactionPrefix, StackRequestPrefix stackRequestPrefix
 ) {
     using Status = PlayerAuthInputConversionStatus;
@@ -213,10 +214,8 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
             flags[index + (index >= 53 ? 1 : 0)] = (*mask & (1ULL << index)) != 0;
         }
     }
-    auto modesStart = cursor.offset();
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
-    auto interactionStart = cursor.offset();
     auto interactionModel = cursor.var32();
     auto interactionEnd = cursor.offset();
     if (!inputMode || *inputMode < 1 || *inputMode > 4 || !playMode || *playMode > 8
@@ -336,40 +335,11 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
         : Layout == LegacyPlayerAuthInputLayout::P748 ? 5 : 2;
     if (!cursor.floats(tailFloats) || !cursor.end()) { return Status::Malformed; }
     if (omitFrame) return Status::OmitFrame;
-    std::uint32_t flagCount = 0;
-    std::size_t encodedFlagBytes = 0;
-    for (unsigned index = 0; index < flags.size(); ++index) {
-        flagCount += flags[index] ? 1U : 0U;
-        if (flags[index]) { encodedFlagBytes += index < 64 ? 1U : 2U; }
+    std::string extendedTail;
+    if constexpr (tailFloats < 7) {
+        extendedTail.reserve(28);
+        extendedTail.assign(body.substr(tailStart));
     }
-    // Count, model and five presence bytes fit in seven bytes. Early layouts also lack camera fields.
-    const auto targetSize = headerSize + flagsStart + encodedFlagBytes + 7
-        + (interactionStart - modesStart) + (hasInteractAngles ? 0 : 8) + (deltaEnd - interactionEnd)
-        + interaction.size() + stackRequest.size() + blockActions.size()
-        + vehicleRotation.size() + vehicleId.size() + 28;
-    if (targetSize > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
-    std::string converted(frame.substr(0, headerSize));
-    converted.reserve(targetSize);
-    converted.append(body.substr(0, flagsStart));
-    wire::appendVarUInt32(converted, flagCount);
-    for (std::uint32_t index = 0; index < flags.size(); ++index) {
-        if (flags[index]) { wire::appendVarUInt32(converted, index << 1); }
-    }
-    converted.append(body.substr(modesStart, interactionStart - modesStart));
-    wire::appendVarUInt32(converted, *interactionModel << 1);
-    if constexpr (!hasInteractAngles) { converted.append(body.substr(0, 8)); }
-    converted.append(body.substr(interactionEnd, deltaEnd - interactionEnd));
-    converted.push_back(flags[34] ? '\x01' : '\0');
-    converted.append(interaction);
-    converted.push_back(flags[36] ? '\x01' : '\0');
-    converted.append(stackRequest);
-    converted.push_back(flags[35] ? '\x01' : '\0');
-    converted.append(blockActions);
-    converted.push_back(flags[45] ? '\x01' : '\0');
-    converted.append(vehicleRotation);
-    converted.push_back(flags[45] ? '\x01' : '\0');
-    converted.append(vehicleId);
-    converted.append(body.substr(tailStart));
     if constexpr (tailFloats == 2) {
         // Early clients supply pitch and yaw but no crosshair direction.
         constexpr double radians = std::numbers::pi / 180.0;
@@ -380,13 +350,32 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
                                 float(horizontal * std::cos(yaw))}) {
             const auto bits = std::bit_cast<std::uint32_t>(component);
             for (unsigned shift = 0; shift < 32; shift += 8)
-                converted.push_back(static_cast<char>(bits >> shift));
+                extendedTail.push_back(static_cast<char>(bits >> shift));
         }
     }
-    if constexpr (tailFloats < 7) { converted.append(body.substr(20, 8)); }
+    if constexpr (tailFloats < 7) { extendedTail.append(body.substr(20, 8)); }
+    const auto tickStart = interactionEnd + (hasInteractAngles ? 8 : 0);
+    const detail::MovementFields movement{
+        body.substr(0, flagsStart), flags, *inputMode, *playMode, *interactionModel,
+        body.substr(hasInteractAngles ? interactionEnd : 0, 8),
+        body.substr(tickStart, deltaEnd - tickStart),
+        {interaction, stackRequest, blockActions, vehicleRotation, vehicleId},
+        tailFloats < 7 ? std::string_view(extendedTail) : body.substr(tailStart)};
+    std::string converted(frame.substr(0, headerSize));
+    converted.reserve(frame.size() + 36);
+    if (!movement.write(host, converted)) return Status::Unsupported;
     if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     output.swap(converted);
     return Status::Converted;
+}
+
+template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Modern,
+          typename InteractionPrefix, typename StackRequestPrefix>
+[[nodiscard]] inline PlayerAuthInputConversionStatus convertLegacyPlayerAuthInputToP2225(
+    std::string_view frame, std::string& output,
+    InteractionPrefix interactionPrefix, StackRequestPrefix stackRequestPrefix
+) {
+    return convertLegacyPlayerAuthInput<Layout>(2225, frame, output, interactionPrefix, stackRequestPrefix);
 }
 
 [[nodiscard]] inline PlayerAuthInputConversionStatus convertP1001PlayerAuthInputToP2225(

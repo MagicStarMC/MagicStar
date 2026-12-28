@@ -68,12 +68,19 @@ struct P2225TradeRecipeSlots {
     NetworkNbtValueView sell;
 };
 
-[[nodiscard]] inline std::optional<P2225TradeRecipeSlots> ReadP2225TradeRecipe(NetworkNbtValueView recipe) {
+[[nodiscard]] inline std::optional<P2225TradeRecipeSlots> ReadP2225TradeRecipe(
+    NetworkNbtValueView recipe, std::vector<std::uint32_t>* offers = nullptr) {
     std::array<NetworkNbtValueView, 4> fields{};
     if (!ReadP2225TradeFields(recipe, {{"buyA", 10}, {"buyB", 10}, {"sell", 10}, {"netId", 3}}, fields))
         return std::nullopt;
     const auto& [buy_a, buy_b, sell, net_id] = fields;
     if (buy_a.type == 0 || sell.type == 0) return std::nullopt;
+    if (offers) {
+        if (!net_id.type || offers->size() >= 1024) return std::nullopt;
+        const auto id = PacketCursor(net_id.payload).signed32();
+        if (id <= 0) return std::nullopt;
+        offers->push_back(static_cast<std::uint32_t>(id));
+    }
     return P2225TradeRecipeSlots{buy_a, buy_b, sell};
 }
 

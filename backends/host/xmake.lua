@@ -21,7 +21,8 @@ target("MagicStar")
     set_languages("c++20")
     set_symbols("debug")
     add_includedirs(path.join(os.projectdir(), "generated"), "../../src")
-    add_files("*.cpp", "../../src/MagicStar/MemoryOperators.cpp",
+    add_files("*.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
+              "../../src/MagicStar/MemoryOperators.cpp",
               "../../src/MagicStar/Native/BackendAbiValidator.cpp",
               "../../src/MagicStar/Native/BdsImageVerifier.cpp")
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE")

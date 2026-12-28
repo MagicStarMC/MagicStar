@@ -45,8 +45,9 @@ namespace detail {
     return item->block.type == 0 || ValidateLegacyTradeBlock(item->block, item_name, projectBlock);
 }
 
-[[nodiscard]] inline bool ValidateLegacyTradeRecipe(NetworkNbtValueView recipe, const auto& binding, auto projectBlock) {
-    const auto slots = ReadP2225TradeRecipe(recipe);
+[[nodiscard]] inline bool ValidateLegacyTradeRecipe(NetworkNbtValueView recipe, const auto& binding, auto projectBlock,
+                                                      std::vector<std::uint32_t>* offers = nullptr) {
+    const auto slots = ReadP2225TradeRecipe(recipe, offers);
     if (!slots) return false;
     const auto& [buy_a, buy_b, sell] = *slots;
     return ValidateLegacyTradeItem(buy_a, binding, projectBlock) &&
@@ -79,7 +80,8 @@ template <typename Binding>
 
 } // namespace detail
 
-[[nodiscard]] inline bool ValidateLegacyUpdateTrade(std::string_view body, const auto& binding, auto projectBlock) {
+[[nodiscard]] inline bool ValidateLegacyUpdateTrade(std::string_view body, const auto& binding, auto projectBlock,
+                                                    std::vector<std::uint32_t>* offers = nullptr) {
     if (body.size() > detail::kP2225UpdateTradeBudget ||
         body.size() < 2 || body[1] != detail::kP2225TradeWindowType) return false;
     const auto root = detail::ReadP2225TradeRoot(body);
@@ -89,7 +91,7 @@ template <typename Binding>
     // Keep every offer, stack tag, network ID and price byte-exact. Removing an
     // offer would change the authoritative server recipe table seen by the UI.
     return detail::VisitNetworkNbtList(*recipes, [&](auto recipe) {
-        return detail::ValidateLegacyTradeRecipe(recipe, binding, projectBlock);
+        return detail::ValidateLegacyTradeRecipe(recipe, binding, projectBlock, offers);
     });
 }
 

@@ -1,6 +1,7 @@
 #ifndef MAGICSTAR_PACKET_ADAPTERS_P2225_CRAFTING_DATA_READER_H_
 #define MAGICSTAR_PACKET_ADAPTERS_P2225_CRAFTING_DATA_READER_H_
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -40,23 +41,33 @@ struct P2225CraftingUnlockView {
 };
 
 namespace detail {
-template <class Visitor>
+inline constexpr std::array<std::uint32_t, 8> recipeFamilies{1, 0, 4, 5, 6, 7, 8, 9};
+
+template <class Visitor, CatalogWire Format = CatalogWire::Grouped>
 class P2225CraftingSourceReader {
  public:
   P2225CraftingSourceReader(P2225InventoryCursor& cursor, Visitor& visitor)
       : cursor_(cursor), visitor_(visitor) {}
 
   P2225CraftingReadStatus Read() {
-    for (auto tag : {1U, 0U, 4U, 5U, 6U, 7U, 8U, 9U}) {
+    for (auto family : recipeFamilies) {
       auto start = cursor_.offset();
       auto count = cursor_.var32();
       if (!cursor_.countFits(count, 1)) return Malformed();
-      visitor_.BeginFamily(tag, count, cursor_.since(start));
+      visitor_.BeginFamily(family, count, cursor_.since(start));
       for (std::uint32_t index = 0; index < count; ++index) {
+        auto tag = family;
+        if constexpr (Format == CatalogWire::Classic) {
+          tag = static_cast<std::uint32_t>(cursor_.signed32());
+          if (!cursor_.valid()) return Malformed();
+          if (std::ranges::find(recipeFamilies, tag) == recipeFamilies.end())
+            return P2225CraftingReadStatus::UnknownGrammar;
+        }
         visitor_.BeginRecipe(tag);
         if (!Recipe(tag)) return status_;
         if (!visitor_.EndRecipe()) return P2225CraftingReadStatus::Stopped;
       }
+      if constexpr (Format == CatalogWire::Classic) break;
     }
     auto tail_start = cursor_.offset();
     visitor_.BeginTail();
@@ -128,7 +139,36 @@ class P2225CraftingSourceReader {
     visitor_.Raw(cursor_.since(start));
     return Valid();
   }
+  bool NetworkId() {
+    const auto start = cursor_.offset();
+    const auto id = cursor_.var32();
+    if constexpr (requires { visitor_.NetworkId(id); }) visitor_.NetworkId(id);
+    visitor_.Raw(cursor_.since(start));
+    return Valid();
+  }
   bool Ingredient() {
+    if constexpr (Format == CatalogWire::Classic) {
+      const auto type = cursor_.byte();
+      const auto number = [&] { return std::bit_cast<std::int16_t>(ReadP2225ItemFixed16(cursor_)); };
+      std::int16_t id = 0;
+      std::int32_t metadata = 32767;
+      std::string_view value;
+      switch (type) {
+      case 0: break;
+      case 1:
+        id = number();
+        if (id) metadata = number();
+        break;
+      case 2: value = cursor_.slice(); metadata = cursor_.byte(); break;
+      case 3: case 5: value = cursor_.slice(); break;
+      case 4: value = cursor_.slice(); metadata = number(); break;
+      default: status_ = P2225CraftingReadStatus::UnknownGrammar; return false;
+      }
+      const auto count = cursor_.signed32();
+      if (!Valid() || count < 0) return false;
+      visitor_.ClassicIngredient(type, id, value, metadata, count);
+      return true;
+    }
     P2225IngredientView view;
     auto begin = cursor_.offset();
     auto variant = cursor_.var32();
@@ -173,7 +213,7 @@ class P2225CraftingSourceReader {
     return true;
   }
   bool Ingredients(std::uint32_t count) {
-    if (!cursor_.countFits(count, 3)) {
+    if (!cursor_.countFits(count, Format == CatalogWire::Classic ? 2 : 3)) {
       Malformed();
       return false;
     }
@@ -190,7 +230,7 @@ class P2225CraftingSourceReader {
   }
   bool Item() {
     P2225ItemView view;
-    if (!ReadP2225Item(cursor_, view)) {
+    if (!ReadP2225Item(cursor_, view, Format)) {
       Malformed();
       return false;
     }
@@ -200,7 +240,7 @@ class P2225CraftingSourceReader {
   bool Recipe(std::uint32_t tag) {
     if (tag == 4) {
       visitor_.Raw(cursor_.take(16));
-      return Varint();
+      return NetworkId();
     }
     const auto name_start = cursor_.offset();
     const auto name = cursor_.slice();
@@ -214,7 +254,7 @@ class P2225CraftingSourceReader {
         if (!Ingredient()) return false;
       }
       if (tag == 8 && !Item()) return false;
-      return Station(tag) && Varint();
+      return Station(tag) && NetworkId();
     }
     if (tag == 1 || tag == 7) {
       auto start = cursor_.offset();
@@ -222,11 +262,9 @@ class P2225CraftingSourceReader {
       auto height = cursor_.signed32();
       auto dimensions = cursor_.since(start);
       start = cursor_.offset();
-      auto count = cursor_.var32();
-      if (!Valid() || width <= 0 || height <= 0 ||
-          static_cast<std::uint64_t>(width) *
-                  static_cast<std::uint64_t>(height) !=
-              count) {
+      auto cells = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+      auto count = Format == CatalogWire::Classic ? static_cast<std::uint32_t>(cells) : cursor_.var32();
+      if (!Valid() || width <= 0 || height <= 0 || cells != count) {
         Malformed();
         return false;
       }
@@ -236,7 +274,7 @@ class P2225CraftingSourceReader {
       return false;
     auto start = cursor_.offset();
     auto outputs = cursor_.var32();
-    if (!cursor_.countFits(outputs, 6)) {
+    if (!cursor_.countFits(outputs, Format == CatalogWire::Classic ? 1 : 6)) {
       Malformed();
       return false;
     }
@@ -253,15 +291,15 @@ class P2225CraftingSourceReader {
     }
     P2225CraftingUnlockView unlock;
     start = cursor_.offset();
-    unlock.present = cursor_.boolean();
+    unlock.present = Format == CatalogWire::Classic || cursor_.boolean();
     unlock.present_bytes = cursor_.since(start);
     if (!Valid()) return false;
     if (unlock.present) {
       start = cursor_.offset();
-      unlock.context = cursor_.signed32();
+      unlock.context = Format == CatalogWire::Classic ? cursor_.byte() : cursor_.signed32();
       unlock.context_bytes = cursor_.since(start);
       start = cursor_.offset();
-      unlock.has_ingredients = cursor_.boolean();
+      unlock.has_ingredients = Format == CatalogWire::Classic ? unlock.context == 0 : cursor_.boolean();
       unlock.has_ingredients_bytes = cursor_.since(start);
       if (!Valid() || unlock.context < 0 || unlock.context > 3 ||
           unlock.has_ingredients != (unlock.context == 0)) {
@@ -271,7 +309,7 @@ class P2225CraftingSourceReader {
     }
     visitor_.UnlockHeader(unlock);
     if (unlock.has_ingredients && !IngredientList()) return false;
-    return Varint();
+    return NetworkId();
   }
   P2225InventoryCursor& cursor_;
   Visitor& visitor_;

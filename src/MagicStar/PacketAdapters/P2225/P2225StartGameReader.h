@@ -110,8 +110,8 @@ struct P2225StartGameSnapshotReader {
 };
 
 template <class Reader>
-[[nodiscard]] inline StartGameConversionStatus Visit2225StartGameThroughJoin(
-    StartGameCursor& cursor, Reader& reader) {
+[[nodiscard]] inline StartGameConversionStatus VisitHostStartGameThroughJoin(
+    int protocol, StartGameCursor& cursor, Reader& reader) {
   using Status = StartGameConversionStatus;
   using Fields = StartGameSnapshot;
   reader.Field(&Fields::entity_unique_id, cursor.signed64());
@@ -140,7 +140,7 @@ template <class Reader>
   reader.Field(&Fields::created_in_editor, cursor.boolean());
   reader.Field(&Fields::exported_from_editor, cursor.boolean());
   const auto migration_offset = cursor.offset();
-  reader.Field(&Fields::editor_migration, cursor.byte());
+  if (protocol == 2225) reader.Field(&Fields::editor_migration, cursor.byte());
   if (!reader.Migration(migration_offset, cursor.offset())) return Status::CapacityExceeded;
   reader.Field(&Fields::day_cycle_lock_time, cursor.signed32());
   reader.Field(&Fields::education_offer, cursor.signed32());
@@ -169,7 +169,7 @@ template <class Reader>
         break;
       case 2: {
         const auto offset = cursor.offset();
-        const auto bits = cursor.little32();
+        const auto bits = protocol <= 1001 ? cursor.var32() : cursor.little32();
         if (!reader.IntegerRule(offset, cursor.offset(), bits)) return Status::CapacityExceeded;
         value = std::bit_cast<std::int32_t>(bits);
         break;
@@ -193,7 +193,9 @@ template <class Reader>
   reader.Field(&Fields::bonus_chest, cursor.boolean());
   reader.Field(&Fields::start_with_map, cursor.boolean());
   const auto permission_offset = cursor.offset();
-  const auto permission = cursor.byte();
+  const int raw_permission = protocol <= 1001 ? cursor.signed32() : cursor.byte();
+  if (protocol <= 1001 && (raw_permission < 0 || raw_permission > 3)) return Status::InvalidCanonicalBody;
+  const auto permission = static_cast<std::uint8_t>(raw_permission);
   reader.Field(&Fields::player_permissions, permission);
   if (!reader.Permission(permission_offset, cursor.offset(), permission)) return Status::CapacityExceeded;
   StartGameCursor tick_radius(cursor.readBytes(4));
@@ -218,8 +220,10 @@ template <class Reader>
   if (cursor.boolean()) reader.Field(&Fields::force_experimental_gameplay, cursor.boolean());
   reader.Field(&Fields::chat_restriction, cursor.byte());
   reader.Field(&Fields::disable_player_interactions, cursor.boolean());
-  reader.Field(&Fields::server_editor_connection_policy, cursor.signed32());
-  reader.Field(&Fields::allow_anonymous_block_drops_in_editor_worlds, cursor.boolean());
+  if (protocol != 975) {
+    reader.Field(&Fields::server_editor_connection_policy, cursor.signed32());
+    reader.Field(&Fields::allow_anonymous_block_drops_in_editor_worlds, cursor.boolean());
+  }
   reader.Field(&Fields::level_id, cursor.readString());
   reader.Field(&Fields::world_name, cursor.readString());
   reader.Field(&Fields::template_content_identity, cursor.readString());
@@ -248,10 +252,17 @@ template <class Reader>
   reader.Field(&Fields::client_generation, cursor.boolean());
   reader.Field(&Fields::hashes, cursor.boolean());
   reader.Field(&Fields::authoritative_sound, cursor.boolean());
+  if (protocol == 1001 && cursor.boolean()) return Status::UnsupportedWorld;
   if (!reader.GenerationAndLogging(generation_offset, cursor))
     return Status::CapacityExceeded;
   reader.JoinInformation(cursor);
   return cursor.valid() ? Status::Converted : Status::InvalidCanonicalBody;
+}
+
+template <class Reader>
+[[nodiscard]] inline StartGameConversionStatus Visit2225StartGameThroughJoin(
+    StartGameCursor& cursor, Reader& reader) {
+  return VisitHostStartGameThroughJoin(2225, cursor, reader);
 }
 
 template <class Reader>

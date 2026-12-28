@@ -221,18 +221,20 @@ inline void WriteStartGameBlockProperties(
   }
 }
 
-inline void WriteStartGameRules(StartGameWriter& writer, const std::vector<StartGameRule>& rules) {
+inline void WriteStartGameRules(StartGameWriter& writer, const std::vector<StartGameRule>& rules,
+                                int protocol = 2193) {
   writer.varUInt32(static_cast<std::uint32_t>(rules.size()));
   for (const auto& rule : rules) {
     writer.string(rule.name);
     writer.boolean(rule.editable);
     writer.varUInt32(static_cast<std::uint32_t>(rule.value.index()));
-    std::visit([&writer](auto value) {
+    std::visit([&writer, protocol](auto value) {
       using Value = decltype(value);
       if constexpr (std::is_same_v<Value, bool>) {
         writer.boolean(value);
       } else if constexpr (std::is_same_v<Value, std::int32_t>) {
-        writer.littleSigned32(value);
+        if (protocol <= 1001) writer.varUInt32(std::bit_cast<std::uint32_t>(value));
+        else writer.littleSigned32(value);
       } else if constexpr (std::is_same_v<Value, float>) {
         writer.float32(value);
       }
@@ -240,9 +242,11 @@ inline void WriteStartGameRules(StartGameWriter& writer, const std::vector<Start
   }
 }
 
-// The two targets carry these fields in the same order with the same encodings.
+// The snapshot retains the source's zigzag-encoded spawn Y. Pre-944 clients
+// expect the unsigned representation of the coordinate instead.
 inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot& snapshot,
-                                const StartGameTargetWorld& target) {
+                                const StartGameTargetWorld& target, int protocol = 2193,
+                                std::string_view embeddedItems = {}) {
   writer.varSigned64(snapshot.entity_unique_id);
   writer.varUInt64(snapshot.entity_runtime_id);
   writer.varSigned32(snapshot.player_game_mode);
@@ -258,12 +262,14 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.boolean(snapshot.hardcore);
   writer.varSigned32(snapshot.difficulty);
   writer.varSigned32(snapshot.spawn_x);
-  writer.varUInt32(snapshot.spawn_y);
+  const auto y = snapshot.spawn_y;
+  writer.varUInt32(protocol <= 924 ? ((y >> 1) ^ (0U - (y & 1))) : y);
   writer.varSigned32(snapshot.spawn_z);
   writer.boolean(snapshot.achievements_disabled);
   writer.varSigned32(snapshot.editor_world_type);
   writer.boolean(snapshot.created_in_editor);
   writer.boolean(snapshot.exported_from_editor);
+  if (protocol >= 2225) writer.byte(snapshot.editor_migration);
   writer.varSigned32(snapshot.day_cycle_lock_time);
   writer.varSigned32(snapshot.education_offer);
   writer.boolean(snapshot.education_features_enabled);
@@ -277,7 +283,7 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.varSigned32(snapshot.platform_broadcast_mode);
   writer.boolean(snapshot.commands_enabled);
   writer.boolean(snapshot.texture_pack_required);
-  WriteStartGameRules(writer, snapshot.game_rules);
+  WriteStartGameRules(writer, snapshot.game_rules, protocol);
   writer.little32(static_cast<std::uint32_t>(snapshot.experiments.size()));
   for (const auto& experiment : snapshot.experiments) {
     writer.string(experiment.name);
@@ -286,7 +292,8 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.boolean(snapshot.experiments_previously_toggled);
   writer.boolean(snapshot.bonus_chest);
   writer.boolean(snapshot.start_with_map);
-  writer.byte(snapshot.player_permissions);
+  if (protocol <= 1001) writer.varSigned32(snapshot.player_permissions);
+  else writer.byte(snapshot.player_permissions);
   writer.littleSigned32(snapshot.server_chunk_tick_radius);
   writer.boolean(snapshot.locked_behavior_pack);
   writer.boolean(snapshot.locked_resource_pack);
@@ -304,20 +311,31 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.boolean(snapshot.new_nether);
   writer.string(snapshot.education_uri_button_name);
   writer.string(snapshot.education_uri_link);
-  writer.optionalBoolean(snapshot.force_experimental_gameplay);
+  if (protocol == 859 || protocol == 860 || protocol == 898)
+    writer.boolean(snapshot.force_experimental_gameplay.value_or(false));
+  else writer.optionalBoolean(snapshot.force_experimental_gameplay);
   writer.byte(snapshot.chat_restriction);
   writer.boolean(snapshot.disable_player_interactions);
-  writer.varSigned32(snapshot.server_editor_connection_policy);
-  writer.boolean(snapshot.allow_anonymous_block_drops_in_editor_worlds);
+  if (protocol >= 1001) {
+    writer.varSigned32(snapshot.server_editor_connection_policy);
+    writer.boolean(snapshot.allow_anonymous_block_drops_in_editor_worlds);
+  } else if (protocol <= 898) {
+    writer.string(snapshot.server_id);
+    writer.string(snapshot.world_id);
+    writer.string(snapshot.scenario_id);
+    if (protocol >= 818) writer.string(snapshot.owner_id);
+  }
   writer.string(snapshot.level_id);
   writer.string(snapshot.world_name);
   writer.string(snapshot.template_content_identity);
   writer.boolean(snapshot.trial);
+  if (protocol <= 800) writer.varSigned32(protocol <= 776 ? 1 : 2);
   writer.varSigned32(snapshot.rewind_history_size);
   writer.boolean(snapshot.server_authoritative_block_breaking);
   writer.littleSigned64(snapshot.time);
   writer.varSigned32(snapshot.enchantment_seed);
   WriteStartGameBlockProperties(writer, target.block_properties);
+  if (protocol <= 766) writer.bytes.append(embeddedItems);
   writer.string(snapshot.multiplayer_correlation_id);
   writer.boolean(snapshot.server_authoritative_inventory);
   writer.string(snapshot.game_version);
@@ -326,7 +344,9 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.uuid(snapshot.template_id);
   writer.boolean(target.client_generation);
   writer.boolean(snapshot.hashes);
+  if (protocol >= 827 && protocol <= 860) writer.boolean(false);
   writer.boolean(snapshot.authoritative_sound);
+  if (protocol == 1001) writer.boolean(false);
 }
 
 inline void WriteStartGameGatheringAndStore(StartGameWriter& writer,

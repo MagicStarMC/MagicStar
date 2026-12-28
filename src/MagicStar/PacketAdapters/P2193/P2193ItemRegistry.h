@@ -27,7 +27,7 @@ class P2193ItemBinding {
 
   // Zero is the empty-stack sentinel on both wires. Air is a registered item
   // (-158); holes and source-only items have no translation.
-  [[nodiscard]] std::optional<std::int16_t> ToTargetItemId(std::int32_t id) const {
+  [[nodiscard]] static std::optional<std::int16_t> ToTargetItemId(std::int32_t id) {
     return Translate<&Run::first_source, &Run::first_target>(id);
   }
 

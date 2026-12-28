@@ -167,7 +167,7 @@ inline P2225SubChunkHeaderView ReadP2225SubChunkHeader(ChunkCursor& cursor) {
   return view;
 }
 inline std::optional<P2225SubChunkEntryView> ReadP2225SubChunkEntry(
-    ChunkCursor& cursor) {
+    ChunkCursor& cursor, int host = 2225) {
   P2225SubChunkEntryView view;
   view.offsets = cursor.Take(3);
   view.result = cursor.Byte();
@@ -180,7 +180,7 @@ inline std::optional<P2225SubChunkEntryView> ReadP2225SubChunkEntry(
     if (present) {
       map.rows.emplace();
       for (auto& row : *map.rows) {
-        if (cursor.Var32() != 16 || !cursor.Valid()) return std::nullopt;
+        if (host >= 2193 && (cursor.Var32() != 16 || !cursor.Valid())) return std::nullopt;
         row = cursor.Take(16);
       }
     }

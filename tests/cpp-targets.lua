@@ -57,6 +57,7 @@ local protocol_sources = {
     path.join(suites, "P121BootstrapWave2Tests.cpp"),
     path.join(suites, "P121BootstrapWave3Tests.cpp"),
     path.join(suites, "P121InventoryWave3Tests.cpp"),
+    path.join(suites, "MultiBackendTests.cpp"),
     path.join(suites, "P121MovementWave3Tests.cpp"),
     path.join(suites, "P121ActorWave3Tests.cpp"),
     path.join(suites, "P2193ChatCommandsTests.cpp"),
@@ -91,12 +92,32 @@ local function add_test_target(name)
     end
 end
 
+local function add_translation_sources()
+    add_files(path.join(src, "MagicStar/Registries/*.cpp"), path.join(src, "MagicStar/Translation/*.cpp"))
+end
+
+if is_plat("windows") then
+    target("magicstar_backend_replay")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        set_exceptions("cxx")
+        add_defines("NOMINMAX")
+        add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
+        add_includedirs(src)
+        add_translation_sources()
+        add_files(path.join(suites, "../tools/backend_replay.cpp"))
+    target_end()
+end
+
 add_test_target("magicstar_tests")
+    add_translation_sources()
     add_files(runtime_sources)
     add_files(protocol_sources)
 target_end()
 
 add_test_target("magicstar_protocol_tests")
+    add_translation_sources()
     add_files(path.join(src, "MagicStar/ProtocolRegistry.cpp"))
     add_files(protocol_sources)
     add_defines("MAGICSTAR_PROTOCOL_TESTS_ONLY")

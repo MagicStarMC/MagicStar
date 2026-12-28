@@ -165,12 +165,19 @@ inline bool ReadP2225ItemInstanceNew(detail::P2225InventoryCursor& cursor,
   return true;
 }
 
-inline bool ReadP2225Item(detail::P2225InventoryCursor& cursor,
-                          P2225ItemView& view) {
+enum class CatalogWire { Classic, Grouped };
+
+inline bool ReadP2225Item(detail::P2225InventoryCursor& cursor, P2225ItemView& view,
+                          CatalogWire format = CatalogWire::Grouped) {
   P2225ItemView parsed;
   const auto begin = cursor.offset();
   parsed.item_id = cursor.signed32();
   parsed.item_id_bytes = cursor.since(begin);
+  if (format == CatalogWire::Classic && !parsed.item_id) {
+    parsed.raw_bytes = parsed.item_id_bytes;
+    view = parsed;
+    return cursor.valid();
+  }
   auto start = cursor.offset();
   parsed.count = detail::ReadP2225ItemFixed16(cursor);
   parsed.metadata = cursor.var32();

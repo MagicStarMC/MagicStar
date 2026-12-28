@@ -18,6 +18,8 @@ enum class P2225ActorDataConversionStatus {
 };
 inline constexpr std::size_t kP2225ActorDataBodyBudget = 8U * 1024U * 1024U;
 namespace detail {
+enum class ActorMetadataSelector { LegacyTypeOnly, TypeAndSelector };
+
 struct P2225ActorMetadataEntry {
   std::uint32_t key = 0;
   std::uint32_t type = 0;
@@ -28,12 +30,13 @@ struct P2225ActorMetadataEntry {
   std::size_t end = 0;
 };
 inline P2225ActorDataConversionStatus ReadP2225ActorMetadataHeader(
-    StartGameCursor& cursor, P2225ActorMetadataEntry& entry) {
+    StartGameCursor& cursor, P2225ActorMetadataEntry& entry,
+    ActorMetadataSelector format = ActorMetadataSelector::TypeAndSelector) {
   entry.begin = cursor.offset();
   entry.key = cursor.var32();
   entry.type = cursor.var32();
   entry.selector_offset = cursor.offset();
-  auto selector = cursor.byte();
+  auto selector = format == ActorMetadataSelector::TypeAndSelector ? cursor.byte() : entry.type;
   entry.value_offset = cursor.offset();
   if (!cursor.valid() || entry.type != selector)
     return P2225ActorDataConversionStatus::Malformed;
@@ -74,11 +77,12 @@ inline void ReadP2225ActorMetadataValue(StartGameCursor& cursor,
   entry.end = cursor.offset();
 }
 inline P2225ActorDataConversionStatus ReadP2225ActorMetadata(
-    StartGameCursor& cursor, std::vector<P2225ActorMetadataEntry>& entries) {
-  auto count = cursor.count(cursor.var32(), 4);
+    StartGameCursor& cursor, std::vector<P2225ActorMetadataEntry>& entries,
+    ActorMetadataSelector format = ActorMetadataSelector::TypeAndSelector) {
+  auto count = cursor.count(cursor.var32(), format == ActorMetadataSelector::TypeAndSelector ? 4 : 3);
   for (std::uint32_t index = 0; index < count && cursor.valid(); ++index) {
     P2225ActorMetadataEntry entry;
-    auto status = ReadP2225ActorMetadataHeader(cursor, entry);
+    auto status = ReadP2225ActorMetadataHeader(cursor, entry, format);
     if (status != P2225ActorDataConversionStatus::Converted) return status;
     ReadP2225ActorMetadataValue(cursor, entry);
     entries.push_back(entry);

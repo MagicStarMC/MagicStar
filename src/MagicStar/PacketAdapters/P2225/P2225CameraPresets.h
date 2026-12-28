@@ -39,14 +39,13 @@ public:
 };
 }
 
-inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::string_view body, std::string& output) {
+inline CameraPresetsStatus ProjectCameraPresets(int host, int protocol, std::string_view body, std::string& output) {
     using Status = CameraPresetsStatus;
-    if (!P121ReadinessBit(protocol) && protocol != 924 && protocol != 944 && protocol != 975 && protocol != 1001)
-        return Status::Unsupported;
     if (body.size() > 1024U * 1024U) { return Status::TooLarge; }
     detail::CameraCursor c(body);
     auto count = c.var32();
-    if (!c.valid || count > 256 || count > (body.size() - c.offset) / 24) { return Status::Malformed; }
+    if (!c.valid || count > 256 || count > (body.size() - c.offset) / (host >= 2193 ? 24 : 22))
+        return Status::Malformed;
     std::string converted(body.substr(0, c.offset));
     bool unsupported = false;
     for (std::uint32_t i = 0; i < count && c.valid; ++i) {
@@ -55,7 +54,7 @@ inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::
             if (c.valid && protocol >= introduced) converted.append(body.substr(start, c.offset - start));
             start = c.offset;
         };
-        (void)c.text();
+        const auto name = c.text();
         auto parent = c.text();
         for (unsigned field = 0; field < 5; ++field) { c.optionalFloats(1); }
         since(685);
@@ -76,7 +75,10 @@ inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::
         c.optionalEnum(1); c.optionalBool();
         since(685);
         // AlignTargetAndCameraForward was optional only in these layouts.
-        if (protocol >= 748 && protocol < 818) converted.push_back('\0');
+        if (protocol >= 748 && protocol < 818) {
+            if (protocol >= 786 && name == "minecraft:fixed_boom") converted.push_back(1);
+            converted.push_back(0);
+        }
         if (c.boolean()) {
             if (c.boolean()) { c.text(); }
             const auto mode = c.offset;
@@ -92,14 +94,29 @@ inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::
         c.optionalEnum(4);
         if (!c.valid) { return Status::Malformed; }
         since(800);
-        // With no parent, the default inheritance switch has no rotation to inherit.
-        if (c.boolean() && !parent.empty()) { unsupported = true; }
-        if (c.boolean()) { c.floats(2); unsupported = true; }
+        if (host >= 2193) {
+            // With no parent, the default inheritance switch has no rotation to inherit.
+            if (c.boolean() && !parent.empty() && protocol < 2193) unsupported = true;
+            if (c.boolean()) {
+                c.floats(2);
+                if (protocol < 2193) unsupported = true;
+            }
+            since(2193);
+        } else if (protocol >= 2193) {
+            // 26.50 stock presets inherit rotation and have no initial override.
+            converted.append("\x01\0", 2);
+        }
     }
     if (!c.valid || c.offset != body.size()) { return Status::Malformed; }
     if (unsupported) { return Status::Unsupported; }
     output.swap(converted);
     return Status::Converted;
+}
+
+inline CameraPresetsStatus ConvertP2225CameraPresetsToLegacy(int protocol, std::string_view body, std::string& output) {
+    if (!P121ReadinessBit(protocol) && protocol != 924 && protocol != 944 && protocol != 975 && protocol != 1001)
+        return CameraPresetsStatus::Unsupported;
+    return ProjectCameraPresets(2225, protocol, body, output);
 }
 
 inline CameraPresetsStatus convertP2225CameraPresetsToP1001(std::string_view body, std::string& output) {

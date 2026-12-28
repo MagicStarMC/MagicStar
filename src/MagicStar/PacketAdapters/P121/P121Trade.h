@@ -5,7 +5,8 @@
 namespace magicstar::packet_adapters {
 
 [[nodiscard]] inline bool ConvertEarlyP121Trade(int protocol, std::string_view body, std::string& output,
-                                               const auto& binding, auto projectBlock) {
+                                               const auto& binding, auto projectBlock,
+                                               std::vector<std::uint32_t>* offers = nullptr) {
     std::uint32_t blockVersion;
     switch (protocol) {
     case 685: blockVersion = 18153475U; break;
@@ -14,7 +15,7 @@ namespace magicstar::packet_adapters {
     case 748: case 766: blockVersion = 18163713U; break;
     default: return false;
     }
-    if (!ValidateLegacyUpdateTrade(body, binding, projectBlock)) return false;
+    if (!ValidateLegacyUpdateTrade(body, binding, projectBlock, offers)) return false;
     const auto root = detail::ReadP2225TradeRoot(body);
     const auto recipes = detail::ReadP2225TradeRecipes(*root);
     std::string version;
