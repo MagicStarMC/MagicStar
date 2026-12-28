@@ -12,6 +12,7 @@ MagicStar 的文档按使用场景分组。先看目标，再看对应的验证�
 
 ## 开发者
 
+- [多后端开发版](multi-backend.md) 选择五个精确的 SDK、BDS 与运行数据组合，查看[120 组合证据](evidence/multi-backend/README.md)。
 - [构建与维护](build.md) 配置 SDK、构建插件、生成传输库并运行离线测试。
 - [开发交接流程](agent-workflow.md) 接手工作树、记录证据和区分实验包与正式包。
 - [托管 RakNet 实验](managed-raknet-lab.md) 了解双入口实验的隔离要求。

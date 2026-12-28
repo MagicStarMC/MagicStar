@@ -2,7 +2,9 @@
 
 ## Windows x64 Release
 
-默认目标为 LeviLamina 26.60.9。独立旧服版本使用不同的 SDK、数据和安装目录，请使用[后端构建与验证说明](backend-candidates.md)，不要重命名或混用 DLL。
+构建 0.4.0 多后端开发版请按[目标清单与安装说明](multi-backend.md)选择五个精确的 SDK、BDS 与运行数据组合。每个目标都有独立构建目录和候选包。所有 xmake 构建串行执行，单次最多使用四个任务。
+
+下文的根目录工程为 LeviLamina 26.60.9 的既有入口，用于回归对照。旧版实验包的适用范围见[历史后端记录](backend-candidates.md)，不要重命名或混用 DLL。
 
 需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
@@ -14,7 +16,7 @@ python -B tools/check_managed_raknet.py --output $transport
 if ($LASTEXITCODE) { throw "传输校验失败" }
 xmake f -y -p windows -a x64 -m release --mixed_native_lanes=y "--managed_raknet_lab=$transport"
 if ($LASTEXITCODE) { throw "双入口配置失败" }
-xmake build MagicStar
+xmake build -j 4 MagicStar
 if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
@@ -77,14 +79,16 @@ python tools/check_server_setup.py "你的 BDS 目录"
 
 ```powershell
 xmake f -P tests/pure -p windows -a x64 -m release
-xmake build -P tests/pure magicstar_tests
-xmake run -P tests/pure magicstar_tests
+xmake build -P tests/pure -j 4 magicstar_tests
+./build/windows/x64/release/magicstar_tests.exe
 python -B -m unittest discover -s tests -p 'test_*.py'
 python -B -m unittest discover -s tools/protocol_codegen -p 'test_*.py'
 ```
 
-离线测试验证包体、路由和状态规则。Release 构建验证编译和打包。原生启动、玩家登录和跨版本玩法兼容性需要另外留证。常规实机测试关注 MagicStar 负责的交互，例如旧版客户端能否打开界面、提交操作、看到正确产物或状态；原版合成规则和耗材计数只在排查同步、拒绝或回滚异常时核对。
+离线测试验证包体、路由和状态规则。Release 构建验证编译和打包。原生启动、玩家登录和跨版本玩法兼容性需要另外留证。多后端验收还要核对交易前后的消耗、产物、次数和重连后余额。参见[实服工具](../tools/host_lab/README.md)和[组合报告](evidence/multi-backend/README.md)。
 
 ## 代码布局
+
+多后端工程的 [Translation](../src/MagicStar/Translation) 管理协议布局、交易和会话状态，[Registries](../src/MagicStar/Registries) 管理标识符映射。[原生接入](../backends/host)供前四个目标共用，26.60 通过 [SharedWorld](../src/MagicStar/Native/SharedWorld.cpp) 接入相同核心。
 
 `Common/` 放通用读写组件，`Runtime/` 管理会话和运行状态，`Native/` 对接 BDS SDK。`PacketAdapters/` 下的 `Common/` 放跨协议包体工具，`P<协议号>/` 放各版本编解码和投影，生成表归入相应版本的 `Data/`。`P121/` 是共享 1.21 适配层，和 924/944 共用路由；预览适配单独放在 `Preview/`。C++ 文件名采用 PascalCase，入口保留惯例 `main.cpp`。

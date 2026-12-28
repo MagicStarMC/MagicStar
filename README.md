@@ -23,6 +23,8 @@ MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60�
   <img src="assets/icons/magicstar-pixel-terrain.svg" alt="地形和协议转换" width="64">
 </p>
 
+> **多后端开发版** 已为五组 LeviLamina SDK 分别构建。精确版本、配套文件及回退步骤见[多后端安装与构建](docs/multi-backend.md)。[120 组合核验](docs/evidence/multi-backend/README.md) 分开记录回放、探针、正式客户端和在线验证。
+
 > **0.3.2** 支持在同一个 26.60 世界里同时接入 RakNet 和 NetherNet 玩家。双入口默认关闭，最多同时接入两个托管 RakNet 连接。旧服务端请查阅[独立后端说明](docs/backend-candidates.md)。
 
 > **1.20.40 已在独立测试服实测可玩。** [下载 v0.3.3-exp.p120.8](https://github.com/MagicStarMC/MagicStar/releases/tag/v0.3.3-exp.p120.8) 需要 BDS 1.21.132.3 和 LeviLamina 1.9.9，仅限本机回环。请按[独立后端说明](backends/121132/README.md)安装，勿混用下方 26.60 的安装步骤或 DLL。

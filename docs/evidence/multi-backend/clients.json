@@ -1,0 +1,301 @@
+{
+  "1001": {
+    "files": {
+      "1001.exe": "0dd741a20c896002232716962f70c03b7e4f616c7c5fbb987e09034b59f5f4e0",
+      "1001.go": "1d20b0897294268461ce4bfa9c43f3ee4186473f3695bf0e47b2a0fa89052e17",
+      "go.mod": "f0d38f5c5d32203aa05e3b6d32f7ccdf7156ecdbfc05797e63d7c032d4983d46",
+      "go.sum": "34686f75602d457a4caef5bc9e2ad4cfd6ac0e8669da65dd111992e5e96e8799",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.56.3-0.20260616182816-6353c49baf32",
+    "local_replacement": false
+  },
+  "2168": {
+    "files": {
+      "2168.exe": "c6a12666593fff3175e063b395b86403cfcad7dcc549059216eeb7a920578eb9",
+      "2168.go": "396fac6eaeb8fe656065207efa6ecf28ee72a081ad88f88209bd8198623da409",
+      "go.mod": "76b711c4bd30c7a8af2e1687d986a54e4f256050092421171f5c28e9b157fa81",
+      "go.sum": "16a0e96dd46b89ca581eba07efbc5a6d90dc9a0df5b97d834cf4c1581b3e925f",
+      "version.go": "19ebaf218b2a715b9894a921bebcd5690f46562969ca2f0505a56c38b2af2960"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.57.2-0.20260805192436-b36ddade9b46",
+    "local_replacement": false
+  },
+  "2193": {
+    "files": {
+      "2193.exe": "c8f60a28b7f4ee0673335ed1fd136153d36fa0f79eefce54a3d36b8643b4b4d6",
+      "2193.go": "c3a5127bb132152a929b8c6cbb07866c94fd62032c064372026c03ea920fb0e7",
+      "go.mod": "0128bfed1099b25ddfd2684d5905ba0b603f273a00bcfdf4741f0e5766767582",
+      "go.sum": "8b7321a94f182e64c80b1bb92cd201843953da92051bee52b6ebd7895e9ba42b",
+      "version.go": "19ebaf218b2a715b9894a921bebcd5690f46562969ca2f0505a56c38b2af2960"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.62.0",
+    "local_replacement": false
+  },
+  "2225": {
+    "files": {
+      "2225.exe": "5694cc23c0300737ad6c2036dea89ca79bc5d0f7e094bbdba3adc969e0b98c2c",
+      "2225.go": "0824b23a06fb87e90b295342183a553d18b69d94f460f344a246c5f60fb33d04",
+      "go.mod": "9557a90f7f92e54160f490a03d57c63a87e7b9d5d6405e35b194a54ded3974c0",
+      "go.sum": "0ed851e558a627481cb528f96f93c45d675cf3415ef5bad68d0a72f762a59503",
+      "version.go": "19ebaf218b2a715b9894a921bebcd5690f46562969ca2f0505a56c38b2af2960"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.63.1-0.20261110114853-312cf3a12c0e",
+    "local_replacement": false
+  },
+  "2259": {
+    "files": {
+      "2259.exe": "0525e158312a9c7fcd8c7e1e8903e6eb89102714113d0c7649632aa9b78222aa",
+      "2259.go": "cd92bf845152c6269a180eaee294cf5b665eb6a179d9cfc1cc8bb02c8f13c795",
+      "go.mod": "2c08730566f78258be08e552d56cb30809cb623ab062e87e10ac929e4afe3180",
+      "go.sum": "2312b51345b1bbca012b145648a6aa517457a0f904ea0f3ee12bd2a135ecc114",
+      "version.go": "19ebaf218b2a715b9894a921bebcd5690f46562969ca2f0505a56c38b2af2960"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.64.0",
+    "local_replacement": false
+  },
+  "685": {
+    "files": {
+      "685.events.go": "137712a2ca96fa566a3e7903aa0ed29107cd8eb45f11d3a7286cec0bcf38ff38",
+      "685.exe": "905b37501b872b02e27c16adbe6b012c9e21f8de0ade27d372e6797d704fa8ca",
+      "685.go": "41ff72794f695fe20f911c687cbe824ac2c8fa817c3a9d3b084b4d6bcba629a3",
+      "go.mod": "c3a88de7789b828d121a9b4013d68e1b2b5060a35d05a63651d06cfc3f82a819",
+      "go.sum": "a8ef2ef2f2e5a751c31ac715130a0dfa9b63848a2212003e90b7145613bc3e45",
+      "recipe.go": "208f3531ce815353ec0fb464f6bf3c0502a22ca8c023f7e84a980d50443a625a",
+      "version.go": "d0f7c3cdb249272ba7007016b8cbb4967873209e29496f6fc89274fb52dc66fc"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.38.0",
+    "local_replacement": true
+  },
+  "686": {
+    "files": {
+      "686.events.go": "137712a2ca96fa566a3e7903aa0ed29107cd8eb45f11d3a7286cec0bcf38ff38",
+      "686.exe": "994481dff8c0dd643ed4e9fe85d2a0b4f7544121bdce4c2882dbc74b9a32507a",
+      "686.go": "9f6d726dfe3b74e6f6956c84ef3ad0119eb658847f83ed1a60196e2a86d62518",
+      "go.mod": "0d8bdc1d072b3561f7e2c4b42a6c96ac7e11770aaeb3d88c4b3f9c8024e5e102",
+      "go.sum": "bd1d85908e16fa7f7b33878c412fe6c688f5e71a3cff118583916a0fbddf5d3b",
+      "recipe.go": "208f3531ce815353ec0fb464f6bf3c0502a22ca8c023f7e84a980d50443a625a",
+      "version.go": "f8508df2c238510a588835ea507b6a2240f68d6b6d69d02fca9a5a45b666b8dc"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.39.0",
+    "local_replacement": true
+  },
+  "712": {
+    "files": {
+      "712.events.go": "137712a2ca96fa566a3e7903aa0ed29107cd8eb45f11d3a7286cec0bcf38ff38",
+      "712.exe": "1c8c935497e0fb98f90b79138e192a22a86b7489812c95b76ef6a3b008c1940d",
+      "712.go": "59ea4d6a4e26986df765fb318636ee1a5cd3d18d5ea0840f575c36afc4757531",
+      "go.mod": "8742436f200d282bab62d31d0415f65018672951981aec8e162b4556017ad133",
+      "go.sum": "1e88a1a0b6f62c9a46f7a7ab21f1bbd48106f6068e171d1ed2d4b9d98d2d2976",
+      "item_stack.go": "ea2c7afb611691aea61ed40ffdb105a7e7eecda6d926bd119039028dc9890cfd",
+      "recipe.go": "208f3531ce815353ec0fb464f6bf3c0502a22ca8c023f7e84a980d50443a625a",
+      "version.go": "d5ffde7e3ab6110ccf6d82cfba117f74f9fe5b96df7426c05b81bf7286eebd0c"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.40.0",
+    "local_replacement": true
+  },
+  "729": {
+    "files": {
+      "729.exe": "2598b8037fa4a410307452593223533dc56aba3f81f358f2ddc16c1e218cd672",
+      "729.go": "64db9fd469db2a530d9c6a1b89e640f883879153aaed4e4613ddf1e4b0c121f9",
+      "go.mod": "ee77fe0c18119f402939c15925ec27479487ed595b9eebdc04120ee98ef62672",
+      "go.sum": "1e88a1a0b6f62c9a46f7a7ab21f1bbd48106f6068e171d1ed2d4b9d98d2d2976",
+      "recipe.go": "208f3531ce815353ec0fb464f6bf3c0502a22ca8c023f7e84a980d50443a625a",
+      "version.go": "54b3bb6f8620ca0b332c009ff15f4c1f476d1e3070759e5e40ae527bdba9bf64"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.41.0",
+    "local_replacement": true
+  },
+  "748": {
+    "files": {
+      "748.exe": "d124ef4ed0f720e0bc8f44f00a349ca1481fb2c44b425d0ab6dc36d7c2a72b55",
+      "748.go": "418facdf3a48bb3f74bc1b03c319df6c726b9fc1808fb6b9deadbb5820534e70",
+      "go.mod": "c0642427e2561322c43294429807e3d5adfd14386fe8cd18783c955016a7a32d",
+      "go.sum": "bf35accc1f91552d5e799465abe567d459c088a4c0097a6a57d941862fa3c744",
+      "version.go": "33108ed79dfbfedcc5cc5efdf13cff0d6497579e53b07440785baf8270cc6649"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.42.0",
+    "local_replacement": true
+  },
+  "766": {
+    "files": {
+      "766.exe": "d87f1a71aeef240d6d694e9eb1bd23a9e7e0be595ac2b2adb2283fd30d474527",
+      "766.go": "231c192b131cf7b10020c6ba87233ead9507890b68259b22b7ea4beea077add5",
+      "camera.go": "2df224e147591f7fb9da1cd68da251f93dc48a09cf1e8b8658dac3a8b00cca3d",
+      "go.mod": "a33e3ee2e83eeb7700b00058a651c2342736550a49c176a2df3b982d4f76160c",
+      "go.sum": "bf35accc1f91552d5e799465abe567d459c088a4c0097a6a57d941862fa3c744",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.43.0",
+    "local_replacement": true
+  },
+  "776": {
+    "files": {
+      "776.exe": "575610a1c3b23f698218ae1dd3fb3a36a41b2248256157c3ff2eea577829f27b",
+      "776.go": "cacb959eb8baa1367e3131df6fe6e2b52b5d5118b48d35d26b7ff380cced99ec",
+      "go.mod": "c83554a260570593f761c529c721dd22e8cb78a8b8003340bb3bc2e7e02733d8",
+      "go.sum": "8c4f0cb61144f3594a9618bcd5e0306dd96fa276a7b8aa94acf855d7adfbe814",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.44.0",
+    "local_replacement": true
+  },
+  "786": {
+    "files": {
+      "786.exe": "9af829f432c040603218e131e2322d8ee0420e688f6202c2cd447ebb5a9fead9",
+      "786.go": "97a44b756bdb54ab8f58ff00f069c04cbbf72c0da05deea7ad2764e50290ff57",
+      "camera.go": "46ef9188eda047462a95ba1587634df5fcde5ea274731c329efb4884827191f0",
+      "camera_aim_assist_presets.go": "faab800c38c3d62e8d9abae0e3c4a2714f23f8d6ca4f876765c4d97de273b6bd",
+      "go.mod": "8b23819ae94e8dd866a7e926f40409deb3c78d2b617dc660fde2d587de0542ad",
+      "go.sum": "797baf27510524878bdb8cce178000d36ae69478624d5901b9b61a8378cbe58f",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.45.0",
+    "local_replacement": true
+  },
+  "800": {
+    "files": {
+      "800.exe": "fef0fc8e948d89cec93940b0aa30801748e2fbe86a3a564968f22544d0a00cfa",
+      "800.go": "cb963cbb00b29e036177092b6ffb98058b2579cb3bafd21ac7adb0a1eb61aab4",
+      "go.mod": "8e0f3cfe35efdf2b492ff8f3841f6744867090b9a00b6f647ffdd4e6f5673868",
+      "go.sum": "797baf27510524878bdb8cce178000d36ae69478624d5901b9b61a8378cbe58f",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.46.0",
+    "local_replacement": true
+  },
+  "818": {
+    "files": {
+      "818.exe": "61571ebada0935274ff19ef42a8ca1c544f0dec5b8771bab12418df55ac54bf9",
+      "818.go": "c12f3fb2ca1eaf23b123c0a618da11ca9ad307f72a0f42b9843d723c33c63454",
+      "go.mod": "1a492316478c94d59d39e1da771bbcd7a443faad36f3a8faee7ced5cf9e7434c",
+      "go.sum": "797baf27510524878bdb8cce178000d36ae69478624d5901b9b61a8378cbe58f",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.47.0",
+    "local_replacement": true
+  },
+  "819": {
+    "files": {
+      "819.exe": "5b8ad8ef5106b4b79bf9a2ce8d3d4b6d0900bbcb49e78b52d23380864611671d",
+      "819.go": "a028e26a1d68fa0ea4ce731930918d57f06d9da6763a431759ffdb0362d76d18",
+      "go.mod": "2f444b67c37a8ba785e4d444f30d8f1c864cb5af4468c32695c49b8f452654a8",
+      "go.sum": "19959796de981dd2d3b26d5a6c625ec3dd4a3cf6863ab7c88e8035ee1c64ad52",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.48.0",
+    "local_replacement": true
+  },
+  "827": {
+    "files": {
+      "827.exe": "ae82ff3cd2d6c73cefbe58f3bf8270b5e88c66954bbb3297e6f18637e2cbd536",
+      "827.go": "b21eb7b19346ebadadf95f403cd2c714e0b32cec3727df346c51b474dcf9ea1b",
+      "go.mod": "7f7a18f09fbbe5d6f94be356c0992a5c55ddc5cf024316c220cfc863e64d505a",
+      "go.sum": "19959796de981dd2d3b26d5a6c625ec3dd4a3cf6863ab7c88e8035ee1c64ad52",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.49.0",
+    "local_replacement": true
+  },
+  "844": {
+    "files": {
+      "844.exe": "83e6955aba9be95f8f73286e5a912309df2e1fb5ef5752cf9b58872d7c48c893",
+      "844.go": "7fc83153eba3b58df70f1a33bfd80cbc5e2f30c8effc25d1226e833f7a34acf8",
+      "go.mod": "0b10da587edf96c6da11ab82bf4d9e653bbbe3120baf4f814605b8943ae1220b",
+      "go.sum": "dfaf1d912d55b4b62290eb8810040bbebcb1552526490275bd7f3e8f66255a3d",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.50.0",
+    "local_replacement": true
+  },
+  "859": {
+    "files": {
+      "859.exe": "b185f22a7b024b15464d06c5fcb7b22aeb34eea8d57e56f0a9d333dc505bd6e7",
+      "859.go": "61d0052ced8886d4e1fedf4684881881b8febeea9889cbd1dd07d1795b75bfea",
+      "go.mod": "50987333c31938c14c1930b3396c0df69a98fbe1d4455412e9aabf7e29595b51",
+      "go.sum": "3f7c1d3086f91e8dfc0aec08f5112b375c92701b258abf3c1bbd3d13f8c75b2e",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.51.0",
+    "local_replacement": true
+  },
+  "860": {
+    "files": {
+      "860.exe": "fc0c9d37dad436c6013ef928483e2bfa9c06436c54e6c0fdd06d770efc485348",
+      "860.go": "0c5058d13eff76051985544905dff33fc6ab850a19f63fb08a46c10bd5076891",
+      "go.mod": "81109dd65a61e14f8017434c9cbb68dd26fc433cf60f8b2976310fc6b97a4ff4",
+      "go.sum": "3f7c1d3086f91e8dfc0aec08f5112b375c92701b258abf3c1bbd3d13f8c75b2e",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.51.1",
+    "local_replacement": true
+  },
+  "898": {
+    "files": {
+      "898.exe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+      "898.go": "169a9c42a3c8500a31007978438195ef7b0b19d837aafa646dc3a623e8eda406",
+      "go.mod": "7f875564e17230523c08f6c25fe4fe6416987c9881fd267374473c33698697b8",
+      "go.sum": "17c3d72a402ea46782390a24539939937113b313adc12015f25d674373a84383",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.53.0",
+    "local_replacement": true
+  },
+  "924": {
+    "files": {
+      "924.exe": "67289e95973e72ed024eb031dcd176986b8c34d19bef899452743edcadd3b4ef",
+      "924.go": "5b81b4246030f64e1c660f509bc0e000d80d92bcbdb4efd229273b17926b25bd",
+      "go.mod": "31833480c5051e8c41dbcb140f3e004e421fb647c9ad64045a19d49fbd1ae3a7",
+      "go.sum": "17c3d72a402ea46782390a24539939937113b313adc12015f25d674373a84383",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.54.0",
+    "local_replacement": true
+  },
+  "944": {
+    "files": {
+      "944.exe": "a3e866247bcc532516daa92b5632e3f0cda3588af1f20362645496ec6ccddba4",
+      "944.go": "6a4e88cd73acefcc3baa8b38db42346312de069167c5d522c8789800be1cf000",
+      "go.mod": "6d2196dcbd9e7f6a6fe809507c2b26b290003f9a6007859376ee7e5e2dbea249",
+      "go.sum": "1b4464b444c9e78b91be33543f1049d3ef2545253bd1985152b4c78522d6e32f",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.55.0",
+    "local_replacement": false
+  },
+  "975": {
+    "files": {
+      "975.exe": "e5a5431492bdf31e91525451ed12be7248bf07b3a22b710a44b050f76a74650d",
+      "975.go": "0939e2270f5ea2e63f4d59fd372a58b0794a226a3a88ad7ff4c9e8a46dd3f277",
+      "go.mod": "7cdbe6630933ed986ebde67e71ee19f28dc979dc3aff4b776a7cf96a2f8a60d5",
+      "go.sum": "f3033056c0da039a004a35f9b7dc33731d3a476ee4070f5a335eb4981f77e9f2",
+      "version.go": "aa5405a19d59ae5e3b6b083c293e3cf272ed35dce727deb36fc45deec1f992bb"
+    },
+    "go": "go1.26.5",
+    "gophertunnel": "v1.56.0",
+    "local_replacement": false
+  }
+}
