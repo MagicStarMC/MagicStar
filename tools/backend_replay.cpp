@@ -73,8 +73,8 @@ class Replay {
 
 public:
     Replay(Route selected, const std::shared_ptr<const Definitions>& definitions,
-           magicstar::TranslationCache& cache, fs::path directory)
-        : route(selected), session(route, definitions, Sha256Lowercase, &cache), output(std::move(directory)) {
+           const std::shared_ptr<magicstar::TranslationCache>& cache, fs::path directory)
+        : route(selected), session(route, definitions, Sha256Lowercase, cache), output(std::move(directory)) {
         if (!fs::create_directories(output)) throw std::runtime_error("use a fresh output directory");
         ledger.open(output / "packets.csv");
         if (!ledger) throw std::runtime_error("cannot write packet ledger");
@@ -147,7 +147,7 @@ int main(int argc, char** argv) try {
     if (Sha256Lowercase(defs) != "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247")
         throw std::runtime_error("unrecognised definition set");
     auto definitions = readDefinitions(defs);
-    magicstar::TranslationCache cache(24U * 1024U * 1024U);
+    auto cache = std::make_shared<magicstar::TranslationCache>(24U * 1024U * 1024U);
     unsigned failures = 0;
     auto run = [&](int client) {
         Replay replay({host, client}, definitions, cache, fs::path(argv[5]) / std::to_string(client));
@@ -156,9 +156,17 @@ int main(int argc, char** argv) try {
         };
         send(143);
         replay.login();
-        for (unsigned id : {2, 6, 7, 124, 63, 10, 344, 313, 337, 11, 165, 162, 43, 60, 59, 188,
+        for (unsigned id : {2, 6, 7}) if (fs::is_regular_file(source / name(id))) send(id);
+        // Inventory restored from a saved player can precede StartGame.
+        const auto early = source / "reconnect";
+        if (fs::is_directory(early)) {
+            for (unsigned i = 1; fs::is_regular_file(early / name(50, i)); ++i)
+                replay.outgoing(50, i, load(early / name(50, i)));
+            replay.outgoing(30, 1, load(early / name(30)));
+        }
+        for (unsigned id : {124, 63, 10, 344, 313, 337, 11, 165, 162, 43, 60, 59, 188,
                             187, 72, 122, 119, 160, 198, 320, 338, 29, 145, 302, 49, 48, 52, 76,
-                            45, 121, 58, 123, 39, 314, 70, 42, 199, 13, 111, 172, 21, 25, 27}) {
+                            45, 121, 58, 174, 123, 39, 314, 70, 42, 199, 13, 111, 172, 21, 25, 27, 161}) {
             if (fs::is_regular_file(source / name(id))) send(id);
         }
         send(49, 5);
@@ -167,6 +175,7 @@ int main(int argc, char** argv) try {
         send(80);
         if (fs::is_regular_file(source / name(44))) send(44);
         replay.incoming(147, input);
+        if (fs::is_regular_file(source / name(65))) send(65);
         send(148);
         replay.incoming(47, input);
         send(47);

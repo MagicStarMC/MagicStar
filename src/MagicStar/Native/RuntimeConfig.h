@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/BackendProfile.h"
 #include "MagicStar/Runtime/CompatibilityPolicy.h"
 #include "nlohmann/json.hpp"
 
@@ -46,7 +47,8 @@ inline CompatibilityPolicy readCompatibility(const nlohmann::json& config) {
         } else if (name == "disabledProtocols") {
             if (!value.is_array()) throw std::invalid_argument("disabledProtocols must be an array");
             for (const auto& id : value) {
-                if (!id.is_number_integer() || id < 1 || id > 65535 || !CompatibilityPolicy::supports(id.get<int>()))
+                if (!id.is_number_integer() || id < 1 || id > 65535 ||
+                    !CompatibilityPolicy::supports(id.get<int>(), backend::kProtocol))
                     throw std::invalid_argument("disabledProtocols requires built-in legacy protocol numbers");
                 policy.disabledProtocols.push_back(id.get<int>());
             }

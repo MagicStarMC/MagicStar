@@ -1,6 +1,7 @@
 #include "MagicStar/Native/HookManager.h"
 
 #include "MagicStar/Native/BackendAbiValidator.h"
+#include "MagicStar/Native/LocalWorld.h"
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
 
 #include "ll/api/io/Logger.h"
@@ -10,6 +11,7 @@
 #    include "MagicStar/MagicStar.h"
 #    include "MagicStar/Native/DiagnosticEnvironment.h"
 #    include "MagicStar/Native/LoginReadLocation.h"
+#    include "MagicStar/Native/LegacyLoginProof.h"
 #    include "MagicStar/Native/P121WindowsLogin.h"
 #    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #    include "ll/api/mod/NativeMod.h"
@@ -289,18 +291,7 @@ LL_TYPE_INSTANCE_HOOK(
     try {
         if (auto lease = plugin.enterNativeCallback()) {
             if (auto identity = plugin.takeVerifiedLogin(source, packet)) {
-                // The SDK only exports this factory. All account fields come from
-                // the verified chain. ClientData cannot grant platform identities.
-                GameServerToken factory(std::string{});
-                auto info = factory.getTrustedInfo();
-                info.Xuid.get() = identity->xuid;
-                info.XboxLiveName.get() = identity->name;
-                info.BestDisplayName.get() = identity->name;
-                info.PublicKey.get() = identity->key;
-                info.AuthenticatedUuid = mce::UUID::fromString(identity->uuid);
-                info.IsHost = false;
-                info.IsLocal = false;
-                return info;
+                return legacyAccount(*identity);
             }
         }
     } catch (...) {}
@@ -331,6 +322,7 @@ bool HookManager::installCore(ll::io::Logger& logger) {
         return false;
     }
 
+    if (localWorldOnly()) logger.info("MagicStar local lab admission enabled");
     logger.info("MagicStar F001 hooks {}: request-settings, connection-close, ingress-receive",
                 reuseBaseHooks ? "reused" : "installed");
     return true;

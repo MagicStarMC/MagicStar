@@ -306,6 +306,9 @@ bool MagicStar::processLatestLogin(
     if (auto network = ll::service::getNetworkSystem()) {
       currentPeer = RetainNativeBootstrapPeer(*network, source, captured.protocol);
     }
+#if defined(MAGICSTAR_SHARED_WORLD)
+    auto world = prepareSharedWorld(captured.protocol);
+#endif
     bool accepted = false;
     {
       std::scoped_lock lock(mIngressMutex);
@@ -323,6 +326,9 @@ bool MagicStar::processLatestLogin(
           mSessions.markLoginForwarded(
               identity.ownerKey, identity.connectionToken, captured.protocol)) {
         record->loginState = LatestLoginState::Forwarded;
+#if defined(MAGICSTAR_SHARED_WORLD)
+        record->sharedWorld = std::move(world);
+#endif
         captured.disposition = captured.protocol == 2193
                                    ? LatestStartGameDisposition::Joining
                                    : LatestStartGameDisposition::Convert;

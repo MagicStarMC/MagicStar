@@ -35,6 +35,13 @@ void testCompatibilityPolicy() {
                 std::to_string(protocol) + " must not be treated as a legacy adapter");
     }
 
+    for (int host : {975, 1001, 2168, 2193}) {
+        require(!policy.allows(host, host) && policy.allows(2225, host) && policy.allows(712, host),
+                "a backend may translate 2225 only when 2225 is not native");
+        policy.disabledProtocols = {2225};
+        require(!policy.allows(2225, host) && policy.allows(712, host), "host-relative adapter exclusion");
+        policy.disabledProtocols.clear();
+    }
     policy.disabledProtocols = {2259};
     require(!policy.allows(2259) && policy.allows(2193) && policy.allows(2168) && policy.allowed121Mask() == all121,
             "excluding 2259 alone must preserve older adapters");

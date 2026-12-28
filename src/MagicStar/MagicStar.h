@@ -98,6 +98,10 @@ class NativeMod;
 namespace magicstar {
 
 class TranslationCache;
+#if defined(MAGICSTAR_SHARED_WORLD)
+namespace translation { class Session; }
+namespace packet_adapters::detail { struct StartGameBlockDefinition; }
+#endif
 
 namespace native {
 struct BroadcastTerrainReuse;
@@ -318,6 +322,10 @@ public:
     std::optional<native::LegacyIdentity> takeVerifiedLogin(NetworkIdentifier const&, Packet const&);
     bool IsLatestLoginProtocolReady(int protocol) const;
     bool IsLatestWorldProtocolReady(int protocol) const;
+#if defined(MAGICSTAR_SHARED_WORLD)
+    bool sendSharedWorld(NetworkIdentifier const&, Packet const&, SubClientId,
+                         LatestConnectionSelection const&, native::PacketSend const&);
+#endif
     bool IsLatestLoginCurrent(LatestConnectionSelection const&,
                               LatestLoginState);
     bool AcceptP2193ServerSend(LatestConnectionSelection const&, packet_adapters::P2193ServerSend, std::string_view);
@@ -485,6 +493,9 @@ private:
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
         std::shared_ptr<native::VerifiedLogin> verifiedLogin;
+#if defined(MAGICSTAR_SHARED_WORLD)
+        std::shared_ptr<translation::Session> sharedWorld;
+#endif
         std::shared_ptr<const NetworkIdentifier> disconnect_source;
         unsigned discarded_frame_observations = 0;
         bool prediction_observed = false;
@@ -619,7 +630,14 @@ private:
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     void configureTranslationCache(int budgetMiB);
     bool IsCurrentLegacyWorldSelection(NetworkIdentifier const&, LatestConnectionSelection const&);
-    std::unique_ptr<TranslationCache> mTranslationCache;
+    std::shared_ptr<TranslationCache> mTranslationCache;
+#if defined(MAGICSTAR_SHARED_WORLD)
+    std::shared_ptr<const std::vector<packet_adapters::detail::StartGameBlockDefinition>> mWorldDefinitions;
+    bool loadSharedDefinitions();
+    std::shared_ptr<translation::Session> prepareSharedWorld(int protocol);
+    NetworkPeer::DataStatus receiveSharedWorld(LatestConnectionSelection const&,
+        std::shared_ptr<translation::Session> const&, std::string&);
+#endif
     void PublishLatestPlayerConnect(
         LatestConnectionSelection const&, std::optional<AuthenticatedPlayerIdentity>);
     bool armLatestLogin(SessionIdentity const& identity,

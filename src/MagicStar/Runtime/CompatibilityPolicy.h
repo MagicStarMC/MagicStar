@@ -12,14 +12,14 @@ struct CompatibilityPolicy {
     bool enable126 = true;
     std::vector<int> disabledProtocols;
 
-    [[nodiscard]] static constexpr bool supports(int protocol) noexcept {
-        return packet_adapters::P121ReadinessBit(protocol) != 0 || supports126(protocol);
+    [[nodiscard]] static constexpr bool supports(int protocol, int host = 2225) noexcept {
+        return protocol != host && (packet_adapters::P121ReadinessBit(protocol) != 0 || supports126(protocol));
     }
 
-    [[nodiscard]] bool allows(int protocol) const noexcept {
-        const bool enabled = packet_adapters::P121ReadinessBit(protocol) != 0
-            ? enable121 : enable126 && supports126(protocol);
-        return enabled && std::find(disabledProtocols.begin(), disabledProtocols.end(), protocol) == disabledProtocols.end();
+    [[nodiscard]] bool allows(int protocol, int host = 2225) const noexcept {
+        const bool enabled = packet_adapters::P121ReadinessBit(protocol) != 0 ? enable121 : enable126;
+        return enabled && supports(protocol, host) &&
+               std::find(disabledProtocols.begin(), disabledProtocols.end(), protocol) == disabledProtocols.end();
     }
 
     // Intersect this mask with the bootstrap self-checks before publishing readiness.
@@ -34,7 +34,7 @@ struct CompatibilityPolicy {
 private:
     [[nodiscard]] static constexpr bool supports126(int protocol) noexcept {
         return protocol == 924 || protocol == 944 || protocol == 975 || protocol == 1001 ||
-               protocol == 2168 || protocol == 2193 || protocol == 2259;
+               protocol == 2168 || protocol == 2193 || protocol == 2225 || protocol == 2259;
     }
 };
 

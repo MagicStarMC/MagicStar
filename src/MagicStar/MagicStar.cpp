@@ -309,7 +309,7 @@ void MagicStar::configureTranslationCache(int budgetMiB) {
     auto& logger = getSelf().getLogger();
     mTranslationCache.reset();
     try {
-        if (budgetMiB) mTranslationCache = std::make_unique<TranslationCache>(std::size_t{1U << 20} * budgetMiB);
+        if (budgetMiB) mTranslationCache = std::make_shared<TranslationCache>(std::size_t{1U << 20} * budgetMiB);
     } catch (...) {
         budgetMiB = 0;
         logger.warn("MagicStar could not allocate translation cache, using direct conversion");
@@ -3783,6 +3783,9 @@ bool MagicStar::installHooks() {
     logger.info("MagicStar compatibility configured_1.21={} configured_1.26={} exclusions={}",
                 policy.enable121, policy.enable126, policy.disabledProtocols.size());
     configureTranslationCache(settings.cacheMiB);
+#if defined(MAGICSTAR_SHARED_WORLD)
+    if ((policy.enable121 || policy.enable126) && !loadSharedDefinitions()) return false;
+#endif
     bool latest_world_verified = false;
     bool p2168_bootstrap_verified = false;
     bool p2193_bootstrap_verified = false;

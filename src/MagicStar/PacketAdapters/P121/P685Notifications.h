@@ -15,15 +15,9 @@ inline void Append685Signed(std::string& target, std::int32_t value) {
     wire::appendVarUInt32(target, (static_cast<std::uint32_t>(value) << 1) ^ (value < 0 ? UINT32_MAX : 0U));
 }
 
-template <typename Binding>
-[[nodiscard]] inline bool ConvertP685Event(std::string_view body, const Binding* binding,
-                                           std::string& output) {
-    std::string validated;
-    if (ProjectP2225LegacyTelemetry(body, 512, [binding](std::int32_t id) -> std::optional<std::int32_t> {
-        if (!binding || binding->protocol() != 685) return std::nullopt;
-        return binding->TargetId(id);
-    }, validated) != P2168TelemetryStatus::Converted) return false;
-
+// Before 898 the event type selects the payload. The separate variant
+// ordinal and byte-sized interaction kind start with the modern layout.
+[[nodiscard]] inline bool WriteLegacyEvent(const std::string& validated, std::string& output) {
     PacketCursor cursor(validated);
     cursor.var64();
     const auto type = cursor.signed32();
@@ -59,6 +53,17 @@ template <typename Binding>
     target.append(validated, cursor.offset());
     output.swap(target);
     return true;
+}
+
+template <typename Binding>
+[[nodiscard]] inline bool ConvertP685Event(std::string_view body, const Binding* binding,
+                                           std::string& output) {
+    std::string validated;
+    if (ProjectP2225LegacyTelemetry(body, 512, [binding](std::int32_t id) -> std::optional<std::int32_t> {
+        if (!binding || binding->protocol() != 685) return std::nullopt;
+        return binding->TargetId(id);
+    }, validated) != P2168TelemetryStatus::Converted) return false;
+    return WriteLegacyEvent(validated, output);
 }
 
 [[nodiscard]] inline bool ConvertP685Volume(std::uint32_t id, std::string_view body, std::string& output) {

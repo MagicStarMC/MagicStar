@@ -1,6 +1,7 @@
 #include "MagicStar/MagicStar.h"
 
 #include "MagicStar/Native/NetworkHookEntrypoints.h"
+#include "MagicStar/Native/LocalWorld.h"
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
 #include "mc/network/packet/RequestNetworkSettingsPacketPayload.h"
@@ -54,6 +55,7 @@ void native::handleRequestSettings(
         origin(dispatcher, source, callback, packet);
         return;
     }
+    if (!acceptsWorldPeer(source)) return;
     auto& request = static_cast<RequestNetworkSettingsPacket&>(*packet);
     auto& plugin = MagicStar::getInstance();
     auto admission = plugin.enterNativeCallback();

@@ -1,5 +1,6 @@
 #include "MagicStar/Translation/Effects.h"
 
+#include "MagicStar/PacketAdapters/P121/P685Notifications.h"
 #include "MagicStar/PacketAdapters/P944/P944Gameplay.h"
 
 namespace magicstar::translation {
@@ -152,6 +153,14 @@ Delivery effect(Route route, Frame frame, Exchange exchange) {
         if (!ProjectActorEvent(frame.body, output, position, item, [limit](auto event, auto value) {
                 return event <= limit && p975_gameplay::actorEvent(event, value);
             })) return {Action::Omit};
+        break;
+    }
+    case 65: {
+        std::string checked;
+        if (detail::ProjectP2225LegacyTelemetry(frame.body, 512, item, checked) != P2168TelemetryStatus::Converted)
+            return {Action::Omit};
+        if (route.client >= 898) return deliver(frame, checked);
+        if (!detail::WriteLegacyEvent(checked, output)) return {Action::Omit};
         break;
     }
     case 86: return play(route, frame);

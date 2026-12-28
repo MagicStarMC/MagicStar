@@ -1,5 +1,6 @@
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 #include "MagicStar/Translation/Actors.h"
+#include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Session.h"
 #include "MagicStar/Translation/StackRequest.h"
 
@@ -131,6 +132,55 @@ void checkSession() {
             reconnect.receive(request) == Action::Replace, "reconnect inherits no pending or retired IDs");
 }
 
+void checkReturningInventory() {
+    Session old{{975, 712}, {}, fixtureDigest};
+    join(old);
+    const auto slot = hex("780000000000000000000000");
+    const auto reset = hex("000000");
+    require(old.prepare({50, slot}).packet.action == Action::Omit &&
+            old.prepare({30, reset}).packet.action == Action::Omit, "queue reconnect updates before world");
+    require(old.prepare({11, world975()}).packet.action == Action::Omit, "deferred reconnect world");
+    const auto first = old.prepare({162, registry()});
+    auto second = old.prepare({162, registry()});
+    require(first.packet.action == Action::Replace && first.before.size() == 2 &&
+            Frame::primary(first.before[0])->id == 11 && Frame::primary(first.before[1])->id == 50 &&
+            Frame::primary(first.packet.bytes)->id == 30 && first.before == second.before &&
+            first.packet.bytes == second.packet.bytes, "reconnect prefix must be complete, ordered and repeatable");
+    old.sent(162, second);
+    require(old.prepare({50, slot}).packet.bytes == first.before[1] &&
+            old.prepare({30, reset}).packet.action == Action::Pass, "early inventory uses the active item codec");
+    // Stock 1.21.20.03 event with its two actor IDs retained. On 2193
+    // there is an additional ordinal and the interaction kind is a byte.
+    const auto event = hex("fdffffff1f020101f3ffffff1f07e6010200");
+    const auto expected = hex("fdffffff1f0201f3ffffff1f0ee6010200");
+    require(old.prepare({65, event}).packet.bytes == Frame::encode(65, expected),
+            "pre-898 interaction event has no variant ordinal and uses signed interaction type");
+    require(old.prepare({65, event.substr(0, event.size()-1)}).packet.action == Action::Omit,
+            "a partial event must not be sent");
+
+    auto current = translation::Session::afterLogin({975, 2225}, std::make_shared<const Definitions>(),
+                                                     fixtureDigest, {});
+    require(current->prepare({50, slot}).packet.action == Action::Omit, "hold slot on external registry clients");
+    auto world = current->prepare({11, world975()});
+    current->sent(11, world);
+    auto batch = current->prepare({162, registry()});
+    require(batch.packet.action == Action::Replace && batch.before.size() == 1 &&
+            Frame::primary(batch.before[0])->id == 162 && Frame::primary(batch.packet.bytes)->id == 50,
+            "publish verified standalone registry before buffered slot");
+    Session bounded{{975, 712}, {}, fixtureDigest};
+    join(bounded);
+    for (int i = 0; i < 128; ++i)
+        require(bounded.prepare({50, slot}).packet.action == Action::Omit, "valid bounded inventory prefix");
+    require(bounded.prepare({50, slot}).packet.action == Action::Malformed, "early inventory count cap");
+    Session broken{{975, 712}, {}, fixtureDigest};
+    join(broken);
+    broken.prepare({50, slot.substr(0,3)});
+    broken.prepare({11, world975()});
+    auto invalid = broken.prepare({162, registry()});
+    require(invalid.packet.action == Action::Malformed && invalid.before.empty() && !invalid.items,
+            "one malformed entry must withhold the entire reconnect publication");
+}
+
 void checkWindowAndCatalog() {
     constexpr Route route{975, 2225};
     const auto encoded = registry();
@@ -204,6 +254,83 @@ void checkInitialization() {
     require(session.prepare({148, rejection}).packet.action == Action::Omit, "late ack after close");
 }
 
+void checkControls() {
+    Session early{{975, 685}, {}, fixtureDigest};
+    require(early.prepare({5, hex("000001780179")}).packet.bytes == Frame::encode(5, hex("00000179")),
+            "old client disconnect must receive the filtered alternative");
+    join(early);
+    auto disconnect = Frame::encode(5, hex("00000178"));
+    require(early.receive(disconnect) == Action::Replace && disconnect == Frame::encode(5, hex("0000017800")),
+            "old client visible disconnect to modern server");
+    const auto modern = hex("000101014103686921000000");
+    const auto legacy = hex("0100014103686921000000");
+    for (int host : hosts) {
+        const Route route{host, 712};
+        require(playerControl(route, {9, legacy}, 1).bytes == Frame::encode(9, modern) &&
+                notification(route, {9, modern}).bytes == Frame::encode(9, legacy), "authored plain text round trip");
+        require(playerControl(route, {9, hex("06000161000000")}, 1).action == Action::Omit,
+                "clients cannot author server notices");
+        require(playerControl(route, {33, hex("0601")}, 1).bytes == Frame::encode(33, hex("060100")) &&
+                playerControl(route, {33, hex("0602")}, 1).action == Action::Omit, "own inventory only");
+        require(playerControl(route, {113, hex("01")}, 1).action == Action::Pass &&
+                playerControl(route, {113, hex("02")}, 1).action == Action::Omit, "player initialization identity");
+        require(!knownRequest(route, 1023) && knownRequest(route, 175) && knownRequest(route, 147),
+                "unknown requests must not be forwarded");
+    }
+    const auto hostPos = hex("0002000000");
+    const auto notice = notification({975, 2259}, {9, hostPos});
+    require(notice.action == Action::Omit || notice.action == Action::Malformed, "reject empty message");
+    const auto translation = hex("000202016100000000");
+    require(notification({975, 2259}, {9, translation}).bytes == Frame::encode(9, hex("00020201610000000000")),
+            "2259 translation queue flag");
+    const auto hide = hex("0100000007");
+    const auto typed = hex("070102");
+    require(notification({975, 2225}, {326, hide}).bytes == Frame::encode(326, typed) &&
+            notification({2193, 818}, {326, typed}).bytes == Frame::encode(326, hide) &&
+            notification({2193, 2168}, {326, typed}).bytes == Frame::encode(326, hex("070100")) &&
+            notification({2193, 712}, {326, typed}).action == Action::Omit,
+            "location packet variants and unrepresentable target");
+    const auto title = hex("02017400000000000174");
+    require(notification({2193, 685}, {88, title}).bytes == Frame::encode(88, hex("0201740000000000")),
+            "no extra filtered title before 712");
+    const auto normal = "\1"s + std::string(24, 0) + hex("00010001");
+    const auto moved = notification({975, 2225}, {19, normal});
+    require(moved.action == Action::Replace && playerControl({975, 2225}, *Frame::primary(moved.bytes), 1).bytes ==
+            Frame::encode(19, normal), "MovePlayer presence must follow the destination layout");
+    const auto dimension = "\2"s + std::string(13, 0);
+    require(notification({2168, 686}, {61, dimension + hex("0102000000")}).bytes == Frame::encode(61, dimension),
+            "pre-712 change dimension lacks loading screen id");
+}
+
+void checkMovementCorrection() {
+    // A 26.51 server correcting a player's position during a dimension change.
+    const auto player = hex("000000003f723d95420000003f000000002e90a0bd00000000000000000000000000015b");
+    const auto legacy = hex("000000003f723d95420000003f000000002e90a0bd00000000015b");
+    for (int host : hosts) {
+        for (int client : {685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819}) {
+            require(notification({host, client}, {161, player}).bytes == Frame::encode(161, legacy),
+                    "player correction must omit the entire vehicle suffix before 827");
+        }
+        require(notification({host, 827}, {161, player}).action == Action::Pass, "827 includes rotation");
+    }
+    Session session{{2193, 712}, {}, fixtureDigest};
+    join(session);
+    require(session.prepare({161, player}).packet.bytes == Frame::encode(161, legacy), "session routes correction");
+    auto vehicle = player;
+    vehicle[0] = 1;
+    const auto oldVehicle = vehicle.substr(0, 33) + vehicle.substr(34);
+    require(notification({2193, 686}, {161, vehicle}).bytes == Frame::encode(161, oldVehicle) &&
+            notification({2193, 712}, {161, vehicle}).action == Action::Pass, "vehicle rotation is retained");
+    vehicle.replace(33, 1, hex("010000803f"));
+    require(notification({2193, 685}, {161, vehicle}).action == Action::Unsupported &&
+            notification({2193, 712}, {161, vehicle}).action == Action::Pass, "no silent loss of angular velocity");
+    for (std::size_t n = 0; n < vehicle.size(); ++n) {
+        require(notification({2193, 712}, {161, std::string_view(vehicle).substr(0, n)}).action == Action::Malformed,
+                "truncated correction");
+    }
+    require(notification({975, 712}, {161, player + "\0"s}).action == Action::Malformed, "trailing correction");
+}
+
 void checkTerrain() {
     const BlockMap copper{{2225, 2259}};
     constexpr auto jukebox = 0x5fb247a6U;
@@ -257,7 +384,10 @@ void checkTerrain() {
 void runMultiBackendTests() {
     checkInitialization();
     checkSession();
+    checkReturningInventory();
     checkWindowAndCatalog();
+    checkControls();
+    checkMovementCorrection();
     checkTerrain();
 }
 } // namespace magicstar::tests

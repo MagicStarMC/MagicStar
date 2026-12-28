@@ -117,6 +117,13 @@ target("MagicStar")
         "src/MagicStar/ProtocolRegistry.cpp"
     )
     add_includedirs("src")
+    -- The isolated release target reuses the existing native login and transport owners.
+    -- The root project remains the 26.60 reference build for regression comparisons.
+    if magicstar_host_version then
+        add_defines("MAGICSTAR_SHARED_WORLD=1")
+        add_files("src/MagicStar/Native/SharedWorld.cpp",
+                  "src/MagicStar/Translation/*.cpp", "src/MagicStar/Registries/*.cpp")
+    end
     if lab ~= "" then
         add_includedirs(lab)
         add_files("tools/managed_raknet/native/ManagedRakPeer.cpp")

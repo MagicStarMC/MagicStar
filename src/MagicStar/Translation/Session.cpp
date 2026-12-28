@@ -1,7 +1,9 @@
 #include "MagicStar/Translation/Session.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
+#include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
 #include "MagicStar/Translation/ResourcePacks.h"
+#include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Roster.h"
 #include "MagicStar/Translation/Movement.h"
 #include "MagicStar/Translation/Actors.h"
@@ -29,7 +31,21 @@ Action Session::receive(std::string& bytes) {
         return Action::Replace;
     }
     if (phase == Phase::Settings || phase == Phase::Login) return Action::Malformed;
+    if (frame->id == 5 && route.client <= 686) {
+        std::string control;
+        if (!ConvertLegacyDisconnectToP2225(route.client, frame->body, control)) return Action::Malformed;
+        bytes = Frame::encode(5, control);
+        return Action::Replace;
+    }
     if (frame->id == 8) return packResponse(route, bytes);
+    if (frame->id == 156 || !knownRequest(route, frame->id)) return Action::Omit;
+    switch (frame->id) {
+    case 9: case 19: case 33: case 36: case 45: case 56: case 77: case 113: case 138: case 312: {
+        auto packet = playerControl(route, *frame, player);
+        if (packet.action == Action::Replace) bytes.swap(packet.bytes);
+        return packet.action;
+    }
+    }
     if (frame->id == 129 || frame->id == 135 || frame->id == 175) return chunkRequest(route, bytes);
     if (frame->id == 144 || frame->id == 147) {
         if (phase != Phase::Playing || !items) return Action::Malformed;
@@ -82,7 +98,16 @@ Action Session::receive(std::string& bytes) {
 
 Publication Session::prepare(Frame frame) {
     std::scoped_lock lock(mutex);
-    if (frame.id == 5) return {{Action::Pass}};
+    if (frame.id == 5) {
+        std::string control;
+        if (route.client <= 686) {
+            if (!ProjectP2225DisconnectToP686(frame.body, control)) return {{Action::Malformed}};
+            return {Delivery::replace(5, control)};
+        }
+        if (IsP1219xProtocol(route.client) && ProjectP2225DisconnectReasonToP1219x(frame.body, control))
+            return {Delivery::replace(5, control)};
+        return {{Action::Pass}};
+    }
     if (!route.known() || phase == Phase::Failed) return {{Action::Malformed}};
     if (frame.id == 143) {
         if (phase != Phase::Settings || frame.body.size() != 10) return {{Action::Malformed}};
@@ -100,6 +125,16 @@ Publication Session::prepare(Frame frame) {
         Publication result{{Action::Malformed}};
         result.packet = roster(route, frame.body, result.before);
         return result;
+    }
+    // A returning player with saved inventory can receive slot resets and a
+    // normal transaction before StartGame. Their item IDs belong to the new
+    // connection's table, even when this address previously played here.
+    if (!items && (frame.id == 50 || frame.id == 49 || frame.id == 30)) {
+        if (frame.body.empty() || earlyInventory.size() >= 128 || frame.body.size() > 65536 - deferredBytes)
+            return {{Action::Malformed}};
+        deferredBytes += frame.body.size();
+        earlyInventory.push_back(Frame::encode(frame.id, frame.body));
+        return {{Action::Omit}};
     }
     if (frame.id == 11) {
         if (phase != Phase::Joining || !deferredWorld.empty() || frame.body.empty() ||
@@ -121,17 +156,26 @@ Publication Session::prepare(Frame frame) {
         if (!registry.binding) return {{Action::Unsupported}};
         Publication result{{Action::Malformed}};
         result.items = std::move(registry.binding);
-        if (!embedded) {
-            result.packet = Delivery::replace(162, registry.body);
-            return result;
-        }
-        result.packet = startGame(route, deferredWorld, registry.body, definitions, result.player);
-        if (result.packet.action != Action::Replace) return result;
-        if (!actorProperties.empty()) {
+        if (embedded) {
+            result.packet = startGame(route, deferredWorld, registry.body, definitions, result.player);
+            if (result.packet.action != Action::Replace) return result;
+        } else result.packet = Delivery::replace(162, registry.body);
+
+        const auto append = [&](std::string bytes) {
             result.before.push_back(std::move(result.packet.bytes));
-            for (std::size_t i = 1; i < actorProperties.size(); ++i)
-                result.before.push_back(std::move(actorProperties[i - 1]));
-            result.packet.bytes = std::move(actorProperties.back());
+            result.packet.bytes = std::move(bytes);
+        };
+        for (const auto& property : actorProperties) append(property);
+        const Exchange exchange{*result.items, blocks, PacketDirection::ServerToClient};
+        const auto versions = route.direction(exchange.direction);
+        Window initial;
+        for (const auto& bytes : earlyInventory) {
+            const auto pending = *Frame::primary(bytes);
+            auto update = pending.id == 30 ? transaction(versions, pending, exchange)
+                : inventory(versions, pending, exchange, result.player ? result.player : player, initial);
+            if (update.action == Action::Pass) append(bytes);
+            else if (update.action == Action::Replace) append(std::move(update.bytes));
+            else return {{update.action}};
         }
         return result;
     }
@@ -146,8 +190,15 @@ Publication Session::prepare(Frame frame) {
     if (IsUnavailableEarlyP121Packet(route.client, frame.id) ||
         (route.client < 924 && frame.id >= 337 && frame.id <= 343)) return {{Action::Omit}};
     switch (frame.id) {
+    case 9: case 19: case 28: case 79: case 88: case 161: case 326: case 341:
+        return {notification(route, frame)};
+    case 61: {
+        Publication change{notification(route, frame)};
+        change.window = Window{};
+        return change;
+    }
     case 123: return {levelSound(route, frame, PacketDirection::ServerToClient, blocks)};
-    case 25: case 27: case 86: case 87: case 142:
+    case 25: case 27: case 65: case 86: case 87: case 142:
         if (!items) return {{Action::Malformed}};
         return {effect(route, frame, {*items, blocks, PacketDirection::ServerToClient})};
     case 26: case 36: case 43: case 56: case 72: case 76: case 119:
@@ -175,7 +226,7 @@ Publication Session::prepare(Frame frame) {
     }
     if (frame.id == 111) return {actorDelta(route, frame.body)};
     if (frame.id == 58 || frame.id == 174 || frame.id == 172 || frame.id == 21 || frame.id == 110)
-        return {terrain(route, frame, blocks, cache)};
+        return {terrain(route, frame, blocks, cache.get())};
     if (frame.id == 41 || frame.id == 29 || frame.id == 187) return {playerAttributes(route, frame)};
     if (frame.id == 46 || frame.id == 80 || frame.id == 81 || frame.id == 47) {
         if (!items || frame.body.size() < 2) return {{Action::Malformed}};
@@ -224,7 +275,8 @@ void Session::sent(std::uint32_t id, Publication& publication) {
     if (id == 143) phase = Phase::Login;
     if (publication.player) player = publication.player;
     if (publication.window) {
-        if (id == 47 || id == 46 || id == 81 || window.id != publication.window->id) requests.close(window.id);
+        if (id == 47 || id == 46 || id == 61 || id == 81 || window.id != publication.window->id)
+            requests.close(window.id);
         window = std::move(*publication.window);
     }
     if (id == 148) requests.sent(publication.acknowledged);
@@ -238,6 +290,8 @@ void Session::sent(std::uint32_t id, Publication& publication) {
         items = std::move(publication.items);
         deferredWorld.clear();
         actorProperties.clear();
+        earlyInventory.clear();
+        deferredBytes = 0;
         phase = Phase::Playing;
     }
 }
@@ -251,6 +305,7 @@ bool Session::fail() {
     creative.reset();
     aim.reset();
     actorProperties.clear();
+    earlyInventory.clear();
     deferredWorld.clear();
     return true;
 }

@@ -17,7 +17,7 @@
 #    include "MagicStar/PacketAdapters/P120/P671Movement.h"
 #    include "MagicStar/PacketAdapters/P120/P671PostPackControl.h"
 #    include "MagicStar/Native/P121WindowsLogin.h"
-#    include "MagicStar/Native/P1219xLoginShape.h"
+#    include "MagicStar/Native/LegacyLoginProof.h"
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
@@ -241,33 +241,18 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           packet_adapters::SharedWriteLoginProtocolVersion(
               frame, prefix, ProtocolRegistry::kCanonicalProtocol);
           lock.unlock();
-          const auto envelope = native::LegacyChainEnvelope(captured.protocol);
-          std::string certificate;
-          std::string_view request;
-          if (native::verifyLegacyLogin && envelope == native::ChainEnvelope::Certificate) {
-            certificate = native::login_shape::certificateRequest(frame, prefix);
-            request = certificate;
-          } else if (native::verifyLegacyLogin && envelope == native::ChainEnvelope::Direct &&
-                     native::login_shape::observe(frame, prefix).shape == "chain_only") {
-            auto start = prefix.protocol_offset + 4;
-            const auto length = packet_adapters::wire::readVarUInt<std::uint32_t>(frame, start);
-            if (length) request = std::string_view(frame).substr(start, *length);
+          auto proof = native::verifyLoginEnvelope(captured.protocol, frame, prefix);
+          if (proof.status == native::ProofStatus::Invalid) {
+            RejectLatestIngressSelection(captured);
+            return DataStatus::BrokenData;
           }
-          if (!request.empty()) {
-            auto verified = std::make_shared<native::VerifiedLogin>();
-            const int status = native::verifyLegacyLogin(request.data(), static_cast<std::uint32_t>(request.size()),
-                                                         &verified->identity);
-            getSelf().getLogger().info("MagicStar legacy_login sequence={} protocol={} status={}",
-                                       captured.sequence, captured.protocol, status);
-            if (status != 4 || (envelope == native::ChainEnvelope::Direct &&
-                                !native::login_shape::wrapLegacyChain(frame, prefix))) {
-              RejectLatestIngressSelection(captured);
-              return DataStatus::BrokenData;
-            }
+          if (proof.verified) {
+            getSelf().getLogger().info("MagicStar legacy_login sequence={} protocol={} status=4",
+                                       captured.sequence, captured.protocol);
             std::scoped_lock guard(mIngressMutex);
             auto* current = mIngressConnections.findUnique(captured);
             if (!current || current->loginState != LatestLoginState::Prepared) return DataStatus::NoData;
-            current->verifiedLogin = std::move(verified);
+            current->verifiedLogin = std::move(proof.verified);
           }
           native::pendingWindowsLogin.prepare(frame, prefix.protocol_offset, captured);
           try {
@@ -604,6 +589,13 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       RejectLatestIngressSelection(selected);
       return DataStatus::BrokenData;
     }
+#if defined(MAGICSTAR_SHARED_WORLD)
+    if (auto world = record.sharedWorld) {
+      if (FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record) return DataStatus::NoData;
+      lock.unlock();
+      return receiveSharedWorld(captured, world, frame);
+    }
+#endif
     if (record.protocol == 2259) {
       using namespace packet_adapters::p2259;
       if (!header || *header > 0x3ff || *header == 1 || *header == 193) return DataStatus::NoData;

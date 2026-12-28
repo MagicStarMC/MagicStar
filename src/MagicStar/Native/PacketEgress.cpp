@@ -393,6 +393,10 @@ static void DispatchSelectedSend(
         SendLegacyNetworkSettings(plugin, source, packet, recipientSubId, selected, origin);
         return;
     }
+#if defined(MAGICSTAR_SHARED_WORLD)
+    if (id != MinecraftPacketIds::Disconnect &&
+        plugin.sendSharedWorld(source, packet, recipientSubId, selected, origin)) return;
+#endif
     const bool p120 = P120ReadinessBit(selected.protocol) != 0;
     const bool p120Failure = p120 && id == MinecraftPacketIds::PlayStatus &&
         packet_adapters::IsP120LoginFailure(static_cast<int>(static_cast<const PlayStatusPacket&>(packet).mStatus));

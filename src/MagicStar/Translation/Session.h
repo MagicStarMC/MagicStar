@@ -28,8 +28,15 @@ struct Publication {
 class Session {
 public:
     Session(Route selected, std::shared_ptr<const Definitions> world, Digest sha256,
-            TranslationCache* sharedCache = nullptr)
-        : route(selected), definitions(std::move(world)), digest(sha256), blocks(selected), cache(sharedCache) {}
+            std::shared_ptr<TranslationCache> sharedCache = {})
+        : route(selected), definitions(std::move(world)), digest(sha256), blocks(selected), cache(std::move(sharedCache)) {}
+    // The 26.60 native admission path owns settings, signed Login and transport selection.
+    static std::shared_ptr<Session> afterLogin(Route selected, std::shared_ptr<const Definitions> world,
+                                               Digest sha256, std::shared_ptr<TranslationCache> sharedCache) {
+        auto session = std::make_shared<Session>(selected, std::move(world), sha256, std::move(sharedCache));
+        session->phase = Phase::Joining;
+        return session;
+    }
     const Route route;
 
     Action receive(std::string& bytes);
@@ -42,12 +49,13 @@ private:
     const std::shared_ptr<const Definitions> definitions;
     Digest digest;
     BlockMap blocks;
-    TranslationCache* cache;
+    std::shared_ptr<TranslationCache> cache;
     Window window;
     RequestLedger requests;
     std::uint64_t player{};
     std::string deferredWorld;
     std::vector<std::string> actorProperties;
+    std::vector<std::string> earlyInventory;
     std::size_t deferredBytes{};
     Phase phase = Phase::Settings;
     std::mutex mutex;

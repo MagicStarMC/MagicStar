@@ -1,7 +1,11 @@
+#include "Connection.h"
 #include "MagicStar/BackendProfile.h"
 #include "MagicStar/Native/BackendAbiValidator.h"
-#include "MagicStar/Native/ResidentHooks.h"
-#include "MagicStar/Native/PacketBodyDigest.h"
+#include "MagicStar/Native/LocalWorld.h"
+#include "MagicStar/Native/P121WindowsLogin.h"
+#include "MagicStar/Native/RuntimeConfig.h"
+#include "MagicStar/Native/VanillaDefinitions.h"
+#include "MagicStar/PacketAdapters/Common/LegacyInitialLoading.h"
 #include "MagicStar/Translation/Session.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
@@ -14,9 +18,7 @@
 #include "mc/network/NetworkSystem.h"
 #include "mc/network/packet/RequestNetworkSettingsPacket.h"
 
-#include <Windows.h>
 #include <atomic>
-#include <fstream>
 #include <unordered_map>
 
 namespace magicstar::host {
@@ -26,52 +28,40 @@ using Peer = BatchedNetworkPeer;
 using Status = NetworkPeer::DataStatus;
 using native::NetworkHook;
 
-std::atomic<std::shared_ptr<const Definitions>> definitions;
-TranslationCache cache(24U * 1024U * 1024U);
-
-std::shared_ptr<const Definitions> loadDefinitions(const std::filesystem::path& path) {
-    std::ifstream stream(path, std::ios::binary | std::ios::ate);
-    if (!stream || stream.tellg() != 72860) return {};
-    std::string encoded(72860, '\0');
-    stream.seekg(0);
-    if (!stream.read(encoded.data(), encoded.size()) ||
-        native::Sha256Lowercase(encoded) != "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247") return {};
-    return readDefinitions(encoded);
-}
-
-struct Connection {
-    std::weak_ptr<Peer> peer;
-    std::shared_ptr<Session> session;
+struct HostSettings {
+    CompatibilityPolicy policy;
+    std::shared_ptr<const Definitions> definitions;
+    std::shared_ptr<TranslationCache> cache;
 };
+std::atomic<std::shared_ptr<const HostSettings>> settings;
 
-// The weak owner, not a recyclable network address, identifies a connection
-// generation. A callback keeps its own session alive across the native call.
+// Reusing an address after a disconnect cannot recover the old connection
+// generation. The callback retains the exact owner across the native call.
 class Connections {
 public:
-    bool bind(const std::shared_ptr<Peer>& peer, Route route) {
+    bool bind(const std::shared_ptr<Peer>& peer, Route route, const HostSettings& config) {
+        auto session = std::make_shared<Session>(route, config.definitions, native::Sha256Lowercase, config.cache);
         std::scoped_lock guard(mutex);
-        std::erase_if(records, [](auto const& row) { return row.second.peer.expired(); });
+        std::erase_if(records, [](auto const& row) { return row.second->peer.expired(); });
         if (records.size() >= 512) return false;
-        auto session = std::make_shared<Session>(route, definitions.load(), native::Sha256Lowercase, &cache);
-        return records.try_emplace(peer.get(), Connection{peer, std::move(session)}).second;
+        return records.try_emplace(peer.get(), std::make_shared<Connection>(peer, std::move(session))).second;
     }
-    std::shared_ptr<Session> find(Peer* peer) {
+    std::shared_ptr<Connection> find(Peer* peer) {
         std::scoped_lock guard(mutex);
         auto it = records.find(peer);
         if (it == records.end()) return {};
-        if (it->second.peer.expired()) {
+        if (it->second->peer.expired()) {
             records.erase(it);
             return {};
         }
-        return it->second.session;
+        return it->second;
     }
 private:
     std::mutex mutex;
-    std::unordered_map<Peer*, Connection> records;
+    std::unordered_map<Peer*, std::shared_ptr<Connection>> records;
 };
 
 Connections connections;
-std::atomic<bool> accepting{};
 std::uintptr_t dispatcherAddress{};
 ll::io::Logger* log{};
 
@@ -91,19 +81,22 @@ LL_STATIC_HOOK(
     IPacketHandlerDispatcher const* dispatcher, NetworkIdentifier const& source,
     NetEventCallback& callback, std::shared_ptr<Packet>& packet
 ) {
-    if (!accepting || !packet || packet->getId() != MinecraftPacketIds::RequestNetworkSettings ||
+    if (!native::acceptsWorldPeer(source)) return;
+    if (!packet || packet->getId() != MinecraftPacketIds::RequestNetworkSettings ||
         packet->mSenderSubId != SubClientId::PrimaryClient)
         return origin(dispatcher, source, callback, packet);
 
     auto& request = static_cast<RequestNetworkSettingsPacket&>(*packet);
     const Route route{backend::kProtocol, request.mClientNetworkVersion};
-    if (!route.known() || route.native()) return origin(dispatcher, source, callback, packet);
+    const auto config = settings.load();
+    if (!config || !route.known() || !config->policy.allows(route.client, route.host))
+        return origin(dispatcher, source, callback, packet);
     auto network = ll::service::getNetworkSystem();
     if (!network) return origin(dispatcher, source, callback, packet);
     auto connection = network->getConnectionFromId(source);
     if (!connection) return origin(dispatcher, source, callback, packet);
     auto peer = connection->mBatchedPeer.lock();
-    if (!peer || !connections.bind(peer, route)) return;
+    if (!peer || !connections.bind(peer, route, *config)) return;
     log->info("MagicStar route host={} client={}", route.host, route.client);
     const auto owner = packet;
     struct Restore {
@@ -120,14 +113,32 @@ LL_TYPE_INSTANCE_HOOK(
     &BatchedNetworkPeer::$_receivePacket, NetworkPeer::DataStatus, std::string& bytes,
     std::shared_ptr<std::chrono::steady_clock::time_point> const& timepoint
 ) {
+    native::pendingWindowsLogin.clear();
+    auto binding = connections.find(this);
+    if (binding && packet_adapters::NeedsLegacyInitialLoadingEnd(binding->session->route.client)) {
+        auto ready = Connection::Loading::Ready;
+        if (binding->legacyEnd.compare_exchange_strong(ready, Connection::Loading::Finished)) {
+            // 685/686 send #113 but have no #312. Return the loading end
+            // only on the next read, after BDS sees the client's own #113.
+            bytes.assign(packet_adapters::kP2225InitialLoadingEndFrame);
+            if (timepoint) *timepoint = std::chrono::steady_clock::now();
+            return Status::HasData;
+        }
+    }
     const auto status = origin(bytes, timepoint);
-    if (status != Status::HasData) return status;
-    auto session = connections.find(this);
-    if (!session) return status;
+    if (status != Status::HasData || !binding) return status;
+    if (connections.find(this) != binding) return Status::NoData;
+    const auto& session = binding->session;
     const auto header = Frame::primary(bytes);
     try {
         const auto result = session->receive(bytes);
-        if (result == Action::Pass || result == Action::Replace) return status;
+        if (result == Action::Pass || result == Action::Replace) {
+            if (header->id == 113 && packet_adapters::NeedsLegacyInitialLoadingEnd(session->route.client)) {
+                auto pending = Connection::Loading::Waiting;
+                binding->legacyEnd.compare_exchange_strong(pending, Connection::Loading::Ready);
+            }
+            if (header->id != 1 || prepareLogin(*binding, bytes)) return status;
+        }
         if (result == Action::Omit) return Status::NoData;
         if (result == Action::Reply) {
             const ClientReply reply(this, bytes);
@@ -146,8 +157,9 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     const auto reply = ClientReply::current;
     if (reply && reply->peer == this && reply->frame == &bytes) return origin(bytes, reliability, compression);
-    auto session = connections.find(this);
-    if (!session) return origin(bytes, reliability, compression);
+    auto binding = connections.find(this);
+    if (!binding) return origin(bytes, reliability, compression);
+    const auto& session = binding->session;
     const auto frame = Frame::primary(bytes);
     if (!frame) { session->fail(); return; }
     try {
@@ -156,6 +168,7 @@ LL_TYPE_INSTANCE_HOOK(
         if (output.packet.action == Action::Pass || output.packet.action == Action::Replace) {
             for (const auto& pending : output.before) origin(pending, reliability, compression);
             origin(output.packet.action == Action::Pass ? bytes : output.packet.bytes, reliability, compression);
+            if (connections.find(this) != binding) return;
             session->sent(frame->id, output);
             if (frame->id == 143 || frame->id == 11 || frame->id == 162)
                 log->info("MagicStar sent client={} packet={} bytes={}", session->route.client, frame->id, bytes.size());
@@ -166,6 +179,8 @@ LL_TYPE_INSTANCE_HOOK(
         log->warn("MagicStar rejected outbound client={} packet={}", session->route.client, frame->id);
 }
 } // namespace
+
+std::shared_ptr<Connection> findConnection(BatchedNetworkPeer* peer) { return connections.find(peer); }
 
 class Host {
 public:
@@ -179,32 +194,37 @@ public:
         auto& logger = mod.getLogger();
         if (!native::validateBackendAbi(logger)) return false;
         log = &logger;
-        // Incomplete routes are opt-in during isolated compatibility testing.
-        char testing[16]{};
-        if (GetEnvironmentVariableA("MAGICSTAR_HOST_LAB", testing, sizeof(testing)) != 8 ||
-            std::string_view(testing, 8) != "isolated") {
+        const auto options = native::loadRuntimeConfig(mod.getConfigDir() / "config.json", logger);
+        if (!options.compatibility.enable121 && !options.compatibility.enable126) {
             logger.info("MagicStar host ready protocol={} mode=native", backend::kProtocol);
             return true;
         }
-        auto world = loadDefinitions(mod.getConfigDir() / "start-game.definitions");
-        if (!world) {
+        auto config = std::make_shared<HostSettings>();
+        config->policy = options.compatibility;
+        if (options.dualTransportRequested)
+            logger.warn("MagicStar managed dual transport is unavailable on this loader");
+        config->definitions = native::loadDefinitions(mod.getConfigDir() / "start-game.definitions");
+        if (!config->definitions) {
             logger.error("MagicStar missing or mismatched vanilla start-game definitions");
             return false;
         }
-        definitions.store(std::move(world));
+        if (options.cacheMiB)
+            config->cache = std::make_shared<TranslationCache>(std::size_t{1U << 20} * options.cacheMiB);
         dispatcherAddress = native::resolveRequestSettingsDispatcher(logger);
         if (!dispatcherAddress ||
+            (options.compatibility.enable121 && !installLogin(hooks, mod.getModDir())) ||
             hooks.ensure(NetworkHook::IngressReceive, [] { return Inbound::hook(); }) ||
             hooks.ensure(NetworkHook::SingleSend, [] { return Outbound::hook(); }) ||
             hooks.ensure(NetworkHook::RequestSettings, [] { return Settings::hook(); })) {
             logger.error("MagicStar network hook installation failed");
             return false;
         }
-        accepting = true;
-        logger.info("MagicStar host ready protocol={} mode=isolated", backend::kProtocol);
+        settings.store(std::move(config));
+        if (native::localWorldOnly()) logger.info("MagicStar local lab admission enabled");
+        logger.info("MagicStar host ready protocol={} mode=shared", backend::kProtocol);
         return true;
     }
-    bool disable() { accepting = false; return true; }
+    bool disable() { settings.store(nullptr); return true; }
     bool unload() { return !hooks.mayHavePublished(); }
 private:
     native::ResidentHooks hooks;
