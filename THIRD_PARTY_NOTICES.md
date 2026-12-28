@@ -13,10 +13,110 @@ to a temporary copy for connection identifiers, handshake retries, receive
 queue limits and listener shutdown. See the [go-raknet MIT license](licenses/go-raknet-MIT.txt)
 and the [Go runtime license](licenses/Go-BSD.txt).
 
+## LegacyLogin and NetherNet discovery
+
+The multi-backend companion uses [gophertunnel](https://github.com/Sandertv/gophertunnel),
+go-oidc, go-jose, mathgl, Google UUID and Go libraries. See
+[the pinned dependencies](tools/legacy_login/go.mod), the gophertunnel MIT
+notice, the BSD notices below and the [Apache 2.0 terms](licenses/CloudburstMC-Data-APACHE-2.0.txt)
+for go-oidc and go-jose.
+
+```text
+CoreOS Project
+Copyright 2014 CoreOS, Inc
+
+This product includes software developed at CoreOS, Inc.
+(http://www.coreos.com/).
+```
+
+The 26.32 operator assertion uses [go-nethernet](https://github.com/df-mc/go-nethernet)
+and Pion. These modules share the following MIT terms. The copyright lines
+are reproduced as supplied by each module.
+
+- `github.com/df-mc/go-nethernet`
+
+  `Copyright (c) 2019 Dragonfly Tech`
+
+- `github.com/pion/datachannel`, `github.com/pion/dtls/v3`, `github.com/pion/ice/v4`, `github.com/pion/interceptor`, `github.com/pion/rtcp`, `github.com/pion/sctp`, `github.com/pion/sdp/v3`, `github.com/pion/srtp/v3`, `github.com/pion/stun/v4`, `github.com/pion/transport/v5`, `github.com/pion/turn/v5`, `github.com/pion/webrtc/v4`
+
+  `Copyright (c) 2026 The Pion community <https://pion.ly>`
+
+- `github.com/pion/logging`
+
+  `Copyright (c) 2023 The Pion community <https://pion.ly>`
+
+- `github.com/pion/mdns/v2`
+
+  `Copyright (c) 2018`
+
+- `github.com/pion/randutil`
+
+  `Copyright (c) 2020 Pion`
+
+- `github.com/pion/rtp`
+
+  `Copyright (c) <year> <copyright holders>`
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### github.com/wlynxg/anet
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2023, wlynxg
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Libraries used by the Windows server plugin
 
 The alternative backends use the corresponding SDK and dynamically loaded
-LeviLamina release: [26.32.0](https://github.com/LiteLDev/LeviLamina/tree/v26.32.0),
+LeviLamina release [26.20.7](https://github.com/LiteLDev/LeviLamina/tree/v26.20.7),
+[26.32.0](https://github.com/LiteLDev/LeviLamina/tree/v26.32.0),
 [26.40.6](https://github.com/LiteLDev/LeviLamina/tree/v26.40.6) or
 [26.51.9](https://github.com/LiteLDev/LeviLamina/tree/v26.51.9). Refer to the
 specific release for its license and EULA. The plugin does not ship BDS,
