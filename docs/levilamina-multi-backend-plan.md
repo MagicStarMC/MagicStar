@@ -67,7 +67,7 @@
 
 ## 五个后端的交付基线
 
-以 `e50b2af` 为对照，实施前记录实际提交、构建选项与依赖。下表依据[历史后端记录](backend-candidates.md)、[上游标签](https://github.com/LiteLDev/LeviLamina/tags)和 SDK 构建定义选取候选。每个包只声明实际验证的组合。
+以 `a6af5eb` 为对照，实施前记录实际提交、构建选项与依赖。下表依据[历史后端记录](backend-candidates.md)、[上游标签](https://github.com/LiteLDev/LeviLamina/tags)和 SDK 构建定义选取候选。每个包只声明实际验证的组合。
 
 | 目标系列 | 原生协议 | LeviLamina 候选 | BDS 镜像 / 服务端数据 | 首要工作 |
 |---|---:|---|---|---|
@@ -86,10 +86,10 @@
 | 资产 | 处置 | 依据与验证 |
 |---|---|---|
 | 当前 26.60 运行时、编解码器与缓存 | 按包族抽取 | 保留通过样本验证的行为，把 2225 特有规则限制在其协议模块 |
-| 2193 业务层 `207a733:backends/common/src/MagicStar/Native/P2193BackendBusiness.cpp`、2168 业务层 `207a733:backends/common/src/MagicStar/Native/P2168BackendBusiness.cpp`、1001 接收边界 `207a733:backends/common/src/MagicStar/Native/P1001BackendReceiveBoundary.cpp` | 不作为新核心依赖 | 前两者直接面向 2225，后者依赖原生包枚举。仅提取有独立证据的字段规则和原生签名 |
-| 旧 Hook、ABI 断言、配置和数据摘要 | 按目标复核 | 2651 Hook `207a733:backends/2651/src/MagicStar/Native/HookManager.cpp` 的签名检查不等于已安装发送钩子。要求在对应 SDK 编译并在实服观察请求、回复、广播与关闭 |
-| 旧协议表 `207a733:backends/common/src/MagicStar/ProtocolRegistry.cpp`、重复头文件及会话 | 统一来源，淘汰副本 | 旧表仅列 7 项。旧 common 下 213 个文件中，20 个与主线相对路径相同，其中 12 个忽略换行后内容相同。其余逐项判断，不按文件名合并 |
-| 资源包测试 `207a733:backends/tests/legacy_packs.cpp`、会话测试 `207a733:backends/tests/legacy_session.cpp`和注册表样本 | 提取独立断言 | 复用乱序、重复确认、失败和清理场景。合成事件只证明状态机行为 |
+| 2193 业务层 `1889b84:backends/common/src/MagicStar/Native/P2193BackendBusiness.cpp`、2168 业务层 `1889b84:backends/common/src/MagicStar/Native/P2168BackendBusiness.cpp`、1001 接收边界 `1889b84:backends/common/src/MagicStar/Native/P1001BackendReceiveBoundary.cpp` | 不作为新核心依赖 | 前两者直接面向 2225，后者依赖原生包枚举。仅提取有独立证据的字段规则和原生签名 |
+| 旧 Hook、ABI 断言、配置和数据摘要 | 按目标复核 | 2651 Hook `1889b84:backends/2651/src/MagicStar/Native/HookManager.cpp` 的签名检查不等于已安装发送钩子。要求在对应 SDK 编译并在实服观察请求、回复、广播与关闭 |
+| 旧协议表 `1889b84:backends/common/src/MagicStar/ProtocolRegistry.cpp`、重复头文件及会话 | 统一来源，淘汰副本 | 旧表仅列 7 项。旧 common 下 213 个文件中，20 个与主线相对路径相同，其中 12 个忽略换行后内容相同。其余逐项判断，不按文件名合并 |
+| 资源包测试 `1889b84:backends/tests/legacy_packs.cpp`、会话测试 `1889b84:backends/tests/legacy_session.cpp`和注册表样本 | 提取独立断言 | 复用乱序、重复确认、失败和清理场景。合成事件只证明状态机行为 |
 
 复用要同时满足三点。输入输出和状态所有权明确，能独立验证，不需要维护第二份会话或为每个客户端复制分支。否则依据协议样本重写必要部分。历史实验功能尚无替代时单列缺口，不静默删除。
 
@@ -138,7 +138,7 @@
 
 按原生 ABI 分包，共用源码和发布版本号。每个 Windows x64 包标明 LL 精确版本、BDS 版本、原生协议、安装目录、附属文件和 SHA-256。沿用[候选检查](../tools/check_backend_candidate.py)与文件白名单。旧目标历史安装目录为 plugins，26.60 为 mods，按实际加载器复核。需要旧链或托管 RakNet 的包分别校验 LegacyLogin.dll、msrak.dll 的导出和加载。缺必需组件时禁用对应能力并说明原因。
 
-所有 xmake 构建串行运行，每次至多四个任务。阶段 1 已给旧打包脚本限流。五目标验证后，原 `backends/package.py` 由[隔离构建](../tools/build_backend.py)和[分目标打包](../tools/package_backend.py)取代。可在提交 `207a733` 查阅旧脚本。不得放宽镜像或运行数据校验来消除失败。
+所有 xmake 构建串行运行，每次至多四个任务。阶段 1 已给旧打包脚本限流。五目标验证后，原 `backends/package.py` 由[隔离构建](../tools/build_backend.py)和[分目标打包](../tools/package_backend.py)取代。可在提交 `1889b84` 查阅旧脚本。不得放宽镜像或运行数据校验来消除失败。
 
 ### 测试和证据
 

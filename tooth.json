@@ -2,10 +2,10 @@
   "format_version": 3,
   "format_uuid": "bb4be0b4-9fd8-4fb4-9aa9-54d5f974f001",
   "tooth": "github.com/MagicStarMC/MagicStar",
-  "version": "0.3.3-exp.p120.7",
+  "version": "1.0.0-pre.1",
   "info": {
     "name": "MagicStar",
-    "description": "Single-port Minecraft Bedrock 1.21 and 1.26 protocol compatibility for LeviLamina servers. See the release notes for login support.",
+    "description": "MagicStar 1.0 preview for LeviLamina 26.60.9. Requires local StartGame definitions. Other host builds are available on GitHub.",
     "tags": [
       "platform:levilamina",
       "type:mod",
@@ -26,7 +26,7 @@
         {
           "type": "zip",
           "urls": [
-            "https://{{tooth}}/releases/download/v{{version}}/MagicStar-server-windows-x64.zip"
+            "https://{{tooth}}/releases/download/v{{version}}/MagicStar-LL-26.60.9-windows-x64.zip"
           ],
           "placements": [
             {

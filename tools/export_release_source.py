@@ -25,6 +25,7 @@ CREDENTIAL_MARKERS = re.compile(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-
                                rb'\b(?:gh[oprsu]_|github_pat_)[A-Za-z0-9_]{24,}|'
                                rb'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')
 REQUIRED_CONTENTS = PUBLIC_FILES | {
+    'assets/readme/magicstar-milestone.svg', 'tools/stage_prerelease.py',
     'config/backend-image.json', 'config/backend-profile.lua', 'docs/build.md',
     'config/backends/targets.json', 'config/backends/2620-image.json',
     'config/backends/2632-image.json', 'config/backends/2640-image.json',

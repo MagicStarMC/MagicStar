@@ -19,7 +19,10 @@ from evidence import digest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_backend import ROOT, targets
 
-BASELINE = "e50b2af8f96e9668f6c20d6d1976eefcf2df8538"
+# The archived run predates the public history rewrite. Both revisions use
+# the same src/MagicStar tree. Keep the measured revision in the receipt.
+BASELINE = "a6af5eb14ab9d5c49aceb5d2262b816ff1122cc4"
+ARCHIVED_BASELINE = "e50b2af8f96e9668f6c20d6d1976eefcf2df8538"
 METRICS = ("p50_ns", "p95_ns", "allocations", "allocated_bytes", "frame_bytes")
 COMMON = {"movement-144", "inventory-148", "actor-delta-111", "subchunk-174"}
 CACHE = {"subchunk-hit", "subchunk-miss"}
@@ -115,7 +118,7 @@ def verify_benchmark(bench: dict, host: int):
     tables = bench["tables"]
     secondary = "reference-712" if host == 2225 else "shared-2225"
     if (bench["host"] != host or tables.keys() != {"shared-712", secondary}
-            or bench["reference"] != (BASELINE if host == 2225 else None)
+            or bench["reference"] not in ({BASELINE, ARCHIVED_BASELINE} if host == 2225 else {None})
             or (bench["rounds"], bench["batches_per_round"], bench["operations_per_batch"]) != (5, 512, 16)):
         raise ValueError("wrong benchmark target, baseline or workload")
     for path, table in tables.items():

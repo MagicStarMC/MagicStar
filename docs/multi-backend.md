@@ -1,4 +1,4 @@
-# 五个 LeviLamina 后端的开发版
+# MagicStar 1.0 预发布版 · 五个 LeviLamina 后端
 
 本分支为 Windows x64 构建独立插件。先匹配下表，再看[按协议列出的验证结果](evidence/multi-backend/README.md)。当前包只供隔离测试。正式服请保留当前已验收的版本与世界备份。
 
@@ -34,6 +34,43 @@ python -B tools/host_lab/verify_report.py docs/evidence/multi-backend
 
 本机没有安装 26.60 游戏客户端。26.60 进 26.20 的协议和玩法请查 [2225 探针记录](evidence/multi-backend/2620.json)。另两个已安装客户端 26.40.5 和 26.50.4 在选服前停在列表加载，26.40.5 的市场还出现过 `C-0010`。二者均没有向该测试服发起登录。微软列出的 [connect 深层链接](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/deep-links?view=minecraft-bedrock-experimental#connect)取决于游戏版本及系统注册。本机直接将链接传给单独的 26.40.5 EXE 只打开主菜单，不能当作可靠的直连方式。
 
+## 准备本地数据
+
+[v1.0.0-pre.1](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0-pre.1) 的五个 ZIP 使用同一组数据。它们须由服主在本地准备。若没有原生 StartGame 包体或此前提取的定义文件，**先保留现有服务器版本**。不要从不明来源下载其他服务器的配置、身份文件或抓包。
+
+下载[此版源码](https://github.com/MagicStarMC/MagicStar/archive/refs/tags/v1.0.0-pre.1.zip)，用 Python 3.11 或更新版本在解压后的源码根目录执行命令。
+
+1. 准备自己测试服上协议 2193 或 2225 的一个原生 `StartGame`（#11）未压缩包体，以下假定已保存为 `./lab/011-01.bin`。也可传入已经提取的同版 `start-game.definitions`。工具只从中提取通过固定摘要检查的 98 项定义。完整流量文件、登录包、存档和 BDS 的 EXE 均不可作为输入。
+
+   ```powershell
+   python -B tools/extract_host_definitions.py ./lab/011-01.bin ./local-config/start-game.definitions
+   ```
+
+2. 兼容 1.21.0 至 1.21.50 协议组时，还需使用带历史记录的 [CloudburstMC/Data](https://github.com/CloudburstMC/Data) 仓库。已有仓库可以跳过克隆，直接传入其目录。生成器校验五次提交的源数据，只写入新文件。
+
+   ```powershell
+   git clone --mirror https://github.com/CloudburstMC/Data.git ./lab/CloudburstData.git
+   python -B tools/protocol_codegen/legacy_components.py ./lab/CloudburstData.git ./local-config/legacy-item-components.bin
+   ```
+
+3. 将生成的文件放进目标插件的 `MagicStar/config/`。定义文件应为 72,860 字节，组件文件应为 180,529 字节。任一命令失败都应停止安装，先核对输入协议、文件和 Git 历史。缺少定义文件会阻止加载。缺少组件文件时早期客户端退回仅下发表内 ID 的路径，不适用完整的验证结论。
+
+### 核验下载
+
+将五份 ZIP 和 `SHA256SUMS.txt` 放在同一目录，安装 LLVM 并确保 `llvm-readobj` 在 PATH 中，即可逐个核对包清单、PE 架构、导出和实测 DLL 摘要。
+
+```powershell
+python -B tools/stage_prerelease.py ./downloads
+```
+
+只有一个 ZIP 时，可按下例检查 26.40.6。将 `./server` 替换为对应的隔离服务端根目录。若未准备早期物品组件，可省略 `--components` 及其文件名。
+
+```powershell
+python -B tools/package_backend.py 2640 ./downloads/MagicStar-LL-26.40.6-windows-x64.zip --verify --server ./server --definitions ./local-config/start-game.definitions --components ./local-config/legacy-item-components.bin
+```
+
+[里程碑记录](releases/1.0.0-pre.1.md)列出了实测包与预发布包的对应关系。归档记录的候选 ZIP 摘要和下载文件的摘要不同，DLL 内容一致。
+
 ## 构建和打包
 
 环境要求见[构建文档](build.md)。[目标清单](../config/backends/targets.json)通过各自的镜像清单固定协议号与 BDS 摘要。每个目标在 `build/hosts/<目标>` 生成配置、头文件、对象文件和插件。仓库根的单独 xmake 工程保留 26.60 旧入口，供回归对照。
@@ -64,8 +101,8 @@ python -B tools/package_backend.py 2660 build/MagicStar-LL-26.60.9-windows-x64.z
 
 1. 在隔离目录安装匹配的 BDS、加载器与运行数据。停服后完整备份世界、插件目录及配置。使用上面的 `--verify --server ... --definitions ...` 校验候选包。保留原始 BDS 或预加载器保存的 `.bak`。两者同时存在时必须都匹配。
 2. 将 ZIP 内的 `MagicStar` 目录放到表中对应位置，避免多套一层同名目录。保留 `manifest.json`、`backend.json`、`MagicStar.dll`、`LegacyLogin.dll` 和许可文件。带托管入口的 2660 同时保留配套 `msrak.dll`。包名、SHA-256、插件内嵌版本、PE 导出和文件清单均可独立核对。
-3. 将提取出的 `start-game.definitions` 放在插件的 `config/` 目录。它来自本地原生 2193 或 2225 的未压缩 #11 包体，含 98 项，长度为 72,860 字节。提取器检查固定摘要。ZIP 与源码都不分发这个二进制输入。缺文件、混入包头、版本不符或摘要错误会阻止加载。
-4. 为 685 至 766 的客户端准备 `config/legacy-item-components.bin`。生成器读取本地 CloudburstMC/Data 仓库中[五个已固定版本](../tools/protocol_codegen/generated/wave1-registry.json)的物品组件，输出 180,529 字节。686 复用 685 的字段定义。五个目标使用同一份文件。源码和 ZIP 都不附带这两份本地数据。文件存在但不匹配会阻止加载。缺少物品组件文件时保留旧版仅下发表内 ID 的路径并记录警告，这种安装不适用完整回归结果。
+3. 按[本地数据说明](#准备本地数据)安装 `config/start-game.definitions`。请勿放入整个 #11 包或其他未通过校验的样本。
+4. 需要支持协议 685 至 766 时，放入 `config/legacy-item-components.bin`。686 复用 685 的字段定义。组件版本记录在[注册表报告](../tools/protocol_codegen/generated/wave1-registry.json)。
 5. 先单独测试原生客户端，再测试已启用的跨版客户端。开启 1.21 和 26.x 的配置示例如下。禁用列表只影响跨版连接。旧四个后端不能启用托管双入口。正式客户端 2259 还需要 NetherNet。不要将探针测试的离线设置、测试世界或环境变量用于对外服务。
 6. 出现重复发包、物品计数异常、身份错配或启动校验失败时停服。恢复同一后端的上一套完整 DLL、清单、配置和定义文件。若有持久化异常，使用该后端的世界备份。重新检查启动日志、同版本进服和背包。不要热切换正在使用的转换器。
 
@@ -107,7 +144,7 @@ max-players=1
 ## 如何移植和验证
 
 - [共享核心](../src/MagicStar/Translation)按源端和目标端选择布局。局部差异直接处理，交易、配方与背包共享语义，方块和物品在[注册表层](../src/MagicStar/Registries)确定可逆性。显示替代项不能用来反推玩家操作。只有同一源内容和协议组合下的不可变子区块存储前缀可以共享。
-- 旧四个后端使用[公共原生绑定](../backends/host)。2660 保留原生身份与传输所有者，通过 [SharedWorld](../src/MagicStar/Native/SharedWorld.cpp) 接入同一转换会话。1.20 实验和 2660 的 2259 专用入口保留原有边界。原先三套实验后端、旧业务层与配套测试已移除，可通过 Git 提交 `207a733` 查阅。镜像摘要和 26.32 的历史依赖清单保留在 `config/backends/`。
+- 旧四个后端使用[公共原生绑定](../backends/host)。2660 保留原生身份与传输所有者，通过 [SharedWorld](../src/MagicStar/Native/SharedWorld.cpp) 接入同一转换会话。1.20 实验和 2660 的 2259 专用入口保留原有边界。原先三套实验后端、旧业务层与配套测试已移除，可通过 Git 提交 [`1889b84`](https://github.com/MagicStarMC/MagicStar/tree/1889b84fb1ab704189386c3cac5040514ecb03e5/backends) 查阅。镜像摘要和 26.32 的历史依赖清单保留在 `config/backends/`。
 - 每个连接独立持有玩家标识、窗口、请求与注册表。旧客户端登录时若保存的物品早于注册表到达，会先暂存，再按验证后的表编码。#148 的 712 容器固定字段在[一个写入器](../src/MagicStar/Translation/StackResponse.h)处理。小栈 ID 的原版样本为 28 字节，较大的变长栈 ID 会增加总长度。
 - [实体增量包 #111](../src/MagicStar/Translation/Actors.cpp) 的压缩标志在 944 及更早版本保留七个高位，原版将它们置为 1。975 和 1001 只保留六位，第十位用于完成上一段插值。回归测试同时覆盖两个压缩布局之间的转换和现代布局的往返。
 - 旧 Windows 玩家在部分新服停在“定位服务器”，原因是 Cereal 写入 #63 玩家列表时不能表示旧 UWP 平台值，到了发送钩子只能看到截断后的包。2168 和 2193 的原生绑定在创建展示对象时映射成 Win32，2225 在原生发包前投影。处理范围限于 #63 和 #12，不修改登录身份或玩家对象。712 探针用旧平台值重测，原生接收端还要能读完整的双人列表。

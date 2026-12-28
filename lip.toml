@@ -1,10 +1,10 @@
 format = 4
 id = "github.com/MagicStarMC/MagicStar"
-version = "0.3.3-exp.p120.7"
+version = "1.0.0-pre.1"
 
 [info]
 name = "MagicStar"
-description = "Single-port Minecraft Bedrock 1.21 and 1.26 protocol compatibility for LeviLamina servers. See the release notes for login support."
+description = "MagicStar 1.0 preview for LeviLamina 26.60.9. Requires local StartGame definitions. Other host builds are available on GitHub."
 tags = ["utility", "protocol", "multiversion"]
 logo = "https://raw.githubusercontent.com/MagicStarMC/MagicStar/main/assets/magicstar-icon.png"
 
@@ -17,5 +17,5 @@ platform = "win-x64"
 
 [[variants."".assets]]
 type = "zip"
-urls = ["https://{{id}}/releases/download/v{{version}}/MagicStar-server-windows-x64.zip"]
+urls = ["https://{{id}}/releases/download/v{{version}}/MagicStar-LL-26.60.9-windows-x64.zip"]
 place = [{ src = "MagicStar/", dest = "mods/MagicStar/" }]

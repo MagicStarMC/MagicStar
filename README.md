@@ -1,111 +1,75 @@
+<h1 align="center">
+  <img src="assets/readme/magicstar-milestone.svg" alt="MagicStar 1.0.0-pre.1 · 五个后端，共用一个协议转换核心" width="100%">
+</h1>
+
 <p align="center">
-  <img src="assets/readme/magicstar-cover.jpg" alt="MagicStar" width="900">
+  <strong>让不同版本的基岩版玩家进入同一个世界。</strong><br>
+  MagicStar 是安装在 LeviLamina 服务端的跨版本插件，玩家无需安装额外模组。
 </p>
 
-<h1 align="center">MagicStar</h1>
-
 <p align="center">
-  <a href="#安装">安装</a> ·
-  <a href="#开启双入口">开启双入口</a> ·
-  <a href="#哪些客户端可以用">版本兼容</a> ·
+  <a href="#安装"><strong>选择安装包</strong></a> ·
+  <a href="#哪些客户端可以用">客户端兼容性</a> ·
   <a href="#配置">配置</a> ·
-  <a href="docs/index.md">文档导航</a> ·
-  <a href="docs/build.md">构建文档</a> ·
-  <a href="docs/pixel-icons.md">像素图标</a> ·
-  <a href="https://github.com/MagicStarMC/MagicStar/releases">发布下载</a>
+  <a href="docs/evidence/multi-backend/README.md">实测报告</a> ·
+  <a href="docs/index.md">文档</a>
 </p>
 
-MagicStar 是基岩版的跨版本插件。比如你的服务器还在跑 26.60，玩家已经更新到了 26.70，装上 MagicStar 就能让他们继续进服。插件只装在服务端，玩家照常填地址和端口就行。
+## 1.0 里程碑
 
-<p align="center">
-  <img src="assets/icons/magicstar-pixel-star.svg" alt="MagicStar 像素星" width="64">
-  <img src="assets/icons/magicstar-pixel-network.svg" alt="多客户端连接到同一服务端" width="64">
-  <img src="assets/icons/magicstar-pixel-terrain.svg" alt="地形和协议转换" width="64">
-</p>
+从 [v1.0.0-pre.1](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0-pre.1) 开始，**五个 LeviLamina 后端共用一套协议转换核心**。服主可以留在现有的 BDS 版本，按加载器选择安装包。玩家可以用旧客户端进新服，也可以用新客户端进旧服。世界内容、权限、交易和背包仍由服务端决定。
 
-> **多后端开发版** 已为五组 LeviLamina SDK 分别构建。精确版本、配套文件及回退步骤见[多后端安装与构建](docs/multi-backend.md)。[120 组合核验](docs/evidence/multi-backend/README.md) 分开记录回放、探针、正式客户端和在线验证。
+这次变化可以从一张皮革看出来。1.21.20 的玩家在交易窗口拿起皮革，再放回背包，旧版客户端要求响应里写入两个固定宽度的容器字段。现在这条规则只在[一个写入器](src/MagicStar/Translation/StackResponse.h)里维护。五个后端的同一组样本都返回了与原版一致的 **28 字节**，成交后重连也保留了余额。
 
-> **0.3.2** 支持在同一个 26.60 世界里同时接入 RakNet 和 NetherNet 玩家。双入口默认关闭，最多同时接入两个托管 RakNet 连接。旧服务端请查阅[独立后端说明](docs/backend-candidates.md)。
-
-> **1.20.40 已在独立测试服实测可玩。** [下载 v0.3.3-exp.p120.8](https://github.com/MagicStarMC/MagicStar/releases/tag/v0.3.3-exp.p120.8) 需要 BDS 1.21.132.3 和 LeviLamina 1.9.9，仅限本机回环。请按[独立后端说明](backends/121132/README.md)安装，勿混用下方 26.60 的安装步骤或 DLL。
-
-> 0.3.2 修复了 RakNet 误拒公网来源的问题。服务器列表显示全服在线人数和容量，托管 RakNet 仍限两个连接。公网接入需自行验证实际网络环境。
+[这次重构改了什么](docs/releases/1.0.0-pre.1.md) · [与原版 BDS 逐包比较](docs/evidence/multi-backend/README.md) · [更新记录](CHANGELOG.md)
 
 ## 安装
 
-MagicStar v0.3.2 需要 Windows x64、**BDS 1.26.60.6** 和 **LeviLamina 26.60.9**，运行时数据用 `26.60.6-server.17`。升级前先停服，备份存档和配置。
+> [!IMPORTANT]
+> **这是 Windows x64 预发布版，请先用世界副本测试。** 五个包都需要本地的 `start-game.definitions`，ZIP 不包含这份数据。安装前先看[如何准备数据](docs/multi-backend.md#准备本地数据)。需要已发布的 26.60 稳定版时，请使用 [v0.3.2](https://github.com/MagicStarMC/MagicStar/releases/tag/v0.3.2)。
 
-用 lip 0.40 或更高版本，在服务端目录运行这条命令就能安装。
+按**服务器的 LeviLamina 精确版本**下载。左列是安装包，最后一列是解压位置。请同时核对[运行时数据版本](docs/multi-backend.md)和 [SHA-256](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/SHA256SUMS.txt)。
 
-```powershell
-lip install github.com/MagicStarMC/MagicStar
-```
+| LeviLamina · ZIP | 官方 BDS | 放入目录 |
+| :--- | :--- | :--- |
+| [26.60.9 ↓](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/MagicStar-LL-26.60.9-windows-x64.zip) | 1.26.60.6 | `mods/` |
+| [26.51.9 ↓](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/MagicStar-LL-26.51.9-windows-x64.zip) | 1.26.51.1 | `plugins/` |
+| [26.40.6 ↓](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/MagicStar-LL-26.40.6-windows-x64.zip) | 1.26.40.8 | `plugins/` |
+| [26.32.0 ↓](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/MagicStar-LL-26.32.0-windows-x64.zip) | 1.26.32.2 | `plugins/` |
+| [26.20.7 ↓](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0-pre.1/MagicStar-LL-26.20.7-windows-x64.zip) | 1.26.20.5 | `plugins/` |
 
-也可以[直接下载压缩包](https://github.com/MagicStarMC/MagicStar/releases/download/v0.3.2/MagicStar-server-windows-x64.zip)，把里面的 `MagicStar` 文件夹放进服务端的 `mods` 目录。`mods/MagicStar/` 下应同时有 `MagicStar.dll`、`msrak.dll` 和 `manifest.json`。请成套更新，保留已有配置。
-
-## 开启双入口
-
-1. 停服后在 `server.properties` 中设置以下各项，每项只保留一行。把玩家加入允许名单。NetherNet 的 WebRTC 数据端口须避开 RakNet 使用的 UDP 端口。
-
-   ```properties
-   online-mode=true
-   allow-list=true
-   transport=nethernet
-   server-port=19132
-   enable-lan-visibility=false
-   ```
-
-2. 将 `mods/MagicStar/config/config.json` 顶层的 `"dualTransport": {"enabled": false}` 改为 `"dualTransport": {"enabled": true}`。旧配置没有这一项时手动添加。保留所需的兼容组。
-3. 默认 RakNet 只监听 `127.0.0.1`。允许其他设备加入时，在启动 BDS 的同一 PowerShell 中设置 `$env:MAGICSTAR_RAKNET_IPV4 = "192.168.1.20"`，替换为服务器网卡实际拥有的 IPv4 地址。0.3.2 也支持直接分配给网卡的公网单播地址。若服务器位于 NAT 后，仍填内网网卡地址，公网玩家使用外部加入地址。副入口不接受通配地址或主机名。
-4. 启动后检查 `dual_transport status=ipv4_bound`（0.3.1 为 `lan_bound`）或 `loopback_bound`。玩家在“服务器”页手动保存同一个地址和端口。26.70 走 NetherNet，26.50 等旧客户端走 RakNet。若显示 `unavailable`，先检查上述配置、端口和两个 DLL 的版本。
-
-公网接入还取决于部署环境能否分别到达 RakNet UDP、原生 NetherNet 信令和 WebRTC 数据端口。插件不配置路由器、防火墙或端口转发，也不改变 BDS 的允许名单和登录验证。
-
-关闭双入口时将 `enabled` 设回 `false` 并重启。升级或回退前用 `stop` 等待进程退出，禁止热卸载传输库。
-
-### 26.70 怎么进服
-
-先按玩家版本选择入口。**只把 RakNet 改为 NetherNet 会让旧协议玩家失去所需入口。** 即使旧客户端支持其他传输，正式包仍检查实际使用的路由。
-
-| 客户端 | 0.3.2 正式包的路由要求 | 仅开 NetherNet 时 |
-| --- | --- | --- |
-| 已登记 1.21、26.00 至 26.51 | RakNet | 无法通过该单入口接入 |
-| 26.60 / 26.65，协议 2225 | 交由 BDS 处理 | 取决于原生支持与配置 |
-| 26.70，协议 2259 | NetherNet | 具备所需传输，仍需通过正常登录 |
-
-正式包编译时启用了 `mixed_native_lanes`，它检查协议和传输是否匹配。运行时 `dualTransport.enabled` 控制是否请求托管 RakNet 监听，默认关闭。日志中的适配器 `ready` 只证明该版本通过了启动自检。实际监听结果请看 BDS 和副入口的启动日志。
-
-- **单 RakNet** 保持 `transport=raknet` 和 `dualTransport.enabled=false`。需确认 BDS 和客户端支持该传输，26.70 无法从该入口加入。
-- **混服** 按[开启双入口](#开启双入口)配置 NetherNet 主入口，并启用托管 RakNet，让旧客户端仍可达。托管副入口最多两个 RakNet 连接。
-- **单 NetherNet** 若只需 26.70 和受原生支持的客户端，保留 `dualTransport.enabled=false`，将 `server.properties` 的传输设置为以下值，保存并重启。
-
-```properties
-transport=nethernet
-```
-
-已经在用 NetherNet 的服不用改。MagicStar 默认开启 26.70 兼容，也不用关掉在线验证。要是连不上，先核对游戏里保存的 IP 和端口，再看[连接说明](docs/p2259-compatibility.md#连接条件)。
+1. 停服，备份世界、插件和配置。26.30 与 26.50 系列分别实测了 **26.32.0** 和 **26.51.9**，请勿把 DLL 混装到其他补丁版本。
+2. 将 ZIP 里的整个 `MagicStar` 文件夹放入上表对应目录。保留同包的 DLL、清单、`backend.json` 和许可文件。
+3. 把 `start-game.definitions` 放进 `MagicStar/config/`。接入 1.21.0 至 1.21.50 协议组时，还应按[数据生成说明](docs/multi-backend.md#准备本地数据)放入 `legacy-item-components.bin`。
+4. 保持在线认证，启动隔离服。先用同版本客户端进服，再测试需要的跨版本客户端。升级失败时，停服并[整套回退](docs/multi-backend.md#安装与回退)。
 
 ## 哪些客户端可以用
 
-| 客户端 | 目前测过的情况 |
-| --- | --- |
-| 26.70 | Windows 1.26.70.3 已在开启正版验证的 26.60 测试服通过 NetherNet 登录并进世界。 |
-| 26.60 / 26.65 | 两个版本共用服务端原生协议。26.65 用模拟客户端测过进服、移动和背包。 |
-| 26.00、26.10、26.20 / 26.21、26.30、26.40、26.50 / 26.51 | 都已适配。26.00 已通过 Xbox 在线验证并进入世界。 |
-| 1.21.0 至 1.21.132 | 16 组稳定协议都测过离线进服。1.21.93 和 1.21.131 也用正式客户端测过在线登录和进世界。 |
-| 1.20.x | [独立 1.21.132.3 后端](backends/121132/README.md)已实测 1.20.40 本机游玩，其余四组仅通过离线测试。26.60 后端进展见[回环实验记录](docs/bedrock-1.20.80-lab.md)。 |
+**实机验证**使用 Windows 游戏客户端，开启在线认证，完成进世界、皮匠交易和重连核账。
 
-v0.2.5 修复了 1.21.131 上附魔台不显示选项、鼠标中键选不了方块、给马装鞍时掉线的问题。这三项都用[模拟客户端复测过](docs/bedrock-1.21-protocol-plan.md#protocol-898-gameplay)。
+| 客户端 | 实测结果 |
+| :--- | :--- |
+| **1.21.20.3** · RakNet | 上表五个后端均通过。 |
+| **1.26.70.3** · NetherNet | 26.32、26.40、26.51、26.60 通过。26.20 缺少信令监听。 |
 
-玩法以服务端的 26.60 为准。用 26.70 进服也不会多出新版的方块和物品。目前主要测试原版生存世界，暂不支持自定义方块和物品、编辑器和教育版世界、预览版客户端。
+26.70 使用本机 LeviLauncher 实例，Windows 文件签名检查返回 `HashMismatch`。这里记录的是在线认证和游戏内结果，未确认该文件与微软原包一致。两种客户端分开测试，公网和 NAT 环境还需自行验证。
 
-[1.21 小版本对照表](docs/bedrock-1.21-protocol-plan.md) · [26.65 和 26.70 测试记录](docs/p2259-compatibility.md) · [玩法兼容记录](docs/legacy-gameplay-audit.md)
+**自动化验证**覆盖 16 组 1.21 协议、8 组 26.x 协议。五个后端的 [120 个组合](docs/evidence/multi-backend/README.md) 都通过了回放和探针玩法测试，其中 9 个组合另有上述实机记录。双人同服使用两个不同协议的探针，每个后端均超过五分钟。
+
+<details>
+<summary>查看协议范围和仍需验证的情况</summary>
+
+- [1.21.x](docs/bedrock-1.21-protocol-plan.md) 覆盖协议 685 至 898 的 16 个稳定协议组。共用协议的补丁没有逐个实测。
+- 26.x 包含 26.0、26.10、26.20、26.30、26.40、26.50、26.60 和 26.70 八组。26.60 进 26.20 的玩法已由协议 2225 探针验证。
+- 26.20 的 1.21.20 路径在两轮采样中，服务端 tick 耗时的 p95 中位数分别比原生高 10.2% 和 12.7%，暂不建议扩大部署。26.20、26.32、26.40 的严格发布预检仍有[版本资料缺口](docs/multi-backend.md)。
+- 只覆盖原版生存内容。旧服不会因为玩家使用新客户端而增加新版物品。未验收自定义注册表、编辑器、教育版、预览协议及自定义资源包下载。
+- 1.20.40 的[独立回环实验](backends/121132/README.md)使用 BDS 1.21.132.3 和 LeviLamina 1.9.9，仍单独提供 [v0.3.3-exp.p120.8](https://github.com/MagicStarMC/MagicStar/releases/tag/v0.3.3-exp.p120.8)。
+
+</details>
 
 ## 配置
 
-所有兼容选项默认都开着。想限制哪些版本能进服，再改这里就行。
-
-第一次开服会生成 `mods/MagicStar/config/config.json`。升级时会保留旧配置，只有缓存选项的旧文件也能继续用。改完配置记得重启服务器。
+在插件目录的 `config/config.json` 中设置兼容范围，保存后重启。下面的示例开放两个协议系列，并关闭托管双入口。
 
 ```json
 {
@@ -120,38 +84,32 @@ v0.2.5 修复了 1.21.131 上附魔台不显示选项、鼠标中键选不了方
 }
 ```
 
-- 不想让 1.21 的玩家进服，就把 `"1.21"` 改成 `false`。关掉 `"1.26"` 会同时关闭 26.00 至 26.51 和 26.70 的兼容。26.60 和 26.65 不受这两个开关影响。
-- 只想关掉 26.70，可以填 `"disabledProtocols": [2259]`。几个版本共用一个协议号时会一起关闭，比如 `[898]` 会同时关掉 1.21.130、1.21.131 和 1.21.132。
-- 26.00、26.10、26.20、26.30、26.40、26.50 的协议号依次是 `924`、`944`、`975`、`1001`、`2168`、`2193`。
-- `translationCache` 控制转换缓存。`translationCacheMiB` 是所有版本共用的缓存上限，默认 24 MiB，可设为 1–48。缓存设置无效时会跳过缓存。
+`"1.26"` 对应游戏里的 26.x。只想关闭 26.70 的跨版连接时，填入 `"disabledProtocols": [2259]`。共用协议号的补丁一起生效。原生客户端不受这些跨版本开关影响。
 
-启动日志中的 `stage=ready` 表示适配器已通过启动自检，`disabled_by_config` 表示配置已关闭，`contract_unavailable` 表示自检未通过。如果 JSON 损坏或兼容选项无效，跨版本适配会全部关闭，修正后重启即可。
+### 26.70 怎么进服
 
-## 一个端口，多个版本
+- **26.32、26.40、26.51** 使用 `transport=nethernet`，另设 `netherNetJoinPort`。玩家填写该兼容端口。这三个后端每次只能选择一种传输，接入 1.21.20 时改回 RakNet。参见[26.40 配置示例与 26.32 身份备份](docs/multi-backend.md#2670-客户端的-nethernet-入口)。
+- **26.60** 可以使用原生 NetherNet。若还要接入需要 RakNet 的旧客户端，按下方开启双入口。
+- **26.20** 本次没有检测到原生 NetherNet 信令监听。即使 2259 探针能走 RakNet，26.70 游戏客户端仍无法从该入口加入。
 
-<p align="center">
-  <img src="assets/readme/magicstar-single-port.jpg" alt="多种客户端协议经过 MagicStar 汇入同一个 BDS 服务端" width="900">
-</p>
+### 开启双入口
 
-MagicStar 为各版本客户端转换地形、物品、实体和动作等数据。账号验证、权限和世界状态继续由 BDS 管理。
+仅适用于配套 `msrak.dll` 的 **26.60.9**。停服后给测试账号配置允许名单，确认 WebRTC 数据端口与托管 RakNet 的 UDP 端口不冲突，在 `server.properties` 中设置以下各项。
 
-26.50 与 26.70 的双人测试覆盖了同服、双方轮流退出重连、举盾受击和放盾、连续在线 30 分钟。其他版本组合的覆盖范围见[双入口验证记录](docs/managed-raknet-lab.md)。各版本的单人测试不能代替双人实测。
+```properties
+online-mode=true
+allow-list=true
+transport=nethernet
+server-port=19132
+enable-lan-visibility=false
+```
 
-复测双入口时，请在“服务器”页保存测试服地址和 `server-port` 指定的端口再加入。两个入口共用这个端口号。26.50.4 和 26.70.3 均在默认端口 `19132` 完成了踢出后重连。局域网卡片在这两个版本上都曾于登录前报错。
+将 `dualTransport.enabled` 改为 `true`，重启后检查日志中的 `dual_transport`。副入口默认只监听本机回环，最多接收两个托管 RakNet 连接。其他设备加入前，按[双入口指南](docs/managed-raknet-lab.md)核对网卡地址和监听状态。需要关闭时设回 `false` 并重启。
 
-## 从源码构建
+## 开发与反馈
 
-接手开发或复测双入口时，先按[开发交接流程](docs/agent-workflow.md)确认工作树、构建类型和验收进度。
+想新增一个后端，可以从[目标清单](config/backends/targets.json)和[隔离构建](docs/multi-backend.md#构建和打包)开始。修复客户端行为时，先查看[共享转换核心](src/MagicStar/Translation)、[注册表](src/MagicStar/Registries)和[实服回归工具](tools/host_lab/README.md)。
 
-双入口正式版需要匹配的 Go 传输库和 C++ 插件。SDK、构建命令、回归测试和发布打包见[构建与维护](docs/build.md)。
+遇到问题请[提交 Issue](https://github.com/MagicStarMC/MagicStar/issues/new/choose)，写明客户端、BDS、LeviLamina 和 MagicStar 的版本，实际连接方式以及报错前的最后一步。请只附脱敏日志。账号标识、身份文件和登录数据请留在本机。
 
-## 代码从哪看
-
-- [Native](src/MagicStar/Native) 接入 BDS，[Runtime](src/MagicStar/Runtime) 保存连接、会话和转换缓存状态。
-- [PacketAdapters](src/MagicStar/PacketAdapters) 放各版本的包转换和注册表。处理某个版本的地形、背包或动作时，从这里找对应协议。
-- [config](config) 固定服务端版本和镜像，[tools](tools) 放兼容检查和数据生成工具，[tests](tests) 放离线测试。
-- [文档导航](docs/index.md) 按使用者、开发者和协议资料整理构建、兼容性和验收记录。
-
-遇到问题，可以到 [Issues](https://github.com/MagicStarMC/MagicStar/issues) 附上客户端、BDS、LeviLamina 和 MagicStar 的版本，说明卡在连接、进世界还是某个具体操作，并附脱敏日志。
-
-[更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[文档导航](docs/index.md) · [稳定版指南](https://github.com/MagicStarMC/MagicStar/blob/v0.3.2/README.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

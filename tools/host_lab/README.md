@@ -119,7 +119,7 @@ python -B tools/host_lab/decode_replay.py ./lab/replay ./lab/probes ./lab/reader
 性能工具在独立二进制中编译固定提交的头文件，避免和当前代码混用同名内联函数。原生对照的 #174 来自本机对应版本进入世界后实际返回的非空子区块。原生目录还需 #111、#148 和 #162。示例给出 2660 的五轮交错对照。
 
 ```powershell
-git archive --format=zip --output=build/bench-e50b2af.zip e50b2af8f96e9668f6c20d6d1976eefcf2df8538 src/MagicStar
+git archive --format=zip --output=build/bench-e50b2af.zip a6af5eb14ab9d5c49aceb5d2262b816ff1122cc4 src/MagicStar
 Expand-Archive -LiteralPath build/bench-e50b2af.zip -DestinationPath build/bench-e50b2af
 xmake build -P tests/pure -j 1 magicstar_bench_reference
 xmake build -P tests/pure -j 1 magicstar_bench_shared

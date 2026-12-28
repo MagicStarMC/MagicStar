@@ -6,8 +6,9 @@ from pathlib import Path
 import re
 import subprocess
 
+from benchmark import BASELINE
+
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE = "e50b2af8f96e9668f6c20d6d1976eefcf2df8538"
 GENERATED = {"src/MagicStar/Registries/NeutralStates.h", "src/MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h",
              "tools/protocol_codegen/generated/wave1-registry.json"}
 CORE = ("src/MagicStar/Translation/", "src/MagicStar/Registries/")

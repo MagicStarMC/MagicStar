@@ -2,9 +2,9 @@
 
 ## Windows x64 Release
 
-构建 0.4.0 多后端开发版请按[目标清单与安装说明](multi-backend.md)选择五个精确的 SDK、BDS 与运行数据组合。每个目标都有独立构建目录和候选包。所有 xmake 构建串行执行，单次最多使用四个任务。
+构建 1.0.0-pre.1 多后端预发布版请按[目标清单与安装说明](multi-backend.md)选择五个精确的 SDK、BDS 与运行数据组合。每个目标都有独立构建目录和候选包。所有 xmake 构建串行执行，单次最多使用四个任务。
 
-下文的根目录工程为 LeviLamina 26.60.9 的既有入口，用于回归对照。旧版实验包的适用范围见[历史后端记录](backend-candidates.md)，不要重命名或混用 DLL。
+发布包从隔离工程生成，包含配套的 `LegacyLogin.dll` 和 `backend.json`。请用[多后端校验命令](multi-backend.md#核验下载)检查下载文件。下面的根目录工程与旧打包器只用于回归对照，不生成五后端预发布包。历史版本见[后端记录](backend-candidates.md)。
 
 需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
@@ -20,7 +20,7 @@ xmake build -j 4 MagicStar
 if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
-以上命令在本分支构建 `0.3.3-exp.p120.7`。单入口构建的清单版本为 `0.3.3-dev.single`。要复现正式版，请使用 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2)。打包工具从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，并检查 DLL 配对摘要、架构和导出表。
+以上命令在本分支构建 `1.0.0-pre.1`。单入口构建的清单版本为 `1.0.0-dev.single`。要复现正式版，请使用 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2)。打包工具从 `bin/MagicStar/` 取得插件和清单，从传输目录取得配套 `msrak.dll`，并检查 DLL 配对摘要、架构和导出表。
 
 ### 1.20 回环实验
 
@@ -30,7 +30,7 @@ if ($LASTEXITCODE) { throw "构建失败" }
 
 实验记录和探针命令见[1.20 实验记录](bedrock-1.20.80-lab.md)。NetworkSettings、首批包处理、空登录拒绝和空闲连接回收不能替代正版客户端认证、进世界、移动、重连和完整玩法验收。
 
-### 打包与校验
+### 根目录对照构建的打包与校验
 
 在同一个 PowerShell 会话中使用前面生成的 `$transport` 目录。
 

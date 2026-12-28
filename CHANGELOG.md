@@ -5,6 +5,23 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-pre.1](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0-pre.1) - 2026-12-28
+
+### Project milestone
+
+- Five Windows x64 builds now share one protocol translation core. Select the ZIP for LeviLamina 26.20.7, 26.32.0, 26.40.6, 26.51.9 or 26.60.9. Each build checks its own BDS image and runtime. See the [installation guide](docs/multi-backend.md) for the required local definitions.
+- Replaced the experimental host-specific packet dispatchers with shared rules for 24 client protocols. Each connection owns its window, requests and item mappings. Returning inventory waits for the new session's registry.
+- Added NetherNet discovery for 26.32, 26.40 and 26.51. These targets run one transport at a time. 26.20 has no verified NetherNet listener. The managed RakNet companion remains specific to 26.60.9.
+
+### Verification
+
+- Recorded 120 replay and probe combinations, nine authenticated game-client combinations and five mixed-protocol sessions lasting at least five minutes. The [report](docs/evidence/multi-backend/README.md) distinguishes real clients, synthetic probes, original BDS comparisons and blocked checks.
+- The preview carries the tested DLLs. Packaging changes, missing historical version metadata, the 26.70 executable signature result and the 26.20 tick-time regression are documented in the [milestone record](docs/releases/1.0.0-pre.1.md).
+
+### Fixed
+
+- Restored the fixed-width container fields for 1.21.20 inventory responses. Corrected actor movement flags and player lists for early Windows clients. The same trade sample now matches the original 28-byte response on all five hosts.
+
 - Use grouped aim-assist categories for Bedrock 1.21.50–1.21.73. This fixes a preset decoding disconnect on 1.21.60–1.21.73 and lets 1.21.50–1.21.51 receive compatible replacement presets. Protocol 800 and newer keep their flat layouts.
 - Restore exact mappings for 168 block states on Bedrock 1.21.0–1.21.3, including dirt, coarse dirt, and red sand. Terrain, break particles, and inventory packets use the same block-state mappings. Digging ordinary dirt no longer drops the break particles or disconnects on the resulting inventory transaction.
 - Preserve red sand and coarse dirt when 1.21.0–1.21.3 players mine and collect them. The original client uses the ordinary item ID and a distinct block state for each variant.

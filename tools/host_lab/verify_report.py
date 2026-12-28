@@ -15,6 +15,8 @@ from stock_images import PRIVATE
 from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
                     check_preflight, markdown, registry_publication, route_summary, same_candidate, targets, tick_summary)
 from run_world import Access, Transport, network_settings, verify_signaling
+from check_release_zip import VERSION
+from package_backend import server_manifest
 
 
 def csv_rows(path: Path, header):
@@ -80,6 +82,23 @@ def verify_sessions(host: dict, clients: dict):
                 require_probe(sample["protocol"], sample["case"])
 
 
+def verify_profile(host: dict, target):
+    recorded = host["target"]
+    if recorded == asdict(target):
+        return
+    # A new release must not relabel historical tests. Only the mod version
+    # may differ, and the deployed and preflight hashes must both attest it.
+    version = recorded.get("version")
+    if (not isinstance(version, str) or not VERSION.fullmatch(version)
+            or recorded != dict(asdict(target), version=version)
+            or not host.get("server") or not host.get("preflight")):
+        raise ValueError("target profile changed")
+    digest = hashlib.sha256(server_manifest(version)).hexdigest()
+    if (host["preflight"]["files"]["MagicStar/manifest.json"] != digest
+            or host["server"]["files"][target.install + "/MagicStar/manifest.json"] != digest):
+        raise ValueError("archived manifest does not attest the recorded version")
+
+
 def verify_report(root: Path):
     profiles = targets()
     checks = read_json(root / "checksums.json")
@@ -135,8 +154,9 @@ def verify_report(root: Path):
     for key, target in profiles.items():
         host = read_json(root / f"{key}.json")
         routes = host["routes"]
-        if host["target"] != asdict(target) or set(routes) != set(map(str, CLIENTS)):
-            raise ValueError("target or client matrix changed")
+        verify_profile(host, target)
+        if set(routes) != set(map(str, CLIENTS)):
+            raise ValueError("client matrix changed")
         host["routes"] = {str(client): routes[str(client)] for client in CLIENTS}
         hosts.append(host)
         if host["server"]:

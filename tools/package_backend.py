@@ -31,6 +31,14 @@ DISCOVERY_EXPORTS = {"MSStartDiscoveryV1", "MSUpdateDiscoveryV1", "MSStopDiscove
 PAIR = re.compile(rb"msrak-pair-sha256:[0-9a-f]{64}")
 
 
+def server_manifest(version: str) -> bytes:
+    # Match the Windows LL modpacker output, including CRLF, so archived
+    # manifest hashes still identify the exact build the lab ran.
+    template = (ROOT / "manifest.json").read_text(encoding="utf-8")
+    text = template.replace("${modVersion}", version).replace("${modPlatform}", "server")
+    return text.replace("\n", "\r\n").encode("utf-8")
+
+
 def check_exports(name: str, path: Path) -> set[str]:
     # Parse the PE on disk. Never load a DLL into the packager's process.
     output = subprocess.run(["llvm-readobj", "--coff-exports", str(path)], capture_output=True,
@@ -60,7 +68,8 @@ def check_installation(target: Target, server: Path) -> None:
 
 def receipt(target: Target, files: dict[str, str], stamp: str | None) -> dict:
     return {"format": 1, "profile": asdict(target), "architecture": "windows-x64",
-            "status": "local-candidate", "install_directory": target.install + "/MagicStar",
+            "status": "prerelease" if "-pre." in target.version else "local-candidate",
+            "install_directory": target.install + "/MagicStar",
             "required_local_input": {"config/start-game.definitions": DIGEST},
             "managed_raknet_pair": stamp, "files": files}
 
