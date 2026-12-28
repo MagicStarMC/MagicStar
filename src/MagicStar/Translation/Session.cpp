@@ -8,6 +8,7 @@
 #include "MagicStar/Translation/Movement.h"
 #include "MagicStar/Translation/Actors.h"
 #include "MagicStar/Translation/Effects.h"
+#include "MagicStar/Translation/Display.h"
 #include "MagicStar/Translation/Trade.h"
 #include "MagicStar/Translation/Transaction.h"
 #include "MagicStar/Translation/StackResponse.h"
@@ -40,8 +41,9 @@ Action Session::receive(std::string& bytes) {
     if (frame->id == 8) return packResponse(route, bytes);
     if (frame->id == 156 || !knownRequest(route, frame->id)) return Action::Omit;
     switch (frame->id) {
-    case 9: case 19: case 33: case 36: case 45: case 56: case 77: case 113: case 138: case 312: {
-        auto packet = playerControl(route, *frame, player);
+    case 9: case 19: case 33: case 36: case 45: case 56: case 74: case 77: case 113: case 138: case 312: {
+        auto packet = frame->id == 74 ? bossRequest(route, frame->body, player.unique)
+                                     : playerControl(route, *frame, player.runtime);
         if (packet.action == Action::Replace) bytes.swap(packet.bytes);
         return packet.action;
     }
@@ -71,7 +73,7 @@ Action Session::receive(std::string& bytes) {
         const Exchange incoming{*items, blocks, PacketDirection::ClientToServer};
         const auto protocols = route.direction(incoming.direction);
         auto delivery = frame->id == 30 ? transaction(protocols, *frame, incoming)
-            : inventory(protocols, *frame, incoming, player, window);
+            : inventory(protocols, *frame, incoming, player.runtime, window);
         if (delivery.action == Action::Replace) bytes.swap(delivery.bytes);
         return delivery.action;
     }
@@ -83,7 +85,7 @@ Action Session::receive(std::string& bytes) {
     }
     if (frame->id == 44) {
         if (phase != Phase::Playing) return Action::Malformed;
-        auto swing = animation({route.client, route.host}, *frame, player);
+        auto swing = animation({route.client, route.host}, *frame, player.runtime);
         if (swing.action == Action::Replace) bytes.swap(swing.bytes);
         return swing.action;
     }
@@ -172,7 +174,8 @@ Publication Session::prepare(Frame frame) {
         for (const auto& bytes : earlyInventory) {
             const auto pending = *Frame::primary(bytes);
             auto update = pending.id == 30 ? transaction(versions, pending, exchange)
-                : inventory(versions, pending, exchange, result.player ? result.player : player, initial);
+                : inventory(versions, pending, exchange,
+                            result.player.runtime ? result.player.runtime : player.runtime, initial);
             if (update.action == Action::Pass) append(bytes);
             else if (update.action == Action::Replace) append(std::move(update.bytes));
             else return {{update.action}};
@@ -190,8 +193,15 @@ Publication Session::prepare(Frame frame) {
     if (IsUnavailableEarlyP121Packet(route.client, frame.id) ||
         (route.client < 924 && frame.id >= 337 && frame.id <= 343)) return {{Action::Omit}};
     switch (frame.id) {
-    case 9: case 19: case 28: case 79: case 88: case 161: case 326: case 341:
+    case 9: case 19: case 28: case 38: case 79: case 88: case 138: case 161: case 308: case 326: case 341:
         return {notification(route, frame)};
+    case 67: return {mapUpdate(route, frame.body)};
+    case 74: return {bossNotice(route, frame.body)};
+    case 108: case 112: {
+        Publication result{{Action::Malformed}};
+        result.packet = scoreboard(route, frame, result.before);
+        return result;
+    }
     case 61: {
         Publication change{notification(route, frame)};
         change.window = Window{};
@@ -204,7 +214,7 @@ Publication Session::prepare(Frame frame) {
     case 26: case 36: case 43: case 56: case 72: case 76: case 119:
     case 122: case 198: case 302: case 303: case 337:
         return {bootstrap(route, frame, items.get())};
-    case 44: return {animation({route.host, route.client}, frame, player)};
+    case 44: return {animation({route.host, route.client}, frame, player.runtime)};
     case 316: case 320: {
         if (!items) return {{Action::Malformed}};
         Publication result{{Action::Malformed}};
@@ -251,7 +261,7 @@ Publication Session::prepare(Frame frame) {
         if (frame.id == 30) return {transaction(protocols, frame, outgoing)};
         Publication result{{Action::Pass}};
         auto next = window;
-        result.packet = inventory(protocols, frame, outgoing, player, next);
+        result.packet = inventory(protocols, frame, outgoing, player.runtime, next);
         if (frame.id == 49) result.window = next;
         return result;
     }
@@ -273,7 +283,7 @@ void Session::sent(std::uint32_t id, Publication& publication) {
     std::scoped_lock lock(mutex);
     if (phase == Phase::Failed) return;
     if (id == 143) phase = Phase::Login;
-    if (publication.player) player = publication.player;
+    if (publication.player.runtime) player = publication.player;
     if (publication.window) {
         if (id == 47 || id == 46 || id == 61 || id == 81 || window.id != publication.window->id)
             requests.close(window.id);

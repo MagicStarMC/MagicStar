@@ -55,7 +55,7 @@ bool vanilla(const detail::StartGameSnapshot& data, int host, const Definitions*
 } // namespace
 
 Delivery startGame(Route route, std::string_view body, std::string_view embedded,
-                   const std::shared_ptr<const Definitions>& definitions, std::uint64_t& player) {
+                   const std::shared_ptr<const Definitions>& definitions, AnnouncedPlayer& player) {
     if (!route.known() || body.size() > kStartGameBodyBudget) return {Action::Malformed};
     detail::StartGameCursor c(body);
     detail::StartGameSnapshot data;
@@ -91,7 +91,7 @@ Delivery startGame(Route route, std::string_view body, std::string_view embedded
         detail::WriteStartGameIds(writer, data);
     }
     if (writer.bytes.size() > kStartGameBodyBudget) return {Action::Unsupported};
-    player = data.entity_runtime_id;
+    player = {data.entity_runtime_id, data.entity_unique_id};
     return Delivery::replace(11, writer.bytes);
 }
 } // namespace magicstar::translation

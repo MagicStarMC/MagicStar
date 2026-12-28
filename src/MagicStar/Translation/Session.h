@@ -19,7 +19,7 @@ struct Publication {
     std::optional<Window> window{};
     std::shared_ptr<const Directory> directory{};
     std::shared_ptr<const packet_adapters::LegacyAimCatalog> aim{};
-    std::uint64_t player{};
+    AnnouncedPlayer player{};
     std::vector<std::uint32_t> acknowledged{};
 };
 
@@ -52,7 +52,7 @@ private:
     std::shared_ptr<TranslationCache> cache;
     Window window;
     RequestLedger requests;
-    std::uint64_t player{};
+    AnnouncedPlayer player{};
     std::string deferredWorld;
     std::vector<std::string> actorProperties;
     std::vector<std::string> earlyInventory;

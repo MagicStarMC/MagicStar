@@ -158,6 +158,23 @@ Delivery notification(Route route, Frame frame) {
         if (route.client >= 898) return {Action::Pass};
         if (!ConvertP2225MobEffectToP121(route.client, body, result)) return {Action::Omit};
         break;
+    case 38: {
+        if ((route.host < 2193) == (route.client < 2193)) return {Action::Pass};
+        detail::PacketCursor in(body);
+        in.vars(2);
+        const auto start = in.offset();
+        const auto mask = in.var64();
+        if (!in.finished()) return {Action::Malformed};
+        result.assign(body.substr(0, start));
+        if (route.host < 2193) {
+            if (mask & 1U) return {Action::Omit};
+            binary::appendVarUInt(result, mask >> 1);
+        } else {
+            if (mask > (UINT64_MAX >> 1)) return {Action::Omit};
+            binary::appendVarUInt(result, mask << 1);
+        }
+        break;
+    }
     case 61:
         if (route.client >= 712) return {Action::Pass};
         if (!ConvertP2225ChangeDimensionToP686(body, result)) return {Action::Malformed};
@@ -180,7 +197,15 @@ Delivery notification(Route route, Frame frame) {
         result.assign(body.substr(0, end));
         break;
     }
+    case 138:
+        if (route.client > 712) return {Action::Pass};
+        if (!ConvertP2225EmoteToP712(body, result)) return {Action::Omit};
+        break;
     case 161: return predictionCorrection(route.client, body);
+    case 308:
+        if (route.client >= 786) return {Action::Pass};
+        if (!ConvertP2225SetHudToP776(body, result)) return {Action::Malformed};
+        break;
     case 326: return location(route, body);
     case 341:
         if (route.client < 944) return {Action::Omit};

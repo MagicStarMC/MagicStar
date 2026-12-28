@@ -1,6 +1,7 @@
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 #include "MagicStar/Translation/Actors.h"
 #include "MagicStar/Translation/Controls.h"
+#include "MagicStar/Translation/Display.h"
 #include "MagicStar/Translation/Session.h"
 #include "MagicStar/Translation/StackRequest.h"
 
@@ -224,9 +225,9 @@ void checkWindowAndCatalog() {
 }
 
 void checkInitialization() {
-    std::uint64_t player{};
+    AnnouncedPlayer player{};
     const auto bad = world975(123);
-    require(startGame({975, 712}, bad, {}, {}, player).action == Action::Unsupported && player == 0,
+    require(startGame({975, 712}, bad, {}, {}, player).action == Action::Unsupported && player.runtime == 0,
             "unsupported world cannot bind player");
     require(startGame({975, 2225}, world975().substr(0, 10), {}, {}, player).action == Action::Malformed,
             "truncated start game");
@@ -300,6 +301,67 @@ void checkControls() {
     const auto dimension = "\2"s + std::string(13, 0);
     require(notification({2168, 686}, {61, dimension + hex("0102000000")}).bytes == Frame::encode(61, dimension),
             "pre-712 change dimension lacks loading screen id");
+}
+
+void checkDisplay() {
+    const auto classic = hex("00010e047465737405000000030141");
+    const auto remove = hex("01010e047465737400000000");
+    const auto change = "\3\20changefakeplayer\16\4test\5\0\0\0\1A"s;
+    const auto erase = "\0\6remove\16\1\4test"s;
+    const auto mixed = "\3"s + change + erase + change;
+    std::vector<std::string> before;
+    require(scoreboard({975, 2225}, {108, classic}, before).bytes == Frame::encode(108, "\1"s + change) &&
+            scoreboard({1001, 2168}, {108, remove}, before).bytes == Frame::encode(108, "\1"s + erase),
+            "project classic fake player and score removal");
+    auto split = scoreboard({2168, 712}, {108, mixed}, before);
+    require(before == std::vector{Frame::encode(108, classic), Frame::encode(108, remove)} &&
+            split.bytes == Frame::encode(108, classic), "score changes remain in order");
+    before.clear();
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        require(scoreboard({2193, 975}, {108, std::string_view(mixed).substr(0, i)}, before).action == Action::Malformed
+                && before.empty(), "no partial score batch on truncation");
+    }
+    for (const auto& registration : {hex("00010e54"), hex("01010e")}) {
+        auto modern = scoreboard({975, 2259}, {112, registration}, before);
+        require(modern.action == Action::Replace &&
+                scoreboard({2225, 685}, *Frame::primary(modern.bytes), before).bytes == Frame::encode(112, registration),
+                "score identity must round trip");
+    }
+    require(mapUpdate({975, 2193}, hex("02000000000000")).bytes ==
+            Frame::encode(67, std::string(1, 2) + std::string(14, 0)), "empty map optionals");
+    const auto map = hex("0202000000000000020200000181828408");
+    const auto updated = mapUpdate({975, 2193}, map);
+    require(updated.action == Action::Replace &&
+            mapUpdate({2193, 975}, Frame::primary(updated.bytes)->body).bytes == Frame::encode(67, map),
+            "map texture rectangle and channel order");
+    const auto tracked = hex("0204000000000000010100000002770200");
+    const auto modernMap = mapUpdate({1001, 2225}, tracked);
+    require(modernMap.action == Action::Replace &&
+            mapUpdate({2225, 712}, Frame::primary(modernMap.bytes)->body).bytes == mapUpdate({975, 712}, tracked).bytes,
+            "shared tracked negative map Y");
+    for (std::size_t i = 0; i < tracked.size(); ++i)
+        require(mapUpdate({975, 2225}, std::string_view(tracked).substr(0, i)).action == Action::Malformed,
+                "truncated map cannot publish");
+    const auto title = hex("020501410142");
+    const auto modernTitle = hex("020501410142000000000000");
+    require(bossNotice({975, 712}, title).bytes == Frame::encode(74, hex("02050142")) &&
+            bossNotice({975, 2193}, title).bytes == Frame::encode(74, modernTitle) &&
+            bossNotice({2193, 975}, modernTitle).bytes == Frame::encode(74, title),
+            "filtered title and fixed boss record");
+    const auto request = hex("020154");
+    const auto fixed = hex("0254010000000000000000");
+    const auto implicit = hex("02010000000000000000");
+    require(bossRequest({2193, 712}, request, 42).bytes == Frame::encode(74, implicit) &&
+            bossRequest({975, 2225}, implicit, 42).bytes == Frame::encode(74, request) &&
+            bossRequest({2168, 712}, request, 42).bytes == Frame::encode(74, fixed) &&
+            bossRequest({975, 2168}, fixed, 43).action == Action::Omit &&
+            bossRequest({2193, 712}, request, 43).action == Action::Omit,
+            "boss requests use the server-announced player");
+    require(notification({2193, 712}, {38, hex("02040f")}).bytes == Frame::encode(38, hex("02041e")) &&
+            notification({975, 2225}, {38, hex("02041e")}).bytes == Frame::encode(38, hex("02040f")),
+            "hurt armour mask changes signedness");
+    require(notification({2193, 776}, {308, hex("02021402")}).bytes == Frame::encode(308, hex("02010a01")),
+            "legacy HUD byte elements");
 }
 
 void checkMovementCorrection() {
@@ -387,6 +449,7 @@ void runMultiBackendTests() {
     checkReturningInventory();
     checkWindowAndCatalog();
     checkControls();
+    checkDisplay();
     checkMovementCorrection();
     checkTerrain();
 }

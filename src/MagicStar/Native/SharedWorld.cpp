@@ -118,11 +118,11 @@ bool MagicStar::sendSharedWorld(NetworkIdentifier const& source, Packet const& p
         auto publication = world->prepare({id, stream.mBuffer});
         if (publication.packet.action == Action::Omit) return true;
         if (publication.packet.action != Action::Pass && publication.packet.action != Action::Replace) return reject();
-        if (publication.player) {
+        if (publication.player.runtime) {
             std::scoped_lock lock(mIngressMutex);
             auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
             if (!record || record->sharedWorld != world) return true;
-            if (record->authenticated_player && record->authenticated_player->runtime_id != publication.player)
+            if (record->authenticated_player && record->authenticated_player->runtime_id != publication.player.runtime)
                 publication.packet.action = Action::Unsupported;
         }
         if (publication.packet.action == Action::Unsupported) return reject();
@@ -134,9 +134,9 @@ bool MagicStar::sendSharedWorld(NetworkIdentifier const& source, Packet const& p
         std::scoped_lock lock(mIngressMutex);
         auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);
         if (!record || record->sharedWorld != world) return true;
-        if (publication.player) {
+        if (publication.player.runtime) {
             record->startGameForwarded = true;
-            record->startGameRuntimeId = publication.player;
+            record->startGameRuntimeId = publication.player.runtime;
         }
         if (packet.getId() == MinecraftPacketIds::PlayStatus &&
             static_cast<const PlayStatusPacket&>(packet).mStatus == PlayStatus::PlayerSpawn)

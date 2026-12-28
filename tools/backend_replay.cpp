@@ -169,6 +169,9 @@ int main(int argc, char** argv) try {
                             45, 121, 58, 174, 123, 39, 314, 70, 42, 199, 13, 111, 172, 21, 25, 27, 161}) {
             if (fs::is_regular_file(source / name(id))) send(id);
         }
+        for (unsigned id : {38, 67, 74, 107, 108, 112, 138, 308}) {
+            for (unsigned i = 1; i <= 16 && fs::is_regular_file(source / name(id, i)); ++i) send(id, i);
+        }
         send(49, 5);
         replay.incoming(144, input);
         replay.incoming(30, input);
