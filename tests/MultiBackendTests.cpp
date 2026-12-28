@@ -1,8 +1,10 @@
+#include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/Translation/Actors.h"
 #include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Display.h"
+#include "MagicStar/Translation/ResourcePacks.h"
 #include "MagicStar/Translation/Session.h"
 #include "MagicStar/Translation/StackRequest.h"
 
@@ -96,6 +98,99 @@ void enter712(Session& session) {
     require(session.receive(request) == Action::Malformed, "unpublished table cannot enable inventory");
     session.sent(162, first);
     require(session.prepare({162, registry()}).packet.action == Action::Malformed, "duplicate registry rejected");
+}
+
+void checkPackOrder() {
+    using Send = packet_adapters::P2193ServerSend;
+    using Reply = packet_adapters::P2193ClientAction;
+    const auto done = "\3\31resourcepackstackfinished"s;
+    const auto downloaded = "\2\23downloadingfinished"s;
+    for (bool required : {false, true}) {
+        for (bool challenge : {false, true}) {
+            packet_adapters::P2193ResourceExchange exchange;
+            std::string offer(22, 0);
+            offer.front() = static_cast<char>(required);
+            require(!exchange.acceptServerSend(Send::Info, offer) && exchange.receive(8, done) == Reply::Reject,
+                    "resource completion cannot authorize a login");
+            if (challenge) {
+                require(exchange.acceptServerSend(Send::Challenge, {}) &&
+                        !exchange.acceptServerSend(Send::LoginSuccess, {}) &&
+                        exchange.receive(4, "extra") == Reply::Reject && exchange.receive(4, {}) == Reply::Forward &&
+                        exchange.receive(4, {}) == Reply::Reject, "native challenge is acknowledged only once");
+            }
+            require(exchange.acceptServerSend(Send::LoginSuccess, {}) &&
+                    !exchange.acceptServerSend(Send::LoginSuccess, {}) &&
+                    exchange.receive(129 | 0x400, "\1") == Reply::Reject &&
+                    exchange.receive(129, "\2") == Reply::Reject &&
+                    exchange.receive(129, "\1") == Reply::ForwardWithoutCache &&
+                    exchange.receive(129, "\1") == Reply::Reject, "cache negotiation belongs to the primary client");
+            require(!exchange.acceptServerSend(Send::Info, offer.substr(1)) &&
+                    exchange.acceptServerSend(Send::Info, offer) && exchange.receive(8 | 0x400, done) == Reply::Reject &&
+                    exchange.receive(8, done.substr(1)) == Reply::Reject, "reject incomplete or foreign pack replies");
+            if (required) {
+                require(exchange.receive(8, done) == Reply::Reject &&
+                        exchange.receive(8, downloaded) == Reply::Forward &&
+                        exchange.receive(8, done) == Reply::Reject &&
+                        exchange.acceptServerSend(Send::Stack, std::string(9, 0)),
+                        "required stack waits for the genuine server offer");
+            }
+            require(exchange.receive(8, done) == Reply::Forward && exchange.stackConfirmed() &&
+                    !exchange.resourcesOpen() && exchange.receive(8, done) == Reply::Reject,
+                    "optional empty offer can complete directly, never twice");
+        }
+    }
+}
+
+void checkPackRoutes() {
+    const auto stack = hex("0000012a000000000000");
+    const auto classicStack = hex("000000012a000000000000");
+    const auto info = [](int protocol) {
+        if (protocol <= 712) return std::string(9, 0);
+        if (protocol == 729) return std::string(6, 0);
+        if (protocol == 748) return std::string(5, 0);
+        return std::string(protocol < 818 ? 19 : 20, 0) + "\5"s + "0.0.0" + std::string(protocol <= 1001 ? 2 : 1, 0);
+    };
+    const std::pair<std::string, std::string> replies[] = {
+        {hex("010000"), "\0\6cancel"s},
+        {hex("02020001610162"), "\1\13downloading\2\1a\1b"s},
+        {hex("030000"), "\2\23downloadingfinished"s},
+        {hex("040000"), "\3\31resourcepackstackfinished"s},
+    };
+    const auto check = [&](Route route) {
+        auto session = Session::afterLogin(route, {}, fixtureDigest, {});
+        const auto offer = info(route.host);
+        auto sent = session->prepare({6, offer});
+        require(sent.packet.action == Action::Replace && sent.packet.bytes == Frame::encode(6, info(route.client)),
+                "empty offer must use recipient count, flags and world fields");
+        session->sent(6, sent);
+        auto answer = session->prepare({7, stack});
+        if (route.client < 898)
+            require(answer.packet.bytes == Frame::encode(7, classicStack), "pre-898 behavior stack");
+        else
+            require(answer.packet.action == Action::Pass, "preserve modern resource pack stack");
+        require(session->prepare({6, std::string_view(offer).substr(1)}).packet.action == Action::Malformed &&
+                session->prepare({7, stack + "\0"s}).packet.action == Action::Malformed,
+                "no partial resource publication");
+        for (const auto& [classic, modern] : replies) {
+            const auto input = Frame::encode(8, route.client <= 1001 ? classic : modern);
+            const auto expected = Frame::encode(8, route.host <= 1001 ? classic : modern);
+            auto frame = input;
+            auto action = packResponse(route, frame);
+            require((action == Action::Replace || action == Action::Pass) && frame == expected,
+                    "resource pack response retains status and identifiers");
+            for (std::size_t length = 0; length < input.size(); ++length) {
+                auto truncated = input.substr(0, length);
+                require(packResponse(route, truncated) == Action::Malformed && truncated == input.substr(0, length),
+                        "truncated response cannot be forwarded or partially translated");
+            }
+            auto trailing = input + "\0"s;
+            require(packResponse(route, trailing) == Action::Malformed, "trailing resource pack response");
+        }
+    };
+    for (int host : hosts) {
+        for (int client : packet_adapters::kP121SupportedProtocols) check({host, client});
+        for (int client : clients26) check({host, client});
+    }
 }
 
 void checkBundleTextures() {
@@ -522,6 +617,8 @@ void checkTerrain() {
 
 void runMultiBackendTests() {
     checkInitialization();
+    checkPackRoutes();
+    checkPackOrder();
     checkBundleTextures();
     checkLegacyComponents();
     checkSession();
