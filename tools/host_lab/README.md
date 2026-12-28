@@ -1,6 +1,6 @@
 # 本机协议回归
 
-这组工具只在单独的平坦测试世界中运行合成客户端。使用版本匹配的签名 BDS 与 LeviLamina。普通服务端和玩家存档不能作为测试目录。
+这组工具在单独的平坦世界中分别运行合成探针和正式客户端测试。使用版本匹配的签名 BDS 与 LeviLamina。普通服务端和玩家存档不能作为测试目录。
 
 ## 准备探针
 
@@ -16,7 +16,7 @@ python -B tools/host_lab/build_probe.py 712 ./lab/g712 ./lab/probes/712.exe --ca
 
 ## 隔离服
 
-先用 [构建工具](../build_backend.py) 和 [候选包检查](../package_backend.py) 生成、核对对应 DLL。安装到独立测试目录。配置中的版本组均开启，本次合成客户端使用原生 RakNet。关闭公开可见性，不使用端口转发。BDS 不允许为离线模式开启白名单。只在隔离测试目录使用以下配置，禁止复制到对外服务的安装目录。
+先用 [构建工具](../build_backend.py) 和 [候选包检查](../package_backend.py) 生成、核对对应 DLL。安装到独立测试目录。配置中的版本组均开启，主矩阵使用原生 RakNet。关闭公开可见性，不使用端口转发。BDS 不允许为离线模式开启白名单。只在隔离测试目录使用以下配置，禁止复制到对外服务的安装目录。
 
 ```ini
 server-ip=127.0.0.1
@@ -79,6 +79,22 @@ stop
 
 原始二进制包、世界、服务器日志和 DLL 留在本机。网络记录跳过登录和握手包。对外报告只保留去身份化的观察结果、摘要和样本索引。
 
+## 26.70 的 NetherNet 入口
+
+26.70 正式客户端需要 NetherNet。主矩阵保留 RakNet 探针的实测结果，带托管入口的 2660 应明确拒绝该连接。其他后端即使允许 2259 探针走 RakNet，也不代表正式客户端能加入。仅在目标 BDS 支持绑定本机信令端口时启动下面的隔离世界。另建探针时使用相同的 2259 模块和不同的输出目录。两者的模块、版本适配和候选包摘要须能交叉核对。
+
+在上面的隔离配置中改用 `transport=nethernet`、`max-players=1` 和新的 `level-name`。插件的 `dualTransport.enabled` 设为 `false`。保留回环地址，`server-udp-ports` 的地址和两个端口均须与本机测试地址和端口相符。BDS 以 TCP 接收信令，游戏流量经协商后的 UDP 连接传输。启动器检查该进程的 TCP 监听，拒绝通配地址、非回环地址和意外端口。RakNet 的对端检查只用于 RakNet。
+
+```powershell
+python -B tools/host_lab/build_probe.py 2259 ./lab/g2259 ./lab/nethernet/2259.exe --transport nethernet --cache ./lab/go-cache
+python -B tools/host_lab/run_world.py 2660 ./lab/2660 ./lab/nethernet ./lab/signal-2660 --transport nethernet
+```
+
+依次执行 `signal matrix 2259` 和 `signal world 2259`。同一身份的两组操作之间留出至少 15 秒，等待 BDS 释放上一连接。结束后发送 `stop`。在证据清单的相应目标下配置 `"nethernet": {"run": "signal-2660", "probes": "nethernet", "labels": ["signal"]}`。报告分列两个入口，优先核对已进入世界的 NetherNet 连接。一个入口的进服、背包和区块记录不能与另一入口拼接。
+
+正式客户端另用新世界和输出目录，启用 `online-mode=true` 和 `allow-list=true`，允许名单只留一名测试玩家，`ignoresPlayerLimit` 设为 `false`。启动时同时指定 `--transport nethernet --access online`。使用正式客户端登录，此模式拒绝合成探针。允许名单、日志和截图仅保留在本机。
+
+在隔离世界排查信令超时，可对照测试空 STUN 列表。先备份该实例的 LeviLamina 配置并核对摘要，停服后只修改 `targeted.netherNetPatch.stunServers`。记录对照前后的运行条件，实验结束后核对备份并恢复原文件，验证恢复后的摘要。这只能证明本机回环路径，不能证明跨网可达。
 
 ## 包回放和性能
 
@@ -116,16 +132,18 @@ python -B tools/host_lab/benchmark.py 2660 ./lab/p2225 ./lab/input ./lab/p2225/1
 ```powershell
 python -B tools/host_lab/project.py 2651 ./lab/native/p2193 ./lab/input ./lab/start-game.definitions ./lab/run-2651 ./lab/samples/p2193 ./lab/replay/2193
 python -B tools/host_lab/decode_replay.py ./lab/replay ./lab/probes ./lab/readers.json
-python -B tools/host_lab/audit_candidates.py ./lab build/host-candidates/roster1 ./lab/preflight.json --strict 2651 build/abi-check2651.json --strict 2660 build/abi-check2660.json
+python -B tools/host_lab/audit_candidates.py ./lab build/host-candidates/delta2 ./lab/preflight.json --strict 2651 build/abi-check2651.json --strict 2660 build/abi-check2660.json
 python -B tools/host_lab/stock_images.py ./lab/locations.json ./lab/stock.json
 python -B tools/host_lab/report.py ./lab/evidence.json ./lab/report
 python -B tools/host_lab/verify_report.py ./lab/report
 ```
 
-`locations.json` 用十进制协议号作键，每项包含独立原版 BDS 的 `image`、`log` 和 `samples` 相对路径。样本采用 `011-01.bin` 或 `down-011-01.bin` 命名。对照按同一 ID 内的序号进行，未配对的包和首个不同的字节另列。#11 与 #162 的物品表按名字比较 ID、标记和带类型的 NBT。712 的 #65 和 #148 另外核对交互类型、事件载荷、动态容器字段和槽位，允许本次新分配的实体或栈 ID 不同。
+`locations.json` 用十进制协议号作键，每项包含独立原版 BDS 的 `image`、`log` 和 `samples` 相对路径。样本采用 `011-01.bin` 或 `down-011-01.bin` 命名。对照按同一 ID 内的序号进行，未配对的包和首个不同的字节另列。#11 与 #162 的物品表按名字比较 ID、标记和带类型的 NBT。712 的 #65 和 #148 另外核对交互类型、事件载荷、动态容器字段和槽位，允许本次新分配的实体或栈 ID 不同。975 之前的 #111 逐包检查坐标、角度字段长度和七个保留位。表内 `stock_delta_flags` 与 `output_delta_flags` 分别为两端按小端序读取的十六进制标志值。
 
 旧采样器使用 `layout: zero-based` 的清单，要求同目录有 `counts.json` 且 `receipt` 指定原进程的核对记录。加载时将 `11-0.bin` 归一为 `011-01.bin`，验证进程退出码、镜像摘要和所有序号。若原版仅留下 #52，指定 `layout: recipe-only`，仅比较 `52.bin`，不认定有物品表。上述两种记录仍须验证签名和完整启停日志。导出的 `standalone.csv.gz` 以 `sample` 区分 `replay` 和各次实服采样。#63 和 #12 不保存玩家原始内容。
 
 `audit_candidates.py` 的 `--supporting` 参数可指向独立的输入清单。键 `975_schemas` 和 `1001_schemas` 分别引用 [26.20](https://github.com/Mojang/bedrock-protocol-docs/tree/436df94790d4ed1132a4db2985962c281f63eda3/json) 与 [26.30](https://github.com/Mojang/bedrock-protocol-docs/tree/ba81d713aa983bb6bc26fe662a9934c5de1838a5/json) 对应提交的完整源码 ZIP。键 `1001_bds`、`1001_levilamina`、`1001_runtime` 引用[三个归档](../../docs/legacy-2632-inputs.md)，`2168_metadata` 引用 26.40 发布的 metadata.zip。通过这些检查只补充来源证据，不改变严格预检状态。
 
 `evidence.json` 引用本地样本、读包器、运行目录和已核对的实机截图。归档只含脱敏摘要。最后一条命令可以在没有测试服、原始包或客户端的环境中复查归档摘要、120 个组合、每行次序、逐路由流水摘要和 Markdown 汇总。原始二进制、正式身份、截图和完整日志仍需留在受控的本地环境。
+
+实机记录的 `via` 默认为 `direct`。若服务器列表阶段已失败，填写 `failure: "before-routing"` 并给出截图索引和未发生玩家路由的日志区间。只有这种失败允许空区间。本机转发实验补齐了空公告时，标记 `via: "status-control"`，保存 `status-trial.log` 中的本机端口和补齐次数。此类对照不计入直连、在线验证和成交统计。

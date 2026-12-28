@@ -16,7 +16,7 @@ import subprocess as sp
 import sys
 import time
 
-from build_probe import CLIENTS
+from build_probe import CLIENTS, Transport
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from extract_host_definitions import COMPONENTS, verified_components
@@ -24,9 +24,9 @@ from package_backend import check_installation, verified_definitions, targets, T
 from tick_trial import tick_trial
 
 LIMITER = Path(__file__).with_name("limited_probe.py")
-# Reusing an identity after four seconds still produced disconnect 44 on
-# 26.60. Keep the extra time outside the measured interval.
-IDENTITY_REUSE_DELAY = 8
+# Some repeated synthetic identities received disconnect 44 even after
+# eight seconds on 26.32 and 26.60. Keep the gap outside measured ticks.
+IDENTITY_REUSE_DELAY = 15
 
 
 def digest(path: Path) -> str:
@@ -89,34 +89,63 @@ def properties(server: Path) -> dict[str, str]:
     return settings
 
 
-def checked_port(server: Path, access: Access = Access.PROBES) -> int:
+def network_settings(access: Access, transport: Transport, port: int) -> dict[str, str]:
+    required = {"server-ip": "127.0.0.1", "transport": transport.value, "enable-lan-visibility": "false",
+                "online-mode": "true" if access == Access.ONLINE else "false"}
+    if transport == Transport.NETHERNET:
+        required.update({"max-players": "1", "server-udp-ports": f"127.0.0.1:{port}:{port}",
+                         "allow-list": "true" if access == Access.ONLINE else "false"})
+    return required
+
+
+def checked_port(server: Path, access: Access = Access.PROBES, transport: Transport = Transport.RAKNET) -> int:
     settings = properties(server)
     port = int(settings["server-port"])
-    required = {"server-ip": "127.0.0.1", "server-udp-ports": f"127.0.0.1:{port}:{port}",
-                # BDS rejects allow-list=true without authentication. The probe
-                # world also restricts negotiation by the actual network peer.
-                "online-mode": "true" if access == Access.ONLINE else "false",
-                "allow-list": "false", "enable-lan-visibility": "false",
-                "level-type": "FLAT", "transport": "raknet", "allow-cheats": "true"}
+    required = network_settings(access, transport, port)
+    if transport == Transport.RAKNET:
+        required.update({"allow-list": "false", "server-udp-ports": f"127.0.0.1:{port}:{port}"})
+    required.update({"level-type": "FLAT", "allow-cheats": "true"})
     if (not 1024 < port < 65535 or not re.fullmatch("mslab-[a-z0-9-]{1,48}", settings["level-name"])
             or any(settings.get(key) != value for key, value in required.items())):
         raise ValueError("only an explicitly isolated loopback test world is supported")
     allowed = json.loads((server / "allowlist.json").read_bytes())
     identities = {f"MSV040A{v}" for v in CLIENTS}
-    if not allowed or any(row["name"] not in identities for row in allowed):
+    if transport == Transport.NETHERNET and access == Access.ONLINE:
+        if (len(allowed) != 1 or not re.fullmatch(r"[A-Za-z0-9 _-]{1,32}", allowed[0]["name"])
+                or allowed[0]["name"] in identities or allowed[0].get("ignoresPlayerLimit") is not False):
+            raise ValueError("one retail account required for the online NetherNet world")
+    elif not allowed or any(row["name"] not in identities for row in allowed):
         raise ValueError("unexpected accounts in lab allowlist")
     return port
 
 
+def verify_signaling(endpoints: list[dict], port: int):
+    # BDS accepts NetherNet signaling on TCP. A wildcard socket would expose
+    # this local fixture even if the advertised ICE candidate were loopback.
+    if (not endpoints or any(e["LocalPort"] != port or e["LocalAddress"] not in
+                            ("127.0.0.1", "::ffff:127.0.0.1") for e in endpoints)):
+        raise ValueError("expected a loopback-only NetherNet signaling listener")
+
+
+def ready_marker(protocol: int, transport: Transport) -> str:
+    if transport == Transport.RAKNET:
+        return "MagicStar local lab admission enabled"
+    if protocol == 2225:
+        return "MagicStar enabled: canonical p2225"
+    return f"MagicStar host ready protocol={protocol} mode=shared"
+
+
 class World:
-    def __init__(self, target: Target, server: Path, probes: Path, output: Path, access: Access = Access.PROBES):
+    def __init__(self, target: Target, server: Path, probes: Path, output: Path, access: Access = Access.PROBES,
+                 transport: Transport = Transport.RAKNET):
         self.target = target
         self.access = access
+        self.transport = transport
         self.root = server.resolve(strict=True)
         self.probes = probes.resolve(strict=True)
         self.output = output.resolve()
         self.log = self.output / "server.log"
-        self.port = checked_port(self.root, self.access)
+        self.port = checked_port(self.root, self.access, self.transport)
         self.mod = self.root / target.install / "MagicStar"
         check_installation(target, self.root)
         verified_definitions(self.mod / "config/start-game.definitions")
@@ -144,17 +173,30 @@ class World:
         for name in ("msrak.dll", "config/config.json"):
             if (self.mod / name).exists():
                 files.append(self.mod / name)
+        loader_config = self.mod.parent / "LeviLamina/config/Config.json"
+        if self.transport == Transport.NETHERNET and loader_config.is_file():
+            files.append(loader_config)
         bound = {str(path.relative_to(self.root).as_posix()): digest(path) for path in files}
         settings = properties(self.root)
-        if checked_port(self.root, self.access) != self.port or digest(self.root / "server.properties") != bound["server.properties"]:
+        if (checked_port(self.root, self.access, self.transport) != self.port
+                or digest(self.root / "server.properties") != bound["server.properties"]
+                or digest(self.root / "allowlist.json") != bound["allowlist.json"]):
             raise ValueError("lab configuration changed before launch")
-        network = {k: settings[k] for k in ("online-mode", "transport", "server-ip", "enable-lan-visibility")}
+        network = {k: settings[k] for k in network_settings(self.access, self.transport, self.port)}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MAGICSTAR_")}
+        ready = ready_marker(self.target.protocol, self.transport)
+        if self.transport == Transport.RAKNET:
+            # RakNet may ignore server-ip. Enforce admission on the actual peer.
+            env["MAGICSTAR_LOOPBACK_ONLY"] = "isolated"
+        else:
+            config = json.loads((self.mod / "config/config.json").read_bytes())
+            if config.get("dualTransport", {}).get("enabled") is not False:
+                raise ValueError("the isolated NetherNet world cannot start a second transport")
         require_idle()
         self.output.mkdir(parents=True)
         with self.log.open("xb") as log:
             self.process = sp.Popen([str(program)], cwd=self.root, stdin=sp.PIPE, stdout=log, stderr=sp.STDOUT,
-                                    env={k: v for k, v in os.environ.items() if not k.startswith("MAGICSTAR_")} |
-                                        {"MAGICSTAR_LOOPBACK_ONLY": "isolated"},
+                                    env=env,
                                     creationflags=sp.CREATE_NO_WINDOW)
             try:
                 write_json(self.output / "launch.json", dict(started=now(), pid=self.process.pid,
@@ -165,7 +207,7 @@ class World:
                     status = self.server_log()
                     if "is not allowed" in status and "allowlist without online" in status:
                         raise RuntimeError("unsupported allow-list in the offline test world")
-                    if "Server started" in status and "MagicStar local lab admission enabled" in status:
+                    if "Server started" in status and ready in status:
                         break
                     time.sleep(.25)
                 else:
@@ -187,13 +229,19 @@ class World:
                 print("stopped", self.process.pid, self.process.returncode, flush=True)
 
     def check_listeners(self):
-        command = (f"$ErrorActionPreference='Stop'; Get-NetUDPEndpoint -OwningProcess {self.process.pid} | "
+        query = ("Get-NetTCPConnection -State Listen" if self.transport == Transport.NETHERNET
+                 else "Get-NetUDPEndpoint")
+        command = (f"$ErrorActionPreference='Stop'; {query} -OwningProcess {self.process.pid} | "
                    "Select-Object LocalAddress,LocalPort | ConvertTo-Json -Compress")
         output = sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
                                  creationflags=sp.CREATE_NO_WINDOW)
         endpoints = json.loads(output)
         if not isinstance(endpoints, list):
             endpoints = [endpoints]
+        if self.transport == Transport.NETHERNET:
+            verify_signaling(endpoints, self.port)
+            write_json(self.output / "listeners.json", {"tcp": endpoints})
+            return
         write_json(self.output / "listeners.json", {"udp": endpoints})
         listeners = [e for e in endpoints if e["LocalPort"] in (self.port, self.port + 1, 19132, 19133)]
         if "MagicStar local lab admission enabled" not in self.server_log():
@@ -205,6 +253,8 @@ class World:
     def client(self, folder: Path, protocol: int, mode: str, seconds: int = 0):
         if self.access != Access.PROBES:
             raise ValueError("synthetic probes are disabled for normal online authentication")
+        if self.transport == Transport.NETHERNET and protocol != 2259:
+            raise ValueError("this NetherNet lab uses the 2259 probe only")
         if protocol not in CLIENTS or mode not in {"move", "play", "return", "soak", "world", "pair"}:
             raise ValueError("unknown protocol or scenario")
         executable = self.probes / f"{protocol}.exe"
@@ -455,9 +505,11 @@ def main():
     parser.add_argument("probes", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--access", choices=[mode.value for mode in Access], default=Access.PROBES.value)
+    parser.add_argument("--transport", choices=[t.value for t in Transport], default=Transport.RAKNET.value)
     args = parser.parse_args()
     with lease():
-        world = World(profiles[args.target], args.server, args.probes, args.output, Access(args.access))
+        world = World(profiles[args.target], args.server, args.probes, args.output, Access(args.access),
+                      Transport(args.transport))
         with world.serve():
             world.interact()
 

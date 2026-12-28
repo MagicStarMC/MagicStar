@@ -11,8 +11,9 @@ import re
 
 from evidence import checked, read_json, soak_summary
 from stock_images import PRIVATE
-from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, markdown, route_summary,
-                    same_candidate, targets)
+from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
+                    markdown, route_summary, same_candidate, targets)
+from run_world import Access, Transport, network_settings, verify_signaling
 
 
 def csv_rows(path: Path, header):
@@ -100,9 +101,14 @@ def verify_report(root: Path):
         hosts.append(host)
         for attempt in host["retail_attempts"]:
             run = attempt["run"]
+            check_retail_path(attempt)
             start, end = attempt["server_bytes"]
+            if attempt["protocol"] == 2259:
+                if run["network"] != network_settings(Access.ONLINE, Transport.NETHERNET, run["port"]):
+                    raise ValueError("2259 retail evidence requires authenticated NetherNet")
+                verify_signaling(run["signaling"], run["port"])
             if (attempt["same_binary"] != same_candidate(host, attempt)
-                    or not 0 <= start < end <= run["server_bytes"] or not attempt["screenshots"]
+                    or not 0 <= start <= end <= run["server_bytes"] or not attempt["screenshots"]
                     or (run["access"] == "online" and run["network"]["online-mode"] != "true")):
                 raise ValueError("unverified retail build or session")
         soak = host["endurance"]
@@ -126,8 +132,11 @@ def verify_report(root: Path):
                     or sum(bool(r["output"]) for r in ledger) != reader["bodies"]
                     or (replay["status"] == "passed") != (not core["errors"] and not reader["errors"])):
                 raise ValueError(f"invalid replay ledger {pair}")
+            if case["nethernet"]:
+                check_nethernet(host, case["nethernet"], clients[str(client)])
             summary = route_summary(client, reader["probe"], case["trade_attempts"], case["world_attempts"],
-                                    [r for r in host["retail_attempts"] if r["same_binary"]], host["server"])
+                                    [r for r in host["retail_attempts"] if r["same_binary"]],
+                                    host["server"], case["nethernet"])
             if case["patch"] != VERSIONS[client] or any(case[k] != v for k, v in summary.items()):
                 raise ValueError(f"invalid route summary {pair}")
             stock = case["standalone"]

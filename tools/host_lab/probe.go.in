@@ -15,6 +15,7 @@ import (
     "sync"
     "time"
 
+    PROBE_NET_IMPORT
     "github.com/sandertv/gophertunnel/minecraft"
     "github.com/sandertv/gophertunnel/minecraft/nbt"
     "github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -110,6 +111,7 @@ func main() {
     defer trace.Close()
     fmt.Fprintln(trace,"direction,id,index,bytes,sha256")
     start := time.Now()
+    PROBE_ENDPOINTS
     d:=minecraft.Dialer{
         ErrorLog:probeLogger(os.Stderr),
         // Synthetic per-protocol identifiers stay stable across a reconnect.
@@ -121,7 +123,7 @@ func main() {
             if id==1 || id==3 || id==4 { return }
             direction:="up"
             idx:=id+2048
-            if _,p,_:=net.SplitHostPort(src.String()); p==port { direction="down"; idx=id }
+            PROBE_DIRECTION
             mu.Lock(); defer mu.Unlock()
             count[idx]++
             n:=count[idx]
@@ -139,7 +141,7 @@ func main() {
         },
     }
     ctx,cancel:=context.WithTimeout(context.Background(),25*time.Second);defer cancel()
-    c,e:=d.DialContext(ctx,"raknet",addr)
+    c,e:=PROBE_DIAL
     if e!=nil {fmt.Println("dial_error",e);return}
     defer func() {
         c.WritePacket(&packet.Disconnect{Reason:14,HideDisconnectionScreen:true})

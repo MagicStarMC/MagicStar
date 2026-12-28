@@ -13,15 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
 from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
                       world_observations)
-from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, outcome, reader_index, route_summary,
-                    same_candidate, trade_lines)
-from run_world import Access, checked_port, World
+from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
+                    outcome, reader_index, retail_observation, route_summary, same_candidate, targets, trade_lines)
+from run_world import Access, checked_port, network_settings, verify_signaling, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
 from stock_images import inventory, reference_build, reference_files
 from verify_report import ledger_hash
-from build_probe import CLIENTS, render
+from build_probe import CLIENTS, Transport, render
 
 
 PLAY = """spawn 712 224
@@ -362,6 +362,30 @@ world_done
         summary = route_summary(2259, "same", [failure], [], [], managed)
         self.assertEqual(summary["raknet_probe"], "expected-rejection")
         self.assertEqual(summary["online"], "blocked")
+        net_join = dict(evidence, probe="net", pack_exchange=True)
+        alternate = {"reader": {"files": {"2259.exe": "net"}},
+                     "trade_attempts": [{"status": "passed", "missing_or_failed": [], "observations": {"trade": True},
+                                         "play": net_join, "return": net_join}], "world_attempts": []}
+        summary = route_summary(2259, "same", [failure], [], [], managed, alternate)
+        self.assertEqual(summary["raknet_probe"], "expected-rejection")
+        self.assertEqual(summary["nethernet_probe"], "passed")
+        self.assertEqual(summary["transaction"], "passed")
+        self.assertEqual(summary["interaction"], "not-run")
+        self.assertEqual(summary["online"], "blocked")
+        with self.assertRaisesRegex(ValueError, "witnessed"):
+            route_summary(2259, "same", [failure], [], [], None, alternate)
+        with self.assertRaisesRegex(ValueError, "witnessed"):
+            route_summary(2259, "same", [], [run], [], managed, alternate)
+        old = {"files": {"plugins/MagicStar/MagicStar.dll": "a" * 64}}
+        summary = route_summary(2259, "same", [], [run], [], old, alternate)
+        self.assertEqual(summary["gameplay_transport"], "nethernet")
+        self.assertEqual(summary["interaction"], "not-run")
+        denied_net = dict(alternate, trade_attempts=[dict(failure, play=dict(blocked, probe="net"))])
+        summary = route_summary(2259, "same", [], [run], [], old, denied_net)
+        self.assertEqual(summary["nethernet_probe"], "failed")
+        self.assertEqual(summary["gameplay_transport"], "raknet")
+        self.assertEqual(summary["interaction"], "passed")
+        self.assertEqual(summary["transaction"], "not-run")
         for extra in ({"status_before_settings": 2}, {"settings_request_only": False}):
             other = dict(failure, play={**blocked, **extra})
             self.assertEqual(route_summary(2259, "same", [other], [], [], managed)["raknet_probe"], "failed")
@@ -370,6 +394,47 @@ world_done
             route_summary(712, "same", [], [dict(run, missing_or_failed=["place"])], [])
         with self.assertRaisesRegex(ValueError, "missing gameplay"):
             route_summary(712, "same", [], [dict(run, observations={"place": False})], [])
+
+    def test_retail_route_requires_client_protocol_and_matching_transport(self):
+        run = self.root / "online"
+        run.mkdir()
+        (self.root / "retail-ui").mkdir()
+        (self.root / "retail-ui/verified.png").write_bytes(b"private capture")
+        log = b"protocol=2259 native_protocol=2225\nPlayer connected:\nPlayer Spawned:\nPlayer disconnected:\n"
+        (run / "server.log").write_bytes(log)
+        item = {"run": "online", "candidate": "trial", "access": "online", "build": "1.26.70.3",
+                "revision": "test", "protocol": 2259, "screenshots": ["verified"], "observed": ["spawn"],
+                "server_bytes": [0, len(log)]}
+        receipt = {"access": "online", "server_bytes": len(log), "network": {"transport": "raknet"}}
+        target = targets()["2660"]
+        with patch("report.server_receipt", return_value=receipt):
+            with self.assertRaisesRegex(ValueError, "authenticated NetherNet"):
+                retail_observation(self.root, target, item)
+            receipt["network"]["transport"] = "nethernet"
+            self.assertEqual(retail_observation(self.root, target, item)["status"], "passed")
+            with self.assertRaisesRegex(ValueError, "missing retail routing log"):
+                retail_observation(self.root, target, dict(item, protocol=2225))
+            with self.assertRaisesRegex(ValueError, "unexpected player traffic"):
+                retail_observation(self.root, target, dict(item, failure="before-routing"))
+            receipt["access"] = "probes"
+            with self.assertRaisesRegex(ValueError, "authenticated NetherNet"):
+                retail_observation(self.root, target, item)
+
+    def test_server_list_control_cannot_turn_a_direct_failure_into_a_pass(self):
+        failed = {"protocol": 712, "status": "failed", "run": {"access": "online", "port": 50832},
+                  "server_bytes": [13, 13], "failure": "before-routing", "via": "direct", "control": None}
+        control = dict(failed, status="passed", via="status-control", failure=None, server_bytes=[13, 42],
+                       control={"log": "0" * 64, "port": 50840, "supplemented": 1})
+        check_retail_path(failed)
+        check_retail_path(control)
+        summary = route_summary(712, "probe", [], [], [failed, control])
+        self.assertEqual((summary["retail"], summary["online"], summary["device_reason"]),
+                         ("failed", "failed", "before-routing"))
+        self.assertEqual(route_summary(712, "probe", [], [], [control])["retail"], "blocked")
+        for invalid in (dict(failed, status="passed"), dict(failed, failure=None), dict(control, via="direct"),
+                        dict(control, control=None), dict(control, protocol=2259), dict(control, via="unknown")):
+            with self.assertRaises(ValueError):
+                check_retail_path(invalid)
 
     def test_retail_candidate_needs_deployed_files_and_archive(self):
         files = {"mods/MagicStar/" + key: "a" * 64
@@ -385,6 +450,17 @@ world_done
             self.assertFalse(same_candidate(host, dict(attempt, run=other)))
         self.assertFalse(same_candidate(host, dict(attempt, source="older")))
         self.assertFalse(same_candidate(host, dict(attempt, run=dict(server, archive_sha256="d" * 64))))
+        reader = {"files": {"go.mod": "m", "go.sum": "s", "version.go": "v", "2259.exe": "raknet"}}
+        alternate = {"files": dict(reader["files"], **{"2259.exe": "nethernet"})}
+        run = dict(server, clean_exit=True, access="probes", port=50860,
+                   network=network_settings(Access.PROBES, Transport.NETHERNET, 50860),
+                   signaling=[{"LocalAddress": "127.0.0.1", "LocalPort": 50860}])
+        proof = dict(attempt, run=run, reader=alternate)
+        check_nethernet(host, proof, reader)
+        for wrong in ({"reader": reader}, {"run": dict(run, access="online")}, {"run": dict(run, signaling=[])},
+                      {"reader": {"files": {**alternate["files"], "go.mod": "different"}}}):
+            with self.assertRaises(ValueError):
+                check_nethernet(host, {**proof, **wrong}, reader)
 
     def test_online_reconcile_requires_same_world_build_and_nonoverlapping_log(self):
         trade = {"protocol": 712, "build": "1.21.20.3", "status": "passed", "same_binary": True,
@@ -396,7 +472,8 @@ world_done
                 "retail_attempts": [trade, rejoin]}
         self.assertIn("已核对 | 已核对", trade_lines([host])[-2])
         for extra in ({"run": {"run": "other", "access": "online"}}, {"server_bytes": [19, 30]},
-                      {"same_binary": False}, {"build": "other"}, {"status": "failed"}, {"observed": ["reconnect"]}):
+                      {"same_binary": False}, {"build": "other"}, {"via": "status-control"},
+                      {"status": "failed"}, {"observed": ["reconnect"]}):
             host["retail_attempts"] = [trade, {**rejoin, **extra}]
             self.assertIn("已核对 | 未确认", trade_lines([host])[-2])
 
@@ -445,6 +522,43 @@ level-name=mslab-pinned
             with self.assertRaises(ValueError):
                 checked_port(self.root)
 
+    def test_explicit_nethernet_requires_private_signaling_and_a_single_player(self):
+        path = self.root / "server.properties"
+        props = """server-ip=127.0.0.1
+server-port=50860
+server-udp-ports=127.0.0.1:50860:50860
+enable-lan-visibility=false
+online-mode=false
+allow-list=false
+max-players=1
+allow-cheats=true
+level-type=FLAT
+transport=nethernet
+level-name=mslab-nether
+"""
+        allowed = self.root / "allowlist.json"
+        allowed.write_text(json.dumps([{"name": "MSV040A2259"}]))
+        path.write_text(props)
+        with self.assertRaises(ValueError):
+            checked_port(self.root)
+        self.assertEqual(checked_port(self.root, Access.PROBES, Transport.NETHERNET), 50860)
+        for settings in (props.replace("players=1", "players=2"), props.replace("127.0.0.1", "0.0.0.0"),
+                         props.replace("visibility=false", "visibility=true")):
+            path.write_text(settings)
+            with self.assertRaises(ValueError):
+                checked_port(self.root, Access.PROBES, Transport.NETHERNET)
+        path.write_text(props.replace("online-mode=false", "online-mode=true").replace("allow-list=false", "allow-list=true"))
+        with self.assertRaises(ValueError):
+            checked_port(self.root, Access.ONLINE, Transport.NETHERNET)
+        allowed.write_text(json.dumps([{"name": "TestPlayer", "ignoresPlayerLimit": False}]))
+        self.assertEqual(checked_port(self.root, Access.ONLINE, Transport.NETHERNET), 50860)
+        endpoint = {"LocalPort": 50860, "LocalAddress": "127.0.0.1"}
+        verify_signaling([endpoint], 50860)
+        for endpoints in ([], [dict(endpoint, LocalPort=19132)], [endpoint, dict(endpoint, LocalAddress="::")],
+                          [dict(endpoint, LocalAddress="0.0.0.0")]):
+            with self.assertRaises(ValueError):
+                verify_signaling(endpoints, 50860)
+
     def test_generated_clients_keep_wire_boundaries(self):
         (self.root / "main.go").write_text("")
         self.assertEqual(len(set(CLIENTS)), 24)
@@ -456,6 +570,13 @@ level-name=mslab-pinned
             self.assertEqual("ci.Container.ContainerID" in code, version > 712)
             self.assertEqual("NumberOfCrafts:" in code, version > 686)
             self.assertEqual("range v.ShapedRecipes" in code, version >= 2168)
+            self.assertIn('d.DialContext(ctx,"raknet",addr)', code)
+        alternate = render(2259, self.root, Transport.NETHERNET)
+        self.assertNotIn("PROBE_", alternate)
+        self.assertIn('d.DialContext(ctx,"nethernet","http://"+addr)', alternate)
+        self.assertIn('host != "127.0.0.1"', alternate)
+        with self.assertRaises(ValueError):
+            render(712, self.root, Transport.NETHERNET)
 
 
 if __name__ == "__main__":

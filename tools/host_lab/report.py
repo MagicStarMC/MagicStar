@@ -15,7 +15,7 @@ import statistics
 import subprocess
 import sys
 
-from build_probe import CLIENTS
+from build_probe import CLIENTS, Transport
 from evidence import (MIN_OVERLAP_SECONDS, checked, decode_error, digest, live_case, paired_case, read_json,
                       records, replay_case, soak_case, world_case)
 
@@ -26,6 +26,7 @@ from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
 from stock_compare import COMPARISON_COLUMNS, compare_capture, compare_login, load_stock
 from public_registry import compare_public, public_tables
 from port_cost import footprint
+from run_world import Access, network_settings, ready_marker, verify_signaling
 from tick_trial import memory_peaks, parse_capture
 
 VERSIONS = {
@@ -148,9 +149,9 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
             datetime.fromisoformat(stopped["ended"])):
         raise ValueError(f"mismatched run {run.name}")
     network = started.get("network")
-    if (access == "online" or network is not None) and network != {
-            "online-mode": "true" if access == "online" else "false", "transport": "raknet",
-            "server-ip": "127.0.0.1", "enable-lan-visibility": "false"}:
+    transport = Transport(network["transport"]) if network else Transport.RAKNET
+    if ((access == "online" or network is not None)
+            and network != network_settings(Access(access), transport, started["port"])):
         raise ValueError("inconsistent authentication or transport settings")
     installed = started["files"]
     for key in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll"):
@@ -162,16 +163,20 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
     log = run / "server.log"
     checked(log, stopped["log_sha256"])
     raw = log.read_bytes()
-    if not all(token in raw for token in (b"Server started", b"MagicStar local lab admission enabled")):
+    if not all(token in raw for token in (b"Server started", ready_marker(target.protocol, transport).encode())):
         raise ValueError("missing boot or loopback guard")
-    udp = read_json(run / "listeners.json")["udp"]
-    if not any(e["LocalPort"] == started["port"] and e["LocalAddress"] in ("0.0.0.0", "127.0.0.1") for e in udp):
+    listeners = read_json(run / "listeners.json")
+    if transport == Transport.NETHERNET:
+        verify_signaling(listeners["tcp"], started["port"])
+    elif not any(e["LocalPort"] == started["port"] and e["LocalAddress"] in ("0.0.0.0", "127.0.0.1")
+                 for e in listeners["udp"]):
         raise ValueError("test port was not observed")
     return {"run": name(run.name), "files": installed, "archive": archive.name, "archive_sha256": digest(archive),
             "started": started["started"], "stopped": stopped["ended"], "access": access,
             "clean_exit": stopped["clean"] and stopped["code"] == 0 and b"Quit correctly" in raw,
             "status_code": stopped["code"], "server_log": stopped["log_sha256"], "server_bytes": len(raw),
-            "port": started["port"], "network": network, "listeners_sha256": digest(run / "listeners.json")}
+            "port": started["port"], "network": network, "listeners_sha256": digest(run / "listeners.json"),
+            "signaling": listeners.get("tcp", [])}
 
 
 def retail_observation(lab: Path, target, entry: dict) -> dict:
@@ -181,23 +186,60 @@ def retail_observation(lab: Path, target, entry: dict) -> dict:
     package = ROOT / "build/host-candidates" / name(entry["candidate"]) / f"MagicStar-LL-{target.loader}-windows-x64.zip"
     receipt = server_receipt(run, target, package, entry["access"])
     start, end = entry["server_bytes"]
-    if not 0 <= start < end <= receipt["server_bytes"]:
+    if not 0 <= start <= end <= receipt["server_bytes"]:
         raise ValueError("invalid retail interval")
     section = (run / "server.log").read_bytes()[start:end]
     protocol = entry["protocol"]
+    if protocol == 2259 and (receipt["access"] != "online" or
+                             (receipt["network"] or {}).get("transport") != Transport.NETHERNET.value):
+        raise ValueError("retail 2259 requires authenticated NetherNet")
     markers = re.findall(rb"Player (?:connected|Spawned|disconnected):", section)
     if b"Player Spawned: MSV040A" in section or b"Player connected: MSV040A" in section:
         raise ValueError("ambiguous synthetic login in the retail window")
-    if not re.search(rf"(?:client|protocol)={protocol}\b".encode(), section):
+    failure = entry.get("failure")
+    if failure == "before-routing":
+        if markers or re.search(rb"\b(?:client|protocol)=\d+\b", section):
+            raise ValueError("unexpected player traffic before routing")
+    elif failure is not None or not re.search(rf"\b(?:client|protocol)={protocol}\b".encode(), section):
         raise ValueError("missing retail routing log")
+    via = entry.get("via", "direct")
+    control = None
+    if via == "status-control":
+        log = run / "status-trial.log"
+        lines = log.read_text(encoding="utf-8").splitlines()
+        match = re.fullmatch(r"ready loopback (\d+) to (\d+)", lines[0]) if lines else None
+        if (not match or int(match[2]) != receipt["port"] or not re.fullmatch(r"closed [1-9]\d*", lines[-1])
+                or "empty pong supplemented 1" not in lines):
+            raise ValueError("unverified server list control")
+        control = {"log": digest(log), "port": int(match[1]), "supplemented": int(lines[-1].split()[1])}
     joined = markers == [b"Player connected:", b"Player Spawned:", b"Player disconnected:"]
     shots = {name(k): digest(lab / "retail-ui" / f"{name(k)}.png") for k in entry["screenshots"]}
     if not shots:
         raise ValueError("supply a reviewed screenshot for each retail attempt")
-    return {"status": "passed" if joined else "failed", "protocol": protocol, "build": entry["build"],
-            "source": entry["revision"],
-            "observed": [name(k) for k in entry["observed"]], "server_bytes": [start, end],
-            "section_sha256": hashlib.sha256(section).hexdigest(), "screenshots": shots, "run": receipt}
+    attempt = {"status": "passed" if joined else "failed", "protocol": protocol, "build": entry["build"],
+               "source": entry["revision"], "via": via, "control": control, "failure": failure,
+               "observed": [name(k) for k in entry["observed"]], "server_bytes": [start, end],
+               "section_sha256": hashlib.sha256(section).hexdigest(), "screenshots": shots, "run": receipt}
+    check_retail_path(attempt)
+    return attempt
+
+
+def check_retail_path(attempt: dict):
+    start, end = attempt["server_bytes"]
+    via, control = attempt["via"], attempt["control"]
+    failure = attempt["failure"]
+    if failure == "before-routing":
+        if attempt["status"] != "failed" or via != "direct":
+            raise ValueError("a pre-routing failure cannot prove admission")
+    elif failure is not None or start == end:
+        raise ValueError("missing retail log interval")
+    if via == "status-control":
+        if (not control or attempt["protocol"] == 2259 or not re.fullmatch(r"[0-9a-f]{64}", control["log"])
+                or not 0 < control["port"] <= 65535 or control["port"] == attempt["run"]["port"]
+                or control["supplemented"] < 1):
+            raise ValueError("invalid server list control")
+    elif via != "direct" or control is not None:
+        raise ValueError("unrecognized retail path")
 
 
 def same_candidate(host: dict, attempt: dict) -> bool:
@@ -324,17 +366,16 @@ def attempts(run: Path, client: int, labels: list[str], check) -> list[dict]:
 
 
 def route_record(run: Path | None, version: int, profile, labels: list[str], replay: dict, retail: list[dict],
-                 server: dict | None = None) -> dict:
+                 server: dict | None = None, nethernet: dict | None = None) -> dict:
     trade = attempts(run, version, labels, live_case) if run else []
     world = attempts(run, version, labels, world_case) if run else []
     return {"client": version, "patch": VERSIONS[version],
             "native": version == profile.protocol, "replay": replay,
-            "trade_attempts": trade, "world_attempts": world,
-            **route_summary(version, replay["reader"]["probe"], trade, world, retail, server)}
+            "trade_attempts": trade, "world_attempts": world, "nethernet": nethernet,
+            **route_summary(version, replay["reader"]["probe"], trade, world, retail, server, nethernet)}
 
 
-def route_summary(version: int, probe: str, trade: list[dict], world: list[dict], retail: list[dict],
-                  server: dict | None = None) -> dict:
+def probe_summary(version: int, probe: str, trade: list[dict], world: list[dict], server: dict | None) -> dict:
     for trials in (trade, world):
         for trial in trials:
             if trial["status"] != ("failed" if trial["missing_or_failed"] else "passed"):
@@ -342,8 +383,6 @@ def route_summary(version: int, probe: str, trade: list[dict], world: list[dict]
             if trial["status"] == "passed" and any(
                     not value for value in trial["observations"].values() if isinstance(value, bool)):
                 raise ValueError("missing gameplay observation")
-    retail_runs = [s for s in retail if s["protocol"] == version]
-    online = [s for s in retail_runs if s["run"]["access"] == "online"]
     metrics = world[-1]["observations"] if world else {}
     score, hud = metrics.get("score_messages", 0), metrics.get("hud_messages", 0)
     controls = (("passed" if min(score, hud) >= 2 and metrics.get("clean_decode") else "failed")
@@ -376,14 +415,62 @@ def route_summary(version: int, probe: str, trade: list[dict], world: list[dict]
     # a gameplay operation on another transport would work.
     transaction = outcome(trade) if not trade or any(t["play"]["spawn"] for t in trade) else "blocked"
     interaction = outcome(world) if not world or any(t["world"]["spawn"] for t in world) else "blocked"
-    return {"raknet_probe": connection, "resource_packs": packs, "transaction": transaction,
+    return {"admission": connection, "resource_packs": packs, "transaction": transaction,
             "interaction": interaction, "scoreboard_hud": "blocked" if interaction == "blocked" else controls,
-            "rejected_controls": controls_rejected,
+            "rejected_controls": controls_rejected}
+
+
+def route_summary(version: int, probe: str, trade: list[dict], world: list[dict], retail: list[dict],
+                  server: dict | None = None, nethernet: dict | None = None) -> dict:
+    retail_runs = [s for s in retail if s["protocol"] == version and s.get("via", "direct") == "direct"]
+    online = [s for s in retail_runs if s["run"]["access"] == "online"]
+    gameplay = probe_summary(version, probe, trade, world, server)
+    raknet_status = gameplay.pop("admission")
+    nethernet_status = "not-run"
+    transport = "raknet"
+    if nethernet:
+        if (version != 2259 or not server or
+                raknet_status != ("expected-rejection" if "mods/MagicStar/msrak.dll" in server["files"] else "passed")):
+            raise ValueError("NetherNet supplement requires a witnessed primary route")
+        # Prefer the retail transport when it admitted the probe. If signaling
+        # failed, the other socket can prove only its own gameplay.
+        alternate = probe_summary(version, nethernet["reader"]["files"]["2259.exe"],
+                                  nethernet["trade_attempts"], nethernet["world_attempts"], None)
+        nethernet_status = alternate.pop("admission")
+        if nethernet_status == "passed" or raknet_status != "passed":
+            transport, gameplay = "nethernet", alternate
+    return {"raknet_probe": raknet_status, "nethernet_probe": nethernet_status,
+            "gameplay_transport": transport, **gameplay,
             "retail_entry": "NetherNet" if version == 2259 else "RakNet",
             "retail": outcome(retail_runs) if retail_runs else "blocked",
             "online": outcome(online) if online else "blocked",
-            "device_reason": None if retail_runs else ("nethernet-client-unverified" if version == 2259
-                                                         else "no-matching-retail-observation")}
+            "device_reason": retail_runs[-1].get("failure") if retail_runs else (
+                "nethernet-client-unverified" if version == 2259 else "no-matching-retail-observation")}
+
+
+def check_nethernet(host: dict, sample: dict, reader: dict):
+    run = sample["run"]
+    if (not same_candidate(host, sample) or not run["clean_exit"] or run["access"] != "probes"
+            or run["network"] != network_settings(Access.PROBES, Transport.NETHERNET, run["port"])):
+        raise ValueError("NetherNet deployment mismatch")
+    verify_signaling(run["signaling"], run["port"])
+    files = sample["reader"]["files"]
+    if (any(files[key] != reader["files"][key] for key in ("go.mod", "go.sum", "version.go"))
+            or files["2259.exe"] == reader["files"]["2259.exe"]):
+        raise ValueError("NetherNet probe provenance mismatch")
+
+
+def nethernet_trial(lab: Path, target, archive: Path, host: dict, spec: dict, reader: dict) -> dict:
+    run = lab / name(spec["run"])
+    probe = lab / name(spec["probes"]) / "2259.exe"
+    sample = {"run": server_receipt(run, target, archive, "probes"), "source": host["source"],
+              "reader": reader_build(probe),
+              "trade_attempts": attempts(run, 2259, spec["labels"], live_case),
+              "world_attempts": attempts(run, 2259, spec["labels"], world_case)}
+    check_nethernet(host, sample, reader)
+    if 'd.DialContext(ctx, "nethernet", ' not in probe.with_suffix(".go").read_text(encoding="utf-8"):
+        raise ValueError("missing NetherNet dialer")
+    return sample
 
 
 def previous_trial(lab: Path, target, spec: dict) -> dict:
@@ -432,6 +519,8 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
             candidate = ROOT / "build/host-candidates" / name(spec["candidate"])
             archive = candidate / f"MagicStar-LL-{target.loader}-windows-x64.zip"
             host["server"] = server_receipt(run, target, archive, "probes")
+            if (host["server"]["network"] or {}).get("transport", "raknet") != "raknet":
+                raise ValueError("the primary probe matrix must use RakNet")
             if host["server"]["files"].get(f"{target.install}/MagicStar/config/{COMPONENTS}") != COMPONENT_DIGEST:
                 raise ValueError("missing or changed early item definitions")
             host["native_samples"] = source_inventory(lab, config, spec, target, run)
@@ -472,10 +561,15 @@ def collect(lab: Path, config: dict, dest, differences) -> list[dict]:
             host["retail_attempts"].append(observed)
         host["roster_observations"] = [roster_observation(lab, target, s, host["retail_attempts"])
                                        for s in spec.get("roster_observations", [])]
+        alternate = None
+        if run and spec.get("nethernet"):
+            alternate = nethernet_trial(lab, target, archive, host, spec["nethernet"],
+                                        reader_build(lab / name(config["probes"]) / "2259.exe"))
         for version in CLIENTS:
             replay = replay_proof(lab, config, readers[target.protocol, version], dest)
             route = route_record(run, version, target, spec["labels"], replay,
-                                 [r for r in host["retail_attempts"] if r["same_binary"]], host["server"])
+                                 [r for r in host["retail_attempts"] if r["same_binary"]], host["server"],
+                                 alternate if version == 2259 else None)
             directory = lab / config["replay"] / str(target.protocol) / str(version)
             route["standalone"] = compare_capture(stock.get(version), directory, target.protocol, version, differences)
             if run and version in stock:
@@ -561,7 +655,7 @@ def trade_lines(hosts: list[dict]) -> list[str]:
         for attempt in host["retail_attempts"]:
             run = attempt["run"]
             if (attempt["protocol"] != 712 or not attempt["same_binary"] or run["access"] != "online"
-                    or attempt["status"] != "passed"):
+                    or attempt["status"] != "passed" or attempt.get("via", "direct") != "direct"):
                 continue
             events = set(attempt["observed"])
             key = run["run"], attempt["build"]
@@ -628,9 +722,12 @@ def markdown(hosts: list[dict], total: int) -> str:
         "交易栏要求皮革移出并放回、未付费交易被拒、成交扣款、窗口重开、次数增加、金粒合成及重连核账。"
         "方块栏要求控制台两次验证、下界和主世界的非空地形。附加显示栏同时要求计分板和 HUD 的更新与复原。",
         "- 每份 JSON 的 routes 以客户端协议为键，保留重试、未满足条件、包序列摘要、探针及对应日志字节区间。"
-        "实机证据与探针分开，旧 DLL 的实机记录不计入当前候选。对照客户端补丁采用探针协议库声明。",
+        "实机栏和交易核账只统计同版候选的直连。before-routing 表示客户端未到达协议协商，日志区间可能为空。"
+        "status-control 表示本机只补全了空的服务器列表响应，作为诊断对照单列。对照客户端补丁采用探针协议库声明。",
         "- 2259 正式客户端需要 NetherNet。回环 RakNet 探针成功不能证明正式入口可达。"
         "带托管入口的 2660 收到 2259 的 RakNet #193 后只回复 #2 状态 1，记为按预期拒绝，不计入进服或玩法通过。"
+        "NetherNet 探针成功进服时，优先使用该次的玩法数据。信令失败时，保留其他入口的独立证据。"
+        "每格的 gameplay_transport 标示实际采样路径。"
         "在线栏只承认可核对的在线验证实机记录。候选包尚未达到公开发布门槛。",
         "",
     ]
@@ -707,8 +804,8 @@ def markdown(hosts: list[dict], total: int) -> str:
                       if observation["status"] == "passed" else
                       f"解码未通过，读取器拒绝的列表长度为 {observation['rejected_bytes']}")
             lines.extend([f"1.21.20 Windows 客户端与原生协议探针同服，{observation['run']} 的 #63 {detail}。", ""])
-        lines += ["| 客户端 | 协议 | 路径 | 回放 | 原版物品表 | RakNet 探针 | 资源包 | 交易重连 | 方块维度 | 附加显示 | 实机 | 在线 |",
-                  "| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        lines += ["| 客户端 | 协议 | 路径 | 回放 | 原版物品表 | RakNet 探针 | NetherNet 探针 | 资源包 | 交易重连 | 方块维度 | 附加显示 | 实机 | 在线 |",
+                  "| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for row in h["routes"].values():
             ref = row["standalone"]
             comparison = {True: "一致", False: "有差异", None: "受阻"}[ref.get("item_match")]
@@ -718,7 +815,8 @@ def markdown(hosts: list[dict], total: int) -> str:
             values = [row["patch"], str(row["client"]), "原生" if row["native"] else "跨版",
                       RESULT[row["replay"]["status"]], comparison]
             values.extend(RESULT[row[key]] for key in
-                          ("raknet_probe", "resource_packs", "transaction", "interaction", "scoreboard_hud", "retail", "online"))
+                          ("raknet_probe", "nethernet_probe", "resource_packs", "transaction",
+                           "interaction", "scoreboard_hud", "retail", "online"))
             lines.append("| " + " | ".join(values) + " |")
         lines.append("")
     return "\n".join(lines)

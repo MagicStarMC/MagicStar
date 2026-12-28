@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from enum import Enum
 from hashlib import sha256
 import json
 import os
@@ -14,10 +15,36 @@ CLIENTS = (685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859,
            924, 944, 975, 1001, 2168, 2193, 2225, 2259)
 
 
-def render(version: int, module: Path) -> str:
+class Transport(Enum):
+    RAKNET = "raknet"
+    NETHERNET = "nethernet"
+
+
+def render(version: int, module: Path, transport: Transport = Transport.RAKNET) -> str:
     if version not in CLIENTS:
         raise ValueError("unknown protocol")
     source = TEMPLATE.read_text(encoding="utf-8")
+    if transport == Transport.NETHERNET:
+        if version != 2259:
+            raise ValueError("NetherNet probe requires the reviewed 2259 module")
+        source = source.replace("PROBE_NET_IMPORT", '"github.com/df-mc/go-nethernet"')
+        source = source.replace("PROBE_ENDPOINTS", 'var localPeer,serverPeer string')
+        # go-nethernet accepts a bare HTTP origin, even "/" is a path.
+        source = source.replace("PROBE_DIAL", 'd.DialContext(ctx,"nethernet","http://"+addr)')
+        # NetherNet addresses contain ICE candidates, not host:port strings.
+        # Learn the direction from the client's first request, without retaining IDs.
+        source = source.replace("PROBE_DIRECTION", """from,to:=src.(*nethernet.Addr).NetworkID,dst.(*nethernet.Addr).NetworkID
+            if localPeer=="" {
+                if id!=193 || from=="" || to=="" || from==to {panic("unidentified NetherNet peers")}
+                localPeer,serverPeer=from,to
+            }
+            if from==serverPeer && to==localPeer {direction="down";idx=id
+            } else if from!=localPeer || to!=serverPeer {panic("NetherNet peer changed")}""")
+    else:
+        source = source.replace("    PROBE_NET_IMPORT\n", "").replace("    PROBE_ENDPOINTS\n", "")
+        source = source.replace("PROBE_DIAL", 'd.DialContext(ctx,"raknet",addr)')
+        source = source.replace("PROBE_DIRECTION",
+                                'if _,p,_:=net.SplitHostPort(src.String()); p==port { direction="down"; idx=id }')
     envelope = ""
     # The local 1.21 modules use the modern transport envelope for synthetic
     # offline identities. No online identity, signed chain or game account.
@@ -79,12 +106,13 @@ def event_reader(source: str) -> str:
         writer, writer + "\n\tr.Varint64(&e.InteractedEntityID)")
 
 
-def build(module: Path, version: int, output: Path, cache: Path | None = None) -> None:
+def build(module: Path, version: int, output: Path, cache: Path | None = None,
+          transport: Transport = Transport.RAKNET) -> None:
     module = module.resolve(strict=True)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     prepared = output.with_suffix(".go")
-    formatted = subprocess.run(["gofmt"], input=render(version, module), text=True, capture_output=True)
+    formatted = subprocess.run(["gofmt"], input=render(version, module, transport), text=True, capture_output=True)
     if formatted.returncode:
         raise ValueError(formatted.stderr)
     prepared.write_text(formatted.stdout, encoding="utf-8", newline="\n")
@@ -119,5 +147,6 @@ if __name__ == "__main__":
     parser.add_argument("module", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--transport", choices=[t.value for t in Transport], default=Transport.RAKNET.value)
     args = parser.parse_args()
-    build(args.module, args.version, args.output, args.cache)
+    build(args.module, args.version, args.output, args.cache, Transport(args.transport))
