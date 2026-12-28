@@ -45,6 +45,8 @@ diagnostics-capture-max-files=1000
 
 每次启动前检查运行中的 BDS，测试工具之间共用一把临时互斥锁。重复使用同一测试目录和可执行文件路径，每次换一个输出目录。一个进程可接收多条测试命令，退出时发送 `stop` 并等候日志和退出码。
 
+如 26.32 启动日志显示补充 RakNet 状态，测试工具会向同一回环端口发出一次 Unconnected Ping。开始游戏前必须收到匹配的时间戳、离线标识、GUID、协议和端口。公告由 33 字节包头、两字节大端 UTF-8 长度及正文组成。正文可带加载器追加的 `LeviLamina;`。本机留存 `announcement.bin`，公开报告只记录长度与摘要等验证字段。
+
 探针以平地出生点为准。先完成自动化场景，再操作正式客户端。若出生点下方曾被挖空，首包的临时高度不能用于估算到村民的距离。保留这轮失败记录，把 `level-name` 换成未使用的测试世界再运行。
 
 ```powershell
@@ -93,6 +95,8 @@ python -B tools/host_lab/run_world.py 2660 ./lab/2660 ./lab/nethernet ./lab/sign
 ```
 
 依次执行 `signal matrix 2259` 和 `signal world 2259`。同一身份的两组操作之间留出至少 15 秒，等待 BDS 释放上一连接。结束后发送 `stop`。在证据清单的相应目标下配置 `"nethernet": {"run": "signal-2660", "probes": "nethernet", "labels": ["signal"]}`。报告分列两个入口，优先核对已进入世界的 NetherNet 连接。一个入口的进服、背包和区块记录不能与另一入口拼接。
+
+如果测试服已报告启动和插件就绪，但同一 PID 上完全没有 TCP 监听，保留启动、退出、服务端日志和 `<运行名>-session.log`。报告清单可以用 `"nethernet": {"run": "webrtc14-2620", "reason": "no-signaling-listener"}` 记录这一阻断。只接受开启在线认证的隔离服、匹配该进程的监听查询无结果、没有玩家连接、正常退出且部署与主矩阵一致的证据。通用命令失败、超时和无文件均不能单独证明无监听。
 
 正式客户端另用新世界和输出目录，启用 `online-mode=true` 和 `allow-list=true`，允许名单只留一名测试玩家，`ignoresPlayerLimit` 设为 `false`。启动时同时指定 `--transport nethernet --access online`。使用正式客户端登录，此模式拒绝合成探针。允许名单、日志和截图仅保留在本机。
 

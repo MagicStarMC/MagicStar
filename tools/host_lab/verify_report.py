@@ -40,6 +40,18 @@ def ledger_hash(rows: list[dict]) -> str:
     return hashlib.sha256(encoded.getvalue().encode()).hexdigest()
 
 
+def verify_announcement(run: dict, protocol: int):
+    sample = run.get("announcement")
+    if not run.get("raknet_status_added") and sample is None:
+        return
+    if (not sample or not run["raknet_status_added"] or protocol != 1001
+            or run["network"]["transport"] != "raknet" or sample["protocol"] != protocol
+            or sample["port"] != run["port"] or not 0 < sample["text_bytes"] <= 398
+            or sample["bytes"] != 35 + sample["text_bytes"]
+            or not re.fullmatch(r"[a-f0-9]{64}", sample["sha256"])):
+        raise ValueError("invalid supplemental RakNet announcement")
+
+
 def verify_report(root: Path):
     profiles = targets()
     checks = read_json(root / "checksums.json")
@@ -99,9 +111,13 @@ def verify_report(root: Path):
             raise ValueError("target or client matrix changed")
         host["routes"] = {str(client): routes[str(client)] for client in CLIENTS}
         hosts.append(host)
+        if host["server"]:
+            verify_announcement(host["server"], target.protocol)
         for attempt in host["retail_attempts"]:
             run = attempt["run"]
             check_retail_path(attempt)
+            if attempt["same_binary"]:
+                verify_announcement(run, target.protocol)
             start, end = attempt["server_bytes"]
             if attempt["protocol"] == 2259:
                 if run["network"] != network_settings(Access.ONLINE, Transport.NETHERNET, run["port"]):

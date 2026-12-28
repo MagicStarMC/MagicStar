@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess as sp
 import sys
 import time
@@ -134,6 +135,37 @@ def verify_signaling(endpoints: list[dict], port: int, join_port: int = 0):
     if ({e["LocalPort"] for e in endpoints} != expected or
             any(e["LocalAddress"] not in ("127.0.0.1", "::ffff:127.0.0.1") for e in endpoints)):
         raise ValueError("expected a loopback-only NetherNet signaling listener")
+
+
+OFFLINE_MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")
+
+
+def pong_receipt(packet: bytes, protocol: int, port: int) -> dict:
+    if (not 35 < len(packet) <= 433 or packet[0] != 28 or packet[17:33] != OFFLINE_MAGIC
+            or int.from_bytes(packet[33:35], "big") != len(packet) - 35):
+        raise ValueError("invalid RakNet server list frame")
+    fields = packet[35:].decode("utf-8").split(";")
+    # The 26.32 loader can append its brand and update the length itself.
+    if (fields[12:] not in ([""], ["LeviLamina", ""]) or fields[0] != "MCPE"
+            or not fields[1] or fields[2] != str(protocol)
+            or not fields[3] or fields[4] != "0" or int(fields[5]) < 1
+            or fields[6] != str(int.from_bytes(packet[9:17], "big")) or not fields[7]
+            or fields[10] != str(port) or fields[11] != str(port + 1)):
+        raise ValueError("wrong server list advertisement")
+    return {"bytes": len(packet), "text_bytes": len(packet) - 35, "protocol": protocol, "port": port,
+            "sha256": hashlib.sha256(packet).hexdigest()}
+
+
+def read_announcement(port: int) -> bytes:
+    stamp = time.monotonic_ns().to_bytes(8, "big")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.settimeout(2)
+        peer.connect(("127.0.0.1", port))
+        peer.send(b"\x01" + stamp + OFFLINE_MAGIC + os.urandom(8))
+        packet = peer.recv(1024)
+    if packet[1:9] != stamp:
+        raise ValueError("unexpected RakNet ping response")
+    return packet
 
 
 def ready_marker(protocol: int, transport: Transport) -> str:
@@ -265,6 +297,11 @@ class World:
         if (not any(e["LocalAddress"] in ("127.0.0.1", "0.0.0.0") and e["LocalPort"] == self.port for e in listeners)
                 or any(e["LocalAddress"] not in ("127.0.0.1", "::1", "::", "0.0.0.0") for e in listeners)):
             raise RuntimeError("unexpected BDS gameplay listener, stopping")
+        if "MagicStar supplying missing native RakNet status" in self.server_log():
+            packet = read_announcement(self.port)
+            with (self.output / "announcement.bin").open("xb") as out:
+                out.write(packet)
+            pong_receipt(packet, self.target.protocol, self.port)
 
     def client(self, folder: Path, protocol: int, mode: str, seconds: int = 0):
         if self.access != Access.PROBES:

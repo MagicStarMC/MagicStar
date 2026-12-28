@@ -15,12 +15,12 @@ from evidence import (gameplay, leather_response_712, live_case, pack_exchange, 
                       world_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
                     outcome, reader_index, retail_observation, route_summary, same_candidate, targets, trade_lines)
-from run_world import Access, checked_port, network_settings, verify_signaling, World
+from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
 from stock_images import inventory, reference_build, reference_files
-from verify_report import ledger_hash
+from verify_report import ledger_hash, verify_announcement
 from build_probe import CLIENTS, Transport, render
 
 
@@ -380,6 +380,14 @@ world_done
         summary = route_summary(2259, "same", [], [run], [], old, alternate)
         self.assertEqual(summary["gameplay_transport"], "nethernet")
         self.assertEqual(summary["interaction"], "not-run")
+        unavailable = {"reason": "no-signaling-listener"}
+        summary = route_summary(2259, "same", [], [run], [], old, unavailable)
+        self.assertEqual(summary["nethernet_probe"], "blocked")
+        self.assertEqual(summary["gameplay_transport"], "raknet")
+        self.assertEqual(summary["device_reason"], "no-signaling-listener")
+        self.assertEqual(summary["online"], "blocked")
+        with self.assertRaisesRegex(ValueError, "incompatible blocked"):
+            route_summary(712, "same", [], [run], [], old, unavailable)
         denied_net = dict(alternate, trade_attempts=[dict(failure, play=dict(blocked, probe="net"))])
         summary = route_summary(2259, "same", [], [run], [], old, denied_net)
         self.assertEqual(summary["nethernet_probe"], "failed")
@@ -476,6 +484,14 @@ world_done
                    signaling=[{"LocalAddress": "127.0.0.1", "LocalPort": 50860}])
         proof = dict(attempt, run=run, reader=alternate)
         check_nethernet(host, proof, reader)
+        online = dict(server, clean_exit=True, access="online", port=50860,
+                      network=network_settings(Access.ONLINE, Transport.NETHERNET, 50860))
+        missing = dict(attempt, reason="no-signaling-listener", run=online, query_log="d" * 64)
+        check_nethernet(host, missing, reader)
+        for extra in ({"query_log": "short"}, {"reader": reader}, {"run": run}, {"trade_attempts": []},
+                      {"run": dict(online, clean_exit=False)}, {"source": "wrong"}):
+            with self.assertRaises(ValueError):
+                check_nethernet(host, {**missing, **extra}, reader)
         for wrong in ({"reader": reader}, {"run": dict(run, access="online")}, {"run": dict(run, signaling=[])},
                       {"reader": {"files": {**alternate["files"], "go.mod": "different"}}}):
             with self.assertRaises(ValueError):
@@ -550,6 +566,28 @@ level-name=mslab-pinned
             path.write_text(settings)
             with self.assertRaises(ValueError):
                 checked_port(self.root)
+
+    def test_supplemental_raknet_text_needs_network_byte_count_and_matching_server(self):
+        header = b"\x1c" + bytes(8) + (1234).to_bytes(8, "big") + OFFLINE_MAGIC
+        text = "MCPE;测试;1001;1.26.32;0;6;1234;flat;Survival;1;50832;50833;".encode()
+        packet = header + len(text).to_bytes(2, "big") + text
+        self.assertEqual(pong_receipt(packet, 1001, 50832)["text_bytes"], len(text))
+        branded = text + b"LeviLamina;"
+        branded_packet = header + len(branded).to_bytes(2, "big") + branded
+        sample = pong_receipt(branded_packet, 1001, 50832)
+        self.assertEqual(sample["text_bytes"], len(branded))
+        run = dict(announcement=sample, raknet_status_added=True, port=50832, network={"transport": "raknet"})
+        verify_announcement(run, 1001)
+        for change in ({"port": 19132}, {"announcement": None}, {"raknet_status_added": False},
+                       {"announcement": dict(sample, text_bytes=1)}, {"network": {"transport": "nethernet"}}):
+            with self.assertRaisesRegex(ValueError, "announcement"):
+                verify_announcement({**run, **change}, 1001)
+        for invalid in (header, header + text, header + len(text).to_bytes(2, "little") + text,
+                        branded_packet.replace(b"LeviLamina", b"extra-data"), packet.replace(b"50833", b"50834"),
+                        packet.replace(b"1234", b"1235"), packet.replace(b"50832", b"50840"),
+                        packet.replace(b"1001", b"2168"), packet[:-1], packet + b"x"):
+            with self.assertRaises(ValueError):
+                pong_receipt(invalid, 1001, 50832)
 
     def test_explicit_nethernet_requires_private_signaling_and_a_single_player(self):
         path = self.root / "server.properties"

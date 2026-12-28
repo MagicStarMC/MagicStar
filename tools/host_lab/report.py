@@ -26,7 +26,7 @@ from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
 from stock_compare import COMPARISON_COLUMNS, compare_capture, compare_login, load_stock
 from public_registry import compare_public, public_tables
 from port_cost import footprint
-from run_world import Access, network_settings, ready_marker, verify_signaling
+from run_world import Access, network_settings, pong_receipt, ready_marker, verify_signaling
 from tick_trial import memory_peaks, parse_capture
 
 VERSIONS = {
@@ -141,7 +141,7 @@ def source_inventory(lab: Path, config: dict, spec: dict, target, run: Path) -> 
     return {"run": native.name, "log": digest(log), "plugin": plugin, "sources": files}
 
 
-def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
+def verified_launch(run: Path, target, archive: Path, access: str) -> tuple[dict, dict, bytes, Transport]:
     package = verify(target, archive)
     started, stopped = read_json(run / "launch.json"), read_json(run / "exit.json")
     if (started["target"] != target.name or started["host"] != target.protocol
@@ -165,6 +165,16 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
     raw = log.read_bytes()
     if not all(token in raw for token in (b"Server started", ready_marker(target.protocol, transport).encode())):
         raise ValueError("missing boot or loopback guard")
+    receipt = {"run": name(run.name), "files": installed, "archive": archive.name, "archive_sha256": digest(archive),
+               "started": started["started"], "stopped": stopped["ended"], "access": access,
+               "clean_exit": stopped["clean"] and stopped["code"] == 0 and b"Quit correctly" in raw,
+               "status_code": stopped["code"], "server_log": stopped["log_sha256"], "server_bytes": len(raw),
+               "port": started["port"], "network": network}
+    return receipt, started, raw, transport
+
+
+def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
+    receipt, started, raw, transport = verified_launch(run, target, archive, access)
     listeners = read_json(run / "listeners.json")
     join_port = started.get("join_port", 0)
     if join_port and (transport != Transport.NETHERNET or target.protocol not in (1001, 2168, 2193)
@@ -175,13 +185,15 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
     elif not any(e["LocalPort"] == started["port"] and e["LocalAddress"] in ("0.0.0.0", "127.0.0.1")
                  for e in listeners["udp"]):
         raise ValueError("test port was not observed")
-    return {"run": name(run.name), "files": installed, "archive": archive.name, "archive_sha256": digest(archive),
-            "started": started["started"], "stopped": stopped["ended"], "access": access,
-            "clean_exit": stopped["clean"] and stopped["code"] == 0 and b"Quit correctly" in raw,
-            "status_code": stopped["code"], "server_log": stopped["log_sha256"], "server_bytes": len(raw),
-            "port": started["port"], "network": network, "listeners_sha256": digest(run / "listeners.json"),
+    announcement = None
+    if (run / "announcement.bin").is_file():
+        if transport != Transport.RAKNET or b"MagicStar supplying missing native RakNet status" not in raw:
+            raise ValueError("unexpected supplemental announcement")
+        announcement = pong_receipt((run / "announcement.bin").read_bytes(), target.protocol, started["port"])
+    return {**receipt, "listeners_sha256": digest(run / "listeners.json"),
             "signaling": listeners.get("tcp", []), "join_port": join_port,
-            "raknet_status_added": b"MagicStar supplying missing native RakNet status" in raw}
+            "raknet_status_added": b"MagicStar supplying missing native RakNet status" in raw,
+            "announcement": announcement}
 
 
 def retail_observation(lab: Path, target, entry: dict) -> dict:
@@ -449,7 +461,11 @@ def route_summary(version: int, probe: str, trade: list[dict], world: list[dict]
     raknet_status = gameplay.pop("admission")
     nethernet_status = "not-run"
     transport = "raknet"
-    if nethernet:
+    if nethernet and nethernet.get("reason") == "no-signaling-listener":
+        if version != 2259 or retail_runs:
+            raise ValueError("incompatible blocked NetherNet route")
+        nethernet_status = "blocked"
+    elif nethernet:
         if (version != 2259 or not server or
                 raknet_status != ("expected-rejection" if "mods/MagicStar/msrak.dll" in server["files"] else "passed")):
             raise ValueError("NetherNet supplement requires a witnessed primary route")
@@ -466,11 +482,19 @@ def route_summary(version: int, probe: str, trade: list[dict], world: list[dict]
             "retail": outcome(retail_runs) if retail_runs else "blocked",
             "online": outcome(online) if online else "blocked",
             "device_reason": retail_runs[-1].get("failure") if retail_runs else (
+                "no-signaling-listener" if nethernet_status == "blocked" else
                 "nethernet-client-unverified" if version == 2259 else "no-matching-retail-observation")}
 
 
 def check_nethernet(host: dict, sample: dict, reader: dict):
     run = sample["run"]
+    if sample.get("reason") == "no-signaling-listener":
+        if (not same_candidate(host, sample) or not run["clean_exit"] or run["access"] != "online"
+                or run["network"] != network_settings(Access.ONLINE, Transport.NETHERNET, run["port"])
+                or not re.fullmatch(r"[a-f0-9]{64}", sample["query_log"])
+                or set(sample) != {"source", "run", "reason", "query_log"}):
+            raise ValueError("unverified signaling limitation")
+        return
     if (not same_candidate(host, sample) or not run["clean_exit"] or run["access"] != "probes"
             or run["network"] != network_settings(Access.PROBES, Transport.NETHERNET, run["port"])):
         raise ValueError("NetherNet deployment mismatch")
@@ -483,6 +507,18 @@ def check_nethernet(host: dict, sample: dict, reader: dict):
 
 def nethernet_trial(lab: Path, target, archive: Path, host: dict, spec: dict, reader: dict) -> dict:
     run = lab / name(spec["run"])
+    if spec.get("reason") == "no-signaling-listener":
+        receipt, started, raw, transport = verified_launch(run, target, archive, "online")
+        log = lab / f"{run.name}-session.log"
+        trace = log.read_bytes()
+        query = f"Get-NetTCPConnection -State Listen -OwningProcess {started['pid']} |".encode()
+        if (transport != Transport.NETHERNET or started.get("join_port") or (run / "listeners.json").exists()
+                or b"Player connected:" in raw or query not in trace
+                or b"CmdletizationQuery_NotFound,Get-NetTCPConnection" not in trace):
+            raise ValueError("missing negative listener check")
+        sample = {"run": receipt, "source": host["source"], "reason": spec["reason"], "query_log": digest(log)}
+        check_nethernet(host, sample, reader)
+        return sample
     probe = lab / name(spec["probes"]) / "2259.exe"
     sample = {"run": server_receipt(run, target, archive, "probes"), "source": host["source"],
               "reader": reader_build(probe),
@@ -796,6 +832,10 @@ def markdown(hosts: list[dict], total: int) -> str:
         if h["server"]:
             lines.extend([f"候选包 SHA-256 \u0060{h['server']['archive_sha256']}\u0060。"
                           f"服务端正常退出{'已确认' if h['server']['clean_exit'] else '未确认'}。", ""])
+        if announcement := (h["server"] or {}).get("announcement"):
+            lines.extend([f"RakNet 原端口返回 {announcement['bytes']} 字节公告包，"
+                          f"两个长度字节与后续 {announcement['text_bytes']} 字节 UTF-8 公告相符。"
+                          "另已核对服名非空、协议、GUID 和端口。", ""])
         if verification := h.get("preflight"):
             gate = "清单匹配" if verification["strict"] == "manifests_match" else "受阻"
             lines.extend([f"严格预检{gate}。官方镜像签名和摘要已核实。另四个目标均拒绝此包。", ""])
