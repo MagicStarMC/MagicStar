@@ -436,6 +436,25 @@ world_done
             with self.assertRaises(ValueError):
                 check_retail_path(invalid)
 
+    def test_nethernet_control_and_client_provenance_are_separate_from_online_admission(self):
+        attempt = {"protocol": 2259, "status": "passed", "run": {"access": "online", "port": 50840},
+                   "server_bytes": [1, 121], "failure": None, "via": "join-control",
+                   "client_executable": {"distribution": "levilauncher", "signature": "HashMismatch",
+                                         "sha256": "a" * 64},
+                   "control": {"log": "b" * 64, "port": 50940}}
+        check_retail_path(attempt)
+        self.assertEqual(route_summary(2259, "probe", [], [], [attempt])["online"], "blocked")
+        direct = dict(attempt, via="direct", control=None)
+        check_retail_path(direct)
+        self.assertEqual(route_summary(2259, "probe", [], [], [attempt, direct])["online"], "passed")
+        for extra in ({"protocol": 712}, {"control": None}, {"via": "direct"},
+                      {"control": {"log": "b" * 64, "port": 50840}}):
+            with self.assertRaises(ValueError):
+                check_retail_path({**attempt, **extra})
+        for extra in ({"sha256": "short"}, {"signature": "unchecked"}, {"distribution": "unknown"}):
+            with self.assertRaisesRegex(ValueError, "client provenance"):
+                check_retail_path(dict(direct, client_executable={**direct["client_executable"], **extra}))
+
     def test_retail_candidate_needs_deployed_files_and_archive(self):
         files = {"mods/MagicStar/" + key: "a" * 64
                  for key in ("MagicStar.dll", "LegacyLogin.dll", "manifest.json", "msrak.dll")}
@@ -470,12 +489,22 @@ world_done
                       observed=["reconnect", "leather-6", "emerald-9", "trade-progress-persisted"])
         host = {"target": {"loader": "26.51.9", "name": "2651"}, "routes": {"712": {"standalone": {}}},
                 "retail_attempts": [trade, rejoin]}
-        self.assertIn("已核对 | 已核对", trade_lines([host])[-2])
+        self.assertTrue(trade_lines([host])[-2].endswith("已核对 | 已核对 | 未确认 | 未确认 |"))
         for extra in ({"run": {"run": "other", "access": "online"}}, {"server_bytes": [19, 30]},
                       {"same_binary": False}, {"build": "other"}, {"via": "status-control"},
                       {"status": "failed"}, {"observed": ["reconnect"]}):
             host["retail_attempts"] = [trade, {**rejoin, **extra}]
-            self.assertIn("已核对 | 未确认", trade_lines([host])[-2])
+            self.assertTrue(trade_lines([host])[-2].endswith("已核对 | 未确认 | 未确认 | 未确认 |"))
+        client = {"sha256": "a" * 64}
+        paid70, rejoin70 = [dict(s, protocol=2259, build="1.26.70.3", client_executable=client)
+                            for s in (trade, rejoin)]
+        host["retail_attempts"] = [trade, rejoin70]
+        self.assertTrue(trade_lines([host])[-2].endswith("已核对 | 未确认 | 未确认 | 未确认 |"))
+        host["retail_attempts"] = [paid70, rejoin70]
+        self.assertTrue(trade_lines([host])[-2].endswith("未确认 | 未确认 | 已核对 | 已核对 |"))
+        for extra in ({"client_executable": {"sha256": "b" * 64}}, {"via": "join-control"}):
+            host["retail_attempts"] = [paid70, dict(rejoin70, **extra)]
+            self.assertTrue(trade_lines([host])[-2].endswith("未确认 | 未确认 | 已核对 | 未确认 |"))
 
     def test_report_fails_closed_on_a_missing_or_repeated_pair(self):
         hosts = {975, 1001, 2168, 2193, 2225}
@@ -554,6 +583,14 @@ level-name=mslab-nether
         self.assertEqual(checked_port(self.root, Access.ONLINE, Transport.NETHERNET), 50860)
         endpoint = {"LocalPort": 50860, "LocalAddress": "127.0.0.1"}
         verify_signaling([endpoint], 50860)
+        front = dict(endpoint, LocalPort=50960)
+        verify_signaling([endpoint, front], 50860, 50960)
+        for sockets, port in (([endpoint], 50960), ([front], 50960), ([endpoint], 50860),
+                              ([endpoint, dict(front, LocalAddress="0.0.0.0")], 50960),
+                              ([endpoint, front], 0), ([endpoint, front], 80), ([endpoint], False),
+                              ([endpoint], 0.0), ([endpoint], None), ([endpoint], "")):
+            with self.assertRaises(ValueError):
+                verify_signaling(sockets, 50860, port)
         for endpoints in ([], [dict(endpoint, LocalPort=19132)], [endpoint, dict(endpoint, LocalAddress="::")],
                           [dict(endpoint, LocalAddress="0.0.0.0")]):
             with self.assertRaises(ValueError):

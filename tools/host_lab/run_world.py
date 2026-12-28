@@ -119,11 +119,20 @@ def checked_port(server: Path, access: Access = Access.PROBES, transport: Transp
     return port
 
 
-def verify_signaling(endpoints: list[dict], port: int):
-    # BDS accepts NetherNet signaling on TCP. A wildcard socket would expose
-    # this local fixture even if the advertised ICE candidate were loopback.
-    if (not endpoints or any(e["LocalPort"] != port or e["LocalAddress"] not in
-                            ("127.0.0.1", "::ffff:127.0.0.1") for e in endpoints)):
+def signaling_ports(port: int, join_port: int) -> set[int]:
+    if type(port) is not int or not 1024 < port < 65535:
+        raise ValueError("invalid NetherNet server port")
+    if type(join_port) is not int or (join_port != 0 and not 1024 <= join_port <= 65535) or join_port == port:
+        raise ValueError("invalid NetherNet discovery port")
+    return {port, join_port} if join_port else {port}
+
+
+def verify_signaling(endpoints: list[dict], port: int, join_port: int = 0):
+    # Both listeners belong to the same BDS process. A wildcard socket
+    # would expose the local fixture even if ICE advertised loopback.
+    expected = signaling_ports(port, join_port)
+    if ({e["LocalPort"] for e in endpoints} != expected or
+            any(e["LocalAddress"] not in ("127.0.0.1", "::ffff:127.0.0.1") for e in endpoints)):
         raise ValueError("expected a loopback-only NetherNet signaling listener")
 
 
@@ -146,6 +155,7 @@ class World:
         self.output = output.resolve()
         self.log = self.output / "server.log"
         self.port = checked_port(self.root, self.access, self.transport)
+        self.join_port = 0
         self.mod = self.root / target.install / "MagicStar"
         check_installation(target, self.root)
         verified_definitions(self.mod / "config/start-game.definitions")
@@ -192,6 +202,10 @@ class World:
             config = json.loads((self.mod / "config/config.json").read_bytes())
             if config.get("dualTransport", {}).get("enabled") is not False:
                 raise ValueError("the isolated NetherNet world cannot start a second transport")
+            self.join_port = config.get("netherNetJoinPort", 0)
+            signaling_ports(self.port, self.join_port)
+            if self.join_port and self.target.protocol not in (1001, 2168, 2193):
+                raise ValueError("invalid discovery listener for this BDS")
         require_idle()
         self.output.mkdir(parents=True)
         with self.log.open("xb") as log:
@@ -201,7 +215,7 @@ class World:
             try:
                 write_json(self.output / "launch.json", dict(started=now(), pid=self.process.pid,
                            target=self.target.name, host=self.target.protocol, port=self.port, files=bound,
-                           access=self.access.value, network=network))
+                           access=self.access.value, network=network, join_port=self.join_port))
                 deadline = time.monotonic() + 100
                 while self.running() and time.monotonic() < deadline:
                     status = self.server_log()
@@ -239,7 +253,9 @@ class World:
         if not isinstance(endpoints, list):
             endpoints = [endpoints]
         if self.transport == Transport.NETHERNET:
-            verify_signaling(endpoints, self.port)
+            verify_signaling(endpoints, self.port, self.join_port)
+            if self.join_port and f"MagicStar NetherNet join discovery port={self.join_port}" not in self.server_log():
+                raise RuntimeError("discovery did not start in this BDS")
             write_json(self.output / "listeners.json", {"tcp": endpoints})
             return
         write_json(self.output / "listeners.json", {"udp": endpoints})
@@ -266,7 +282,7 @@ class World:
                    server_offset=self.log.stat().st_size, client=expected))
         with (folder / "events.log").open("xb") as stream:
             return sp.Popen([sys.executable, "-B", str(LIMITER), str(executable), str(folder / "wire"),
-                             f"127.0.0.1:{self.port}", mode], stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT,
+                             f"127.0.0.1:{self.join_port or self.port}", mode], stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT,
                             env=dict(os.environ, MS_SOAK_SECONDS=str(seconds)), creationflags=sp.CREATE_NO_WINDOW)
 
     def finish(self, process, folder: Path):

@@ -166,8 +166,12 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
     if not all(token in raw for token in (b"Server started", ready_marker(target.protocol, transport).encode())):
         raise ValueError("missing boot or loopback guard")
     listeners = read_json(run / "listeners.json")
+    join_port = started.get("join_port", 0)
+    if join_port and (transport != Transport.NETHERNET or target.protocol not in (1001, 2168, 2193)
+                      or f"MagicStar NetherNet join discovery port={join_port}".encode() not in raw):
+        raise ValueError("missing discovery boot evidence")
     if transport == Transport.NETHERNET:
-        verify_signaling(listeners["tcp"], started["port"])
+        verify_signaling(listeners["tcp"], started["port"], join_port)
     elif not any(e["LocalPort"] == started["port"] and e["LocalAddress"] in ("0.0.0.0", "127.0.0.1")
                  for e in listeners["udp"]):
         raise ValueError("test port was not observed")
@@ -176,7 +180,8 @@ def server_receipt(run: Path, target, archive: Path, access: str) -> dict:
             "clean_exit": stopped["clean"] and stopped["code"] == 0 and b"Quit correctly" in raw,
             "status_code": stopped["code"], "server_log": stopped["log_sha256"], "server_bytes": len(raw),
             "port": started["port"], "network": network, "listeners_sha256": digest(run / "listeners.json"),
-            "signaling": listeners.get("tcp", [])}
+            "signaling": listeners.get("tcp", []), "join_port": join_port,
+            "raknet_status_added": b"MagicStar supplying missing native RakNet status" in raw}
 
 
 def retail_observation(lab: Path, target, entry: dict) -> dict:
@@ -212,12 +217,22 @@ def retail_observation(lab: Path, target, entry: dict) -> dict:
                 or "empty pong supplemented 1" not in lines):
             raise ValueError("unverified server list control")
         control = {"log": digest(log), "port": int(match[1]), "supplemented": int(lines[-1].split()[1])}
+    elif via == "join-control":
+        log = run / "join-control.log"
+        lines = log.read_text(encoding="utf-8").splitlines()
+        match = re.fullmatch(r"listen (\d+) native (\d+)", lines[0]) if lines else None
+        if (not match or int(match[2]) != receipt["port"] or lines[-1] != "closed"
+                or not any(re.fullmatch(r"GET 200 [1-9]\d* query", line) for line in lines)
+                or not any(re.fullmatch(r"POST 200 [1-9]\d* bare", line) for line in lines)):
+            raise ValueError("unverified NetherNet control")
+        control = {"log": digest(log), "port": int(match[1])}
     joined = markers == [b"Player connected:", b"Player Spawned:", b"Player disconnected:"]
     shots = {name(k): digest(lab / "retail-ui" / f"{name(k)}.png") for k in entry["screenshots"]}
     if not shots:
         raise ValueError("supply a reviewed screenshot for each retail attempt")
     attempt = {"status": "passed" if joined else "failed", "protocol": protocol, "build": entry["build"],
                "source": entry["revision"], "via": via, "control": control, "failure": failure,
+               "client_executable": entry.get("client_executable"),
                "observed": [name(k) for k in entry["observed"]], "server_bytes": [start, end],
                "section_sha256": hashlib.sha256(section).hexdigest(), "screenshots": shots, "run": receipt}
     check_retail_path(attempt)
@@ -233,10 +248,16 @@ def check_retail_path(attempt: dict):
             raise ValueError("a pre-routing failure cannot prove admission")
     elif failure is not None or start == end:
         raise ValueError("missing retail log interval")
-    if via == "status-control":
-        if (not control or attempt["protocol"] == 2259 or not re.fullmatch(r"[0-9a-f]{64}", control["log"])
+    executable = attempt.get("client_executable")
+    if executable is not None and (executable.get("distribution") not in ("levilauncher", "windows")
+            or executable.get("signature") not in ("Valid", "HashMismatch")
+            or not re.fullmatch(r"[0-9a-f]{64}", executable.get("sha256", ""))):
+        raise ValueError("invalid client provenance")
+    if via in ("status-control", "join-control"):
+        if (not control or (attempt["protocol"] == 2259) != (via == "join-control")
+                or not re.fullmatch(r"[0-9a-f]{64}", control["log"])
                 or not 0 < control["port"] <= 65535 or control["port"] == attempt["run"]["port"]
-                or control["supplemented"] < 1):
+                or (via == "status-control" and control["supplemented"] < 1)):
             raise ValueError("invalid server list control")
     elif via != "direct" or control is not None:
         raise ValueError("unrecognized retail path")
@@ -453,7 +474,7 @@ def check_nethernet(host: dict, sample: dict, reader: dict):
     if (not same_candidate(host, sample) or not run["clean_exit"] or run["access"] != "probes"
             or run["network"] != network_settings(Access.PROBES, Transport.NETHERNET, run["port"])):
         raise ValueError("NetherNet deployment mismatch")
-    verify_signaling(run["signaling"], run["port"])
+    verify_signaling(run["signaling"], run["port"], run.get("join_port", 0))
     files = sample["reader"]["files"]
     if (any(files[key] != reader["files"][key] for key in ("go.mod", "go.sum", "version.go"))
             or files["2259.exe"] == reader["files"]["2259.exe"]):
@@ -633,14 +654,34 @@ def performance_lines(hosts: list[dict]) -> list[str]:
     return lines
 
 
+def online_trade(attempts: list[dict], protocol: int) -> tuple[bool, bool]:
+    paid = {}
+    restored = False
+    for attempt in attempts:
+        run = attempt["run"]
+        if (attempt["protocol"] != protocol or not attempt["same_binary"] or run["access"] != "online"
+                or attempt["status"] != "passed" or attempt.get("via", "direct") != "direct"):
+            continue
+        events = set(attempt["observed"])
+        key = run["run"], attempt["build"], (attempt.get("client_executable") or {}).get("sha256")
+        start, end = attempt["server_bytes"]
+        if {"leatherworker-offers", "leather-12-to-6", "emerald-8-to-9", "trade-progress"} <= events:
+            paid[key] = end
+        if (key in paid and paid[key] <= start and
+                {"reconnect", "leather-6", "emerald-9", "trade-progress-persisted"} <= events):
+            restored = True
+    return bool(paid), restored
+
+
 def trade_lines(hosts: list[dict]) -> list[str]:
-    lines = ["## 1.21.20 交易和重连", "",
+    lines = ["## 1.21.20 和 26.70 实机交易与重连", "",
              "前两列包长来自 712 探针最后一次进服，按原版 / 插件服字节数列出。"
              "移动皮革的 #148 只剔除临时栈 ID，#65 只剔除实体 ID。其他字段逐项比较。"
              "实机列单独核对开启在线验证后的截图与进出服日志。成交需从 12 张皮革、8 颗绿宝石"
-             "变为 6 张皮革、9 颗绿宝石。重连需在同一测试世界保留余额和皮匠交易进度。", "",
-             "| LeviLamina | #148 背包响应 | #65 交易事件 | 正版成交 | 正版重连核账 |",
-             "| --- | --- | --- | --- | --- |"]
+             "变为 6 张皮革、9 颗绿宝石。重连需在同一进程、同一测试世界、同一客户端版本中保留余额和皮匠交易进度。"
+             "712 使用 RakNet，2259 使用 NetherNet。两组实机列只记录游戏内所见，启动器签名状态另列。", "",
+             "| LeviLamina | #148 背包响应 | #65 交易事件 | 712 成交 | 712 重连 | 2259 成交 | 2259 重连 |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for host in hosts:
         samples = host["routes"]["712"]["standalone"].get("live", [])
         packets = samples[-1].get("merchant", {}) if samples else {}
@@ -651,21 +692,8 @@ def trade_lines(hosts: list[dict]) -> list[str]:
                 columns.append(f"{entry['stock_bytes']} / {entry['output_bytes']}，{match}")
             else:
                 columns.append("无配对样本")
-        paid, restored = {}, False
-        for attempt in host["retail_attempts"]:
-            run = attempt["run"]
-            if (attempt["protocol"] != 712 or not attempt["same_binary"] or run["access"] != "online"
-                    or attempt["status"] != "passed" or attempt.get("via", "direct") != "direct"):
-                continue
-            events = set(attempt["observed"])
-            key = run["run"], attempt["build"]
-            start, end = attempt["server_bytes"]
-            if {"leatherworker-offers", "leather-12-to-6", "emerald-8-to-9", "trade-progress"} <= events:
-                paid[key] = end
-            if (key in paid and paid[key] <= start and
-                    {"reconnect", "leather-6", "emerald-9", "trade-progress-persisted"} <= events):
-                restored = True
-        columns.extend(["已核对" if passed else "未确认" for passed in (paid, restored)])
+        for protocol in (712, 2259):
+            columns.extend("已核对" if done else "未确认" for done in online_trade(host["retail_attempts"], protocol))
         target = host["target"]
         lines.append(f"| [{target['loader']}]({target['name']}.json) | " + " | ".join(columns) + " |")
     return [*lines, ""]
@@ -690,10 +718,10 @@ def markdown(hosts: list[dict], total: int) -> str:
         f"共记录 {total:,} 个包级转换步骤。离线回放和独立解码通过 {sum(r['replay']['status'] == 'passed' for r in rows)}/120，"
         f"探针资源包应答通过 {passed('resource_packs')}/120，交易与重连通过 {passed('transaction')}/120，"
         f"方块和维度通过 {passed('interaction')}/120。"
-        f"同一候选包的正式客户端进服通过 {passed('retail')}/120，开启在线验证后进服通过 {passed('online')}/120。",
+        f"同一候选包的游戏客户端实测进服通过 {passed('retail')}/120，开启在线验证后进服通过 {passed('online')}/120。",
         "",
         f"双人并发交易和反序重连通过 {passed_hosts('paired_trades')}/5，至少 {MIN_OVERLAP_SECONDS // 60} 分钟双协议同服通过 "
-        f"{passed_hosts('endurance')}/5。均为隔离世界的合成探针。实机栏仅记录正式客户端进世界。"
+        f"{passed_hosts('endurance')}/5。均为隔离世界的合成探针。实机栏仅记录 Windows 游戏客户端进世界。"
         "同一协议不同补丁没有逐个验证。缺少对应设备或正式传输入口时记为受阻。未测表示没有执行该检查。",
         "",
         "## 证据范围",
@@ -723,12 +751,15 @@ def markdown(hosts: list[dict], total: int) -> str:
         "方块栏要求控制台两次验证、下界和主世界的非空地形。附加显示栏同时要求计分板和 HUD 的更新与复原。",
         "- 每份 JSON 的 routes 以客户端协议为键，保留重试、未满足条件、包序列摘要、探针及对应日志字节区间。"
         "实机栏和交易核账只统计同版候选的直连。before-routing 表示客户端未到达协议协商，日志区间可能为空。"
-        "status-control 表示本机只补全了空的服务器列表响应，作为诊断对照单列。对照客户端补丁采用探针协议库声明。",
+        "status-control 和 join-control 是临时补齐旧公告或 NetherNet 信息的诊断对照，均不计为候选包通过。"
+        "join_port 非零时客户端直连同一 BDS 进程内的兼容端口。游戏连接和认证均由原生 BDS 处理。",
         "- 2259 正式客户端需要 NetherNet。回环 RakNet 探针成功不能证明正式入口可达。"
         "带托管入口的 2660 收到 2259 的 RakNet #193 后只回复 #2 状态 1，记为按预期拒绝，不计入进服或玩法通过。"
         "NetherNet 探针成功进服时，优先使用该次的玩法数据。信令失败时，保留其他入口的独立证据。"
         "每格的 gameplay_transport 标示实际采样路径。"
         "在线栏只承认可核对的在线验证实机记录。候选包尚未达到公开发布门槛。",
+        "- 26.70 的 LeviLauncher 实例为 1.26.70.3。Windows 对该实例 EXE 的签名核验返回 HashMismatch。"
+        "client_executable 保留文件摘要和核验状态。进服记录可证明本机在线认证，不能证明该 EXE 与微软原包一致。",
         "",
     ]
     lines.extend(trade_lines(hosts))
@@ -744,17 +775,18 @@ def markdown(hosts: list[dict], total: int) -> str:
         module = "SharedWorld" if cost["binding"] == "shared_world" else "backends/host"
         lines.append(f"| {host['target']['name']} | {module} | {len(cost['cases'])} | {len(cost['host_equality'])} | "
                      f"{len(cost['host_threshold'])} | {len(cost['client_checks'])} |")
-    if len({h["source"] for h in hosts}) == 1:
-        diff = hosts[0]["porting"]["diff"]
-        base = hosts[0]["porting"]["baseline"][:12]
-        lines.extend(["", f"相对 {base} 的五个目标合计差异，按候选源码提交统计。"
-                      "运行代码为手写 C++，生成数据为两份生成头文件和一份注册表报告，"
-                      "其余脚本、构建配置和文档另计。文件数与行数只列一次。", "",
-                      "| 类别 | 文件数 | 增加行 | 删除行 |", "| --- | ---: | ---: | ---: |"])
-        for key, label in (("runtime", "运行代码"), ("generated", "生成数据"),
-                           ("tests", "测试与回放"), ("other", "构建、工具和文档")):
-            changes = diff[key]
-            lines.append(f"| {label} | {changes['files']} | {changes['additions']} | {changes['deletions']} |")
+    lines.extend(["", "下表按各候选的源码提交分别与重构前基线比较。每行是仓库在该修订的完整差异，"
+                  "多个后端共用的改动不可相加。各栏依次为涉及的文件数、增加行数、删除行数。", "",
+                  "| 源码 | 基线 | 目标 | 运行代码 | 生成数据 | 测试与回放 | 构建、工具和文档 |",
+                  "| --- | --- | --- | ---: | ---: | ---: | ---: |"])
+    revisions = {h["source"]: h["porting"] for h in hosts}
+    for revision, cost in revisions.items():
+        targets_used = "、".join(h["target"]["name"] for h in hosts if h["source"] == revision)
+        columns = [revision[:12], cost["baseline"][:12], targets_used]
+        for key in ("runtime", "generated", "tests", "other"):
+            changes = cost["diff"][key]
+            columns.append(f"{changes['files']} / +{changes['additions']} / -{changes['deletions']}")
+        lines.append("| " + " | ".join(columns) + " |")
     lines.append("")
     lines.extend(performance_lines(hosts))
     for h in hosts:

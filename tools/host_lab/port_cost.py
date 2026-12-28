@@ -21,6 +21,8 @@ def git(*args: str) -> str:
 def category(path: str) -> str:
     if path in GENERATED:
         return "generated"
+    if path.startswith("tools/legacy_login/") and path.endswith(".go"):
+        return "tests" if path.endswith("_test.go") else "runtime"
     if path.startswith(("src/MagicStar/", "backends/host/")) and path.endswith((".cpp", ".h")):
         return "runtime"
     if path.startswith(("tests/", "tools/host_lab/")) or path == "tools/backend_replay.cpp":
@@ -32,7 +34,7 @@ def footprint(revision: str) -> dict:
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("full commit required")
     bases = defaultdict(lambda: dict(files=0, additions=0, deletions=0))
-    for line in git("diff", "--numstat", BASELINE, revision, "--").splitlines():
+    for line in git("diff", "--numstat", "--no-renames", BASELINE, revision, "--").splitlines():
         added, deleted, path = line.split("\t", 2)
         entry = bases[category(path)]
         entry["files"] += 1

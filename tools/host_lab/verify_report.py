@@ -106,7 +106,7 @@ def verify_report(root: Path):
             if attempt["protocol"] == 2259:
                 if run["network"] != network_settings(Access.ONLINE, Transport.NETHERNET, run["port"]):
                     raise ValueError("2259 retail evidence requires authenticated NetherNet")
-                verify_signaling(run["signaling"], run["port"])
+                verify_signaling(run["signaling"], run["port"], run.get("join_port", 0))
             if (attempt["same_binary"] != same_candidate(host, attempt)
                     or not 0 <= start <= end <= run["server_bytes"] or not attempt["screenshots"]
                     or (run["access"] == "online" and run["network"]["online-mode"] != "true")):
