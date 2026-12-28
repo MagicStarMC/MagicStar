@@ -108,6 +108,26 @@ if is_plat("windows") then
         add_translation_sources()
         add_files(path.join(suites, "../tools/backend_replay.cpp"))
     target_end()
+
+    -- Keep the old inline codecs out of the new executable to avoid ODR violations.
+    for _, variant in ipairs({"shared", "reference"}) do
+        target("magicstar_bench_" .. variant)
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            set_exceptions("cxx")
+            add_defines("NOMINMAX")
+            add_cxflags("/W4", "/utf-8", {tools = {"clang_cl"}})
+            add_files(path.join(suites, "../tools/host_lab/measure.cpp"))
+            if variant == "shared" then
+                add_includedirs(src)
+                add_translation_sources()
+            else
+                add_defines("MAGICSTAR_BENCH_REFERENCE")
+                add_includedirs(path.join(suites, "../build/bench-e50b2af/src"))
+            end
+        target_end()
+    end
 end
 
 add_test_target("magicstar_tests")
