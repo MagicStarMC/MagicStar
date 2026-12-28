@@ -64,7 +64,8 @@ func TestMissingHandlerNameUsesConfiguredServerName(t *testing.T) {
 		s.Name, s.Protocol, s.Version = name, 1001, "1.26.32"
 		raw, _ := json.Marshal(s)
 		pong, err := d.Update(raw)
-		if err != nil || !strings.HasPrefix(string(pong), "MCPE;"+want+";1001;") {
+		if err != nil || len(pong) < 2 || int(binary.BigEndian.Uint16(pong)) != len(pong)-2 ||
+			!strings.HasPrefix(string(pong[2:]), "MCPE;"+want+";1001;") {
 			t.Fatal(err, string(pong))
 		}
 	}
@@ -116,8 +117,11 @@ func TestOnlyEmptyMatchingNativePong(t *testing.T) {
 			status.GameType = 1
 			b, _ := json.Marshal(status)
 			pong, err := d.Update(b)
-			fields := strings.Split(string(pong), ";")
-			if err != nil || len(pong) > 400 || !utf8.Valid(pong) || len(fields) != 13 ||
+			if err != nil || len(pong) < 2 || len(pong) > 400 || int(binary.BigEndian.Uint16(pong)) != len(pong)-2 {
+				t.Fatal("invalid offline payload length", len(pong), err)
+			}
+			fields := strings.Split(string(pong[2:]), ";")
+			if !utf8.Valid(pong[2:]) || len(fields) != 13 || fields[0] != "MCPE" ||
 				fields[2] != "1001" || fields[6] != strconv.FormatUint(guid, 10) || fields[7] != "a b" ||
 				fields[8] != "Creative" || fields[10] != strconv.Itoa(int(port)) || fields[11] != "19133" {
 				t.Fatal(string(pong), err)

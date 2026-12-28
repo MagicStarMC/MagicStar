@@ -167,11 +167,18 @@ func (d *Discovery) Update(raw []byte) ([]byte, error) {
 		if s.GameType == 2 {
 			mode, kind = "Adventure", 3
 		}
-		// Leave room for both names, 64-bit GUID, numeric fields and
-		// delimiters within RakPeer's 400-byte offline response limit.
-		return []byte(fmt.Sprintf("MCPE;%s;%d;%s;%d;%d;%d;%s;%s;%d;%d;%d;",
+		// RakPeer appends its offline payload verbatim after the 33-byte
+		// Pong header. Bedrock expects a big-endian byte count before MCPE.
+		motd := fmt.Sprintf("MCPE;%s;%d;%s;%d;%d;%d;%s;%s;%d;%d;%d;",
 			pongText(s.Name), s.Protocol, s.Version, s.Players, s.MaxPlayers, d.guid,
-			pongText(s.Level), mode, kind, d.properties.Port, d.properties.PortV6)), nil
+			pongText(s.Level), mode, kind, d.properties.Port, d.properties.PortV6)
+		if len(motd) > 398 {
+			return nil, errors.New("server list text exceeds RakPeer offline payload limit")
+		}
+		payload := make([]byte, 2+len(motd))
+		binary.BigEndian.PutUint16(payload, uint16(len(motd)))
+		copy(payload[2:], motd)
+		return payload, nil
 	}
 	return nil, nil
 }
