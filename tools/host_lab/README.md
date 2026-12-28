@@ -150,6 +150,6 @@ python -B tools/host_lab/verify_report.py ./lab/report
 
 `audit_candidates.py` 的 `--supporting` 参数可指向独立的输入清单。键 `975_schemas` 和 `1001_schemas` 分别引用 [26.20](https://github.com/Mojang/bedrock-protocol-docs/tree/436df94790d4ed1132a4db2985962c281f63eda3/json) 与 [26.30](https://github.com/Mojang/bedrock-protocol-docs/tree/ba81d713aa983bb6bc26fe662a9934c5de1838a5/json) 对应提交的完整源码 ZIP。键 `1001_bds`、`1001_levilamina`、`1001_runtime` 引用[三个归档](../../docs/legacy-2632-inputs.md)，`2168_metadata` 引用 26.40 发布的 metadata.zip。通过这些检查只补充来源证据，不改变严格预检状态。
 
-`evidence.json` 引用本地样本、读包器、运行目录和已核对的实机截图。归档只含脱敏摘要。最后一条命令可以在没有测试服、原始包或客户端的环境中复查归档摘要、120 个组合、每行次序、逐路由流水摘要和 Markdown 汇总。原始二进制、正式身份、截图和完整日志仍需留在受控的本地环境。
+`evidence.json` 引用本地样本、读包器、运行目录和已核对的实机截图。归档只含脱敏摘要。最后一条命令可以在没有测试服、原始包或客户端的环境中复查归档摘要、120 个组合、每行次序、逐路由流水摘要和 Markdown 汇总。检查器也会根据各自的交易时段和重连记录重算并发结果，检查采样顺序、探针版本和内存峰值，再重算五轮 tick 中位数与 p95 倍率。原始二进制、正式身份、截图和完整日志仍需留在受控的本地环境。
 
 实机记录的 `via` 默认为 `direct`。若服务器列表阶段已失败，填写 `failure: "before-routing"` 并给出截图索引和未发生玩家路由的日志区间。只有这种失败允许空区间。本机转发实验补齐了空公告时，标记 `via: "status-control"`，保存 `status-trial.log` 中的本机端口和补齐次数。此类对照不计入直连、在线验证和成交统计。 外置信令对照使用 `via: "join-control"` 和 `join-control.log`，同样不算直连。候选包内置的兼容端口须有启动日志和监听记录。实机成交、重新登录后核账必须对应同一协议、客户端构建、候选包、进程和不重叠的日志区间。若记录了客户端可执行文件摘要，两次也须一致。

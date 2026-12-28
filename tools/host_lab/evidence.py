@@ -324,13 +324,36 @@ def world_case(root: Path, label: str, protocol: int) -> dict:
             "world": proof}
 
 
+PAIR_BALANCES = (4, 9)
+
+
 def paired_case(root: Path, label: str, clients: tuple[int, int]) -> dict:
-    if len(set(clients)) != 2:
-        raise ValueError("require different clients")
-    trades = [live_case(root, label, c, "pair", 4 + 5 * i) for i, c in enumerate(clients)]
+    trades = [live_case(root, label, c, "pair", amount) for c, amount in zip(clients, PAIR_BALANCES, strict=True)]
+    return paired_summary(trades, list(clients))
+
+
+def paired_summary(trades: list[dict], clients: list[int]) -> dict:
+    if len(trades) != 2 or len(clients) != 2 or clients[0] == clients[1]:
+        raise ValueError("require two different clients")
     if any(t["status"] != "passed" for t in trades):
         return {"status": "failed", "clients": trades, "protocols": clients}
-    intervals = [t["observations"]["request_interval_ns"] for t in trades]
+    intervals = []
+    for index, trade in enumerate(trades):
+        metrics = trade["observations"]
+        first, second = trade["play"], trade["return"]
+        if (trade["missing_or_failed"] or not second or first["probe"] != second["probe"]
+                or first["code"] or second["code"] or not first["spawn"] or not second["spawn"]
+                or datetime.fromisoformat(first["end"]) > datetime.fromisoformat(second["start"])
+                or metrics["initial_emeralds"] != PAIR_BALANCES[index]
+                or not all(metrics[k] for k in ("peer", "complete_player_list", "trade_uses",
+                                                "trade_persisted", "craft_persisted", "leather_persisted"))
+                or any(v is False for v in metrics.values())):
+            raise ValueError("invalid paired transaction evidence")
+        interval = metrics["request_interval_ns"]
+        if interval and not (len(interval) == 2 and datetime.fromisoformat(first["start"]).timestamp()
+                             <= interval[0] / 1e9 <= interval[1] / 1e9 <= datetime.fromisoformat(first["end"]).timestamp()):
+            raise ValueError("paired requests outside the recorded session")
+        intervals.append(interval)
     concurrent = all(intervals) and max(i[0] for i in intervals) < min(i[1] for i in intervals)
     reverse = (datetime.fromisoformat(trades[1]["return"]["end"]) <
                datetime.fromisoformat(trades[0]["return"]["start"]))

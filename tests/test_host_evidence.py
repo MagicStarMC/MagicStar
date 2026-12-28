@@ -11,18 +11,18 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
 from decode_replay import diagnostics
-from evidence import (gameplay, leather_response_712, live_case, pack_exchange, player_list, server_clock, soak_case,
+from evidence import (gameplay, leather_response_712, live_case, pack_exchange, paired_summary, player_list, server_clock, soak_case,
                       world_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, check_nethernet, check_retail_path,
                     check_preflight, outcome, overview, reader_index, retail_observation, route_summary, same_candidate,
-                    targets, trade_lines)
+                    targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import Access, OFFLINE_MAGIC, checked_port, network_settings, pong_receipt, verify_signaling, World
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
 from stock_images import inventory, reference_build, reference_files
-from verify_report import ledger_hash, verify_announcement
+from verify_report import ledger_hash, verify_announcement, verify_sessions
 from build_probe import CLIENTS, Transport, render
 
 
@@ -169,6 +169,54 @@ world_done
         changed = RETURN.replace("emerald 3", "emerald 8")
         self.assertTrue(gameplay(PLAY, changed, TRACE, 9)["trade_persisted"])
         self.assertFalse(gameplay(PLAY, changed, TRACE, 4)["trade_persisted"])
+
+    def test_paired_report_requires_distinct_balances_and_ordered_reconnects(self):
+        def session(probe, start, end):
+            return {"probe": probe, "code": 0, "spawn": True, "start": f"1970-01-01T00:00:0{start}+00:00",
+                    "end": f"1970-01-01T00:00:0{end}+00:00"}
+
+        readers = {str(p): {"files": {f"{p}.exe": p}} for p in (712, 2225)}
+        trades = [{"status": "passed", "play": session(p, 0, 3), "return": session(p, t, t + 1),
+                   "missing_or_failed": [], "observations": {"peer": True, "complete_player_list": True,
+                       "initial_emeralds": amount, "trade_uses": True, "trade_persisted": True, "craft_persisted": True,
+                       "leather_persisted": True, "request_interval_ns": [1_000_000_000, 2_000_000_000]}}
+                  for p, t, amount in [(712, 7, 4), (2225, 4, 9)]]
+        pair = paired_summary(trades, [712, 2225])
+        self.assertEqual(pair["status"], "passed")
+        host = {"paired_trades": pair, "endurance": {"status": "not-run"}, "ticks": {"status": "not-run"}}
+        verify_sessions(host, readers)
+        with patch.dict(trades[1]["return"], session(2225, 8, 9)), self.assertRaises(ValueError):
+            verify_sessions(host, readers)
+        for change in ({"initial_emeralds": 4}, {"trade_persisted": False},
+                       {"request_interval_ns": [2_000_000_000, 2_500_000_000]},
+                       {"request_interval_ns": [1_000_000_000, 4_000_000_000]}):
+            with patch.dict(trades[1]["observations"], change), self.assertRaises(ValueError):
+                verify_sessions(host, readers)
+        with patch.dict(readers["712"]["files"], {"712.exe": 2}), self.assertRaises(ValueError):
+            verify_sessions(host, readers)
+
+    def test_tick_report_requires_interleaved_samples_and_recomputed_medians(self):
+        order = [975, 712, 712, 975] * 2 + [975, 712]
+        samples = []
+        for i, p in enumerate(order):
+            case = {"probe": p, "code": 0, "spawn": True, "start": f"2026-01-01T00:{i:02}:00+00:00",
+                    "end": f"2026-01-01T00:{i:02}:20+00:00"}
+            samples.append({"trial": i // 2 + 1, "case": case, "protocol": p, "host": 975,
+                            "stats": {"medianMs": 2, "meanMs": 2, "p95Ms": i + 3, "samples": 240},
+                            "memory_samples": [[100, 50]] * 48, "sampled_peak_bytes": {"working_set": 100, "private": 50}})
+        trial = tick_summary(samples, 975, 712)
+        self.assertEqual(trial["p95_ratio"], round(8 / 7, 3))
+        readers = {str(p): {"files": {f"{p}.exe": p}} for p in (712, 975)}
+        host = {"target": {"protocol": 975}, "ticks": trial, "endurance": {"status": "not-run"},
+                "paired_trades": {"status": "not-run"}}
+        verify_sessions(host, readers)
+        for change in ({"p95_ratio": 1}, {"samples": samples[:-1]}, {"samples": samples[::-1]}):
+            with patch.dict(trial, change), self.assertRaises(ValueError):
+                verify_sessions(host, readers)
+        with patch.dict(samples[2]["sampled_peak_bytes"], {"private": 45}), self.assertRaises(ValueError):
+            verify_sessions(host, readers)
+        with patch.dict(samples[3]["case"], {"start": samples[2]["case"]["start"]}), self.assertRaises(ValueError):
+            verify_sessions(host, readers)
 
     def test_sampled_peaks_require_all_memory_observations(self):
         pairs = [(100, 50), (75, 60)] * 24

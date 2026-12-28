@@ -9,10 +9,10 @@ import io
 from pathlib import Path
 import re
 
-from evidence import checked, read_json, soak_summary
+from evidence import checked, paired_summary, read_json, soak_summary
 from stock_images import PRIVATE
 from report import (CLIENTS, COMPARISON_COLUMNS, PACKET_COLUMNS, VERSIONS, check_nethernet, check_retail_path,
-                    check_preflight, markdown, route_summary, same_candidate, targets)
+                    check_preflight, markdown, route_summary, same_candidate, targets, tick_summary)
 from run_world import Access, Transport, network_settings, verify_signaling
 
 
@@ -50,6 +50,33 @@ def verify_announcement(run: dict, protocol: int):
             or sample["bytes"] != 35 + sample["text_bytes"]
             or not re.fullmatch(r"[a-f0-9]{64}", sample["sha256"])):
         raise ValueError("invalid supplemental RakNet announcement")
+
+
+def verify_sessions(host: dict, clients: dict):
+    def require_probe(protocol: int, case: dict):
+        if clients[str(protocol)]["files"][f"{protocol}.exe"] != case["probe"]:
+            raise ValueError("unexpected session probe")
+
+    pair = host["paired_trades"]
+    if pair["status"] != "not-run":
+        if pair != paired_summary(pair["clients"], pair["protocols"]):
+            raise ValueError("unverified concurrent trade or reverse reconnect")
+        for version, trade in zip(pair["protocols"], pair["clients"]):
+            if trade["status"] == "passed":
+                require_probe(version, trade["play"])
+                require_probe(version, trade["return"])
+    soak = host["endurance"]
+    if soak["status"] != "not-run":
+        if soak != soak_summary(soak["clients"], soak["clock"]):
+            raise ValueError("unverified two-player interval")
+        for player in soak["clients"]:
+            require_probe(player["protocol"], player["proof"])
+    for trial in [host["ticks"], *host.get("tick_history", [])]:
+        if trial["status"] == "passed":
+            if trial != tick_summary(trial["samples"], host["target"]["protocol"], 712):
+                raise ValueError("inconsistent tick medians or p95 ratio")
+            for sample in trial["samples"]:
+                require_probe(sample["protocol"], sample["case"])
 
 
 def verify_report(root: Path):
@@ -129,14 +156,7 @@ def verify_report(root: Path):
                     or not 0 <= start <= end <= run["server_bytes"] or not attempt["screenshots"]
                     or (run["access"] == "online" and run["network"]["online-mode"] != "true")):
                 raise ValueError("unverified retail build or session")
-        soak = host["endurance"]
-        if soak["status"] != "not-run":
-            if soak != soak_summary(soak["clients"], soak["clock"]):
-                raise ValueError("unverified two-player interval")
-            for player in soak["clients"]:
-                version = player["protocol"]
-                if clients[str(version)]["files"][f"{version}.exe"] != player["proof"]["probe"]:
-                    raise ValueError("unexpected endurance probe")
+        verify_sessions(host, clients)
         for client in CLIENTS:
             pair = target.protocol, client
             case = routes[str(client)]

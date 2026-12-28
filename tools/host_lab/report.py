@@ -335,10 +335,15 @@ def roster_observation(lab: Path, target, spec: dict, attempts: list[dict]) -> d
                 name(k): digest(lab / "retail-ui" / f"{name(k)}.png") for k in spec["screenshots"]}}
 
 
+def tick_rounds(host: int, client: int):
+    for index in range(1, 6):
+        yield index, (host, client) if index % 2 else (client, host)
+
+
 def ticks(run: Path, label: str, host: int, client: int) -> dict:
     samples = []
-    for index in range(1, 6):
-        for version in ((host, client) if index % 2 else (client, host)):
+    for index, versions in tick_rounds(host, client):
+        for version in versions:
             folder = run / f"{label}-{index}-p{version}-ticks"
             if not (folder / "exit.json").is_file():
                 return {"status": "blocked" if samples else "not-run", "samples": samples}
@@ -364,10 +369,25 @@ def ticks(run: Path, label: str, host: int, client: int) -> dict:
                     or not any(row["direction"] == "up" and row["id"] == "144" for row in trace)
                     or details["stats"] != capture_summary(archive.read_bytes())):
                 raise ValueError("invalid tick evidence")
-            if ("memory_samples" in details or "sampled_peak_bytes" in details) and (
-                    memory_peaks(details.get("memory_samples", [])) != details.get("sampled_peak_bytes")):
-                raise ValueError("inconsistent memory peak")
             samples.append({"trial": index, "case": proof, **details})
+    return tick_summary(samples, host, client)
+
+
+def tick_summary(samples: list[dict], host: int, client: int) -> dict:
+    expected = [(i, p) for i, order in tick_rounds(host, client) for p in order]
+    if [(s["trial"], s["protocol"]) for s in samples] != expected:
+        raise ValueError("incomplete or reordered tick trials")
+    last_end = None
+    for sample in samples:
+        case = sample["case"]
+        start, end = (datetime.fromisoformat(case[k]) for k in ("start", "end"))
+        if (sample["host"] != host or sample["stats"]["samples"] < 180 or case["code"] or not case["spawn"]
+                or start >= end or (last_end is not None and last_end > start)):
+            raise ValueError("invalid tick sample or overlapping sessions")
+        last_end = end
+        if ("memory_samples" in sample or "sampled_peak_bytes" in sample) and (
+                memory_peaks(sample.get("memory_samples", [])) != sample.get("sampled_peak_bytes")):
+            raise ValueError("inconsistent memory peak")
     summaries = {}
     for protocol in (host, client):
         runs = [sample["stats"] for sample in samples if sample["protocol"] == protocol]
