@@ -29,7 +29,7 @@ def supporting_inputs(lab: Path, inputs: Path) -> dict:
         args.image = args.image.with_suffix(".exe.bak")
     historical = check_inputs(args)
     _, _, metadata = load_metadata(paths["2168_metadata"])
-    profile = read_json(ROOT / "backends/2640/config/backend-image.json")
+    profile = read_json(ROOT / "config/backends/2640-image.json")
     if metadata["protocol"] != 2168 or metadata["sha256"] != profile["metadata_sha256"]:
         raise ValueError("unexpected Mojang 2168 release metadata")
     return {"2620": {"mojang_source": schemas}, "2632": historical, "2640": {"metadata": metadata}}

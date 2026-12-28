@@ -86,10 +86,10 @@
 | 资产 | 处置 | 依据与验证 |
 |---|---|---|
 | 当前 26.60 运行时、编解码器与缓存 | 按包族抽取 | 保留通过样本验证的行为，把 2225 特有规则限制在其协议模块 |
-| [2193 业务层](../backends/common/src/MagicStar/Native/P2193BackendBusiness.cpp)、[2168 业务层](../backends/common/src/MagicStar/Native/P2168BackendBusiness.cpp)、[1001 接收边界](../backends/common/src/MagicStar/Native/P1001BackendReceiveBoundary.cpp) | 不作为新核心依赖 | 前两者直接面向 2225，后者依赖原生包枚举。仅提取有独立证据的字段规则和原生签名 |
-| 旧 Hook、ABI 断言、配置和数据摘要 | 按目标复核 | [2651 Hook](../backends/2651/src/MagicStar/Native/HookManager.cpp) 的签名检查不等于已安装发送钩子。要求在对应 SDK 编译并在实服观察请求、回复、广播与关闭 |
-| [旧协议表](../backends/common/src/MagicStar/ProtocolRegistry.cpp)、重复头文件及会话 | 统一来源，淘汰副本 | 旧表仅列 7 项。旧 common 下 213 个文件中，20 个与主线相对路径相同，其中 12 个忽略换行后内容相同。其余逐项判断，不按文件名合并 |
-| [资源包测试](../backends/tests/legacy_packs.cpp)、[会话测试](../backends/tests/legacy_session.cpp)和注册表样本 | 提取独立断言 | 复用乱序、重复确认、失败和清理场景。合成事件只证明状态机行为 |
+| 2193 业务层 `207a733:backends/common/src/MagicStar/Native/P2193BackendBusiness.cpp`、2168 业务层 `207a733:backends/common/src/MagicStar/Native/P2168BackendBusiness.cpp`、1001 接收边界 `207a733:backends/common/src/MagicStar/Native/P1001BackendReceiveBoundary.cpp` | 不作为新核心依赖 | 前两者直接面向 2225，后者依赖原生包枚举。仅提取有独立证据的字段规则和原生签名 |
+| 旧 Hook、ABI 断言、配置和数据摘要 | 按目标复核 | 2651 Hook `207a733:backends/2651/src/MagicStar/Native/HookManager.cpp` 的签名检查不等于已安装发送钩子。要求在对应 SDK 编译并在实服观察请求、回复、广播与关闭 |
+| 旧协议表 `207a733:backends/common/src/MagicStar/ProtocolRegistry.cpp`、重复头文件及会话 | 统一来源，淘汰副本 | 旧表仅列 7 项。旧 common 下 213 个文件中，20 个与主线相对路径相同，其中 12 个忽略换行后内容相同。其余逐项判断，不按文件名合并 |
+| 资源包测试 `207a733:backends/tests/legacy_packs.cpp`、会话测试 `207a733:backends/tests/legacy_session.cpp`和注册表样本 | 提取独立断言 | 复用乱序、重复确认、失败和清理场景。合成事件只证明状态机行为 |
 
 复用要同时满足三点。输入输出和状态所有权明确，能独立验证，不需要维护第二份会话或为每个客户端复制分支。否则依据协议样本重写必要部分。历史实验功能尚无替代时单列缺口，不静默删除。
 

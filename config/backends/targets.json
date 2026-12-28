@@ -2,9 +2,9 @@
   "version": "0.4.0-dev.multi.1",
   "targets": {
     "2620": {"loader": "26.20.7", "runtime": "26.20.5-server.7", "image": "config/backends/2620-image.json", "install": "plugins"},
-    "2632": {"loader": "26.32.0", "runtime": "26.32.2-server.4", "image": "backends/2632/config/backend-image.json", "install": "plugins"},
-    "2640": {"loader": "26.40.6", "runtime": "26.40.8-server.9", "image": "backends/2640/config/backend-image.json", "install": "plugins"},
-    "2651": {"loader": "26.51.9", "runtime": "26.51.1-server.12", "image": "backends/2651/config/backend-image.json", "install": "plugins"},
+    "2632": {"loader": "26.32.0", "runtime": "26.32.2-server.4", "image": "config/backends/2632-image.json", "install": "plugins"},
+    "2640": {"loader": "26.40.6", "runtime": "26.40.8-server.9", "image": "config/backends/2640-image.json", "install": "plugins"},
+    "2651": {"loader": "26.51.9", "runtime": "26.51.1-server.12", "image": "config/backends/2651-image.json", "install": "plugins"},
     "2660": {"loader": "26.60.9", "runtime": "26.60.6-server.17", "image": "config/backend-image.json", "install": "mods"}
   }
 }

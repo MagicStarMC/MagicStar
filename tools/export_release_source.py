@@ -27,8 +27,8 @@ CREDENTIAL_MARKERS = re.compile(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-
 REQUIRED_CONTENTS = PUBLIC_FILES | {
     'config/backend-image.json', 'config/backend-profile.lua', 'docs/build.md',
     'config/backends/targets.json', 'config/backends/2620-image.json',
-    'backends/2632/config/backend-image.json', 'backends/2640/config/backend-image.json',
-    'backends/2651/config/backend-image.json', 'backends/2632/tooth.json',
+    'config/backends/2632-image.json', 'config/backends/2640-image.json',
+    'config/backends/2651-image.json', 'config/backends/2632-legacy-tooth.json',
     'backends/host/Host.cpp', 'backends/host/Login.cpp', 'backends/host/Connection.h', 'backends/host/xmake.lua',
     'tools/build_backend.py', 'tools/package_backend.py', 'tools/host_lab/probe.go.in',
     'licenses/COPYING', 'licenses/COPYING.LESSER', 'licenses/CloudburstMC-Data-APACHE-2.0.txt',

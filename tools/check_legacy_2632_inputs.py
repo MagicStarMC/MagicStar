@@ -13,7 +13,7 @@ from check_backend_candidate import BDS, LOADER, RUNTIME_DATA, read_signed_image
 from check_release_zip import ROOT, read_json
 
 
-BACKEND = ROOT / "backends" / "2632"
+BACKEND_PINS = ROOT / "config/backends"
 PINS = {BDS: "1.26.32", LOADER: "26.32.0", RUNTIME_DATA: "26.32.2-server.4"}
 BDS_ZIP = "865654f285231ee5e58fc1511d230a0d1b7c84e0024962af41074211619aeadf"
 BDS_EXE = "10c680f00faffecdfb3743c5a8a71d6c73f176d148173ca19a99b0c80e40a83f"
@@ -82,10 +82,10 @@ def check_schema_tree(archive, *, revision, tree, protocol, version, packet_coun
 
 
 def check_inputs(args):
-    profile = read_json((BACKEND / "config/backend-image.json").read_bytes())
+    profile = read_json((BACKEND_PINS / "2632-image.json").read_bytes())
     require(profile["protocol"] == 1001 and profile["bds_image_version"] == "1.26.32.2"
             and profile["bds_image_sha256"].lower() == BDS_EXE, "Unexpected 26.32 image profile")
-    manifest = read_windows_server_manifest(BACKEND / "tooth.json", "github.com/MagicStarMC/MagicStar")
+    manifest = read_windows_server_manifest(BACKEND_PINS / "2632-legacy-tooth.json", "github.com/MagicStarMC/MagicStar")
     deps = manifest.variant["dependencies"]
     require(all(deps.get(key) == version for key, version in PINS.items()), "Wrong 26.32 installer pins")
     bds = check_package(args.bds, BDS_ZIP, "bedrock_server.exe")

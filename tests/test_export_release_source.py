@@ -28,7 +28,9 @@ class SourceManifestTests(unittest.TestCase):
     def test_selects_active_builds_and_excludes_legacy_dispatch_and_private_captures(self):
         for name in ("backends/host/Host.cpp", "backends/host/Login.cpp", "backends/host/Connection.h",
                      "backends/host/xmake.lua", "tools/host_lab/probe.go.in", "config/backends/targets.json",
-                     "tools/build_backend.py", "tools/package_backend.py"):
+                     "config/backends/2620-image.json", "config/backends/2632-image.json",
+                     "config/backends/2640-image.json", "config/backends/2651-image.json",
+                     "config/backends/2632-legacy-tooth.json", "tools/build_backend.py", "tools/package_backend.py"):
             with self.subTest(name=name):
                 self.assertTrue(export.public_file(name))
                 self.assertIn(name, export.REQUIRED_CONTENTS)
@@ -37,6 +39,8 @@ class SourceManifestTests(unittest.TestCase):
             self.assertTrue(export.public_file(f"docs/evidence/multi-backend/{name}.csv.gz"))
         for name in (
             "backends/package.py",
+            "backends/2632/config/backend-image.json",
+            "backends/2632/tooth.json",
             "backends/common/src/MagicStar/Native/NetworkIdentity.cpp",
             "backends/tests/legacy_session.cpp",
             "backends/2632/src/MagicStar/main.cpp",
