@@ -84,7 +84,7 @@ def verify(target: Target, archive: Path) -> dict:
             else:
                 hashes[name] = sha256(bundle.read(name)).hexdigest()
         binary = (Path(tmp) / "MagicStar.dll").read_bytes()
-        if any(pin.encode("ascii") not in binary for pin in (target.loader, target.image, target.sha256)):
+        if not target.matches_plugin(binary):
             raise ValueError("plugin does not match the archive profile")
         stamps = set(PAIR.findall(binary))
         if len(stamps) != int(TRANSPORT in members):

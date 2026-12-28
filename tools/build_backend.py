@@ -26,6 +26,12 @@ class Target:
     protocol: int
     install: str
 
+    def matches_plugin(self, binary: bytes) -> bool:
+        # A loader like 26.51.1 is also a suffix of the BDS version 1.26.51.1.
+        # Require each embedded profile string to stand on its own.
+        return all(b"\0" + value.encode("ascii") + b"\0" in binary
+                   for value in (self.loader, self.image, self.sha256))
+
     def header(self) -> str:
         return f"""#pragma once
 #include <string_view>
@@ -43,7 +49,7 @@ inline constexpr std::string_view kLeviLaminaVersion = "{self.loader}";
 def targets() -> dict[str, Target]:
     config = read_json(CONFIG.read_bytes())
     version = config["version"]
-    if not VERSION.fullmatch(version):
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
         raise ValueError("invalid package version")
     result = {}
     for name, pin in config["targets"].items():
@@ -114,7 +120,7 @@ def verify_output(target: Target, project: Path) -> None:
                         version=target.version, platform="server"):
         raise ValueError(f"unexpected manifest for {target.name}")
     library = (mod / "MagicStar.dll").read_bytes()
-    if not all(value.encode("ascii") in library for value in (target.sha256, target.loader, target.image)):
+    if not target.matches_plugin(library):
         raise ValueError(f"DLL is not pinned to {target.name}")
 
 

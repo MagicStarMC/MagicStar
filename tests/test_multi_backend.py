@@ -57,12 +57,21 @@ class BackendBuild(unittest.TestCase):
                         entry="MagicStar.dll", type="native")
         (mod / "manifest.json").write_text(json.dumps(manifest))
         for other in self.targets.values():
-            (mod / "MagicStar.dll").write_bytes(f"{other.sha256}/{other.loader}/{other.image}".encode())
+            (mod / "MagicStar.dll").write_bytes(f"\0{other.sha256}\0{other.loader}\0{other.image}\0".encode())
             if host != other:
                 with self.assertRaises(ValueError):
                     hosts.verify_output(host, self.root)
             else:
                 hosts.verify_output(host, self.root)
+
+    def test_invalid_release_version_is_rejected_before_preparation(self):
+        fixture = self.root / "targets.json"
+        data = json.loads(hosts.CONFIG.read_bytes())
+        for version in (None, 3, "", "1.2", "../1.2.3"):
+            with self.subTest(version=version), patch.object(hosts, "CONFIG", fixture):
+                fixture.write_text(json.dumps(dict(data, version=version)))
+                with self.assertRaisesRegex(ValueError, "package version"):
+                    hosts.targets()
 
     def test_bad_profile_pins_rejected(self):
         fixture = self.root / "targets.json"

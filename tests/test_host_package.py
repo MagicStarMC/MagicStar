@@ -20,7 +20,7 @@ def fake_image(pins):
     body[:2] = b"MZ"
     struct.pack_into("<I", body, 60, 64)
     struct.pack_into("<4sHHIIIHHH", body, 64, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x2000, 0x20b)
-    return bytes(body) + b"\0".join(s.encode("ascii") for s in pins)
+    return bytes(body) + b"\0".join(s.encode("ascii") for s in pins) + b"\0"
 
 
 class Candidate(unittest.TestCase):
@@ -53,6 +53,38 @@ class Candidate(unittest.TestCase):
             archive.writestr("MagicStar/config/start-game.definitions", b"private")
         with self.assertRaisesRegex(ValueError, "Unexpected ZIP path"):
             pack.verify(self.target, self.archive)
+
+    def test_same_inputs_pack_identically_without_private_runtime_files(self):
+        (self.mod / "MagicStar.pdb").write_bytes(b"symbols")
+        (self.mod / "config").mkdir()
+        (self.mod / "config/private.json").write_bytes(b"{}")
+        (self.mod / "config/start-game.definitions").write_bytes(b"user-owned")
+        second = self.project / "second.zip"
+        pack.package(self.target, self.project, self.archive, self.login)
+        pack.package(self.target, self.project, second, self.login)
+        self.assertEqual(self.archive.read_bytes(), second.read_bytes())
+        with ZipFile(second) as z:
+            self.assertEqual(z.read(pack.DLL), (self.mod / "MagicStar.dll").read_bytes())
+            self.assertEqual(set(z.namelist()), set(pack.MEMBERS))
+
+    def test_stale_manifest_or_wrong_loader_cannot_replace_a_verified_candidate(self):
+        pack.package(self.target, self.project, self.archive, self.login)
+        prior = self.archive.read_bytes()
+        for stale in (replace(self.target, loader="26.51.1"), replace(self.target, version="0.3.0")):
+            with self.subTest(target=stale), self.assertRaises(ValueError):
+                pack.package(stale, self.project, self.archive, self.login)
+            self.assertEqual(self.archive.read_bytes(), prior)
+        (self.mod / "manifest.json").write_text('{"name":"MagicStar","version":"0.3.0"}')
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            pack.package(self.target, self.project, self.archive, self.login)
+        self.assertEqual(self.archive.read_bytes(), prior)
+
+    def test_broken_pe_header_with_matching_pins_is_rejected(self):
+        plugin = self.mod / "MagicStar.dll"
+        plugin.write_bytes(b"XX" + plugin.read_bytes()[2:])
+        with self.assertRaisesRegex(ValueError, "DOS image header"):
+            pack.package(self.target, self.project, self.archive, self.login)
+        self.assertFalse(self.archive.exists())
 
     def test_substitution_and_missing_export(self):
         self.exports.side_effect = ValueError("missing exports")
