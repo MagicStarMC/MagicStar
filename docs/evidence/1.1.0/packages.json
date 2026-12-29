@@ -1,0 +1,146 @@
+{
+  "121132": {
+    "name": "MagicStar-LL-1.9.9-windows-x64.zip",
+    "sha256": "41b352e572e3a21b179cc39bf22bc045dd4dc2ce23e7e738b98b49e0d7cd92e9",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "19f686daac8f25427a0258edf3abfc51067850a836da259bc60a5b5bacb68991",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539"
+    }
+  },
+  "2610": {
+    "name": "MagicStar-LL-26.10.14-windows-x64.zip",
+    "sha256": "cb6a0a6a838cf2de1c025352b9214b2643f1128f53fcdce9d9b79c04ef9714a7",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "7340b353dca785010c3b2f755a0105035a3f0070eb83ff2578a2b69c4e10f304",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539"
+    }
+  },
+  "2620": {
+    "name": "MagicStar-LL-26.20.7-windows-x64.zip",
+    "sha256": "4542870bc5d39e53c4f482160d8f2f0059978d73ccc873589ee823e629821464",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "0bdc78283448e774c47514aa7a64cfb1d97aad5c4e9379030b0b9662d7301f78",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539"
+    }
+  },
+  "2632": {
+    "name": "MagicStar-LL-26.32.0-windows-x64.zip",
+    "sha256": "540b63acde11b56cb92f935e5fbd3706e231e5221bafcebd6235fd8bd186286a",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "ed469f4ecccd7cb09f96497bb5c17a139015d23cc55c8ddc3d5006efb033fc13",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "0a44a7f019400531d6b654b5aa16394b9a55c3d11ae7c135cde2139b3b9235dc",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    }
+  },
+  "2640": {
+    "name": "MagicStar-LL-26.40.6-windows-x64.zip",
+    "sha256": "48ea13de6d29b0276d75d1a899627c4b4c31f938292ba17ac80bab3e74c289d6",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "71aa298f045be8c84357ef7bf8b16aa1883aac2825384639b88e686de4b9e2af",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "2c77df7461d8c05d1843d7831f41fc72f54d9b311b95c79ec1a14e72e237b295",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    }
+  },
+  "2651": {
+    "name": "MagicStar-LL-26.51.9-windows-x64.zip",
+    "sha256": "69a9b55053edff867f440fa3c358f6e3d4d38c508e0e2d686a3398ae37c76efe",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "1fb11d196ccd018f529ffff7d5f8498e9d5bf80c00d3f9ec9c9e95fd3b557cde",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "2c77df7461d8c05d1843d7831f41fc72f54d9b311b95c79ec1a14e72e237b295",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    }
+  },
+  "2660": {
+    "name": "MagicStar-LL-26.60.9-windows-x64.zip",
+    "sha256": "485fcf8f83a6b5cd3d78b1edbdc366cefa73641b07011f55e9903d22f137affb",
+    "runtime": {
+      "MagicStar/MagicStar.dll": "7c717f643c8af7a48026fe1ad9dcdd1b554f59e5930d472d90eaa0da2e786503",
+      "MagicStar/manifest.json": "f08b44ac30fa76759e4d7fea488cecc1fdfd029041494967ec39813891b0a003",
+      "MagicStar/LegacyLogin.dll": "dde8cf99ac3b4e24701e11bcc13b41515a6eb0315dd010c16d32592a43ca8196",
+      "MagicStar/LICENSE": "738b239e894121ac14b22caf9b4590c3a0a65e9f3d19bb78af6c541b95b744f2",
+      "MagicStar/THIRD_PARTY_NOTICES.md": "3d1d01b657ff28b117a4d2acd126539c53a3fba94d530497b69fd29fdbd09041",
+      "MagicStar/licenses/COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "MagicStar/licenses/COPYING.LESSER": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "MagicStar/licenses/fmt-MIT.txt": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "MagicStar/licenses/JSPrismarine-MIT.txt": "137c49528b8dc1e6d3abee59b61d064e72b3ee9a0c8f8d3208891ac2ce6914d0",
+      "MagicStar/licenses/CloudburstMC-Data-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "MagicStar/licenses/go-raknet-MIT.txt": "763afaa2e01ff9a4d98549fbf2cbbbe56ecdb5826b4cc9b4b0254a3f934dc7c7",
+      "MagicStar/licenses/Go-BSD.txt": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "MagicStar/data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+      "MagicStar/data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+      "MagicStar/msrak.dll": "77113904e606ec6a451dfb2e17f3d04d3f551c391a87ddecdf5576d71d5baf65"
+    }
+  }
+}

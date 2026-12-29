@@ -133,7 +133,8 @@ template <class Reader>
   reader.Field(&Fields::hardcore, cursor.boolean());
   reader.Field(&Fields::difficulty, cursor.signed32());
   reader.Field(&Fields::spawn_x, cursor.signed32());
-  reader.Field(&Fields::spawn_y, cursor.var32());
+  const auto spawn_y = cursor.var32();
+  reader.Field(&Fields::spawn_y, protocol <= 924 ? (spawn_y << 1) ^ (0U - (spawn_y >> 31)) : spawn_y);
   reader.Field(&Fields::spawn_z, cursor.signed32());
   reader.Field(&Fields::achievements_disabled, cursor.boolean());
   reader.Field(&Fields::editor_world_type, cursor.signed32());
@@ -217,10 +218,19 @@ template <class Reader>
   reader.Field(&Fields::new_nether, cursor.boolean());
   reader.Field(&Fields::education_uri_button_name, cursor.readString());
   reader.Field(&Fields::education_uri_link, cursor.readString());
-  if (cursor.boolean()) reader.Field(&Fields::force_experimental_gameplay, cursor.boolean());
+  if (protocol == 898) {
+    // The single legacy flag has no presence byte. False is the vanilla
+    // default and must stay absent on hosts using the optional encoding.
+    if (cursor.boolean()) reader.Field(&Fields::force_experimental_gameplay, true);
+  } else if (cursor.boolean()) reader.Field(&Fields::force_experimental_gameplay, cursor.boolean());
   reader.Field(&Fields::chat_restriction, cursor.byte());
   reader.Field(&Fields::disable_player_interactions, cursor.boolean());
-  if (protocol != 975) {
+  if (protocol == 898) {
+    reader.Field(&Fields::server_id, cursor.readString());
+    reader.Field(&Fields::world_id, cursor.readString());
+    reader.Field(&Fields::scenario_id, cursor.readString());
+    reader.Field(&Fields::owner_id, cursor.readString());
+  } else if (protocol >= 1001) {
     reader.Field(&Fields::server_editor_connection_policy, cursor.signed32());
     reader.Field(&Fields::allow_anonymous_block_drops_in_editor_worlds, cursor.boolean());
   }
@@ -255,7 +265,7 @@ template <class Reader>
   if (protocol == 1001 && cursor.boolean()) return Status::UnsupportedWorld;
   if (!reader.GenerationAndLogging(generation_offset, cursor))
     return Status::CapacityExceeded;
-  reader.JoinInformation(cursor);
+  if (protocol >= 924) reader.JoinInformation(cursor);
   return cursor.valid() ? Status::Converted : Status::InvalidCanonicalBody;
 }
 

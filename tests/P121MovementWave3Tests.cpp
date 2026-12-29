@@ -49,6 +49,34 @@ const auto kDerivedCamera = std::bit_cast<std::array<char, 12>>(
     std::array{-0.18791018f, -0.17364818f, 0.96671406f});
 const std::string kEarlyCamera(kDerivedCamera.data(), kDerivedCamera.size());
 
+void checkFlagEncoding() {
+    for (unsigned bit = 0; bit < 66; ++bit) {
+        detail::MovementFlags flags;
+        flags.set(bit);
+        std::string encoded;
+        require(flags.write(2225, encoded) && encoded.size() == (bit < 64 ? 2 : 3), "flag list size");
+        std::size_t cursor = 1;
+        require(encoded[0] == 1 && wire::readVarUInt<std::uint32_t>(encoded, cursor) == bit * 2 &&
+                cursor == encoded.size(), "signed input flag list");
+        encoded.clear();
+        if (bit == 65) {
+            require(!flags.write(975, encoded), "flag 65 has no bitset representation");
+            continue;
+        }
+        std::string expected(bit / 7, '\x80');
+        expected.push_back(static_cast<char>(1U << (bit % 7)));
+        require(flags.write(975, encoded) && encoded == expected, "canonical 65-bit movement mask");
+    }
+    auto input = legacyFrame(766);
+    input.replace(34, 1, std::string(8, '\x80') + "\xc0\x03"s);
+    std::string output;
+    require(ConvertP121PlayerAuthInputFrameToP2225(766, input, output, {}, projectBlock) == Status::Converted,
+            "movement mask spanning the last two groups");
+    auto layout = validateP2225OrdinaryPlayerAuthInputBody(std::string_view(output).substr(2));
+    require(layout && layout->flagsCount == 3 && layout->flags[62] && layout->flags[63] && layout->flags[64],
+            "upper bits preserve order and identity");
+}
+
 void checkMovement() {
     for (auto protocol : {685, 686, 712, 729, 748, 766}) {
         const auto frame = legacyFrame(protocol, 1ULL << 31);
@@ -279,6 +307,7 @@ void checkStackRequests() {
 } // namespace
 
 void RunP121MovementWave3Tests() {
+    checkFlagEncoding();
     checkMovement();
     checkActorDeltaCompletion();
     checkVehicleAndBlockActions();

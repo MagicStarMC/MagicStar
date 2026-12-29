@@ -195,14 +195,13 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
     detail::PlayerAuthInputCursor cursor(body);
     if (!cursor.floats(8)) { return Status::Malformed; }
     auto flagsStart = cursor.offset();
-    std::array<bool, 65> flags{};
+    detail::MovementFlags flags;
     if constexpr (Layout == LegacyPlayerAuthInputLayout::Modern) {
         auto bits = cursor.legacyFlags();
         if (!bits) { return Status::Malformed; }
-        for (unsigned index = 0; index < flags.size(); ++index) {
-            flags[index] = index / 7 < bits->size()
-                && (static_cast<std::uint8_t>((*bits)[index / 7]) & (1U << (index % 7))) != 0;
-        }
+        for (std::size_t i = 0; i < bits->size() && i < 9; ++i)
+            flags.lower |= static_cast<std::uint64_t>((*bits)[i] & 127) << (7 * i);
+        if (bits->size() == 10) flags.upper = static_cast<std::uint8_t>(bits->back());
     } else {
         constexpr unsigned flagLimit = Layout == LegacyPlayerAuthInputLayout::P748 ? 57
             : Layout == LegacyPlayerAuthInputLayout::P729 ? 53 : 49;
@@ -210,9 +209,8 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
         if (!mask) { return Status::Malformed; }
         if (*mask >> flagLimit) { return Status::Unsupported; }
         // 766 inserted StartUsingItem before the four flags introduced in 748.
-        for (unsigned index = 0; index < flagLimit; ++index) {
-            flags[index + (index >= 53 ? 1 : 0)] = (*mask & (1ULL << index)) != 0;
-        }
+        constexpr auto beforeInsertion = (1ULL << 53) - 1;
+        flags.lower = (*mask & beforeInsertion) | ((*mask & ~beforeInsertion) << 1);
     }
     auto inputMode = cursor.var32();
     auto playMode = cursor.var32();
@@ -280,7 +278,7 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
                 if (actionCount == 1) {
                     // A solitary stop has no native target. Keep independent
                     // item and movement input, including the rest of this tick.
-                    flags[35] = false;
+                    flags.clearBlockActions();
                     blockActions.clear();
                     continue;
                 }
@@ -322,7 +320,7 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
             static_assert(kP2225PlayerBlockActionLimit < 128);
             blockActions.front() = static_cast<char>(actionCount - omittedStops);
             if (actionCount == omittedStops) {
-                flags[35] = false;
+                flags.clearBlockActions();
                 blockActions.clear();
             }
         }
@@ -335,11 +333,17 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
         : Layout == LegacyPlayerAuthInputLayout::P748 ? 5 : 2;
     if (!cursor.floats(tailFloats) || !cursor.end()) { return Status::Malformed; }
     if (omitFrame) return Status::OmitFrame;
-    std::string extendedTail;
-    if constexpr (tailFloats < 7) {
-        extendedTail.reserve(28);
-        extendedTail.assign(body.substr(tailStart));
-    }
+    const auto tickStart = interactionEnd + (hasInteractAngles ? 8 : 0);
+    const detail::MovementFields movement{
+        body.substr(0, flagsStart), flags, *inputMode, *playMode, *interactionModel,
+        body.substr(hasInteractAngles ? interactionEnd : 0, 8),
+        body.substr(tickStart, deltaEnd - tickStart),
+        {interaction, stackRequest, blockActions, vehicleRotation, vehicleId},
+        body.substr(tailStart)};
+    std::string converted(frame.substr(0, headerSize));
+    // 2168 wraps the flag list and all five optional fields in presence bytes.
+    converted.reserve(frame.size() + (host == 2168 ? 42 : 36));
+    if (!movement.write(host, converted)) return Status::Unsupported;
     if constexpr (tailFloats == 2) {
         // Early clients supply pitch and yaw but no crosshair direction.
         constexpr double radians = std::numbers::pi / 180.0;
@@ -350,20 +354,10 @@ template <LegacyPlayerAuthInputLayout Layout = LegacyPlayerAuthInputLayout::Mode
                                 float(horizontal * std::cos(yaw))}) {
             const auto bits = std::bit_cast<std::uint32_t>(component);
             for (unsigned shift = 0; shift < 32; shift += 8)
-                extendedTail.push_back(static_cast<char>(bits >> shift));
+                converted.push_back(static_cast<char>(bits >> shift));
         }
     }
-    if constexpr (tailFloats < 7) { extendedTail.append(body.substr(20, 8)); }
-    const auto tickStart = interactionEnd + (hasInteractAngles ? 8 : 0);
-    const detail::MovementFields movement{
-        body.substr(0, flagsStart), flags, *inputMode, *playMode, *interactionModel,
-        body.substr(hasInteractAngles ? interactionEnd : 0, 8),
-        body.substr(tickStart, deltaEnd - tickStart),
-        {interaction, stackRequest, blockActions, vehicleRotation, vehicleId},
-        tailFloats < 7 ? std::string_view(extendedTail) : body.substr(tailStart)};
-    std::string converted(frame.substr(0, headerSize));
-    converted.reserve(frame.size() + 36);
-    if (!movement.write(host, converted)) return Status::Unsupported;
+    if constexpr (tailFloats < 7) { converted.append(body.substr(20, 8)); }
     if (converted.size() > kPlayerAuthInputFrameBudget) { return Status::TooLarge; }
     output.swap(converted);
     return Status::Converted;

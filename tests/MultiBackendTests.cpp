@@ -1,7 +1,10 @@
 #include "MagicStar/PacketAdapters/P2193/P2193ResourcePacks.h"
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
+#include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
 #include "MagicStar/Translation/Actors.h"
+#include "MagicStar/Translation/Bootstrap.h"
+#include "MagicStar/Translation/StackResponse.h"
 #include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Display.h"
 #include "MagicStar/Translation/ResourcePacks.h"
@@ -77,7 +80,7 @@ void join(Session& session) {
     auto input = login(session.route.client);
     const auto settings = std::string(10, 0);
     auto ready = session.prepare({143, settings});
-    require(ready.packet.action == Action::Pass && session.receive(input) == Action::Malformed,
+    require(ready.needsCommit(143) && ready.packet.action == Action::Pass && session.receive(input) == Action::Malformed,
             "login must wait for successful settings delivery");
     session.sent(143, ready);
     require(session.receive(input) == Action::Replace && input == login(session.route.host),
@@ -96,6 +99,7 @@ void enter712(Session& session) {
             first.packet.bytes == Frame::encode(165, "b"), "publish world, then properties in wire order");
     auto request = Frame::encode(147, hex("01050100010c0000000005023b00000000000000ffffffff"));
     require(session.receive(request) == Action::Malformed, "unpublished table cannot enable inventory");
+    require(first.needsCommit(162), "embedded registry changes the session");
     session.sent(162, first);
     require(session.prepare({162, registry()}).packet.action == Action::Malformed, "duplicate registry rejected");
 }
@@ -287,7 +291,8 @@ void checkSession() {
     request = Frame::encode(147, source);
     require(session.receive(request) == Action::Omit, "do not submit the request twice");
     auto pending = session.prepare({148, response});
-    require(pending.packet.action == Action::Replace && pending.packet.bytes == Frame::encode(148, expected) &&
+    require(pending.needsCommit(148) && pending.packet.action == Action::Replace &&
+            pending.packet.bytes == Frame::encode(148, expected) &&
             expected.size() == 28, "two ordinary 712 containers each carry a zero dynamic id");
     require(session.prepare({148, response}).packet.action == Action::Replace, "prepare cannot retire an ack");
     session.sent(148, pending);
@@ -396,6 +401,52 @@ void checkWindowAndCatalog() {
     require(!ledger.matches(single), "only one response per request");
 }
 
+void checkOlderHosts() {
+    codecs::StartGameSnapshot world;
+    world.entity_runtime_id = 1;
+    world.base_game_version = "*";
+    world.game_version = "1.21.132";
+    world.hashes = true;
+    world.player_property_nbt = "\x0a\0\0"s;
+    codecs::StartGameWriter original, expected;
+    codecs::WriteStartGameWorld(original, world, {{}, 0x7685a5e8719968a1ULL, false}, 898, {});
+    codecs::WriteStartGameWorld(expected, world, {{}, 0, false}, 944, {});
+    expected.boolean(false);
+    codecs::WriteStartGameIds(expected, world);
+    AnnouncedPlayer player{};
+    require(startGame({898, 944}, original.bytes, {}, {}, player).bytes == Frame::encode(11, expected.bytes),
+            "898 vanilla experimental flag must not shift the 944 world fields");
+
+    const auto legacyBlock = hex("00c4ffffff0f00010000");
+    const auto modernBlock = hex("007700010000");
+    std::string update;
+    auto sameBlock = [](std::uint32_t id) { return std::optional{id}; };
+    require(codecs::ConvertBlockUpdate<codecs::P1001ChunkTarget>(21, legacyBlock, update, sameBlock, 898) ==
+                packet_adapters::P2225ChunkConversionStatus::Converted && update == modernBlock,
+            "898 negative block height must be encoded as signed on 944+");
+    require(codecs::ConvertBlockUpdate<codecs::P924ChunkTarget>(21, legacyBlock, update, sameBlock, 898) ==
+                packet_adapters::P2225ChunkConversionStatus::Converted && update == legacyBlock,
+            "legacy block height must be preserved");
+    const auto unset898 = hex("00ffffffff0f8080808008ffffffff0f06ffffffff0f8080808008ffffffff0f");
+    const auto unset944 = hex("00ffffffff0fffffffff0fffffffff0f06ffffffff0fffffffff0fffffffff0f");
+    require(bootstrap({898, 944}, {43, unset898}, nullptr).bytes == Frame::encode(43, unset944),
+            "898 spawn uses unsigned Y");
+    require(bootstrap({944, 898}, {43, unset944}, nullptr).bytes == Frame::encode(43, unset898),
+            "944 spawn uses signed Y");
+    require(bootstrap({898, 712}, {43, unset898}, nullptr).action == Action::Pass,
+            "legacy spawn must not be converted twice");
+    require(bootstrap({898, 944}, {43, unset898.substr(0, 10)}, nullptr).action == Action::Malformed,
+            "truncated legacy position");
+    for (int host : {898, 944}) {
+        require(Route{host, 712}.known() && Route{host, 2259}.known(), "older host route");
+        const auto stack = hex("010005020c0001050505020000003b000100000108000000");
+        std::string converted;
+        require(TranslateStackResponse(host, 975, stack, converted) ==
+                    packet_adapters::P2225InventoryConversionStatus::Converted && converted == stack,
+                "classic stack response must preserve request and slot IDs");
+    }
+}
+
 void checkInitialization() {
     AnnouncedPlayer player{};
     const auto bad = world975(123);
@@ -409,10 +460,15 @@ void checkInitialization() {
     require(world.packet.action == Action::Replace &&
             session.prepare({162, registry()}).packet.action == Action::Malformed, "do not publish ahead of world");
     session.sent(11, world);
+    auto prediction = Frame::encode(322, std::string(49, '\0') + hex("810101"));
+    require(session.receive(prediction) == Action::Omit, "ignore predictions before the item registry");
     auto table = session.prepare({162, registry()});
     require(table.packet.action == Action::Replace && Frame::primary(table.packet.bytes)->id == 162,
             "separate registry on new client");
     session.sent(162, table);
+    require(session.receive(prediction) == Action::Pass, "admit matching predictions in play");
+    prediction.pop_back();
+    require(session.receive(prediction) == Action::Omit, "reject incomplete movement predictions");
     auto open = session.prepare({46, hex("040f00000000")});
     require(open.packet.action == Action::Pass, "open window");
     session.sent(46, open);
@@ -427,7 +483,70 @@ void checkInitialization() {
     require(session.prepare({148, rejection}).packet.action == Action::Omit, "late ack after close");
 }
 
+void checkPredictionSync() {
+    const auto base = hex("8001") + std::string(36, '\0');
+    const auto defaults = hex("0000803f000000000000803f");
+    const auto actor = hex("8101"); // Predicted vehicle, not the primary player.
+    const auto classic = base + actor + '\1';
+    const auto modern = base + hex("0000803f0000003f00004040") + actor + '\1';
+    const auto control = [](Route route, std::string_view body) {
+        return playerControl(route, {322, body}, 7);
+    };
+    for (int host : {898, 944}) {
+        for (int client : {975, 1001, 2168, 2193, 2225, 2259}) {
+            const Route route{host, client};
+            require(control(route, modern).bytes == Frame::encode(322, classic),
+                    "strip the three new attributes before an old BDS reads the actor ID");
+            for (std::size_t n = 0; n < modern.size(); ++n)
+                require(control(route, std::string_view(modern).substr(0, n)).action == Action::Omit,
+                        "truncated modern prediction");
+            auto nan = modern;
+            nan.replace(base.size(), 4, hex("0000c07f"));
+            require(control(route, nan).action == Action::Omit &&
+                    control(route, modern + '\0').action == Action::Omit &&
+                    control(route, std::string(18, '\x80') + '\2' + modern.substr(2)).action == Action::Omit,
+                    "reject invalid attributes or flags unknown to the older host");
+        }
+        require(control({host, 776}, base + actor).bytes == Frame::encode(322, base + actor + '\0') &&
+                control({host, 898}, classic).action == Action::Pass &&
+                control({host, 766}, classic).action == Action::Omit, "legacy prediction fields and version bounds");
+    }
+    for (int host : {975, 1001, 2168, 2193, 2225}) {
+        require(control({host, 776}, base + actor).bytes == Frame::encode(322, base + defaults + actor + '\0') &&
+                control({host, 944}, classic).bytes == Frame::encode(322, base + defaults + actor + '\1') &&
+                control({host, 2259}, modern).action == Action::Pass, "restore native prediction defaults");
+    }
+    const auto high = std::string(18, '\x80') + '\x10' + modern.substr(2);
+    require(control({975, 2259}, high).action == Action::Omit &&
+            control({2225, 1001}, high).action == Action::Omit &&
+            control({2168, 2259}, high).action == Action::Pass &&
+            playerControl({944, 2259}, {322, modern}, 0).action == Action::Omit,
+            "prediction flag widths must fit both endpoints and the player must be bound");
+}
+
 void checkControls() {
+    // A distant player entering and leaving view on 26.10. Only the
+    // texture and client position authority fields are present.
+    const auto point = std::string(16, 'h') + hex("14000000000001050000000001000003");
+    const auto modernPoint = std::string(16, 'h') + hex("2c0000000000011d") +
+        "textures/ui/locator_bar_dot_3" + hex("01cdcc4c3ecdcc4c3e0001000003");
+    const auto removal = std::string(16, 'r') + hex("0000000000000000000002");
+    const auto legacyList = '\2' + point + removal;
+    const auto modernList = '\2' + modernPoint + std::string(16, 'r') + hex("000000000000000000000002");
+    require(notification({944, 2259}, {341, legacyList}).bytes == Frame::encode(341, modernList) &&
+            notification({975, 944}, {341, modernList}).bytes == Frame::encode(341, legacyList),
+            "locator bar must translate icon, size and removal in both directions");
+    for (std::size_t n = 0; n < legacyList.size(); ++n)
+        require(notification({944, 2259}, {341, std::string_view(legacyList).substr(0, n)}).action == Action::Omit,
+                "partial 944 waypoint must not reach a newer client");
+    require(notification({944, 712}, {341, legacyList}).action == Action::Omit, "no legacy locator bar");
+    const auto middle = '\1' + std::string(16, 'h') + hex("040000000000010400000000000003");
+    const auto smaller = '\1' + std::string(16, 'h') + hex("0c0000000000011d") +
+        "textures/ui/locator_bar_dot_2" + hex("019a99193f9a99193f00000003");
+    require(notification({944, 975}, {341, middle}).bytes == Frame::encode(341, smaller),
+            "native locator mid-distance size");
+    require(notification({944, 975}, {341, middle + 'x'}).action == Action::Omit,
+            "locator trailing bytes");
     Session early{{975, 685}, {}, fixtureDigest};
     require(early.prepare({5, hex("000001780179")}).packet.bytes == Frame::encode(5, hex("00000179")),
             "old client disconnect must receive the filtered alternative");
@@ -437,10 +556,13 @@ void checkControls() {
             "old client visible disconnect to modern server");
     const auto modern = hex("000101014103686921000000");
     const auto legacy = hex("0100014103686921000000");
+    const auto authored898 = hex("000104") + "chat" + hex("07") + "whisper" +
+        hex("0c") + "announcement" + modern.substr(2);
     for (int host : hosts) {
         const Route route{host, 712};
-        require(playerControl(route, {9, legacy}, 1).bytes == Frame::encode(9, modern) &&
-                notification(route, {9, modern}).bytes == Frame::encode(9, legacy), "authored plain text round trip");
+        const auto& authored = host == 898 ? authored898 : modern;
+        require(playerControl(route, {9, legacy}, 1).bytes == Frame::encode(9, authored) &&
+                notification(route, {9, authored}).bytes == Frame::encode(9, legacy), "authored plain text round trip");
         require(playerControl(route, {9, hex("06000161000000")}, 1).action == Action::Omit,
                 "clients cannot author server notices");
         require(playerControl(route, {33, hex("0601")}, 1).bytes == Frame::encode(33, hex("060100")) &&
@@ -454,6 +576,24 @@ void checkControls() {
     const auto notice = notification({975, 2259}, {9, hostPos});
     require(notice.action == Action::Omit || notice.action == Action::Malformed, "reject empty message");
     const auto translation = hex("000202016100000000");
+    const auto translation898 = hex("000209") + "translate" + hex("05") + "popup" +
+        hex("0c") + "jukeboxpopup" + translation.substr(2);
+    const auto notice898 = hex("000003") + "raw" + hex("03") + "tip" + hex("0d") +
+        "systemmessage" + hex("11") + "textobjectwhisper" + hex("16") +
+        "textobjectannouncement" + hex("0a") + "textobject" + hex("0a027b7d000000");
+    require(notification({898, 2259}, {9, notice898}).bytes == Frame::encode(9, hex("00000a027b7d000000")),
+            "native 1.21.132 sends lowercase object message names");
+    require(notification({898, 2259}, {9, translation898}).bytes == Frame::encode(9, hex("00020201610000000000")) &&
+            notification({898, 975}, {9, translation898}).bytes == Frame::encode(9, translation) &&
+            notification({898, 712}, {9, authored898}).bytes == Frame::encode(9, legacy) &&
+            playerControl({898, 2259}, {9, modern}, 1).bytes == Frame::encode(9, authored898) &&
+            playerControl({898, 712}, {9, legacy}, 1).bytes == Frame::encode(9, authored898) &&
+            playerControl({898, 2259}, {9, translation}, 1).action == Action::Omit,
+            "898 text name tables belong on the 898 side only");
+    auto broken898 = translation898;
+    broken898[3] = '!';
+    require(notification({898, 2259}, {9, broken898}).action == Action::Malformed,
+            "invalid 898 category table must be rejected");
     require(notification({975, 2259}, {9, translation}).bytes == Frame::encode(9, hex("00020201610000000000")),
             "2259 translation queue flag");
     const auto hide = hex("0100000007");
@@ -594,7 +734,9 @@ void checkTerrain() {
     codecs::StartGameWriter layer;
     layer.bytes = hex("09010001");
     layer.varSigned32(jukebox);
-    for (auto suffix : {"player one", "other private suffix"}) {
+    // Cross the one- and two-byte payload length limits on the same cached storage.
+    for (const auto& suffix : {""s, "player one"s, "other private suffix"s, std::string(127 - layer.bytes.size(), 'a'),
+                               std::string(128 - layer.bytes.size(), 'b'), std::string(16384, '\0')}) {
         codecs::StartGameWriter section;
         section.bytes = hex("00000000000100000000000001");
         section.string(layer.bytes + suffix);
@@ -609,6 +751,27 @@ void checkTerrain() {
         require(terrain(toModern, {174, section.bytes}, forward, &cache).action == Action::Malformed,
                 "subchunk absolute y must match center and offset");
     }
+    const auto flat975 = hex("000000feffffff0f00000003") + "abc"s;
+    const auto flat1001 = hex("000000feffffff0f01000003") + "abc"s;
+    const auto flat2259 = hex("000000000102000003") + "abc\0"s;
+    require(terrain({975, 2259}, {58, flat975}, BlockMap{{975, 2259}}, &cache).bytes == Frame::encode(58, flat2259),
+            "a flat 975 world must request one subchunk on 2259");
+    require(terrain({975, 1001}, {58, flat975}, BlockMap{{975, 1001}}, nullptr).bytes == Frame::encode(58, flat1001),
+            "1001 carries a count in its fixed-width limit");
+    require(terrain({1001, 2259}, {58, flat1001}, BlockMap{{1001, 2259}}, nullptr).bytes == Frame::encode(58, flat2259),
+            "1001 subchunk count must not be incremented again");
+    require(terrain({975, 712}, {58, flat975}, BlockMap{{975, 712}}, nullptr).action == Action::Pass,
+            "keep legacy highest-index semantics");
+    const auto column = hex("000000000003") + "abc"s;
+    require(terrain({975, 712}, {58, column}, BlockMap{{975, 712}}, &cache).action == Action::Pass,
+            "request-only columns pass when the envelope is already correct");
+    const auto projected = terrain(toModern, {58, column}, forward, &cache);
+    require(projected.bytes == Frame::encode(58, hex("0000000000000003") + "abc\0"s) &&
+            !Publication{projected}.needsCommit(58), "column envelope and trailer must match the target");
+    require(terrain(toClassic, *Frame::primary(projected.bytes), reverse, &cache).bytes == Frame::encode(58, column),
+            "modern column round trip retains opaque payload");
+    require(terrain(toModern, {58, column + "x"}, forward, &cache).action == Action::Malformed,
+            "no fast path for trailing bytes");
     auto delta = actorDelta({975, 2225}, hex("0160fc2a"));
     require(delta.action == Action::Replace &&
             actorDelta({2225, 975}, Frame::primary(delta.bytes)->body).bytes == Frame::encode(111, hex("0160fc2a")),
@@ -629,6 +792,7 @@ void checkTerrain() {
 } // namespace
 
 void runMultiBackendTests() {
+    checkOlderHosts();
     checkInitialization();
     checkPackRoutes();
     checkPackOrder();
@@ -637,6 +801,7 @@ void runMultiBackendTests() {
     checkSession();
     checkReturningInventory();
     checkWindowAndCatalog();
+    checkPredictionSync();
     checkControls();
     checkDisplay();
     checkMovementCorrection();

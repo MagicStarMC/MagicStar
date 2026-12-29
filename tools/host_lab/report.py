@@ -22,7 +22,8 @@ from evidence import (MIN_OVERLAP_SECONDS, checked, decode_error, digest, live_c
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
-from package_backend import DIGEST, ROOT, targets, verify
+from build_backend import release_targets as targets
+from package_backend import DIGEST, ROOT, verify
 from native_tick_capture import ARCHIVE, capture_summary
 from extract_host_definitions import COMPONENTS, COMPONENT_DIGEST
 from stock_compare import COMPARISON_COLUMNS, WireReader, compare_capture, compare_login, legacy_delta_flags, load_stock

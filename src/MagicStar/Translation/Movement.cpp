@@ -52,13 +52,13 @@ Action listMovement(Route route, std::string& frame, const StackScope& scope) {
     };
     const auto position = floats(8);
     const auto outer = route.client == 2168;
-    std::array<bool, 66> flags{};
+    detail::MovementFlags flags;
     const auto count = !outer || in.boolean() ? in.var32() : 0U;
-    if (count > flags.size()) return Action::Malformed;
+    if (count > detail::MovementFlags::count) return Action::Malformed;
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto flag = in.signed32();
-        if (flag < 0 || static_cast<std::size_t>(flag) >= flags.size() || flags[flag]) return Action::Malformed;
-        flags[flag] = true;
+        if (static_cast<unsigned>(flag) >= detail::MovementFlags::count || flags[flag]) return Action::Malformed;
+        flags.set(flag);
     }
     const auto input = in.var32();
     const auto play = in.var32();

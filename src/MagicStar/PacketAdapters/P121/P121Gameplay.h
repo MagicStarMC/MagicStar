@@ -27,16 +27,33 @@ inline void AppendP121String(std::string& body, std::string_view value) {
 }
 
 inline auto P121TextNames(unsigned category) -> std::span<const std::string_view> {
+    // BDS 1.21.132.3 serializes the enum names in lowercase on the wire.
     static constexpr std::array<std::string_view, 6> plain{
-        "raw", "tip", "systemMessage", "textObjectWhisper", "textObjectAnnouncement", "textObject"};
+        "raw", "tip", "systemmessage", "textobjectwhisper", "textobjectannouncement", "textobject"};
     static constexpr std::array<std::string_view, 3> authored{"chat", "whisper", "announcement"};
-    static constexpr std::array<std::string_view, 3> translated{"translate", "popup", "jukeboxPopup"};
+    static constexpr std::array<std::string_view, 3> translated{"translate", "popup", "jukeboxpopup"};
     switch (category) {
         case 0: return plain;
         case 1: return authored;
         case 2: return translated;
         default: return {};
     }
+}
+
+// Protocol 898 places the category's table of names before the type.
+// Callers validate the stripped frame according to its direction.
+inline bool StripP898TextNames(std::string_view body, std::string& fixed) {
+    if (body.size() > 512U * 1024U) return false;
+    PacketCursor cursor(body);
+    cursor.boolean();
+    const auto names = P121TextNames(cursor.byte());
+    if (names.empty()) return false;
+    for (const auto name : names)
+        if (cursor.readString() != name) return false;
+    if (!cursor.valid()) return false;
+    fixed.assign(body.substr(0, 2));
+    fixed.append(body.substr(cursor.offset()));
+    return true;
 }
 
 } // namespace detail
@@ -76,13 +93,7 @@ inline auto P121TextNames(unsigned category) -> std::span<const std::string_view
     detail::PacketCursor cursor(body);
     std::string converted;
     if (protocol == 898) {
-        cursor.boolean();
-        const auto category = cursor.byte();
-        if (category != 1) return false; // Clients can send chat, not system messages.
-        for (const auto name : detail::P121TextNames(category))
-            if (cursor.readString() != name) return false;
-        converted.append(body.substr(0, 2));
-        converted.append(body.substr(cursor.offset()));
+        if (!detail::StripP898TextNames(body, converted)) return false;
     } else {
         if (cursor.byte() != 1) return false;
         converted.push_back(static_cast<char>(cursor.boolean()));

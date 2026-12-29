@@ -1,4 +1,7 @@
 #include "Connection.h"
+#ifdef MAGICSTAR_MANAGED_NETHERNET
+#include "NetherNet.h"
+#endif
 #ifdef MAGICSTAR_LEGACY_DISCOVERY
 #include "Discovery.h"
 #endif
@@ -132,7 +135,11 @@ LL_STATIC_HOOK(
     IPacketHandlerDispatcher const* dispatcher, NetworkIdentifier const& source,
     NetEventCallback& callback, std::shared_ptr<Packet>& packet
 ) {
+#ifdef MAGICSTAR_MANAGED_NETHERNET
+    if (!native::acceptsWorldPeer(source) && !nether::ownsLoopback(source)) return;
+#else
     if (!native::acceptsWorldPeer(source)) return;
+#endif
     if (!packet || packet->getId() != MinecraftPacketIds::RequestNetworkSettings ||
         packet->mSenderSubId != SubClientId::PrimaryClient)
         return origin(dispatcher, source, callback, packet);
@@ -177,6 +184,10 @@ LL_TYPE_INSTANCE_HOOK(
         }
     }
     const auto status = origin(bytes, timepoint);
+#ifdef MAGICSTAR_MANAGED_NETHERNET
+    if (status == Status::HasData && !nether::admit(this, bytes, binding && binding->session->route.client == 2259))
+        return Status::BrokenData;
+#endif
     if (status != Status::HasData || !binding) return status;
     if (connections.find(this) != binding) return Status::NoData;
     const auto& session = binding->session;
@@ -219,7 +230,7 @@ LL_TYPE_INSTANCE_HOOK(
         if (output.packet.action == Action::Pass || output.packet.action == Action::Replace) {
             for (const auto& pending : output.before) origin(pending, reliability, compression);
             origin(output.packet.action == Action::Pass ? bytes : output.packet.bytes, reliability, compression);
-            if (connections.find(this) != binding) return;
+            if (!output.needsCommit(frame->id) || connections.find(this) != binding) return;
             session->sent(frame->id, output);
             if (frame->id == 143 || frame->id == 11 || frame->id == 162)
                 log->info("MagicStar sent client={} packet={} bytes={}", session->route.client, frame->id, bytes.size());
@@ -252,7 +263,7 @@ public:
         }
         auto config = std::make_shared<HostSettings>();
         config->policy = options.compatibility;
-#if !MAGICSTAR_MANAGED_RAKNET_LAB
+#if !MAGICSTAR_MANAGED_RAKNET_LAB && !defined(MAGICSTAR_MANAGED_NETHERNET)
         if (options.dualTransportRequested)
             logger.warn("MagicStar managed dual transport is unavailable on this loader");
 #endif
@@ -281,11 +292,18 @@ public:
                         "The primary BDS transport is unchanged.");
 #endif
         settings.store(std::move(config));
+#ifdef MAGICSTAR_MANAGED_NETHERNET
+        if (options.dualTransportRequested && options.compatibility.allows(2259, backend::kProtocol))
+            nether::start(mod, options.netherNetJoinPort);
+#endif
         if (native::localWorldOnly()) logger.info("MagicStar local lab admission enabled");
         logger.info("MagicStar host ready protocol={} mode=shared", backend::kProtocol);
         return true;
     }
     bool disable() {
+#ifdef MAGICSTAR_MANAGED_NETHERNET
+        nether::stop();
+#endif
         settings.store(nullptr);
 #ifdef MAGICSTAR_LEGACY_DISCOVERY
         stopDiscovery();

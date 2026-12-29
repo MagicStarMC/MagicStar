@@ -15,7 +15,7 @@ struct RuntimeConfig {
     CompatibilityPolicy compatibility;
     int cacheMiB = 24;
     bool dualTransportRequested = false;
-#ifdef MAGICSTAR_LEGACY_DISCOVERY
+#if defined(MAGICSTAR_LEGACY_DISCOVERY) || defined(MAGICSTAR_MANAGED_NETHERNET)
     unsigned short netherNetJoinPort = 0;
 #endif
 };
@@ -35,7 +35,7 @@ inline bool writeDefaultConfig(const std::filesystem::path& path) {
                            {"disabledProtocols", defaults.compatibility.disabledProtocols}}},
         {"translationCache", true}, {"translationCacheMiB", defaults.cacheMiB},
         {"dualTransport", {{"enabled", defaults.dualTransportRequested}}}};
-#ifdef MAGICSTAR_LEGACY_DISCOVERY
+#if defined(MAGICSTAR_LEGACY_DISCOVERY) || defined(MAGICSTAR_MANAGED_NETHERNET)
     config["netherNetJoinPort"] = defaults.netherNetJoinPort;
 #endif
     const auto text = config.dump(2) + '\n';
@@ -99,7 +99,7 @@ RuntimeConfig loadRuntimeConfig(const std::filesystem::path& path, Logger& logge
                 logger.warn("MagicStar invalid dualTransport settings, expected only a boolean enabled field");
             }
         }
-#ifdef MAGICSTAR_LEGACY_DISCOVERY
+#if defined(MAGICSTAR_LEGACY_DISCOVERY) || defined(MAGICSTAR_MANAGED_NETHERNET)
         if (const auto port = config.find("netherNetJoinPort"); port != config.end()) {
             if (!port->is_number_unsigned() || *port > 65535 || (*port != 0 && *port < 1024))
                 throw std::invalid_argument("netherNetJoinPort must be 0 or an integer from 1024 to 65535");

@@ -70,7 +70,7 @@ inline bool KnownAimBlock(std::string_view name) {
 
 [[nodiscard]] inline std::optional<LegacyAimUpdate> ProjectLegacyAimPresets(
     int protocol, std::string_view body, const LegacyAimCatalog* published,
-    const auto& hasItem, const auto& hasActor) {
+    const auto& hasItem, const auto& hasActor, int source = 2225) {
     if (!detail::HasLegacyAimAssist(protocol) || protocol < 766 || body.size() < 3 ||
         body.size() > 1024 * 1024) return std::nullopt;
     const auto operation = static_cast<std::uint8_t>(body.back());
@@ -124,7 +124,7 @@ inline bool KnownAimBlock(std::string_view name) {
         copy(begin);
         // No target catalog binds block tags or entity families. A nonempty
         // unsupported list would change targeting, so skip the whole update.
-        if (c.var32() || c.var32()) return std::nullopt;
+        if (c.var32() || (source >= 924 && c.var32())) return std::nullopt;
         target.append(protocol >= 924 ? 2 : protocol == 898 ? 1 : 0, '\0');
         const auto defaults = c.offset();
         if (c.boolean()) c.skip(4);
@@ -155,7 +155,7 @@ inline bool KnownAimBlock(std::string_view name) {
         target.append(body.substr(blockStart, blockEnd - blockStart));
         if (protocol >= 898) wire::appendVarUInt32(target, actors);
         copy(actorStart);
-        if (c.var32() || c.var32()) return std::nullopt;
+        if (c.var32() || (source >= 924 && c.var32())) return std::nullopt;
         target.append(protocol >= 924 ? 2 : protocol == 898 ? 1 : 0, '\0');
         const auto settings = c.offset();
         const auto liquids = c.count(c.var32(), 1);

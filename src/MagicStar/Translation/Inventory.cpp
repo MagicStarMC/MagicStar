@@ -93,7 +93,7 @@ void container(Writer& out, Container name, int target, std::optional<std::uint3
 bool content(Cursor& in, Writer& out, const ItemCodec& codec, ProtocolPair protocols, Window& window) {
     const auto id = in.var32();
     const auto count = in.var32();
-    if (!in.countFits(count, protocols.source == 975 ? 1 : 8) || count > 65536) return false;
+    if (!in.countFits(count, protocols.source <= 975 ? 1 : 8) || count > 65536) return false;
     out.append(in.since(0));
     for (std::uint32_t i = 0; i < count; ++i)
         if (!codec.transfer(in, out)) return false;
@@ -120,10 +120,10 @@ bool slot(Cursor& in, Writer& out, const ItemCodec& codec, ProtocolPair protocol
         out.append({&value, 1});
     } else out.var32(id);
     out.var32(index);
-    const auto hasName = in.boolean();
+    const auto hasName = protocols.source < 975 || in.boolean();
     auto name = hasName ? detail::ReadP2225FullContainerName(in) : std::optional<Container>{};
     if (hasName && !name) return false;
-    const auto hasStorage = in.boolean();
+    const auto hasStorage = protocols.source < 975 || in.boolean();
     Item storage;
     if (hasStorage && !codec.read(in, storage)) return false;
     if (protocols.target >= 975) {

@@ -21,8 +21,14 @@
 namespace magicstar::host {
 namespace {
 using namespace native;
+#if __has_include("mc/network/BaseConnectionRequest.h")
 using Reader = Bedrock::Result<void> (Packet::*)(ReadOnlyBinaryStream&, cereal::ReflectionCtx const&);
 std::uintptr_t readerAddress{};
+#else
+using Reader = Bedrock::Result<void> (LoginPacket::*)(ReadOnlyBinaryStream&, cereal::ReflectionCtx const&);
+const auto readerAddress = reinterpret_cast<std::uintptr_t>(
+    ll::memory::resolveIdentifier<Reader>(static_cast<Reader>(&LoginPacket::$_read)));
+#endif
 
 std::shared_ptr<Connection> selectedConnection(NetworkIdentifier const& source) {
     auto network = ll::service::getNetworkSystem();
@@ -57,6 +63,8 @@ LL_TYPE_INSTANCE_HOOK(
     return decoded;
 }
 
+// Older BDS still accepts Uwp directly and has no BaseConnectionRequest.
+#if __has_include("mc/network/BaseConnectionRequest.h")
 LL_TYPE_INSTANCE_HOOK(
     DevicePlatform, ll::memory::HookPriority::Normal, BaseConnectionRequest,
     &BaseConnectionRequest::getDeviceOS, BuildPlatform
@@ -65,6 +73,8 @@ LL_TYPE_INSTANCE_HOOK(
     return platform == BuildPlatform::UwpDeprecated && LoginPlatformScope::translatesUwp(this)
         ? BuildPlatform::Win32 : platform;
 }
+
+#endif
 
 // The only consumer of a proof is the validation call made by BDS while
 // handling that same decoded packet on the original live peer.
@@ -92,8 +102,10 @@ LL_TYPE_INSTANCE_HOOK(
         !SupportsLegacyLoginUwp(binding->session->route.client))
         return origin(source, std::move(packet));
     ActiveLogin active(binding, *packet);
+#if __has_include("mc/network/BaseConnectionRequest.h")
     BaseConnectionRequest const* request = packet->mConnectionRequest.get();
     LoginPlatformScope scope(binding->session->route.client, request);
+#endif
     origin(source, std::move(packet));
 }
 
@@ -130,14 +142,21 @@ bool prepareLogin(Connection& connection, std::string& frame) {
 
 bool installLogin(ResidentHooks& hooks, const std::filesystem::path& directory) {
     const auto reader = hooks.ensure(NetworkHook::LoginPacketRead, [] {
+#if __has_include("mc/network/BaseConnectionRequest.h")
         const auto slot = ll::memory::getVtableIndex(static_cast<Reader>(&Packet::_read));
         auto login = MinecraftPackets::createPacket(MinecraftPacketIds::Login);
         if (!slot || *slot != 16 || !login || login->getId() != MinecraftPacketIds::Login) return -1;
         auto table = *reinterpret_cast<void* const* const*>(login.get());
         readerAddress = reinterpret_cast<std::uintptr_t>(table[*slot]);
         return readerAddress ? ReadLogin::hook() : -1;
+#else
+        return ReadLogin::hook();
+#endif
     });
-    if (reader || hooks.ensure(NetworkHook::LoginDevicePlatform, [] { return DevicePlatform::hook(); }) ||
+    if (reader ||
+#if __has_include("mc/network/BaseConnectionRequest.h")
+        hooks.ensure(NetworkHook::LoginDevicePlatform, [] { return DevicePlatform::hook(); }) ||
+#endif
         hooks.ensure(NetworkHook::LegacyLogin, [] { return HandleLogin::hook(); })) return false;
 
     if (verifyLegacyLogin) return true;

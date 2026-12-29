@@ -54,7 +54,7 @@ Delivery play(Route route, Frame frame) {
     if (name.empty() || name.size() > 4096 || name.find('\0') != std::string_view::npos) return {Action::Malformed};
     in.signed32();
     const auto yStart = in.offset();
-    const auto y = in.signed32();
+    const auto y = route.host <= 924 ? std::bit_cast<std::int32_t>(in.var32()) : in.signed32();
     const auto yEnd = in.offset();
     in.signed32();
     in.finiteFloat();
@@ -63,19 +63,23 @@ Delivery play(Route route, Frame frame) {
     const auto loops = route.host >= 2168 ? in.signed32() : 0;
     const auto bypass = route.host >= 2193 && in.boolean();
     const auto handle = in.offset();
-    if (in.boolean()) in.skip(8);
+    if (route.host >= 975 && in.boolean()) in.skip(8);
     const auto afterHandle = in.offset();
     if (route.host >= 2193 && in.boolean()) in.finiteFloat();
     if (!in.finished() || loops < -1) return {Action::Malformed};
     std::string output;
-    if (route.client <= 924) {
+    if ((route.host <= 924) != (route.client <= 924)) {
         output.assign(frame.body.substr(0, yStart));
-        wire::appendVarUInt32(output, std::bit_cast<std::uint32_t>(y));
+        if (route.client <= 924) detail::AppendP924BlockY(output, y);
+        else detail::AppendSignedBlockY(output, std::bit_cast<std::uint32_t>(y));
         output.append(frame.body.substr(yEnd, prefix - yEnd));
     } else output.assign(frame.body.substr(0, prefix));
     if (route.client >= 2168) p975_sound::appendSigned(output, static_cast<std::uint32_t>(loops));
     if (route.client >= 2193) output.push_back(static_cast<char>(bypass));
-    if (route.client >= 975) output.append(frame.body.substr(handle, afterHandle - handle));
+    if (route.client >= 975) {
+        if (route.host >= 975) output.append(frame.body.substr(handle, afterHandle - handle));
+        else output.push_back(0);
+    }
     if (route.client >= 2193) {
         if (route.host >= 2193) output.append(frame.body.substr(afterHandle));
         else output.push_back(0);

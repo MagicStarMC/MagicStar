@@ -43,31 +43,31 @@ struct PaletteWriter {
 
     // Cache only the immutable v9 storage prefix. Coordinates, block entities,
     // biome bytes and all private session state stay outside the shared entry.
-    bool append(const NetworkSubChunkView& view, std::string_view bytes, std::string& out) const {
-        const auto storage = bytes.substr(0, view.consumedBytes());
-        const auto pair = route.host * 4096 + route.client;
-        if (cache) {
-            if (auto hit = cache->find(pair, 174, storage)) return AppendChunkBytes(out, *hit->body);
-        }
+    template<class Emit>
+    bool write(const NetworkSubChunkView& view, std::string_view bytes, Emit emit) const {
+        const TranslationCacheAccess entry{cache, route.host * 4096 + route.client, 174,
+                                           bytes.substr(0, view.consumedBytes())};
+        if (auto hit = entry.find()) return emit(*hit);
         std::string converted;
         if (!view.rewritePalettePrefix([&](std::uint32_t id) { return blocks.display(id); }, converted)) return false;
-        if (!cache && out.empty()) {
-            out.swap(converted);
-            return out.size() <= kP2225ChunkBodyBudget;
-        }
-        if (!AppendChunkBytes(out, converted)) return false;
-        if (cache) cache->remember(pair, 174, storage, {std::make_shared<const std::string>(std::move(converted)), {}});
-        return true;
+        if (auto stored = entry.remember(converted)) return emit(*stored);
+        return emit(converted);
     }
 };
 
 Delivery level(const PaletteWriter& writer, std::string_view body) {
     const auto route = writer.route;
-    const auto view = levelView(route.host, body);
+    auto view = levelView(route.host, body);
     if (!view) return {Action::Malformed};
     if (view->cached || !view->hashes.empty() || (view->limit && view->count) ||
         (view->biome_update && route.client < 2225)) return {Action::Unsupported};
     std::string output;
+    // Through 975 the limit is the highest occupied index. Starting at 1001
+    // clients expect the number of subchunks to request, even in a flat world.
+    if (route.host <= 975 && route.client >= 1001 && view->limit && *view->limit >= 0) {
+        if (*view->limit == 64) return {Action::Malformed};
+        ++*view->limit;
+    }
     if (route.client <= 1001) P1001ChunkTarget::WriteLevelHeader(*view, output);
     else {
         output.append(view->position);
@@ -81,16 +81,26 @@ Delivery level(const PaletteWriter& writer, std::string_view body) {
     for (unsigned i = 0; i < view->count; ++i) {
         auto storage = NetworkSubChunkView::readPrefix(remaining);
         if (!storage) return {Action::Malformed};
-        if (!writer.append(*storage, remaining, mapped)) return {Action::Unsupported};
+        if (!writer.write(*storage, remaining, [&](std::string_view bytes) { return AppendChunkBytes(mapped, bytes); }))
+            return {Action::Unsupported};
         remaining.remove_prefix(storage->consumedBytes());
     }
     if (view->count && remaining.empty()) return {Action::Malformed};
     wire::appendVarUInt32(output, static_cast<std::uint32_t>(mapped.size() + remaining.size()));
-    if (!AppendChunkBytes(output, mapped) || !AppendChunkBytes(output, remaining)) return {Action::Unsupported};
-    if (route.client >= 2225) output.push_back(static_cast<char>(view->biome_update));
-    if (output.size() > kP2225ChunkBodyBudget) return {Action::Unsupported};
-    if (output == body) return {Action::Pass};
-    return Delivery::replace(58, output);
+    const auto trailer = static_cast<std::size_t>(route.client >= 2225);
+    const auto size = output.size() + mapped.size() + remaining.size() + trailer;
+    if (size > kP2225ChunkBodyBudget) return {Action::Unsupported};
+    // A request-only column often changes nothing. Its entire payload is
+    // borrowed from this packet, so compare just the rewritten envelope.
+    if (!view->count && (route.host >= 2225) == (route.client >= 2225) &&
+        size == body.size() && body.starts_with(output)) return {Action::Pass};
+    output.reserve(size + 1);
+    output.insert(output.begin(), static_cast<char>(58));
+    output.append(mapped);
+    output.append(remaining);
+    if (trailer) output.push_back(static_cast<char>(view->biome_update));
+    if (std::string_view(output).substr(1) == body) return {Action::Pass};
+    return {Action::Replace, std::move(output)};
 }
 
 std::optional<P2225SubChunkEntryView> subEntry(ChunkCursor& in, int host) {
@@ -132,33 +142,43 @@ Delivery subChunks(const PaletteWriter& writer, std::string_view body) {
     if (header.cached) return {Action::Unsupported};
     const auto centerY = std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4)));
     std::string output;
-    output.reserve(body.size());
+    // Modern envelopes add presence fields and, from 2193, one length
+    // byte per 16-byte height row. Bound the estimate for sparse replies.
+    std::size_t reserve = body.size();
+    if (route.host <= 1001 && route.client >= 2168) reserve += 6 + 4 * header.count;
+    if (route.host < 2193 && route.client >= 2193)
+        reserve += std::min<std::size_t>(32 * header.count, body.size() / 16);
+    output.reserve(std::min(reserve, kP2225ChunkBodyBudget) + 2);
     if (route.client <= 1001) P1001ChunkTarget::WriteHeader(header, output);
     else UncachedVarintChunkEnvelope::WriteHeader(header, output);
     for (std::uint32_t i = 0; i < header.count; ++i) {
         auto entry = subEntry(in, route.host);
         if (!entry) return {Action::Malformed};
         if (entry->blob || !entry->result) return {Action::Unsupported};
-        auto payload = entry->payload.value_or(std::string_view{});
-        std::string mapped;
+        const auto payload = entry->payload.value_or(std::string_view{});
+        if (route.client <= 1001 && P1001ChunkTarget::RejectionReasons(*entry)) return {Action::Unsupported};
+        const auto write = [&](std::string_view prefix, std::string_view tail) {
+            if (route.client < 818) return SingleHeightMapChunkTarget::WriteEntry(*entry, prefix, output, tail);
+            if (route.client <= 1001) return P1001ChunkTarget::WriteEntry(*entry, prefix, output, tail);
+            if (route.client == 2168) return P2168ChunkTarget::WriteEntry(*entry, prefix, output, tail);
+            return P2193ChunkTarget::WriteEntry(*entry, prefix, output, tail);
+        };
         if (entry->result == 1) {
             auto storage = NetworkSubChunkView::readPrefix(payload);
             auto y = static_cast<std::int8_t>(entry->offsets[1]);
             if (!storage || static_cast<std::int64_t>(centerY) + y != storage->absoluteY()) return {Action::Malformed};
-            if (!writer.append(*storage, payload, mapped) ||
-                !AppendChunkBytes(mapped, payload.substr(storage->consumedBytes()))) return {Action::Unsupported};
-            payload = mapped;
-        } else if (!payload.empty()) return {Action::Unsupported};
-        if (route.client <= 1001 && P1001ChunkTarget::RejectionReasons(*entry)) return {Action::Unsupported};
-        const bool written = route.client < 818 ? SingleHeightMapChunkTarget::WriteEntry(*entry, payload, output)
-            : route.client <= 1001 ? P1001ChunkTarget::WriteEntry(*entry, payload, output)
-            : route.client == 2168 ? P2168ChunkTarget::WriteEntry(*entry, payload, output)
-            : P2193ChunkTarget::WriteEntry(*entry, payload, output);
-        if (!written) return {Action::Unsupported};
+            const auto tail = payload.substr(storage->consumedBytes());
+            if (!writer.write(*storage, payload, [&](std::string_view prefix) { return write(prefix, tail); }))
+                return {Action::Unsupported};
+        } else if (!payload.empty() || !write({}, {})) return {Action::Unsupported};
     }
     if (!in.Finished()) return {Action::Malformed};
     if (output == body) return {Action::Pass};
-    return Delivery::replace(174, output);
+    // Entry writers enforce the body budget independently of the packet ID.
+    std::string packetId;
+    wire::appendVarUInt32(packetId, 174);
+    output.insert(0, packetId);
+    return {Action::Replace, std::move(output)};
 }
 } // namespace
 
@@ -205,8 +225,8 @@ Delivery terrain(Route route, Frame frame, const BlockMap& blocks, TranslationCa
     std::string body;
     const auto project = [&](std::uint32_t id) { return blocks.display(id); };
     const auto status = route.client <= 924
-        ? detail::ConvertBlockUpdate<detail::P924ChunkTarget>(frame.id, frame.body, body, project)
-        : detail::ConvertBlockUpdate<detail::P1001ChunkTarget>(frame.id, frame.body, body, project);
+        ? detail::ConvertBlockUpdate<detail::P924ChunkTarget>(frame.id, frame.body, body, project, route.host)
+        : detail::ConvertBlockUpdate<detail::P1001ChunkTarget>(frame.id, frame.body, body, project, route.host);
     if (status != P2225ChunkConversionStatus::Converted)
         return {status == P2225ChunkConversionStatus::Malformed ? Action::Malformed : Action::Unsupported};
     if (body == frame.body) return {Action::Pass};

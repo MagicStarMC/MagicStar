@@ -11,7 +11,7 @@
 namespace magicstar::translation {
 
 using packet_adapters::PacketDirection;
-inline constexpr int hosts[] = {975, 1001, 2168, 2193, 2225};
+inline constexpr int hosts[] = {898, 944, 975, 1001, 2168, 2193, 2225};
 inline constexpr int clients26[] = {924, 944, 975, 1001, 2168, 2193, 2225, 2259};
 
 struct Route {

@@ -16,7 +16,7 @@ using Read = detail::P2225StackResponseRead;
 
 constexpr std::optional<Layout> sourceLayout(int protocol) {
     switch (protocol) {
-    case 975: case 1001: return Layout::Classic;
+    case 898: case 944: case 975: case 1001: return Layout::Classic;
     case 2168: return Layout::NestedOptional;
     case 2193: case 2225: return Layout::Optional;
     default: return std::nullopt;

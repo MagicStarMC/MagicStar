@@ -71,7 +71,7 @@ stop
 - `matrix` 先完成整批协议的 `play`，再按相同顺序分别 `return`。这样为 BDS 释放上次登录身份留出时间，同时能核对其他玩家加入后原背包是否仍然正确。
 - `world` 由探针发出放置和破坏动作，控制台两次执行 `testforblock`。同时切换侧栏分数和 HUD。换维度后等待正确列到达，再请求非空子区块并返回主世界。
 - `pair` 两个协议使用相同的请求序号，面对不同的农民，各自持有 4 和 9 个绿宝石。两组交易请求的时间范围必须重叠。两人完成后反序重连，各自核实余额、成交和合成产物。
-- `soak` 同时连接两个不同协议的探针。每 30 秒刷新手持物和测试方块。跳过登录时恢复的旧物品栈，等下一次服务端更新后再丢弃。每端都需观测对方的移动、装备和掉落物。持续时间按双方实际重叠的时段核算。要求探针重叠时间和服务端双人采样都达到 5 分钟。示例使用 318 秒为先后进服留出余量，期间保持两名玩家在线。
+- `soak` 同时连接两个不同协议的探针。每 30 秒刷新手持物和测试方块。跳过登录时恢复的旧物品栈，等下一次服务端更新后再丢弃。每端都需观测对方的移动、装备和掉落物。持续时间按双方实际重叠的时段核算。要求探针重叠时间和服务端双人采样都达到 5 分钟。示例使用 318 秒为先后进服留出余量，期间保持两名玩家在线。协议 2259 探针每发送 200 次移动输入再发送一条完整的 `ClientMovementPredictionSync`（#322）。核对 `prediction` 事件数和前 16 条采样摘要，避免只测移动而漏掉旧服读取新版预测属性时发生的断线。
 - `bench ticks 712` 在同一进程交替进行五轮原生与 712 探针测试，记录官方 `level_tick` 分布。依赖 [BDS 诊断命令](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/script?view=minecraft-bedrock-experimental) 和[诊断文件保留设置](https://learn.microsoft.com/en-us/minecraft/creator/documents/bedrockserver/server-properties?view=minecraft-bedrock-stable)。隔离服须关闭自动采集，并给 `diagnostics-capture-max-files` 留出高于当前文件数和新增采样数的余量。本机设置为 1000。工具在启动每轮前检查余量，防止轮转旧记录。
 - `shop showcase leatherworker` 或 `shop showcase farmer` 要求隔离服只有一个正式客户端在线，且没有探针。工具摆放交易摊位、发放测试物品并生成村民。交易仍由客户端完成。使用 `--access online` 启动时必须配套 `online-mode=true`，禁止合成探针。只在整个实机回合结束后退出服务端。
 
@@ -81,13 +81,23 @@ stop
 
 原始二进制包、世界、服务器日志和 DLL 留在本机。网络记录跳过登录和握手包。对外报告只保留去身份化的观察结果、摘要和样本索引。
 
+## 以原生 RakNet 为主入口的本机验证
+
+适用于带 `MSNNStartV1` 接口的目标 `121132`、`2610`、`2620`。按[本机配置](../../docs/multi-backend.md#开启双入口)启用双入口。将下方命令的 `2620` 换成实际目标。使用本页原有的隔离平坦世界，保持 `transport=raknet`。将 `server-udp-ports` 设为 `127.0.0.1:50820:50820`，`server-port=50820`，`server-portv6=50821`。允许名单只放一个正式测试账号。
+
+```powershell
+python -B tools/host_lab/run_world.py 2620 ./lab/server ./lab/probes ./lab/nn20-online --access online --transport dual
+```
+
+启动器核对同一 PID 的原生 UDP 和回环 TCP，并对照日志确认实际信令端口。分别启动旧版与 26.70，在同一进程内核对余额。使用 `stop` 正常退出。正式 DLL 拒绝离线探针模式。测试专用配套 DLL 只能在另行准备的本机离线世界使用，不随候选分发。
+
 ## 26.70 的 NetherNet 入口
 
-26.70 正式客户端需要 NetherNet。主矩阵保留 RakNet 探针的实测结果，带托管入口的 2660 应明确拒绝该连接。其他后端即使允许 2259 探针走 RakNet，也不代表正式客户端能加入。仅在目标 BDS 支持绑定本机信令端口时启动下面的隔离世界。另建探针时使用相同的 2259 模块和不同的输出目录。两者的模块、版本适配和候选包摘要须能交叉核对。
+26.70 正式客户端需要 NetherNet。主矩阵保留 RakNet 探针的实测结果，带托管入口的 2660 应明确拒绝该连接。其他后端即使允许 2259 探针走 RakNet，也不代表正式客户端能加入。仅在目标 BDS 支持绑定本机信令端口时启动下面的隔离世界。另建探针时使用相同的 2259 模块和不同的输出目录。本机 NetherNet 探针只接受双方的 IPv4 回环候选，依赖含完整预测包写入器的 gophertunnel v1.64.0。两者的模块、版本适配和候选包摘要须能交叉核对。
 
 在上面的隔离配置中改用 `transport=nethernet`、`max-players=1` 和新的 `level-name`。插件的 `dualTransport.enabled` 设为 `false`。保留回环地址，`server-udp-ports` 的地址和两个端口均须与本机测试地址和端口相符。BDS 以 TCP 接收信令，游戏流量经协商后的 UDP 连接传输。启动器检查该进程的 TCP 监听，拒绝通配地址、非回环地址和意外端口。RakNet 的对端检查只用于 RakNet。
 
-26.32、26.40 和 26.51 的兼容入口按[配置说明](../../docs/multi-backend.md#2670-客户端的-nethernet-入口)另设 `netherNetJoinPort`。本机测试分别采用 50932、50940 和 50951，BDS 原生端口分别为 50832、50840 和 50851。启动工具核对同一 PID 的两个回环监听及插件的启动记录，再把探针连接到配置的兼容端口。26.32 在 BDS 私有配置目录保存由 Windows 保护的服务器身份。复用同一实例时保留该文件，严禁把密钥及协商原文归档。26.60 使用原生信令端口。
+26.32、26.40 和 26.51 的兼容入口按[配置说明](../../docs/multi-backend.md#开启双入口)另设 `netherNetJoinPort`。本机测试分别采用 50932、50940 和 50951，BDS 原生端口分别为 50832、50840 和 50851。启动工具核对同一 PID 的两个回环监听及插件的启动记录，再把探针连接到配置的兼容端口。26.32 在 BDS 私有配置目录保存由 Windows 保护的服务器身份。复用同一实例时保留该文件，严禁把密钥及协商原文归档。26.60 使用原生信令端口。
 
 ```powershell
 python -B tools/host_lab/build_probe.py 2259 ./lab/g2259 ./lab/nethernet/2259.exe --transport nethernet --cache ./lab/go-cache
@@ -110,7 +120,7 @@ python -B tools/host_lab/run_world.py 2660 ./lab/2660 ./lab/nethernet ./lab/sign
 2. **双探针测试**使用单独编译的回环测试 DLL 和合成身份。712 用 RakNet，2259 用 NetherNet，两者都连接同一 BDS 的同一玩家端口。单个探针不能选择 `dual`。
 3. **最终 ZIP 启动检查**重新解压发布包，保留在线认证和允许名单，在没有旧配置和玩家的情况下核实自动配置、同进程监听、公告与正常停服。
 
-四个双入口目标都用 `server-ip=127.0.0.1`、`transport=nethernet`、`max-players=2`、`enable-lan-visibility=false`。本机隔离工具要求 WebRTC UDP 使用主端口加 10，例如 26.40 的 `server-port=50840` 对应 `server-udp-ports=127.0.0.1:50850:50850`。两个玩家均填 50842。正式包使用 `online-mode=true`、`allow-list=true`。26.20 只运行 RakNet 实机与启动检查。
+1.0.0 的四个双入口目标都用 `server-ip=127.0.0.1`、`transport=nethernet`、`max-players=2`、`enable-lan-visibility=false`。本机隔离工具要求 WebRTC UDP 使用主端口加 10，例如 26.40 的 `server-port=50840` 对应 `server-udp-ports=127.0.0.1:50850:50850`。两个玩家均填 50842。正式包使用 `online-mode=true`、`allow-list=true`。1.0.0 的 26.20 只运行 RakNet 实机与启动检查。
 
 在独立测试目录用 [构建说明](../../docs/build.md#生成发布包) 的同一套依赖构建测试 DLL。将 `build/fixtures/2640/bin/MagicStar/MagicStar.dll` 只放进隔离服的对应插件目录，其他 DLL 和数据仍取自该版本正式包。确认仅有回环地址、禁止 LAN、没有转发、用户名单仅含两个合成身份，再使用上文的离线设置。测试 DLL 带独立标记，由工具在受限子进程中启用。启动器拒绝混用，打包器拒绝分发这个 DLL。
 

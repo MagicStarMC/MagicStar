@@ -59,7 +59,7 @@ Info legacyAccount(const LegacyIdentity& identity) {
     if constexpr (requires { info.BestDisplayName; }) info.BestDisplayName.get() = identity.name;
     info.PublicKey.get() = identity.key;
     info.AuthenticatedUuid = mce::UUID::fromString(identity.uuid);
-    info.IsHost = false;
+    if constexpr (requires { info.IsHost; }) info.IsHost = false;
     if constexpr (requires { info.IsLocal; }) info.IsLocal = false;
     return info;
 }

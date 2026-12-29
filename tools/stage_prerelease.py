@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from build_backend import ROOT, Target, targets
+from build_backend import ROOT, Target, release_targets as targets
 from check_release_zip import DLL, TRANSPORT, checkout_version, read_json
 from package_backend import LOGIN, package, server_manifest, verify
 

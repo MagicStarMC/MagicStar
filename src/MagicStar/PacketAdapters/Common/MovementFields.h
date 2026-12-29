@@ -2,18 +2,54 @@
 
 #include "MagicStar/PacketAdapters/Common/PacketWire.h"
 
-#include <algorithm>
 #include <array>
-#include <span>
+#include <bit>
 #include <string>
 
 namespace magicstar::packet_adapters::detail {
+
+// Nine complete 7-bit wire groups fit in one word. The last group holds
+// flags 63–65, including the bit that cannot be sent to bitset clients.
+struct MovementFlags {
+    static constexpr unsigned count = 66;
+    std::uint64_t lower{};
+    std::uint32_t upper{};
+
+    bool operator[](unsigned index) const {
+        return index < 63 ? (lower >> index) & 1U : (upper >> (index - 63)) & 1U;
+    }
+    void set(unsigned index) {
+        if (index < 63) lower |= std::uint64_t{1} << index;
+        else upper |= 1U << (index - 63);
+    }
+    void clearBlockActions() { lower &= ~(std::uint64_t{1} << 35); }
+
+    bool write(int host, std::string& frame) const {
+        if (host <= 1001) {
+            if ((*this)[65]) return false;
+            if (!upper) binary::appendVarUInt(frame, lower);
+            else {
+                for (unsigned shift = 0; shift < 63; shift += 7)
+                    frame.push_back(static_cast<char>(((lower >> shift) & 127) | 128));
+                frame.push_back(static_cast<char>(upper));
+            }
+        } else {
+            if (host == 2168) frame.push_back(1);
+            frame.push_back(static_cast<char>(std::popcount(lower) + std::popcount(upper)));
+            for (auto bits = lower; bits; bits &= bits - 1)
+                frame.push_back(static_cast<char>(std::countr_zero(bits) << 1));
+            for (auto bits = upper; bits; bits &= bits - 1)
+                wire::appendVarUInt32(frame, (63U + std::countr_zero(bits)) << 1);
+        }
+        return true;
+    }
+};
 
 // All byte ranges are borrowed from one validated input tick. Nested item
 // operations are independently projected for the destination before encoding.
 struct MovementFields {
     std::string_view position;
-    std::span<const bool> flags;
+    MovementFlags flags;
     std::uint32_t input;
     std::uint32_t play;
     std::uint32_t model;
@@ -24,23 +60,7 @@ struct MovementFields {
 
     bool write(int host, std::string& frame) const {
         frame.append(position);
-        if (host <= 1001) {
-            if (flags.size() > 65 && flags[65]) return false;
-            std::array<unsigned char, 10> mask{};
-            unsigned last = 0;
-            for (unsigned i = 0; i < flags.size(); ++i) {
-                if (!flags[i]) continue;
-                last = i / 7;
-                mask[last] |= static_cast<unsigned char>(1U << (i % 7));
-            }
-            for (unsigned i = 0; i <= last; ++i)
-                frame.push_back(static_cast<char>(mask[i] | (i < last ? 128 : 0)));
-        } else {
-            if (host == 2168) frame.push_back(1);
-            wire::appendVarUInt32(frame, static_cast<std::uint32_t>(std::ranges::count(flags, true)));
-            for (unsigned i = 0; i < flags.size(); ++i)
-                if (flags[i]) wire::appendVarUInt32(frame, i << 1);
-        }
+        if (!flags.write(host, frame)) return false;
         wire::appendVarUInt32(frame, input);
         wire::appendVarUInt32(frame, play);
         wire::appendVarUInt32(frame, host <= 1001 ? model : model << 1);

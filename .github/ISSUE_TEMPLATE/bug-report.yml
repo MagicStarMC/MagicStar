@@ -10,7 +10,7 @@ body:
     id: client
     attributes:
       label: 客户端版本和平台
-      placeholder: 例如 1.21.94 · Windows
+      placeholder: 例如 1.26.70.3 · Windows
     validations:
       required: true
   - type: input
@@ -18,7 +18,7 @@ body:
     attributes:
       label: 服务端与插件版本
       description: 请填完整小版本。不确定的项可以写「未知」。
-      placeholder: 例如 BDS 1.26.60.6 / LeviLamina 26.60.9 / MagicStar 0.2.0
+      placeholder: 例如 BDS 1.26.10.4 / LeviLamina 26.10.14 / MagicStar 1.1.0
     validations:
       required: true
   - type: dropdown
@@ -36,7 +36,7 @@ body:
     id: behavior
     attributes:
       label: 怎么复现？发生了什么？
-      description: 写下操作步骤、卡住的阶段和完整报错。也可以说明同版本客户端能不能进。
+      description: 写下操作步骤、卡住的阶段和完整报错。连接问题请说明是否启用双入口、用的传输方式，以及首次加入和重连的表现。
       placeholder: |
         步骤：
         预期：
@@ -47,5 +47,5 @@ body:
     id: logs
     attributes:
       label: 脱敏后的日志（选填）
-      description: 贴 MagicStar 启动和出错时的几行即可。请先遮掉玩家名、IP、账号、令牌和本机路径。
+      description: 贴 MagicStar 启动和出错时的几行即可，可保留报错阶段和包号。请遮掉玩家名、IP、账号、连接 ID、令牌和本机路径。
       render: text

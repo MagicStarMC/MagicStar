@@ -200,6 +200,7 @@ func main() {
                 default:
                 }
                 if c.WritePacket(input)!=nil{return}
+                PROBE_PREDICTION
                 if t==8 {
                     request:=&packet.SubChunkRequest{Dimension:0,Position:protocol.SubChunkPos{0,-4,0},Offsets:[]protocol.SubChunkOffset{{0,0,0},{0,1,0}}}
                     if err:=c.WritePacket(request);err!=nil{fmt.Println("section_error",err)}

@@ -26,6 +26,15 @@ target("MagicStar")
     set_languages("c++20")
     set_symbols("debug")
     add_includedirs(path.join(os.projectdir(), "generated"), "../../src")
+    if magicstar_managed_nethernet then
+        if magicstar_host_loader == "1.9.9" or magicstar_host_loader == "26.10.14" then
+            add_defines("MAGICSTAR_LEGACY_NETHER_ID")
+        elseif magicstar_host_loader ~= "26.20.7" then
+            raise("Unsupported managed NetherNet loader: " .. magicstar_host_loader)
+        end
+        add_defines("MAGICSTAR_MANAGED_NETHERNET")
+        add_files("NetherNet.cpp")
+    end
     if magicstar_host_loader == "26.32.0" or magicstar_host_loader == "26.40.6" or magicstar_host_loader == "26.51.9" then
         add_defines("MAGICSTAR_LEGACY_DISCOVERY")
         add_files("Discovery.cpp")

@@ -33,6 +33,14 @@ namespace magicstar::packet_adapters {
 
 namespace detail {
 
+// Only the palette prefix is shared. Write the current packet's private tail
+// under the same length field without concatenating a temporary payload.
+inline bool AppendSubChunkPayload(std::string& output, std::string_view storage, std::string_view tail) {
+  if (storage.size() > kP2225ChunkBodyBudget || tail.size() > kP2225ChunkBodyBudget - storage.size()) return false;
+  wire::appendVarUInt32(output, static_cast<std::uint32_t>(storage.size() + tail.size()));
+  return AppendChunkBytes(output, storage) && (tail.empty() || AppendChunkBytes(output, tail));
+}
+
 struct P1001ChunkTarget {
   static std::optional<std::uint32_t> Project(std::uint32_t source_id) {
     return projectP2225TerrainBlockToP1001(source_id);
@@ -73,11 +81,10 @@ struct P1001ChunkTarget {
     return reasons;
   }
   static bool WriteEntry(const P2225SubChunkEntryView& view,
-                         std::string_view payload, std::string& output) {
+                         std::string_view payload, std::string& output, std::string_view tail = {}) {
     if (!AppendChunkBytes(output, view.offsets)) return false;
     output.push_back(static_cast<char>(view.result));
-    wire::appendVarUInt32(output, static_cast<std::uint32_t>(payload.size()));
-    if (!AppendChunkBytes(output, payload)) return false;
+    if (!AppendSubChunkPayload(output, payload, tail)) return false;
     for (const auto& map : view.maps) {
       output.push_back(static_cast<char>(map.type));
       if (map.rows)
@@ -101,16 +108,13 @@ struct UncachedVarintChunkEnvelope {
   }
   template <typename HeightRowWriter>
   static bool WriteEntryWithHeightRows(const P2225SubChunkEntryView& view,
-                                       std::string_view payload,
+                                       std::string_view payload, std::string_view tail,
                                        std::string& output,
                                        HeightRowWriter write_height_row) {
     if (!AppendChunkBytes(output, view.offsets)) return false;
     output.push_back(static_cast<char>(view.result));
     output.push_back(static_cast<char>(view.payload.has_value()));
-    if (view.payload) {
-      wire::appendVarUInt32(output, static_cast<std::uint32_t>(payload.size()));
-      if (!AppendChunkBytes(output, payload)) return false;
-    }
+    if (view.payload && !AppendSubChunkPayload(output, payload, tail)) return false;
     for (const auto& map : view.maps) {
       output.push_back(static_cast<char>(map.type));
       output.push_back(static_cast<char>(map.rows.has_value()));
@@ -134,8 +138,8 @@ struct P2168ChunkTarget : UncachedVarintChunkEnvelope {
     return 0;
   }
   static bool WriteEntry(const P2225SubChunkEntryView& view,
-                         std::string_view payload, std::string& output) {
-    return WriteEntryWithHeightRows(view, payload, output, AppendChunkBytes);
+                         std::string_view payload, std::string& output, std::string_view tail = {}) {
+    return WriteEntryWithHeightRows(view, payload, tail, output, AppendChunkBytes);
   }
 };
 
@@ -151,9 +155,9 @@ struct P2193ChunkTarget : UncachedVarintChunkEnvelope {
     return view.result != 1 && !view.payload.value_or(std::string_view{}).empty() ? 2U : 0U;
   }
   static bool WriteEntry(const P2225SubChunkEntryView& view,
-                         std::string_view payload, std::string& output) {
+                         std::string_view payload, std::string& output, std::string_view tail = {}) {
     return WriteEntryWithHeightRows(
-        view, payload, output, [](std::string& bytes, std::string_view row) {
+        view, payload, tail, output, [](std::string& bytes, std::string_view row) {
           wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(row.size()));
           return AppendChunkBytes(bytes, row);
         });

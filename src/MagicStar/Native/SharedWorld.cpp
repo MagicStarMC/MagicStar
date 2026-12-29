@@ -106,13 +106,15 @@ bool MagicStar::sendSharedWorld(NetworkIdentifier const& source, Packet const& p
         };
         // #11 can be deferred until #162 on older clients. Construct each
         // different packet's own native header instead of changing its body ID.
-        const auto send = [&](std::string_view bytes) {
+        const auto send = [&](std::string& bytes) {
             auto frame = Frame::primary(bytes);
             if (!frame) return false;
             auto header = id == frame->id ? std::shared_ptr<Packet>{}
                 : MinecraftPackets::createPacket(static_cast<MinecraftPacketIds>(frame->id));
             if (id != frame->id && !header) return false;
-            native::OwnedBodyPacket projected(header ? *header : packet, std::string(frame->body));
+            // The publication owns this frame and sends it exactly once.
+            bytes.erase(0, bytes.size() - frame->body.size());
+            native::OwnedBodyPacket projected(header ? *header : packet, std::move(bytes));
             return current() && origin.sendCurrent(*this, source, projected, recipient, selected);
         };
         BinaryStream stream;
@@ -128,10 +130,11 @@ bool MagicStar::sendSharedWorld(NetworkIdentifier const& source, Packet const& p
                 publication.packet.action = Action::Unsupported;
         }
         if (publication.packet.action == Action::Unsupported) return reject();
-        for (auto const& prefix : publication.before) if (!send(prefix)) return reject();
+        for (auto& prefix : publication.before) if (!send(prefix)) return reject();
         if (publication.packet.action == Action::Pass) {
             if (!current() || !origin.sendCurrent(*this, source, packet, recipient, selected)) return reject();
         } else if (!send(publication.packet.bytes)) return reject();
+        if (packet.getId() != MinecraftPacketIds::PlayStatus && !publication.needsCommit(id)) return true;
         if (!current()) return true;
         std::scoped_lock lock(mIngressMutex);
         auto* record = FindLatestLoginRecord(selected, LatestLoginState::Forwarded);

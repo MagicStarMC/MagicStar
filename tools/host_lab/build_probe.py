@@ -30,10 +30,22 @@ def render(version: int, module: Path, transport: Transport = Transport.RAKNET) 
     if transport == Transport.NETHERNET:
         if version != 2259:
             raise ValueError("NetherNet probe requires the reviewed 2259 module")
-        source = source.replace("PROBE_NET_IMPORT", '"github.com/df-mc/go-nethernet"')
+        source = source.replace("PROBE_NET_IMPORT", '''"github.com/df-mc/go-nethernet"
+    "github.com/pion/webrtc/v4"
+    "log/slog"''')
         source = source.replace("PROBE_ENDPOINTS", 'var localPeer,serverPeer string')
         # go-nethernet accepts a bare HTTP origin, even "/" is a path.
-        source = source.replace("PROBE_DIAL", 'd.DialContext(ctx,"nethernet","http://"+addr)')
+        # A loopback HTTP origin alone does not constrain the ICE candidates.
+        source = source.replace("    c,e:=PROBE_DIAL", '''    minecraft.RegisterNetwork("nethernet-loop",func(l *slog.Logger)minecraft.Network{
+        se:=webrtc.SettingEngine{}
+        se.SetIncludeLoopbackCandidate(true)
+        se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+        local:=func(ip net.IP)bool{return ip.Equal(net.IPv4(127,0,0,1))}
+        se.SetIPFilter(local)
+        se.SetRemoteIPFilter(local)
+        return minecraft.NetherNet{Log:l,Dialer:nethernet.Dialer{API:webrtc.NewAPI(webrtc.WithSettingEngine(se))}}
+    })
+    c,e:=d.DialContext(ctx,"nethernet-loop","http://"+addr)''')
         # NetherNet addresses contain ICE candidates, not host:port strings.
         # Learn the direction from the client's first request, without retaining IDs.
         source = source.replace("PROBE_DIRECTION", """from,to:=src.(*nethernet.Addr).NetworkID,dst.(*nethernet.Addr).NetworkID
@@ -67,6 +79,19 @@ def render(version: int, module: Path, transport: Transport = Transport.RAKNET) 
         actions = f"protocol.Option({actions})"
     source = source.replace("PROBE_BREAK_FLAG", flag).replace("PROBE_BLOCK_ACTIONS", actions)
     source = source.replace("PROBE_TRIGGER", "tx.TriggerType=1" if version >= 712 else "")
+    # Only the pinned 2259 writer here emits all twelve floats and the actor ID.
+    prediction = ""
+    if version == 2259:
+        prediction = """if mode=="soak" && t%200==0 {
+                    report:=&packet.ClientMovementPredictionSync{
+                        ActorFlags:protocol.NewBitset(protocol.EntityDataFlagCount),
+                        BoundingBoxScale:1,BoundingBoxWidth:0.6,BoundingBoxHeight:1.8,MovementSpeed:0.1,
+                        Health:20,Hunger:20,FrictionModifier:1,AirDragModifier:1,EntityUniqueID:c.GameData().EntityUniqueID,
+                    }
+                    if err:=c.WritePacket(report);err!=nil{fmt.Println("prediction_error",err);return}
+                    fmt.Println("prediction",t)
+                }"""
+    source = source.replace("PROBE_PREDICTION", prediction)
     travel = ""
     if version >= 2168:
         travel = """if step!=0 {

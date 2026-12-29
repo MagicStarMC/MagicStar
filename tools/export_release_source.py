@@ -25,13 +25,19 @@ CREDENTIAL_MARKERS = re.compile(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-
                                rb'\b(?:gh[oprsu]_|github_pat_)[A-Za-z0-9_]{24,}|'
                                rb'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')
 REQUIRED_CONTENTS = PUBLIC_FILES | {
-    'assets/readme/magicstar-milestone.svg', 'tools/stage_prerelease.py',
+    '.github/ISSUE_TEMPLATE/bug-report.yml', 'assets/readme/magicstar-milestone.svg', 'tools/stage_prerelease.py',
     'config/backend-image.json', 'config/backend-profile.lua', 'docs/build.md',
+    'config/backends/121132-image.json', 'config/backends/2610-image.json',
+    'docs/older-hosts.md', 'docs/evidence/older-hosts.csv', 'docs/releases/1.1.0.md',
+    'docs/evidence/1.1.0/replay.csv', 'docs/evidence/1.1.0/dual.json',
+    'docs/evidence/1.1.0/packages.json', 'docs/evidence/1.1.0/listeners.json', 'tools/verify_release.py',
     'config/backends/targets.json', 'config/backends/2620-image.json',
     'config/backends/2632-image.json', 'config/backends/2640-image.json',
     'config/backends/2651-image.json', 'config/backends/2632-legacy-tooth.json',
     'backends/host/Host.cpp', 'backends/host/Login.cpp', 'backends/host/Connection.h', 'backends/host/xmake.lua',
     'backends/host/Companion.h', 'backends/host/Discovery.h', 'backends/host/Discovery.cpp',
+    'backends/host/NetherNet.cpp', 'backends/host/NetherNet.h',
+    'tools/legacy_login/nethernet2620_windows.go', 'tools/legacy_login/discovery/nethernet2620_windows.go',
     'tools/legacy_login/discovery_windows.go', 'tools/legacy_login/discovery/join.go',
     'tools/legacy_login/discovery/status.go', 'tools/legacy_login/discovery/operator.go',
     'tools/legacy_login/discovery/operator_windows.go', 'tools/legacy_login/discovery/peer_windows.go',

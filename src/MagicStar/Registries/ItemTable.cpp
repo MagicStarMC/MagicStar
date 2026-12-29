@@ -26,6 +26,8 @@ constexpr std::array<detail::P121NamedItem, 10> doorAliases{{
 // network ID. BDS enumeration order changes across boots, even on one image.
 constexpr std::string_view registryDigest(int host) {
     switch (host) {
+    case 898: return "709d5562eef3633abbe9ae7ca7f5b8c2ace00d57483deb3be6672c18798b1bea";
+    case 944: return "705d5bf20ca081440ed5d7d39b0a8d1effc4d0eb924a92970997deee992ba659";
     case 975: return "1b1841567418cd87756fdd77a5a3dc558638263fa9902d1c51c137606d3a015a";
     case 1001: return "28785536721eeca3544cea4b4a138b33ad2e8d4eb97b3457513c68d14d7950d7";
     case 2168: return "f4c6640566d892f11933c8eecc64f0264031f2b000e3a2f6335a999b6a3a58be";
@@ -92,11 +94,17 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
     for (const auto& record : records) {
         table->hostIds.push_back(record.item_id);
         const auto* fact = byName(detail::kP975ItemRegistryFacts, record.name);
-        // 26.20 still registers ten item.*_door block aliases. They have no
+        // Through 26.20 BDS registers ten item.*_door block aliases. They have no
         // authenticated gameplay identity on the other hosts.
-        if (!fact && route.host == 975 && record.name.starts_with("minecraft:item.")) continue;
-        if (!fact || identity(*fact, route.host, nullptr) != record.item_id) return {};
-        auto id = identity(*fact, route.client, delta);
+        if (!fact && route.host <= 975 && record.name.starts_with("minecraft:item.")) continue;
+        if (!fact) return {};
+        // The 944 projection preserves server-assigned IDs for clients, but
+        // the native 944 and 898 servers use the old table's target column.
+        if (route.host <= 944) {
+            const auto* native = byName(detail::kP944Items, record.name);
+            if (!native || native->target_id != record.item_id) return {};
+        } else if (identity(*fact, route.host, nullptr) != record.item_id) return {};
+        auto id = route.native() ? std::optional{record.item_id} : identity(*fact, route.client, delta);
         if (!id) continue;
         const auto bits = static_cast<std::uint16_t>(*id);
         if (!bits || seen.test(bits)) return {};

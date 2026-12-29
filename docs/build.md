@@ -4,13 +4,13 @@
 
 ## Windows x64 Release
 
-[目标清单](../config/backends/targets.json)和[版本对照](multi-backend.md#版本对照)固定五组独立的加载器、BDS、运行数据与安装目录。使用 Windows x64、xmake 3.0 以上、LLVM、Visual Studio C++ 工具、Windows SDK、Python 3.11 以上、Go、Zig 和 Git。所有 xmake 构建串行运行，单次不超过四个任务。每条命令出错时先停止，修复原因后再继续。
+[目标清单](../config/backends/targets.json)和[版本对照](multi-backend.md#版本对照)固定七组独立的加载器、BDS、运行数据与安装目录。使用 Windows x64、xmake 3.0 以上、LLVM、Visual Studio C++ 工具、Windows SDK、Python 3.11 以上、Go、Zig 和 Git。所有 xmake 构建串行运行，单次不超过四个任务。每条命令出错时先停止，修复原因后再继续。
 
 ### 生成发布包
 
 在无空格的 ASCII 路径中操作。为目标准备匹配的 SDK、LeviBuildScript 和 prelink。离线环境可给 `build_backend.py` 传入 `--offline --repo <本地仓库>` 并设置对应的 xmake 包目录和 PATH。历史 SDK 在全新机器上的可获取性未逐一验证。
 
-一次生成五个后端共用的协议表。已有带历史记录的 CloudburstMC/Data 时跳过克隆，直接传入仓库路径。输出必须是新目录。
+一次生成七个后端共用的协议表。已有带历史记录的 CloudburstMC/Data 时跳过克隆，直接传入仓库路径。输出必须是新目录。
 
 ```powershell
 git clone --mirror https://github.com/CloudburstMC/Data.git ./lab/CloudburstData.git
@@ -29,13 +29,13 @@ python -B tools/package_backend.py 2640 build/MagicStar-LL-26.40.6-windows-x64.z
 python -B tools/package_backend.py 2640 build/MagicStar-LL-26.40.6-windows-x64.zip --verify --server ./lab/2640
 ```
 
-26.20.7 使用目标 2620，编译和打包时省去 `--transport`。其他目标分别在 `build/hosts/<目标>` 下生成清单、DLL、头文件与 xmake 配置。登录组件可通过 `--login` 指向同一份测试通过的 `LegacyLogin.dll`。不要把服务器工作目录直接压缩发布。
+目标 `121132`、`2610` 和 `2620` 编译与打包时省去 `--transport`。分别用 `./tools/legacy_login/build.ps1 -HostBuild build/hosts/<目标>` 构建配套库。脚本读取目标工程，自动为这三个旧后端启用 `nethernet2620` 构建标签。其他四个目标使用普通配套库。两类 `LegacyLogin.dll` 不可混用。不要把服务器工作目录直接压缩发布。
 
 检查内容包括 BDS 原始文件与备份的摘要、加载器版本、包内文件白名单、清单、PE 架构与导出、运行数据摘要以及 `msrak.dll` 和编译头文件的配对标记。离线生成的测试库不含完整测试标记，不能用于发布。探针专用工程使用不同目录和版本，正式打包器会拒绝带探针标记的插件。
 
 ### 根目录对照构建
 
-根目录工程保留用于 26.60 的历史对照。打包五个后端时使用上面的独立构建命令。下方对照构建没有启用独立工程的共享世界宏。
+根目录工程保留用于 26.60 的历史对照。打包七个后端时使用上面的独立构建命令。下方对照构建没有启用独立工程的共享世界宏。
 
 需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
@@ -51,7 +51,7 @@ xmake build -j 4 MagicStar
 if ($LASTEXITCODE) { throw "构建失败" }
 ```
 
-根目录对照构建的单入口清单版本为 `1.0.0-dev.single`。复现历史版本可从 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2) 开始。
+根目录对照构建的单入口清单版本为 `1.1.0-dev.single`。复现历史版本可从 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2) 开始。
 
 ### 1.20 回环实验
 

@@ -5,6 +5,21 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.1.0) - 2026-12-29
+
+### Added
+
+- Windows x64 packages for LeviLamina 1.9.9 (BDS 1.21.132.3) and 26.10.14 (BDS 1.26.10.4) bring the shared protocol core to seven servers.
+- On those two builds and 26.20.7, a 26.70 client on the same PC can join over NetherNet while the server keeps native RakNet. This optional listener requires online authentication, an allowlist and an explicit loopback address. It is disabled by default. See the [configuration guide](docs/multi-backend.md#开启双入口).
+- The [release report](docs/releases/1.1.0.md) separates the 168 offline replay routes from mixed-probe and retail sessions. The Windows packages still include all runtime tables.
+
+### Fixed
+
+- Translate the 1.21.132 text type names used on the wire and the older locator bar size field for modern clients. These discrepancies interrupted mixed sessions during gameplay.
+- Convert movement prediction reports in both directions. Older hosts could disconnect 26.70 players with a packet read error after a new villager appeared.
+- Give players up to 30 seconds for transport setup while confirming the local server on first join. Keep identity verification and login timeouts separate.
+- Reduced allocations for movement and subchunk translation and avoided committing unchanged session state. See the [packet benchmarks](docs/performance-1.0.md) for the measured workloads.
+
 ## [1.0.0](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0) - 2026-12-28
 
 ### Installation

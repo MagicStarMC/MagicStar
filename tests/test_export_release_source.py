@@ -28,6 +28,10 @@ class SourceManifestTests(unittest.TestCase):
     def test_selects_active_builds_and_excludes_legacy_dispatch_and_private_captures(self):
         for name in ("backends/host/Host.cpp", "backends/host/Login.cpp", "backends/host/Connection.h",
                      "backends/host/xmake.lua", "backends/host/Companion.h", "backends/host/Discovery.h",
+                     "backends/host/NetherNet.cpp", "backends/host/NetherNet.h",
+                     "docs/evidence/1.1.0/replay.csv", "docs/evidence/older-hosts.csv",
+                     "config/backends/121132-image.json", "config/backends/2610-image.json",
+                     "tools/legacy_login/nethernet2620_windows.go", "tools/legacy_login/discovery/nethernet2620_windows.go",
                      "backends/host/Discovery.cpp", "tools/legacy_login/discovery_windows.go",
                      "tools/legacy_login/discovery/join.go", "tools/legacy_login/discovery/status.go",
                      "tools/host_lab/probe.go.in", "config/backends/targets.json",

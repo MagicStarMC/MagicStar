@@ -1,4 +1,5 @@
 """Host selection must not share generated pins or an xmake working directory."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -17,7 +18,7 @@ class BackendBuild(unittest.TestCase):
         self.root = Path(self.temp)
 
     def test_a_b_a_is_read_only_outside_target(self):
-        self.assertEqual({host.protocol for host in self.targets.values()}, {975, 1001, 2168, 2193, 2225})
+        self.assertEqual({host.protocol for host in self.targets.values()}, {898, 944, 975, 1001, 2168, 2193, 2225})
         a = hosts.prepare(self.targets["2660"], self.root)
         header = a / "generated/MagicStar/BackendProfile.h"
         first = header.read_bytes()
@@ -30,6 +31,40 @@ class BackendBuild(unittest.TestCase):
         hosts.prepare(self.targets["2660"], self.root)
         self.assertEqual(header.stat().st_mtime_ns, mtime)
         self.assertEqual(header.read_bytes(), first)
+
+    def test_older_hosts_use_native_raknet_and_opt_in_nethernet(self):
+        from package_backend import receipt
+        self.assertEqual(set(self.targets) - set(hosts.release_targets()), {"121132", "2610"})
+        for key, expected in {"121132": ("1.9.9", "1.21.132.3", 898),
+                              "2610": ("26.10.14", "1.26.10.4", 944)}.items():
+            target = self.targets[key]
+            self.assertEqual((target.loader, target.image, target.protocol), expected)
+            self.assertFalse(target.managed_raknet)
+            self.assertTrue(target.managed_nethernet)
+            self.assertFalse(replace(target, protocol=975).managed_nethernet)
+            self.assertFalse(replace(target, loader="26.20.7").managed_nethernet)
+            self.assertEqual(receipt(replace(target, version="1.0.0"), {}, None)["status"], "candidate")
+
+    def test_nethernet_companion_is_profile_specific(self):
+        from package_backend import check_nethernet_pair, NETHERNET_EXPORTS
+        for name, target in self.targets.items():
+            project = hosts.prepare(target, self.root)
+            managed = name in {"121132", "2610", "2620"}
+            self.assertEqual("magicstar_managed_nethernet = true" in (project / "xmake.lua").read_text(), managed)
+            check_nethernet_pair(replace(target, version="1.0.0"), b"old", b"old", set())
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"old", b"", NETHERNET_EXPORTS)
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"MSNNStartV1", b"", NETHERNET_EXPORTS - {"MSNNLogin"})
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"MSNNStartV1", b"MAGICSTAR_ISOLATED_FIXTURE", NETHERNET_EXPORTS)
+            if managed:
+                with self.assertRaises(ValueError):
+                    check_nethernet_pair(replace(target, version="1.1.0"), b"old", b"old", set())
+                check_nethernet_pair(target, b"MSNNStartV1", b"", NETHERNET_EXPORTS)
+            else:
+                with self.assertRaises(ValueError):
+                    check_nethernet_pair(target, b"MSNNStartV1", b"", NETHERNET_EXPORTS)
 
     def test_limits_and_project_are_explicit(self):
         target = self.targets["2651"]

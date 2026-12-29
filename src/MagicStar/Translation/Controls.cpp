@@ -6,6 +6,7 @@
 #include "MagicStar/PacketAdapters/P2225/P2225Emote.h"
 #include "MagicStar/PacketAdapters/P2225/P2225LocatorBar.h"
 #include "MagicStar/PacketAdapters/P2225/P2225PlayerMovement.h"
+#include "MagicStar/PacketAdapters/P944/P944Prediction.h"
 
 namespace magicstar::translation {
 using namespace packet_adapters;
@@ -20,6 +21,32 @@ Delivery movePlayer(ProtocolPair pair, Frame frame) {
     if (status != PlayerMovementConversionStatus::Converted)
         return {status == PlayerMovementConversionStatus::Malformed ? Action::Malformed : Action::Unsupported};
     return Delivery::replace(19, result);
+}
+
+Delivery predictionSync(Route route, std::string_view body) {
+    std::string result;
+    if (route.client < 975) {
+        if (!ConvertLegacyPredictionToP2225(route.client, body, result)) return {Action::Omit};
+        if (route.host < 975) {
+            if (route.client != 776) return {Action::Pass};
+            result.assign(body);
+            result.push_back('\0');
+        }
+    } else if (route.host < 975) {
+        // 898 and 944 expect the predicted actor immediately after the first
+        // nine floats. Reading the three later attributes as its ID disconnects
+        // the player. Validate even the discarded floats before projecting.
+        const auto flags = ReadMovementPredictionFlagsSize<127>(body);
+        if (!flags) return {Action::Omit};
+        result.assign(body.substr(0, *flags + 36));
+        result.append(body.substr(*flags + 48));
+    } else {
+        const bool fits = route.client <= 1001 || route.host <= 1001
+            ? ValidateP2225MovementPredictionSyncBody<130>(body)
+            : ValidateP2225MovementPredictionSyncBody(body);
+        return {fits ? Action::Pass : Action::Omit};
+    }
+    return Delivery::replace(322, result);
 }
 
 Delivery predictionCorrection(int client, std::string_view body) {
@@ -97,7 +124,11 @@ Delivery playerControl(Route route, Frame frame, std::uint64_t player) {
         if (P121ReadinessBit(route.client)) {
             if (!ConvertP121TextToP2225(route.client, body, result) || !ValidateP2168PlayerChat(result))
                 return {Action::Omit};
-        } else return {ValidateP2168PlayerChat(body) ? Action::Pass : Action::Omit};
+        } else if (!ValidateP2168PlayerChat(body)) return {Action::Omit};
+        if (route.host == 898) {
+            const std::string_view chat = result.empty() ? body : std::string_view(result);
+            if (!ConvertP2225TextToP121(898, chat, result)) return {Action::Omit};
+        } else if (result.empty()) return {Action::Pass};
         break;
     case 19: {
         std::size_t offset{};
@@ -109,9 +140,20 @@ Delivery playerControl(Route route, Frame frame, std::uint64_t player) {
         if (!ConvertP121InteractToP2225(body, result, player)) return {Action::Omit};
         break;
     case 36:
-        if (route.client > 924)
-            return {ValidateP975PlayerRequest(frame.id, body, player) ? Action::Pass : Action::Omit};
-        if (!ConvertP924PlayerActionToP2225(route.client, body, result, player)) return {Action::Omit};
+        if (route.client <= 924) {
+            if (!ConvertP924PlayerActionToP2225(route.client, body, result, player)) return {Action::Omit};
+            if (route.host <= 924) return {Action::Pass};
+        } else {
+            if (!ValidateP975PlayerRequest(frame.id, body, player)) return {Action::Omit};
+            if (route.host > 924) return {Action::Pass};
+            detail::StartGameCursor in(body);
+            in.var64();
+            in.signed32();
+            std::size_t copied = 0;
+            for (int i = 0; i < 2; ++i) detail::RewriteP924BlockPos(body, in, result, copied);
+            if (!in.valid()) return {Action::Omit};
+            result.append(body.substr(copied));
+        }
         break;
     case 45: case 113: case 312:
         return {ValidateAnnouncedPlayerRequest(frame.id, body, player) ? Action::Pass : Action::Omit};
@@ -133,6 +175,7 @@ Delivery playerControl(Route route, Frame frame, std::uint64_t player) {
             return {ValidateP975PlayerRequest(frame.id, body, player) ? Action::Pass : Action::Omit};
         if (!ConvertP712EmoteToP2225(body, player, result)) return {Action::Omit};
         break;
+    case 322: return predictionSync(route, body);
     default: return {Action::Unsupported};
     }
     return Delivery::replace(frame.id, result);
@@ -142,17 +185,23 @@ Delivery notification(Route route, Frame frame) {
     const auto body = frame.body;
     std::string result;
     switch (frame.id) {
-    case 9:
+    case 9: {
+        if (route.host == 898) {
+            if (!detail::StripP898TextNames(body, result)) return {Action::Malformed};
+        } else if (route.client != 2259 && !P121ReadinessBit(route.client)) return {Action::Pass};
+        const std::string_view fixed = route.host == 898 ? std::string_view(result) : body;
         if (P121ReadinessBit(route.client)) {
-            if (!ConvertP2225TextToP121(route.client, body, result)) return {Action::Omit};
-        } else if (route.client == 2259) {
-            auto parsed = detail::ReadText(body, detail::TextLayout::Fixed2225);
-            if (!parsed) return {Action::Malformed};
-            if (!parsed->queue_offset) return {Action::Pass};
-            result.assign(body);
+            if (!ConvertP2225TextToP121(route.client, fixed, result)) return {Action::Omit};
+            break;
+        }
+        auto parsed = detail::ReadText(fixed, detail::TextLayout::Fixed2225);
+        if (!parsed) return {Action::Malformed};
+        if (route.client == 2259 && parsed->queue_offset) {
+            if (route.host != 898) result.assign(fixed);
             result.insert(*parsed->queue_offset, 1, '\0');
-        } else return {Action::Pass};
+        } else if (route.host != 898) return {Action::Pass};
         break;
+    }
     case 19: return movePlayer({route.host, route.client}, frame);
     case 28:
         if (route.client >= 898) return {Action::Pass};
@@ -208,9 +257,11 @@ Delivery notification(Route route, Frame frame) {
         break;
     case 326: return location(route, body);
     case 341:
-        if (route.client < 944) return {Action::Omit};
-        if (route.client > 944) return {Action::Pass};
-        if (!ConvertP2225LocatorBarToP944(body, result)) return {Action::Omit};
+        if (route.client < 944 || route.host < 944) return {Action::Omit};
+        if ((route.host == 944) == (route.client == 944)) return {Action::Pass};
+        if (route.host == 944) {
+            if (!ConvertP944LocatorBarToP975(body, result)) return {Action::Omit};
+        } else if (!ConvertP2225LocatorBarToP944(body, result)) return {Action::Omit};
         break;
     default: return {Action::Unsupported};
     }

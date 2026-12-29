@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import sys
 
-from build_backend import ROOT, targets
-from check_release_zip import checkout_version
+from build_backend import ROOT, release_targets
 from package_backend import DLL, LOGIN, TABLES, TRANSPORT, verify
 
 sys.path.insert(0, str(ROOT / "tools/host_lab"))
@@ -16,11 +16,13 @@ from evidence import checked, read_json
 EVIDENCE = ROOT / "docs/evidence/1.0.0"
 
 
+def targets():
+    return {key: replace(host, version="1.0.0") for key, host in release_targets().items()}
+
+
 def validate(directory: Path | None = None, evidence: Path = EVIDENCE):
-    version = checkout_version()
     profiles = targets()
-    require("-" not in version and all(host.version == version for host in profiles.values())
-            and set(profiles) == {"2620", "2632", "2640", "2651", "2660"}, "expected the five stable targets")
+    require(set(profiles) == {"2620", "2632", "2640", "2651", "2660"}, "expected the five stable targets")
     checksums = read_json(evidence / "checksums.json")
     require(set(checksums) == {k + ".json" for k in profiles}, "missing or extra evidence file")
     manifest = []

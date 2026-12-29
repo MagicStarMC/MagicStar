@@ -19,7 +19,12 @@ template<CommandTypes Source, CommandTypes Target>
 bool symbol(std::uint32_t input, std::uint32_t& output) {
     // 2193 inserted PoiTag and PoiType before Command. The low field is
     // only a hard nonterminal for this class of parameter, never for enums.
-    if constexpr (Source == CommandTypes::BeforePoi) {
+    if constexpr (Source == CommandTypes::Early) {
+        if ((input >> 20) == 1 && (input & 0xfffffU) >= 86) {
+            if ((input & 0xfffffU) > 91) return false;
+            input += 3;
+        }
+    } else if constexpr (Source == CommandTypes::BeforePoi) {
         if ((input >> 20) == 1 && (input & 0xfffffU) >= 87) {
             if ((input & 0xfffffU) > 92) return false;
             input += 2;
@@ -76,15 +81,15 @@ Delivery animation(ProtocolPair wire, Frame frame, std::uint64_t player) {
 
 Delivery aimPresets(Route route, Frame frame, const ItemTable& items, const LegacyAimCatalog* previous,
                     std::shared_ptr<const LegacyAimCatalog>& published) {
-    if (route.client >= 924) return {Action::Pass};
+    if (route.client >= 924 && (route.host >= 924 || frame.id == 316)) return {Action::Pass};
     if (frame.id == 316) {
         const auto aim = ProjectLegacyAimAssist(route.client, frame.body, previous);
         return aim ? publish(frame, *aim) : Delivery{Action::Omit};
     }
     if (route.client < 766) return {Action::Omit};
-    auto update = ProjectLegacyAimPresets(route.client, frame.body, previous,
+    auto update = ProjectLegacyAimPresets(std::min(route.client, 924), frame.body, previous,
         [&](auto name) { return items.ContainsName(name); },
-        [&](auto name) { return IsP121VanillaActor(route.client, name); });
+        [&](auto name) { return IsP121VanillaActor(std::min(route.client, 898), name); }, route.host);
     // The first two aim catalogs are grouped. A native append containing new
     // categories cannot be installed as a new group without replacing an
     // existing one. Both stock versions omit this update at spawn.
@@ -98,6 +103,20 @@ Delivery bootstrap(Route route, Frame frame, const ItemTable* items) {
     std::string output;
     switch (frame.id) {
     case 26: case 36: case 43: case 46: case 56: case 303:
+        if (route.host <= 924) {
+            if (route.client <= 924) return {Action::Pass};
+            detail::StartGameCursor in(frame.body);
+            if (frame.id == 36) in.var64();
+            if (frame.id == 36 || frame.id == 43) in.signed32();
+            if (frame.id == 46) in.skip(2);
+            std::size_t copied = 0;
+            auto position = [&] { return detail::RewriteP924BlockPosForNative(frame.body, in, output, copied); };
+            if (!position()) return {Action::Malformed};
+            if (frame.id == 43) in.signed32();
+            if ((frame.id == 36 || frame.id == 43) && !position()) return {Action::Malformed};
+            output.append(frame.body.substr(copied));
+            break;
+        }
         if (route.client > 924) return {Action::Pass};
         if (!ConvertP2225PositionPacketToP924(frame.id, frame.body, output)) return {Action::Unsupported};
         break;
@@ -106,7 +125,8 @@ Delivery bootstrap(Route route, Frame frame, const ItemTable* items) {
         if (!ConvertP2225GameRulesToEarlyP121(frame.body, output)) return {Action::Malformed};
         break;
     case 76: {
-        const auto result = route.host < 2193
+        const auto result = route.host <= 944 ? commands<CommandTypes::Early>(route.client, frame.body, output)
+            : route.host < 2193
             ? commands<CommandTypes::BeforePoi>(route.client, frame.body, output)
             : commands<CommandTypes::Current>(route.client, frame.body, output);
         if (result != P975AvailableCommandsConversionStatus::Converted) return {Action::Unsupported};

@@ -19,7 +19,7 @@ from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, actor_paddin
                     route_summary, same_candidate, targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import (Access, OFFLINE_MAGIC, checked_port, managed_announcement, network_settings,
-                       pong_receipt, verify_signaling, World)
+                       pong_receipt, reverse_join_port, verify_signaling, World)
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
@@ -754,6 +754,28 @@ level-name=mslab-pinned
             with self.assertRaises(ValueError):
                 pong_receipt(invalid, 1001, 50832)
 
+    def test_reverse_listener_matches_actual_port_and_config(self):
+        from build_backend import targets as build_targets
+        profiles = build_targets()
+        target = profiles["2620"]
+        for configured, actual in [(0, 50820), (0, 50822), (50920, 50920)]:
+            log = f"MagicStar NN2620 loopback TCP={actual}"
+            socket = {"LocalPort": actual, "LocalAddress": "127.0.0.1"}
+            for name in ("121132", "2610", "2620"):
+                label = log.replace("2620", name)
+                self.assertEqual(reverse_join_port(profiles[name], 50820, configured, label, [socket]), actual)
+                with self.assertRaises(ValueError):
+                    reverse_join_port(profiles[name], 50820, configured, label + "\n" + log, [socket])
+                if name != "2620":
+                    with self.assertRaises(ValueError):
+                        reverse_join_port(profiles[name], 50820, configured, log, [socket])
+            for bad in ([], [socket, socket], [dict(socket, LocalAddress="0.0.0.0")],
+                        [dict(socket, LocalPort=actual + 1)]):
+                with self.assertRaises(ValueError):
+                    reverse_join_port(target, 50820, configured, log, bad)
+            with self.assertRaises(ValueError):
+                reverse_join_port(target, 50820, actual + 2, log, [socket])
+
     def test_explicit_nethernet_requires_private_signaling_and_a_single_player(self):
         path = self.root / "server.properties"
         props = """server-ip=127.0.0.1
@@ -810,10 +832,14 @@ level-name=mslab-nether
             self.assertEqual("ci.Container.ContainerID" in code, version > 712)
             self.assertEqual("NumberOfCrafts:" in code, version > 686)
             self.assertEqual("range v.ShapedRecipes" in code, version >= 2168)
+            self.assertEqual("ClientMovementPredictionSync" in code, version == 2259)
             self.assertIn('d.DialContext(ctx,"raknet",addr)', code)
         alternate = render(2259, self.root, Transport.NETHERNET)
         self.assertNotIn("PROBE_", alternate)
-        self.assertIn('d.DialContext(ctx,"nethernet","http://"+addr)', alternate)
+        self.assertIn('d.DialContext(ctx,"nethernet-loop","http://"+addr)', alternate)
+        self.assertIn("se.SetRemoteIPFilter(local)", alternate)
+        self.assertIn("se.SetIPFilter(local)", alternate)
+        self.assertIn("ClientMovementPredictionSync", alternate)
         self.assertIn('host != "127.0.0.1"', alternate)
         with self.assertRaises(ValueError):
             render(712, self.root, Transport.NETHERNET)

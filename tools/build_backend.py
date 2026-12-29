@@ -30,6 +30,12 @@ class Target:
     def managed_raknet(self) -> bool:
         return self.name in ("2632", "2640", "2651", "2660")
 
+    @property
+    def managed_nethernet(self) -> bool:
+        return (self.name, self.loader, self.protocol) in {
+            ("121132", "1.9.9", 898), ("2610", "26.10.14", 944), ("2620", "26.20.7", 975),
+        }
+
     def matches_plugin(self, binary: bytes) -> bool:
         # A loader like 26.51.1 is also a suffix of the BDS version 1.26.51.1.
         # Require each embedded profile string to stand on its own.
@@ -41,6 +47,7 @@ class Target:
 #include <string_view>
 
 namespace magicstar::backend {{
+inline constexpr std::string_view kHostTarget = "{self.name}";
 inline constexpr int kProtocol = {self.protocol};
 inline constexpr std::string_view kGameVersion = "{self.image.rsplit('.', 1)[0]}";
 inline constexpr std::string_view kBdsImageVersion = "{self.image}";
@@ -60,10 +67,15 @@ def targets() -> dict[str, Target]:
         image = read_json((ROOT / pin["image"]).read_bytes())
         loader, runtime = pin["loader"], pin["runtime"]
         bds, sha = image["bds_image_version"], image["bds_image_sha256"].upper()
-        if (not re.fullmatch(r"26\d\d", name)
-                or not re.fullmatch(rf"26\.{name[2:]}\.\d+", loader)
-                or not re.fullmatch(rf"1\.26\.{name[2:]}\.\d+", bds)
-                or not re.fullmatch(re.escape(bds[2:]) + r"-server\.\d+", runtime)
+        if name == "121132":
+            matching = (loader, bds, runtime, image["protocol"]) == (
+                "1.9.9", "1.21.132.3", "1.21.132-server.10", 898)
+        else:
+            matching = (re.fullmatch(r"26\d\d", name)
+                        and re.fullmatch(rf"26\.{name[2:]}\.\d+", loader)
+                        and re.fullmatch(rf"1\.26\.{name[2:]}\.\d+", bds)
+                        and re.fullmatch(re.escape(bds[2:]) + r"-server\.\d+", runtime))
+        if (not matching
                 or not re.fullmatch("[A-F0-9]{64}", sha)
                 or type(image["protocol"]) is not int or image["protocol"] <= 0
                 or pin["install"] not in ("plugins", "mods")):
@@ -72,6 +84,11 @@ def targets() -> dict[str, Target]:
     if len({target.protocol for target in result.values()}) != len(result):
         raise ValueError("duplicate host protocol")
     return result
+
+
+def release_targets() -> dict[str, Target]:
+    # Archived 1.0 reports cover only five hosts. Current packages use targets().
+    return {key: target for key, target in targets().items() if key not in ("121132", "2610")}
 
 
 def write_if_changed(path: Path, content: str) -> None:
@@ -90,6 +107,7 @@ def prepare(target: Target, directory: Path, *, preamble: str = "") -> Path:
                      f'{preamble}'
                      f'magicstar_host_version = "{target.version}"\n'
                      f'magicstar_host_loader = "{target.loader}"\n'
+                     f'magicstar_managed_nethernet = {str(target.managed_nethernet).lower()}\n'
                      f'includes({json.dumps(script.as_posix(), ensure_ascii=False)})\n')
     write_if_changed(project / "manifest.json", (ROOT / "manifest.json").read_text(encoding="utf-8"))
     write_if_changed(project / "generated/MagicStar/BackendProfile.h", target.header())

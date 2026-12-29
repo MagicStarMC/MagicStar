@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/readme/magicstar-milestone.svg" alt="MagicStar 1.0 · 五个后端，共用一个协议转换核心" width="100%">
+  <img src="assets/readme/magicstar-milestone.svg" alt="MagicStar 1.1 · 七个后端，共用一个协议转换核心" width="100%">
 </h1>
 
 <p align="center">
@@ -10,59 +10,50 @@
 <p align="center">
   <a href="#安装"><strong>下载安装包</strong></a> ·
   <a href="#开启双入口">新旧客户端同服</a> ·
-  <a href="docs/releases/1.0.0.md">实测与限制</a> ·
+  <a href="docs/releases/1.1.0.md">实测与限制</a> ·
   <a href="docs/multi-backend.md">安装排障</a> ·
   <a href="docs/index.md">文档</a>
 </p>
 
 ## 安装
 
-**停服备份 → 解压一个 ZIP → 启动。** [1.0.0 正式版](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.0.0) 已带齐配套 DLL、方块定义和早期物品组件。安装无需抓包、下载源码或运行数据生成工具。
+**停服备份 → 解压一个 ZIP → 启动。** [1.1.0 正式版](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.1.0) 已带齐配套 DLL、方块定义和早期物品组件。安装无需抓包、下载源码或运行数据生成工具。
 
 按**服务端的 LeviLamina 版本**选一行，保留 ZIP 里的整个 `MagicStar` 文件夹。不要按玩家的客户端版本下载。
 
 | 下载对应的 LeviLamina 安装包 | BDS 版本 | 解压到 |
 | :--- | :--- | :--- |
-| [26.60.9](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/MagicStar-LL-26.60.9-windows-x64.zip) | 1.26.60.6 | `mods/` |
-| [26.51.9](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/MagicStar-LL-26.51.9-windows-x64.zip) | 1.26.51.1 | `plugins/` |
-| [26.40.6](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/MagicStar-LL-26.40.6-windows-x64.zip) | 1.26.40.8 | `plugins/` |
-| [26.32.0](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/MagicStar-LL-26.32.0-windows-x64.zip) | 1.26.32.2 | `plugins/` |
-| [26.20.7](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/MagicStar-LL-26.20.7-windows-x64.zip) | 1.26.20.5 | `plugins/` |
+| [26.60.9](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.60.9-windows-x64.zip) | 1.26.60.6 | `mods/` |
+| [26.51.9](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.51.9-windows-x64.zip) | 1.26.51.1 | `plugins/` |
+| [26.40.6](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.40.6-windows-x64.zip) | 1.26.40.8 | `plugins/` |
+| [26.32.0](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.32.0-windows-x64.zip) | 1.26.32.2 | `plugins/` |
+| [26.20.7](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.20.7-windows-x64.zip) | 1.26.20.5 | `plugins/` |
+| [26.10.14](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-26.10.14-windows-x64.zip) | 1.26.10.4 | `plugins/` |
+| [1.9.9](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/MagicStar-LL-1.9.9-windows-x64.zip) | 1.21.132.3 | `plugins/` |
 
 例如，使用 26.40.6 时，解压后应当能看到 `plugins/MagicStar/MagicStar.dll`。启动成功后会生成 `MagicStar/config/config.json`。已有配置保持原样。
 
-**升级**时先备份世界、插件和 `config/`，再把同一版本 ZIP 的内容一起更新。26.32 要保留原服务账号和 `nethernet-operator.dpapi`。遇到异常可按[升级与回退指南](docs/multi-backend.md#安装与回退)恢复。
+**升级**时先备份世界、插件和 `config/`，再把同一版本 ZIP 的内容一起更新。启用过身份验证的服务器要保留原服务账号和 `nethernet-operator.dpapi`。遇到异常可按[升级与回退指南](docs/multi-backend.md#安装与回退)恢复。
 
-[下载校验和](https://github.com/MagicStarMC/MagicStar/releases/download/v1.0.0/SHA256SUMS.txt) · [核对运行时数据](docs/multi-backend.md#版本对照)
+[下载校验和](https://github.com/MagicStarMC/MagicStar/releases/download/v1.1.0/SHA256SUMS.txt) · [核对运行时数据](docs/multi-backend.md#版本对照)
 
 ## 开启双入口
 
-只接入原有传输的玩家时，可以保留 BDS 配置。**要让 1.21.20 和 26.70 同时加入**，先把玩家加入 BDS 允许名单，停服后核对 `server.properties` 中的三项设置，每项只保留一行。
+先把玩家加入 BDS 允许名单。停服后按版本选择主传输，保持 `online-mode=true` 和 `allow-list=true`。已有配置不会自动改写。
 
-```properties
-transport=nethernet
-online-mode=true
-allow-list=true
-```
-
-26.32 及以上的四个安装包首次运行时自动请求双入口。从旧版升级时，若配置没有启用双入口，把 `config/config.json` 里的 `dualTransport.enabled` 设为 `true`。**同一台服务器的两种客户端填写相同地址和端口。**
-
-| 后端 | BDS 使用 19132 时，玩家填什么端口 | 入口 |
+| LeviLamina | `server.properties` | 当 `server-port=19132` 时的玩家端口 |
 | :--- | :--- | :--- |
-| 26.32、26.40、26.51 | **19134** | 自动选择 `server-port + 2`，也可指定 `netherNetJoinPort` |
-| 26.60 | **19132** | 直接共用 `server-port` |
-| 26.20 | **19132** | 保留 `transport=raknet`，不支持 26.70 的 NetherNet 连接 |
+| 1.9.9、26.10.14、26.20.7 | `transport=raknet` | 原生 RakNet 用 19132。可选的**本机 NetherNet** 优先用 TCP 19132，占用时尝试 19134 |
+| 26.32.0、26.40.6、26.51.9 | `transport=nethernet` | 默认都填 19134，也可指定 `netherNetJoinPort` |
+| 26.60.9 | `transport=nethernet` | 都填 19132 |
 
-启动日志里的 `dual_transport status=… port=…` 给出实际端口。`loopback_bound` 表示只接受本机 RakNet 连接。其他设备加入前，按[网卡与端口说明](docs/multi-backend.md#其他设备加入)选择本机 IPv4 地址，并检查 WebRTC 数据端口。**托管 RakNet 有两个连接槽**，两种入口共用 BDS 的玩家上限和允许名单。
+**前三个版本**默认只开 RakNet。要在同一台电脑上用 26.70 加入，请设 `server-ip=127.0.0.1`、`max-players=10`（允许 1 至 100），并在 `MagicStar/config/config.json` 合并 `"dualTransport": {"enabled": true}`。重启后以日志 `loopback TCP=` 为准。这个 NetherNet 入口不接受其他设备，信令失败时保留原生 RakNet。详见[配置示例与回退](docs/multi-backend.md#开启双入口)。
+
+**26.32 及以上**首次运行默认请求双入口。旧配置需自行启用 `dualTransport.enabled`。日志 `dual_transport status=… port=…` 给出实际端口。托管 RakNet 有两个连接槽。[网卡与端口说明](docs/multi-backend.md#其他设备加入)中列出了 WebRTC 数据端口要求。
 
 ## 哪些客户端可以用
 
-| 游戏客户端 | 本轮开启在线认证的 Windows 实测 |
-| :--- | :--- |
-| 1.21.20.3 · RakNet | 五个后端均已进服、完成皮匠交易、退出并重连 |
-| 1.26.70.3 · NetherNet | 26.32、26.40、26.51、26.60 完成同一组操作 |
-
-每个双入口后端只启动一次，两个客户端先后进入同一世界。用 12 张皮革和 8 颗绿宝石开始，两个版本各做一笔交易，最后重连时有 10 颗绿宝石。**双正版客户端同时在线尚未实测。** [同服报告](docs/releases/1.0.0.md)单列了不同传输的双探针、客户端来源、失败重试与验证环境。
+覆盖 1.21.x 和 26.x 的 24 个协议组。**1.9.9 与 26.10.14 的最终包已通过端口检查和双探针同服测试，26.70 正版客户端回归仍受阻。**请以[1.1.0 实测记录](docs/releases/1.1.0.md)为准，区分正版客户端进服、双探针同时在线与离线包回放。**尚未实测两台正版设备同时在线。**
 
 <details>
 <summary>查看协议范围和仍需验证的情况</summary>
@@ -75,8 +66,8 @@ allow-list=true
 
 </details>
 
-## 1.0 里程碑
+## 从五个后端到七个
 
-五个后端共用[协议转换核心](src/MagicStar/Translation)和[注册表](src/MagicStar/Registries)，各自按加载器和 BDS 版本构建。背包、交易和世界数据仍由 BDS 管理。上一个里程碑的 [120 组合报告](docs/evidence/multi-backend/README.md)覆盖 16 组 1.21 协议和 8 组 26.x 协议，保留了与原版 BDS 逐包比较的记录。那一轮的双人探针使用同一种传输。
+七个后端共用[协议转换核心](src/MagicStar/Translation)和[注册表](src/MagicStar/Registries)，各自按加载器和 BDS 版本构建。背包、交易和世界数据仍由 BDS 管理。上一个里程碑的 [120 组合报告](docs/evidence/multi-backend/README.md)覆盖 16 组 1.21 协议和 8 组 26.x 协议，保留了与原版 BDS 逐包比较的记录。那一轮的双人探针使用同一种传输。
 
 [配置兼容范围](docs/multi-backend.md#兼容范围) · [开发和打包](docs/build.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/MagicStarMC/MagicStar/issues/new/choose) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

@@ -40,8 +40,9 @@ Action Session::receive(std::string& bytes) {
     }
     if (frame->id == 8) return packResponse(route, bytes);
     if (frame->id == 156 || !knownRequest(route, frame->id)) return Action::Omit;
+    if (frame->id == 322 && phase != Phase::Playing) return Action::Omit;
     switch (frame->id) {
-    case 9: case 19: case 33: case 36: case 45: case 56: case 74: case 77: case 113: case 138: case 312: {
+    case 9: case 19: case 33: case 36: case 45: case 56: case 74: case 77: case 113: case 138: case 312: case 322: {
         auto packet = frame->id == 74 ? bossRequest(route, frame->body, player.unique)
                                      : playerControl(route, *frame, player.runtime);
         if (packet.action == Action::Replace) bytes.swap(packet.bytes);

@@ -33,17 +33,22 @@ struct P2225PlayerActionBody {
   return P2225PlayerActionBody{*runtime, action};
 }
 
-template <unsigned ActorFlagCount = 131>
-[[nodiscard]] inline bool ValidateP2225MovementPredictionSyncBody(
-    std::string_view body) {
+template <unsigned ActorFlagCount>
+[[nodiscard]] inline std::optional<std::size_t> ReadMovementPredictionFlagsSize(std::string_view body) {
   std::size_t offset = 0;
-  if (!wire::readBitset<ActorFlagCount>(body, offset)) return false;
+  if (!wire::readBitset<ActorFlagCount>(body, offset)) return std::nullopt;
   detail::StartGameCursor cursor(body.substr(offset));
   for (unsigned field = 0; field < 12; ++field) cursor.finiteFloat();
   // This unique ID identifies the predicted actor, which may be a vehicle.
   cursor.var64();
   cursor.boolean();
-  return cursor.finished();
+  if (!cursor.finished()) return std::nullopt;
+  return offset;
+}
+
+template <unsigned ActorFlagCount = 131>
+[[nodiscard]] inline bool ValidateP2225MovementPredictionSyncBody(std::string_view body) {
+  return ReadMovementPredictionFlagsSize<ActorFlagCount>(body).has_value();
 }
 
 }  // namespace magicstar::packet_adapters

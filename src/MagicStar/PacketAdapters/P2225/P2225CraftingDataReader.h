@@ -60,6 +60,16 @@ class P2225CraftingSourceReader {
         if constexpr (Format == CatalogWire::Classic) {
           tag = static_cast<std::uint32_t>(cursor_.signed32());
           if (!cursor_.valid()) return Malformed();
+          // Older BDS sends furnace hints without a requestable network ID.
+          // Consume the complete record without publishing a crafting binding.
+          if (tag == 2 || tag == 3) {
+            cursor_.signed32();
+            if (tag == 3) cursor_.signed32();
+            P2225ItemView output;
+            if (!ReadP2225Item(cursor_, output, Format) || !output.item_id ||
+                cursor_.slice().empty() || !cursor_.valid()) return Malformed();
+            continue;
+          }
           if (std::ranges::find(recipeFamilies, tag) == recipeFamilies.end())
             return P2225CraftingReadStatus::UnknownGrammar;
         }

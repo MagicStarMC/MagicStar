@@ -15,7 +15,7 @@ namespace detail {
 template <typename Target, typename Projector = decltype(&Target::Project)>
 [[nodiscard]] inline P2225ChunkConversionStatus ConvertBlockUpdate(
     std::uint32_t packet_id, std::string_view body, std::string& output,
-    Projector project = Target::Project) {
+    Projector project = Target::Project, int source = 2225) {
   using Status = P2225ChunkConversionStatus;
   if (body.size() > kP2225ChunkBodyBudget) {
     return Status::TooLarge;
@@ -32,8 +32,9 @@ template <typename Target, typename Projector = decltype(&Target::Project)>
   auto position = [&] {
     (void)cursor.Signed32();
     const auto yStart = cursor.Offset();
-    const auto y = cursor.Signed32();
-    if constexpr (requires { Target::AppendBlockY(converted, y); }) {
+    const auto y = source <= 924 ? std::bit_cast<std::int32_t>(cursor.Var32()) : cursor.Signed32();
+    constexpr bool unsignedY = requires { Target::AppendBlockY(converted, y); };
+    if ((source <= 924) != unsignedY) {
       if (cursor.Valid() && !too_large) {
         const auto prefix = body.substr(copied, yStart - copied);
         if (prefix.size() > kP2225ChunkBodyBudget - converted.size()) {
@@ -41,7 +42,8 @@ template <typename Target, typename Projector = decltype(&Target::Project)>
           return;
         }
         converted.append(prefix);
-        Target::AppendBlockY(converted, y);
+        if constexpr (unsignedY) Target::AppendBlockY(converted, y);
+        else AppendSignedBlockY(converted, std::bit_cast<std::uint32_t>(y));
         too_large = converted.size() > kP2225ChunkBodyBudget;
         copied = cursor.Offset();
       }

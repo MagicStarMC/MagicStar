@@ -1,0 +1,750 @@
+{
+  "baseline": "39a2f4f",
+  "environment": "Windows x64, LL 26.20.7, BDS 1.26.20.5",
+  "runPattern": "v1-nn20-{key}-2620",
+  "candidateZip": "629dc2ab2836b915bf9d9975c23495fdaa5bab1fa4250849efaf5c6bfe03afd2",
+  "runs": {
+    "run4": {
+      "pid": 5828,
+      "access": "online",
+      "plugin": "f00ced9f4cb270a0956f1b36e26cdba0076cba1db43e0a3b483b7b183472bd05",
+      "companion": "18ca4f2da41284da449ba6bca87e0fe0e8b532b6d78755935c6247fc28ef94ce",
+      "started": "2026-12-28T15:45:38.224920+00:00",
+      "ended": "2026-12-28T15:50:18.985657+00:00",
+      "server": "e0630c855f0e4ec6066189b0cdf647e5e0abb0fedf9881455e627e62acd52e29",
+      "artifacts": {
+        "launch.json": "d2c6e952c4de9ddc68db006596d8aa5219322dab39e757ed6cece9eb361e1bbd",
+        "exit.json": "249fc2d0c1941bbb7f34e26498b2cbfb1ed36c7b20fa9c63c70c307453754293",
+        "installed.json": "a362d2f39fa87824e28ad5bd6f8edc7ec4b4aa2753a6b181ae7e918a5475d700",
+        "listeners.json": "bff0cdfcf40e2e08d19d3a0f4394477e336d0b50b9813c63ed2fbb885dee4109"
+      }
+    },
+    "run5": {
+      "pid": 6224,
+      "access": "online",
+      "plugin": "ca331f978c439e770627017085edd92366a22e1c95774f4fd40701bfd79afeda",
+      "companion": "18ca4f2da41284da449ba6bca87e0fe0e8b532b6d78755935c6247fc28ef94ce",
+      "started": "2026-12-28T15:51:45.075891+00:00",
+      "ended": "2026-12-28T15:59:39.189948+00:00",
+      "server": "dce65925107313c7f7006e11539d89e0a694e54a32b06a4cee9814ca4e11e28e",
+      "artifacts": {
+        "launch.json": "d8aeb20876050b6b37c477b0f40c1c4521ac4bacc4fbd5ec4c182ca40232b4ed",
+        "exit.json": "b67adc5a338c10abc61d13697338217f8b0a4ebb6b66c4c20c2967b1e20f719a",
+        "installed.json": "ad13e6d3ee46d52c84271bba938d078e766f764900e89fa45d1db381b2e32569",
+        "listeners.json": "6946905fd603747816bb1807a8520dc974394e02d1f584846f2dcc043f48ad62"
+      }
+    },
+    "probe2": {
+      "pid": 16320,
+      "access": "probes",
+      "plugin": "ca331f978c439e770627017085edd92366a22e1c95774f4fd40701bfd79afeda",
+      "companion": "61e37b802d9700f15ddf8e4f8547c5b170addbd05b561442e26527e236d1a8d0",
+      "started": "2026-12-28T16:04:48.536933+00:00",
+      "ended": "2026-12-28T16:10:58.618532+00:00",
+      "server": "3b70525c8b3307fc634eec57866f0ea27287be0c6f96cfed4bd5c44c30938af6",
+      "artifacts": {
+        "launch.json": "0f1d42df9b39b00b9d197722964481dc32ca2fcd9d15b5001fd19e53246f1cbb",
+        "exit.json": "fc87e2409cebab574a12651f29daaff5c56788cb2444a92d8fcdc76161f63b7c",
+        "installed.json": "606757230ef4554718d982947885f65707585028f0e142b661d5f3ebecf2159a",
+        "listeners.json": "2a87b145134c0619d1e7391bd295f9b23fcf13ed8d07dc51b74f4bc6be186d61",
+        "keep712-p712-soak": "736a7a044129c8f5b35dde0091316959343d64c8fb7848ddb0c833bb740ca2af",
+        "overlap-p2259-soak": "aff69e38bc7e99b65cb9894d23080bc835a5c200c7e2155ab26104295d5accf3",
+        "overlap-p712-soak": "57518dd76dde9d297d0c5f0fbdd7b305a91b18a2497bfeb4d7b89dd84fdda294",
+        "paired-p2259-pair": "d3e1154bb8473a729989f596a0272357cc72d3cf41aa21fcc17adf91245726c1",
+        "paired-p2259-return": "d78f7d660f0cf05bf82cf68da6e0a7b5bed0146dd85c03b87bfcc6b4a1f7e02f",
+        "paired-p712-pair": "4858ed9f82c53de7d4d46b3fcd4f697b6721824f1559e155f95abda598802ac6",
+        "paired-p712-return": "34ac342c1a3c55925eef079ced88d41e901ddf34dc8d5926907c122ec983f933"
+      }
+    },
+    "probe3": {
+      "pid": 3132,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:11:46.160800+00:00",
+      "ended": "2026-12-28T16:15:08.384296+00:00",
+      "server": "a7126097a35d9877c3f80ffece3f3cb3bed173ba3c37261413e1298b7c6aa242",
+      "artifacts": {
+        "launch.json": "0b37d69ef3a5ce6bd149e8dc15c151c62b40016468f4b1384173b413eccf4acd",
+        "exit.json": "fc561317263b35c4b75d6eb67e08c2ccb5529bd644b0b7ccbe6d08de9a33e38b",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "48f4319509eb1e37aa00992f34a8a34b486e1a94b3b8718160cb012b0816ef04",
+        "keep2259-1-p712-soak": "4ce915c472124f8bba9fbe1965bb91910db4c59a02661190e5cc197580cdc754",
+        "keep2259-2-p712-soak": "6b49f3eedfac807c29af1c9bb9a8a0e368ede465d18f5d4ff9aeceb96885f5dd",
+        "keep2259-p2259-soak": "40ad91c03856479932dfecf9f9524fdb551f12d21cc8505f9e84894f0a31dbd0",
+        "keep712-1-p2259-soak": "c3f8d73fceed3fd004cf7cacb9f2b6c41f67c153844adedfee129b4fc5820c5d",
+        "keep712-2-p2259-soak": "d41852262de4460895c9e407963680d02facf8f421c972b1f6ae956ddb4795f4",
+        "keep712-p712-soak": "e12a0ea419e7945bb8a84d7b62ae8fceeb3115da0e942eb6131ee4f3f68eb0c8",
+        "networld-p2259-world": "f5afb01db786777c41123dd90f4568aae61215d1c2e9ad98a3ea713cfd4be5cc",
+        "rakworld-p712-world": "9ecf4b6a3bd63ad5363c60e5f344036bce9b7784e99dc207dba8fec460a04566"
+      }
+    },
+    "probe-perfoff1": {
+      "pid": 28112,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:15:10.664799+00:00",
+      "ended": "2026-12-28T16:15:49.738958+00:00",
+      "server": "f294f8811f3b2a82dc1a63c4ca5538c8d09d07a1d5a0bc0a3ec5b2aa3c360674",
+      "artifacts": {
+        "launch.json": "9c445b1ea1fafe461544ae020eceb852da63fa24a235845bc935c65c52644234",
+        "exit.json": "03159863ebd02547243bfaa0c17febc74957acd54f866682ccc5c1217a456312",
+        "installed.json": "2374621b63b205d2007690f8106a19c78e2d44d614f6fa41050f06708c9b7f82",
+        "listeners.json": "4cddea36ed1387bd305413146f1d8ec4f00d1fb60e50b1b58516fb6c053635c5",
+        "cpu.json": "9ba000bb096628b0f458fea3ce3640fa15a7490afbbe03fc187221fc0421b8ca",
+        "load-p712-ticks": "957172d097a27d47d2d6132028c3ab5bdd4255464ace81bb4e42813a3934e7fd"
+      }
+    },
+    "probe-perfon1": {
+      "pid": 25672,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:15:51.554563+00:00",
+      "ended": "2026-12-28T16:16:37.951134+00:00",
+      "server": "456469ca9e97f47354864c40810264a4815ee9f92c0b278fc466725945a627eb",
+      "artifacts": {
+        "launch.json": "b9facc4a9103708f74d6d811ad053bfc3c5e1470c970d6a0930a7c729d3b948c",
+        "exit.json": "69f6f47f0c7741c351c189154b9106175cebd3ab0cb62e46baac9385a8c27f82",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "be8ec916cfa84d6c381c5fad7500ed98aa3f15df2149863159ab246116b38a95",
+        "cpu.json": "ed045b0dc7b67112b7ea624f4c6f4abd184a493104cb5017f259e187bf323526",
+        "load-p712-ticks": "8aee5484abc2b7ce46d1ac6e925db0cb9a81c47cf323055b1149ec0a9815e2d6"
+      }
+    },
+    "probe-perfoff2": {
+      "pid": 26788,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:16:39.965072+00:00",
+      "ended": "2026-12-28T16:17:18.800533+00:00",
+      "server": "97859ffe0326b7b26f1ea870df3d50dd8f01487bacfee7d250539ab1295661db",
+      "artifacts": {
+        "launch.json": "dbb81464a9462040d16652ef27b340a6e57aba75766c15e6be7f9042665bcb1e",
+        "exit.json": "595652aa85e8113267dbdb6a0e45aba435a586af0651eac7d06644eafcfd8ab9",
+        "installed.json": "2374621b63b205d2007690f8106a19c78e2d44d614f6fa41050f06708c9b7f82",
+        "listeners.json": "bb8832511981e7b9659441332c212c207e8f474f032bd845f615b22a4f99e0e8",
+        "cpu.json": "8f2056e43b4d0470b664e405f4791fe9909de6fbf47eb24963f44605057a12f7",
+        "load-p712-ticks": "45514a9e35f3b0750626ba787a227b2b65e93edde271d7ee206f9610936281eb"
+      }
+    },
+    "probe-perfon2": {
+      "pid": 21644,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:17:20.608028+00:00",
+      "ended": "2026-12-28T16:17:59.195666+00:00",
+      "server": "b798448a1408203d61976a710138fdc878b81f7c792e39e451afa551b658052a",
+      "artifacts": {
+        "launch.json": "164fd8c4eaf96d3b2d747efbe20c79f72950a56fd95b235791933ad273cd36d8",
+        "exit.json": "8b4da7d7863ed6d583d60776e585dedf5f9bd4de1c01216d35242227e9f623ac",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "0cb542181f03699923b49ec22a9ddf0fa41f6ec5815279eafcfb15b16b987b08",
+        "cpu.json": "79ccf719b00ecbc16ec132b5ef2e76db180a36ce2949f80296d06943ea595d77",
+        "load-p712-ticks": "3137fbce8443149bb99403ae76d084496e961c785d328e11096c4d8ef79e6427"
+      }
+    },
+    "probe-perfoff3": {
+      "pid": 23516,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:18:00.987646+00:00",
+      "ended": "2026-12-28T16:18:39.966026+00:00",
+      "server": "fc8699bbd4ed6025cfb2ee8b567ae54c68e29dba50d5a91d6a297f692ab67d9c",
+      "artifacts": {
+        "launch.json": "62fb19ded51886bfb78bee98aa37bde6fd877ae664ac9b84af2d179f63be10f9",
+        "exit.json": "ff109bb1f85e53adc836f25762d7b8b51f3ed39e6aace7d7a0cee54d756a9833",
+        "installed.json": "2374621b63b205d2007690f8106a19c78e2d44d614f6fa41050f06708c9b7f82",
+        "listeners.json": "185c3608fb245c80c92e4ea189c347ce0ea5dcd6b9e6836c423cb46847a0b784",
+        "cpu.json": "6edfcdfbc00bd91432938f32264373cf38be95f7cef6e8c1286634686b6ebffa",
+        "load-p712-ticks": "34211c93af7aaf481ea14e826473d6323d8bc9b06a1ce420d78a7da9217c291c"
+      }
+    },
+    "probe-perfon3": {
+      "pid": 11920,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:18:42.123100+00:00",
+      "ended": "2026-12-28T16:19:21.472335+00:00",
+      "server": "7980c313dc6cd0440713d6377a971c45eea70614aa09e7ae491dcff0daa8a531",
+      "artifacts": {
+        "launch.json": "b6853427769363d15ff3952ea18f2176bbbd17f761cfde6bdc441c1f69b1fc04",
+        "exit.json": "fed067dd8a03cf06dd1671896e708895ea4310e94113be88824143c114ce9aec",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "5fefc0b77b6590800154d5e167d23c79659c02f2c9604045550fc530ff19666c",
+        "cpu.json": "2dc14246dd6d63933f5af87019b77a63652bd3c70c64afc7ab2b6e94c8108aa4",
+        "load-p712-ticks": "e15260bee117cf8e4532f1d0fcf7586ac0954efd96f5f3336fcef3f6d7b70fbe"
+      }
+    },
+    "probe-perfoff4": {
+      "pid": 22940,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:19:23.407258+00:00",
+      "ended": "2026-12-28T16:20:03.151464+00:00",
+      "server": "f686225182d1b46a55618a6788485c1dc33fa85befc13ebc51f9f9c2b323fbb6",
+      "artifacts": {
+        "launch.json": "c74a9b7de22e3394aa9f2c76731f40c8adec6f8bf9f25c3e17a3e37752c678e0",
+        "exit.json": "65e400e791fdcb0a109da06decd8404ed13df430276c4d7a22f14af9d299e9eb",
+        "installed.json": "2374621b63b205d2007690f8106a19c78e2d44d614f6fa41050f06708c9b7f82",
+        "listeners.json": "c60f3e0798737509757d2d694048e5c38558160807ebfe25976b42dbb074e708",
+        "cpu.json": "cdf0b17bb2d9228f7321ecb644ac7cf0084a24c69c0516522be32d306529c6b1",
+        "load-p712-ticks": "36e2488e34aa39459a1a8ade0fac98d48c2591e95221c191b3864586d8a5e423"
+      }
+    },
+    "probe-perfon4": {
+      "pid": 26764,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:20:04.995571+00:00",
+      "ended": "2026-12-28T16:20:44.237536+00:00",
+      "server": "8e92de7a24beb70fc1bfb0801a7dedbd4f8f35070004d0fa2ae47545b7db8b1c",
+      "artifacts": {
+        "launch.json": "da976d3ff37ff8e8977faf40b41cf0f363418facda98f1aacee20b30a2d650ed",
+        "exit.json": "085c1613292c9171ab1189c5c7515e6178517f88e2b12b829aea983d63af3769",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "e3e74f549efbd0176531e764109a1444e25cd562f50f31337041c930160380e1",
+        "cpu.json": "e9dcc165740eb4fc23f2773745e7590f38bbf8ad7f1819af37226cb9e09ae710",
+        "load-p712-ticks": "1c186b19bd977dd56438ac7b81cb057a755d1900def6180e0678f22fd3e64fe1"
+      }
+    },
+    "probe-perfoff5": {
+      "pid": 23028,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:20:46.172211+00:00",
+      "ended": "2026-12-28T16:21:25.196809+00:00",
+      "server": "e942963b0d59444d7fe474ad1eb8c6ecbcd02fd1110b252dc1a7edf3e0d0dad2",
+      "artifacts": {
+        "launch.json": "3fdffb99e5a7edcb9681066ba3000c6c9c98b1476336b5efa486af764d47bafa",
+        "exit.json": "f95d7ae651199fcbd95ecffa26ac3a1a5f722598e58fef17ecdb471796e4f47f",
+        "installed.json": "2374621b63b205d2007690f8106a19c78e2d44d614f6fa41050f06708c9b7f82",
+        "listeners.json": "37a8f70bb356c1fea2083b5dd135352d987914a4977efb3442f6c06b24f0c461",
+        "cpu.json": "fbc8ac3f833898d446143c7749669be59e29bf33037d22b0989e7f761217b28c",
+        "load-p712-ticks": "0b78266d8fd242c8d4b45e2d656cacaa277c46fd0beee00b922233b4835704fd"
+      }
+    },
+    "probe-perfon5": {
+      "pid": 11196,
+      "access": "probes",
+      "plugin": "033a3e31641180646b63714699a4555b4333a75aec41a36118aa83005f882e63",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:21:26.922222+00:00",
+      "ended": "2026-12-28T16:22:30.081107+00:00",
+      "server": "5b59ed2eed1a660b422f8133e4a8ce45c5b94df430c2dcd9f497bee4ed31c5b9",
+      "artifacts": {
+        "launch.json": "18d1f20cae82c29610109cf80ee5c79797f2903e9ad03a736f4dc7a29f1e410b",
+        "exit.json": "24462a317d5b78b4add95f7aacee7adb83bb2ff5811099d5d2addd022fd742a2",
+        "installed.json": "a4d7f79320b22179d5162f6b11d9721176f6e1a16bbb17698be9bc434aca35a1",
+        "listeners.json": "62cf91829761974972654048db618c3b4c1f8081a7d29f07613304ea3bb54f6d",
+        "cpu.json": "e838e5058017df5a00e49fa0367f095aabd1310b975bafe736b030f86479f2c2",
+        "final-p2259-pair": "f07b5ca05a80255568a504d0781d7125a1f15a2fcef99ffd14219a3ec856cc8c",
+        "final-p2259-return": "47a5c1c57e4974ff67aef8255d10e2428ffe218db0e0cdba42012ca941ee0d5d",
+        "final-p712-pair": "c9dde2e23ae57eddfc8593fd7dde96ce2e123f0eb23ad50c6f263562eeff9b50",
+        "final-p712-return": "0e5b5cf6d64e6ad2e638f5d216d5a72de9392f4cc13a03f663ecbc49587f32a9",
+        "load-p712-ticks": "884cff5c540aab7b267b3543bcfdfb53cd59dd09eef576d467c8d626d185d2fe"
+      }
+    },
+    "probe-checkoff": {
+      "pid": 21684,
+      "access": "probes",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:22:46.960605+00:00",
+      "ended": "2026-12-28T16:24:38.245362+00:00",
+      "server": "8db5d5dd4bab90ac162da194b74a2c188a2f721946db5591bde0ffe6f3bba733",
+      "artifacts": {
+        "launch.json": "58dee42dc218260334c370112da6a7a91211d2c9dd49a6cb8375caa7bdd398d5",
+        "exit.json": "9995a817de7499b1ab7cf18e1012573a83749bd4c7d3e52c034cad429629f239",
+        "installed.json": "5f71c0da71179e243a85e30debac765f8adcc06d7873a088fa229fc618b4da24",
+        "listeners.json": "234239b26c3fc1f693582939b9cf21e826c9d504cfef0bc097bfad2ee99baf87",
+        "load0-p712-ticks": "6725f416a48a2303028ae00dc30c9c3522a4c5028f629f264d5a776049e9179e",
+        "load1-p712-ticks": "97bd46a45145557487171afd037af5d7a30aa8b8be5a7872c827c499e8f95659",
+        "load2-p712-ticks": "3ebf3c37496a11081a4c9e1f3ceaaedcf6c4374afb2af04bbdbf1d4f621ce1b3"
+      }
+    },
+    "probe-checkon": {
+      "pid": 17208,
+      "access": "probes",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:24:40.149520+00:00",
+      "ended": "2026-12-28T16:27:10.107881+00:00",
+      "server": "dc5a421527658ba85d1f31e9de2a724470a8bf175dd200d252edc647ae256f97",
+      "artifacts": {
+        "launch.json": "bc09369f861109b0d2ac055fcd2726783601d3316f25261f40cf0014b7ded16a",
+        "exit.json": "7ad780779f06b8dfaa9bb873d9c5305d1144e99274196bbdf5d7a2493f7a3741",
+        "installed.json": "ae65d3900f92684c06abb3685188849f831c109749b06d1864676f932714f15f",
+        "listeners.json": "c0a6e06a064ab93777d09c0de8c8d63b6caadd393795290e0bbe49500bc4c75f",
+        "final-p2259-pair": "e3c298502410f6957a5f32cd5af1affd2ea0e91ab2c3a28720b05b2e4dc2cf9b",
+        "final-p2259-return": "7f385eeb9c98e6b754d531c4198b9d4996f6fae8b46c046f5db54e73e4157ee6",
+        "final-p712-pair": "4f3dc331b4d70262873437002cd18dbbd05cad4a1a9ae742d5eb948d2b6b0f87",
+        "final-p712-return": "476432db6ef4d3ec6ba734b4802e3400cde68744f280dfc21f932f2d0cd45da6",
+        "load0-p712-ticks": "a38fdef3894e2513af5e8df2ca64879e6c63a0564dfd8d8aa7f610848159dc6c",
+        "load1-p712-ticks": "34039b33f750665f7e18f3429d142d744119d229c4b7c941a249165d9aef4fde",
+        "load2-p712-ticks": "8c2a31f17ded34ee38181f3668f7e6fa7c2ab0b878efd4b8e71944822fe08717"
+      }
+    },
+    "probe4": {
+      "pid": 10300,
+      "access": "probes",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "started": "2026-12-28T16:31:38.714432+00:00",
+      "ended": "2026-12-28T16:32:30.742113+00:00",
+      "server": "558d2bf042a98e18da317a39bdb165772820e633de0df5c8ba2534be05fa65f8",
+      "artifacts": {
+        "launch.json": "af401b8dd08a1686ecb9868fcf0ff8a3ddfb2e270aabef0c3e6aa69fe81f3848",
+        "exit.json": "e743d3b3b4dbbff25e74b312a447840b6ccf42a5382cb3b0adee6fa1c8435c27",
+        "installed.json": "ae65d3900f92684c06abb3685188849f831c109749b06d1864676f932714f15f",
+        "listeners.json": "f72a3e59caefab445630a9c394fd61ce10b3650690ddd677d2095b0a3a7d99d9",
+        "full-p2259-soak": "7a6fd870ce9ec4ae0b942f9e6302b69ca3b2061d9d682400326e506b07907b38",
+        "full-p712-soak": "2497b356457e104208bb3a4163911dc84ede35c90c7c8957d200cc33b71b64da"
+      }
+    },
+    "zipfresh1": {
+      "pid": 16116,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:27:12.423307+00:00",
+      "ended": "2026-12-28T16:27:26.304082+00:00",
+      "server": "d1a0b49691d815a2ebfeac7983d149a5459efb3e6be35726060f90612d80c3d8",
+      "artifacts": {
+        "launch.json": "df4a1add6f815cfc439c3f91b8f1ab14d0ca354f4063ea7f562bc6fbc513fa9d",
+        "exit.json": "a4bae15e84cae76af6cd1fa30d13f74a857f9c5cb9c9a2055c63f7575a3d69f5",
+        "installed.json": "dcf970275127eb2862001386e5c389850fc2d9a13a68bd3f492e6611d7d87af9",
+        "listeners.json": "befbbee7e7f5d4af331c2fdb2add831c27695db677f45139eca7d46922c4aef9"
+      }
+    },
+    "zipupgrade1": {
+      "pid": 18256,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:27:28.863608+00:00",
+      "ended": "2026-12-28T16:27:42.736217+00:00",
+      "server": "dab329a8057207f7379ed3d2ddec0210d9495abfc77be5cd460d06f5a6c4422b",
+      "artifacts": {
+        "launch.json": "4600f40e1e61b7458eca41075147f641b19a08172e5da9b0c49fb1c51c8febcc",
+        "exit.json": "9fe8992450b9e89114eaf2856c96c0562dc949f5aa5eb938b5db916be35e6d9d",
+        "installed.json": "48b77773beef3973d398cae9170d6e3049a8c0e3edfcea73d324ba66e2bba1f9",
+        "listeners.json": "e4f180ddc3c410b350956cba31e1e649cd0192219873eae71ce9df0aecce2b09"
+      }
+    },
+    "zipoldcompanion1": {
+      "pid": 20436,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "started": "2026-12-28T16:27:45.169544+00:00",
+      "ended": "2026-12-28T16:27:59.336399+00:00",
+      "server": "8a1ea13f88489f745f371135b82891d65bc41ded78a2455ff7848beba951712b",
+      "artifacts": {
+        "launch.json": "d674ae649f6d7ba6aef68c677378deee40f2d6ab1cd6dce7c129f8a0760ff9a5",
+        "exit.json": "f7ea65989aed032e0fb6b5caae14d71faf5ca779db045b68562d532a9af792eb",
+        "installed.json": "fb49d994e598ae9879bd2ac2d65eecf22459b9bc24aafd8407b26776eca26056",
+        "listeners.json": "ae4dcf555927930843a45e3bf7c6ddc319dfb01072daec0f0535056a89dca3de"
+      }
+    },
+    "zipoccupied1": {
+      "pid": 5448,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:28:01.589094+00:00",
+      "ended": "2026-12-28T16:28:15.428982+00:00",
+      "server": "9af78f476b9df7058d58113e3bbdd55ee8a0f4fcc91ca1a80eb14305956ad906",
+      "artifacts": {
+        "launch.json": "6846a84e4581f0fcd011bd141d7274a1aa4375a67f1b5d51856db37f9ffa6bf1",
+        "exit.json": "2769d0f4d587f9dddb0ee6b97bcaf8122e37574f22cf2b2459067ccfdaa69886",
+        "installed.json": "688ad2cd3057477a0c16e72e135d29394e640f1bcf8d50d0f94428d6858fca33",
+        "listeners.json": "efcf94061c5fc3fd13ce5fcc083958aafd4ab73aadf73f0058af7679bab44705"
+      }
+    },
+    "zipbusy1": {
+      "pid": 4384,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:28:17.709470+00:00",
+      "ended": "2026-12-28T16:28:32.484325+00:00",
+      "server": "7dac6957b6f2e73fb4c5a598267d2314fe797c51b56a2938da6221ad62ba1bbf",
+      "artifacts": {
+        "launch.json": "1d299bef0c246b1d6f5a6bf48dfc3a61b9697db1616355734a228117827f5d98",
+        "exit.json": "1cb4bbf778423276d9fab06bc06f16c4fc792e56fa3db73902972f35ab8195cf",
+        "installed.json": "606b8bca30d0bd2c78e358f69d262b10f3f46b601fc5bec49f7eae8f9fd7f487",
+        "listeners.json": "09ee71ac5984fff7330e6825f07a0b3b34f7cc0a26cb73d0f295d7d627b3d354",
+        "signaling.json": "85be2c52fbb3fb2566472af233208ba998b7e3a41d92718d5126d783aa0d647a"
+      }
+    },
+    "zipsplit1": {
+      "pid": 19288,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:28:34.801999+00:00",
+      "ended": "2026-12-28T16:28:50.114074+00:00",
+      "server": "a0cfb9f044a35ee18233a50b104f2f263cdf47acd50d27038998361535181b4f",
+      "artifacts": {
+        "launch.json": "804a4ef864b08aa9ec237dcdb3ca764e3a18a809e97aee0814b1281e5f34ca83",
+        "exit.json": "4c40498f00e5cfb1911b2288a6fcfe88390367fc4c21fa2e38a75f143ffabbcf",
+        "installed.json": "62db3ec99fd3071a9dcbcf822bf398f5c9cd2448ebd36e57f174e09878c9eab0",
+        "listeners.json": "a418a5d8e0c4d5cb7f0debcfda403af01a373ffda05c261aafbe43b96ca42687",
+        "signaling.json": "2e7aa7f4f0d0bfd2dc6b4d4837f760fdc498a046e065a1fce37c618539dcb736"
+      }
+    },
+    "zipenabled2": {
+      "pid": 27200,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T22:49:25.420996+00:00",
+      "ended": "2026-12-28T22:57:26.030780+00:00",
+      "server": "70bd5f6a538207369857779f9a539d7ed38d4c5b59c7e683ff6194db4cc314c0",
+      "artifacts": {
+        "launch.json": "6801b83c4e3e0c65bae52462be14002c337056ef4ebe9ca94c5057f3d1134727",
+        "exit.json": "58d50efbb9c8af38dddad08b6209b7d78e5ed53e6a3f5ceeab2af0fc0a66a526",
+        "installed.json": "606b8bca30d0bd2c78e358f69d262b10f3f46b601fc5bec49f7eae8f9fd7f487",
+        "listeners.json": "7038c503c619f2e8bdb08792128c11dc2502a9b6a563948fb6959bf7a1406a8f",
+        "signaling.json": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400",
+        "commands": "13c62bb0aec385726d0c9d0ebd4748ac1232f7dbc3a92e9142052c1071ecf06a"
+      }
+    },
+    "zipoccupied2": {
+      "pid": 5660,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T22:58:04.142375+00:00",
+      "ended": "2026-12-28T22:59:14.026439+00:00",
+      "server": "c817dfc3432aee10c729aac5f6a93b1e70d300c06be5f7d27908cd3752dbb0b7",
+      "artifacts": {
+        "launch.json": "46adf77e3f077c7d1e50fa8ffc0e2734406968cbaeda3ff192b0248e44c1835d",
+        "exit.json": "036d097442008a2abc578398a753ea728c76d9f7093d4809c66203198bc9e8d7",
+        "installed.json": "688ad2cd3057477a0c16e72e135d29394e640f1bcf8d50d0f94428d6858fca33",
+        "listeners.json": "24b729764d18f226fa7065b2490cba8bba89b030b2ffdca9ffcd85144d84f944",
+        "commands": "641d0741188a8abac094d33a123880edae39a80742e0e82471926d21930bf066"
+      }
+    },
+    "zipoldcompanion2": {
+      "pid": 15044,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+      "started": "2026-12-28T22:59:20.063779+00:00",
+      "ended": "2026-12-28T23:00:26.630698+00:00",
+      "server": "9a7b8e8ce4a9eabf87caf896a06e245d5d52151a916c497440c3d829644dc2ba",
+      "artifacts": {
+        "launch.json": "5f46e1ed72eb4feee49d84973f61e6a35cd04fa793ece65db4af0c62d712fb90",
+        "exit.json": "221fb47d28ac48b3ce30c92c98a078797bd2658480e871ce8fd2c651d1b4de09",
+        "installed.json": "fb49d994e598ae9879bd2ac2d65eecf22459b9bc24aafd8407b26776eca26056",
+        "listeners.json": "9dc248a0f2771177bb4e50c979751295d702705e6c966130a0598077d97cd6bd",
+        "commands": "641d0741188a8abac094d33a123880edae39a80742e0e82471926d21930bf066"
+      }
+    },
+    "zipbadidentity2": {
+      "pid": 13768,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T23:00:31.810000+00:00",
+      "ended": "2026-12-28T23:01:41.259430+00:00",
+      "server": "78eca2cd3866c611373e3e4505a81da553e2979e74b968899dab662b22859b19",
+      "artifacts": {
+        "launch.json": "ed44c82beb59925707b44123568a5876fac92f8fd7e042eb49f2f96ad4192ca5",
+        "exit.json": "f678245398dc04f6d45a0297db84979a3eadb4ab61a801c425014483da623d2c",
+        "installed.json": "606b8bca30d0bd2c78e358f69d262b10f3f46b601fc5bec49f7eae8f9fd7f487",
+        "listeners.json": "a19d77bf9460b043023d37e90031efc64947a1743544fdc4338c2b0da1dfb984",
+        "commands": "641d0741188a8abac094d33a123880edae39a80742e0e82471926d21930bf066"
+      }
+    },
+    "zipenabled1": {
+      "pid": 28628,
+      "access": "online",
+      "plugin": "8ece34c016b61f211050c7c988257bc2bfe05021c21e29c947d39af11fd2d767",
+      "companion": "a9209a3b90003f4f2741801d7948125d37f2565f648ecb19e57aecf4a1dd7108",
+      "started": "2026-12-28T16:28:52.830868+00:00",
+      "ended": "2026-12-28T16:31:36.373860+00:00",
+      "server": "cc7ba558aa661eb46cd75bc1631f4460ec01a43f28b7bb198e372c09ca7c2d75",
+      "artifacts": {
+        "launch.json": "3e5a0424435948c9d310356871d7d74a0e22f1b334bc72a31900f934d0dc3517",
+        "exit.json": "43db2ce7c6a4ca6ed11f20e860462a4212154a7f73ab2c05387a926dae8f9ca2",
+        "installed.json": "606b8bca30d0bd2c78e358f69d262b10f3f46b601fc5bec49f7eae8f9fd7f487",
+        "listeners.json": "6450a61b42584d527f8b807245a9088518b6def870f38f399db0a74bf9a45870",
+        "signaling.json": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400"
+      }
+    }
+  },
+  "tuned": [
+    {
+      "run": "probe-checkoff",
+      "trial": 1,
+      "maxMs": 4.109,
+      "meanMs": 1.163,
+      "medianMs": 1.067,
+      "p95Ms": 1.915,
+      "samples": 240,
+      "cpuOneCorePct": 4.186,
+      "privateMiB": 459.29,
+      "workingSetMiB": 520.46,
+      "capture": "52858cd3255fe026615e45dd7ee73d5086a35d5ac00ead240e9ef43ff2e02cef"
+    },
+    {
+      "run": "probe-checkoff",
+      "trial": 2,
+      "maxMs": 3.281,
+      "meanMs": 1.123,
+      "medianMs": 0.994,
+      "p95Ms": 1.824,
+      "samples": 240,
+      "cpuOneCorePct": 5.27,
+      "privateMiB": 461.81,
+      "workingSetMiB": 522.07,
+      "capture": "b7737ec1c93462ceea9f135556ea7fee4a4e94a413b3c35496b90d221e5e6f03"
+    },
+    {
+      "run": "probe-checkoff",
+      "trial": 3,
+      "maxMs": 3.539,
+      "meanMs": 1.191,
+      "medianMs": 1.058,
+      "p95Ms": 2.155,
+      "samples": 238,
+      "cpuOneCorePct": 4.547,
+      "privateMiB": 463.13,
+      "workingSetMiB": 523.96,
+      "capture": "3048b015cbe41ef83e4ab65da30bf117651ec4ec1dcdbb261c1b8aea6ec7ab73"
+    },
+    {
+      "run": "probe-checkon",
+      "trial": 1,
+      "maxMs": 2.864,
+      "meanMs": 1.017,
+      "medianMs": 0.92,
+      "p95Ms": 1.844,
+      "samples": 238,
+      "cpuOneCorePct": 5.706,
+      "privateMiB": 464.87,
+      "workingSetMiB": 522.69,
+      "capture": "1db6077f34157dccd9eaf5b24f65a9be4e1d59d35769b377ff852a0d94ff9152"
+    },
+    {
+      "run": "probe-checkon",
+      "trial": 2,
+      "maxMs": 2.846,
+      "meanMs": 1.183,
+      "medianMs": 1.057,
+      "p95Ms": 2.035,
+      "samples": 240,
+      "cpuOneCorePct": 6.219,
+      "privateMiB": 467.2,
+      "workingSetMiB": 524.95,
+      "capture": "33ed4fd77c41d99646413261a47921610ee90c1e3690785f2a7e9110e1869394"
+    },
+    {
+      "run": "probe-checkon",
+      "trial": 3,
+      "maxMs": 2.804,
+      "meanMs": 1.098,
+      "medianMs": 0.965,
+      "p95Ms": 1.868,
+      "samples": 240,
+      "cpuOneCorePct": 5.602,
+      "privateMiB": 469.54,
+      "workingSetMiB": 526.0,
+      "capture": "27a4e2eef8f70bbc0140bf87854c352a36b41abacc246d1cbb076f5db42fcbee"
+    }
+  ],
+  "tunedMedianOffOnChangePercent": {
+    "p95Ms": [
+      1.915,
+      1.868,
+      -2.45
+    ],
+    "meanMs": [
+      1.163,
+      1.098,
+      -5.59
+    ],
+    "cpuOneCorePct": [
+      4.547,
+      5.706,
+      25.49
+    ],
+    "privateMiB": [
+      461.81,
+      467.2,
+      1.17
+    ],
+    "workingSetMiB": [
+      522.07,
+      524.95,
+      0.55
+    ]
+  },
+  "tickTrials": [
+    {
+      "run": "probe-perfoff1",
+      "maxMs": 3.475,
+      "meanMs": 1.197,
+      "medianMs": 1.074,
+      "p95Ms": 2.15,
+      "samples": 238,
+      "cpuOneCorePct": 6.525,
+      "privateMiB": 458.82,
+      "workingSetMiB": 520.66,
+      "capture": "25d61c0bffda9534edaa2c56126e5ebdbfdcf0d2d50f6e68643b0e177d1c7d2b"
+    },
+    {
+      "run": "probe-perfon1",
+      "maxMs": 4.761,
+      "meanMs": 1.245,
+      "medianMs": 1.047,
+      "p95Ms": 2.411,
+      "samples": 240,
+      "cpuOneCorePct": 8.223,
+      "privateMiB": 462.6,
+      "workingSetMiB": 524.23,
+      "capture": "adae5da7d990902b04c1ba551f6a0f2287e26ce7a43e591d544e17f37cae7199"
+    },
+    {
+      "run": "probe-perfoff2",
+      "maxMs": 4.675,
+      "meanMs": 1.16,
+      "medianMs": 1.032,
+      "p95Ms": 2.003,
+      "samples": 240,
+      "cpuOneCorePct": 6.299,
+      "privateMiB": 463.91,
+      "workingSetMiB": 521.12,
+      "capture": "b20be53a103c397728e1145d8807d51d5a60076153f3d39b5e10f038b692dd92"
+    },
+    {
+      "run": "probe-perfon2",
+      "maxMs": 5.504,
+      "meanMs": 1.246,
+      "medianMs": 1.105,
+      "p95Ms": 2.264,
+      "samples": 240,
+      "cpuOneCorePct": 6.965,
+      "privateMiB": 464.68,
+      "workingSetMiB": 521.66,
+      "capture": "0f9c449942a5b54cf1ada78ed54f19e03f16bf2e30c1a0b547027d5fe83ebefb"
+    },
+    {
+      "run": "probe-perfoff3",
+      "maxMs": 6.027,
+      "meanMs": 1.604,
+      "medianMs": 1.297,
+      "p95Ms": 3.701,
+      "samples": 238,
+      "cpuOneCorePct": 7.055,
+      "privateMiB": 459.17,
+      "workingSetMiB": 520.48,
+      "capture": "078fb8ab41f65107f789ff754066b625dcb0ad9dcea9cff59d3b0f004e2936d0"
+    },
+    {
+      "run": "probe-perfon3",
+      "maxMs": 3.328,
+      "meanMs": 1.279,
+      "medianMs": 1.096,
+      "p95Ms": 2.326,
+      "samples": 240,
+      "cpuOneCorePct": 7.642,
+      "privateMiB": 463.75,
+      "workingSetMiB": 524.82,
+      "capture": "2c013277b409c5e2a69168643d9ed2026bbad7524ccef0c83ce17bf31fc8d7ca"
+    },
+    {
+      "run": "probe-perfoff4",
+      "maxMs": 3.297,
+      "meanMs": 1.244,
+      "medianMs": 1.063,
+      "p95Ms": 2.363,
+      "samples": 240,
+      "cpuOneCorePct": 4.703,
+      "privateMiB": 463.72,
+      "workingSetMiB": 521.4,
+      "capture": "8e96a366b6fdbd28bc0bec9fd83ce5fff79d4ff0ef7a8eed0e95086912bb9e0c"
+    },
+    {
+      "run": "probe-perfon4",
+      "maxMs": 2.572,
+      "meanMs": 1.123,
+      "medianMs": 1.039,
+      "p95Ms": 1.843,
+      "samples": 238,
+      "cpuOneCorePct": 5.736,
+      "privateMiB": 465.07,
+      "workingSetMiB": 522.54,
+      "capture": "e3894e5b13f01c79e8eaf2c1ec422983385c5730cd80b743dc0b0092a22d732d"
+    },
+    {
+      "run": "probe-perfoff5",
+      "maxMs": 3.657,
+      "meanMs": 1.096,
+      "medianMs": 0.974,
+      "p95Ms": 1.976,
+      "samples": 238,
+      "cpuOneCorePct": 5.057,
+      "privateMiB": 459.09,
+      "workingSetMiB": 520.45,
+      "capture": "699cb8f26870e3b7e64917361ba14294795aa16710438bdea4d4663830020c70"
+    },
+    {
+      "run": "probe-perfon5",
+      "maxMs": 4.578,
+      "meanMs": 1.152,
+      "medianMs": 1.05,
+      "p95Ms": 1.863,
+      "samples": 238,
+      "cpuOneCorePct": 6.028,
+      "privateMiB": 463.5,
+      "workingSetMiB": 523.58,
+      "capture": "f0dd3de22ac002a5dba56e9578075ade82043d7c7412a7bc0d7ed7c4dce36de6"
+    }
+  ],
+  "medianOffOnChangePercent": {
+    "p95Ms": [
+      2.15,
+      2.264,
+      5.3
+    ],
+    "meanMs": [
+      1.197,
+      1.245,
+      4.01
+    ],
+    "cpuOneCorePct": [
+      6.299,
+      6.965,
+      10.57
+    ],
+    "privateMiB": [
+      459.17,
+      463.75,
+      1.0
+    ],
+    "workingSetMiB": [
+      520.66,
+      523.58,
+      0.56
+    ]
+  },
+  "projected24PerHost": {
+    "1001": "df2eaf2137fcbda5cf11c2938ef73e315dc3c4f0d9544b7a0a32d5d901de8ed6",
+    "2168": "bdce1e693504e515a45674982d548cec27d69ca572ca1cfcc360fdbf33e986df",
+    "2193": "99732c026306e8147dc0b091519d0b46480a2a0684e7dfd8c99f0aee53969571",
+    "2225": "c025015bf0f52cbc2b913b196e438e2afb6e2e991cd1889d6afd5d26d50b608f",
+    "975": "82daa879fc1b3bece46ec1db6c58d7d7c714ecbe436233b04ebd1f66a48a9ce3"
+  }
+}

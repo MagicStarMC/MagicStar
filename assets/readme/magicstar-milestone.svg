@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 336" width="1200" height="336" role="img" aria-labelledby="title desc">
-  <title id="title">MagicStar 1.0.0 · Stable</title>
-  <desc id="desc">一颗金色像素星连接草原、冰川、赤岩、森林和紫晶五座岛，象征五个 LeviLamina 后端共享一个转换核心。</desc>
+  <title id="title">MagicStar 1.1.0 · Seven backends</title>
+  <desc id="desc">一颗金色像素星连接七座浮岛，代表七个 LeviLamina 后端共享一个协议转换核心。</desc>
   <defs>
     <linearGradient id="night" x2="1" y2=".35">
       <stop stop-color="#071b24"/><stop offset=".54" stop-color="#08282c"/><stop offset="1" stop-color="#071f2b"/>
@@ -19,7 +19,7 @@
     </linearGradient>
     <mask id="fade"><path fill="url(#shade)" d="M0 0H1200V336H0Z"/></mask>
     <path id="spark" d="M-1.6-6h3.2v4.4H6v3.2H1.6V6h-3.2V1.6H-6v-3.2h4.4Z"/>
-    <path id="links" d="M895 184 747 110V83M912 180 1054 109V76M902 185 826 223H741M909 185 985 223H1080M906 185V282"/>
+    <path id="links" d="M895 184 747 110V83M912 180 1054 109V76M902 185 826 223H741M909 185 985 223H1080M906 185V282M893 174 693 123M917 174 1119 123"/>
     <g id="island">
       <path fill="#091e26" opacity=".72" d="M-48 36 0 11 48 36 0 61Z"/>
       <path fill="#162d39" d="M-41 0 0 20 41 0V30L0 51-41 30Z"/>
@@ -62,7 +62,7 @@
   </g>
   <g font-family="Consolas, 'Courier New', monospace" font-weight="bold">
     <path fill="#f8d15a" d="M74 74h6v6h6v6h-6v6h-6v-6h-6v-6h6Z"/>
-    <text fill="#ffdd8c" x="102" y="91" font-size="22" letter-spacing="3.2">1.0.0  /  STABLE</text>
+    <text fill="#ffdd8c" x="102" y="91" font-size="22" letter-spacing="3.2">1.1.0  /  STABLE</text>
     <use xlink:href="#letters" transform="translate(68 137) scale(11)" fill="#0c5352"/>
     <use xlink:href="#letters" transform="translate(68 129) scale(11)" fill="#e6fff7"/>
     <g clip-path="url(#accent)">
@@ -74,6 +74,18 @@
     <use xlink:href="#links" stroke="#001f27" stroke-width="11"/>
     <use xlink:href="#links" stroke="#31d399" stroke-opacity=".55" stroke-width="6"/>
     <use xlink:href="#links" stroke="#a6ffe3" stroke-width="2.8"/>
+  </g>
+  <g transform="translate(686 126) scale(.72)">
+    <use xlink:href="#island" color="#39dcca"/>
+    <use xlink:href="#cube" transform="translate(-10 -13) scale(1 1.5)" color="#1fb6bc"/>
+    <use xlink:href="#cube" transform="translate(-10 -25) scale(1 .6)" color="#83fff1"/>
+    <use xlink:href="#cube" transform="translate(9 -4)" color="#75eff0"/>
+  </g>
+  <g transform="translate(1125 126) scale(.72)">
+    <use xlink:href="#island" color="#f695b2"/>
+    <use xlink:href="#cube" transform="translate(0 -14) scale(.43 1.5)" color="#a76554"/>
+    <use xlink:href="#cube" transform="translate(0 -31) scale(1.7 1.15)" color="#ff9aba"/>
+    <use xlink:href="#cube" transform="translate(-11 -21)" color="#ffcade"/>
   </g>
   <g transform="translate(747 76)">
     <use xlink:href="#island" color="#86dda0"/>

@@ -300,7 +300,7 @@ struct P944ComponentField {
             return true;
           }) || count != 2) return false;
     }
-    if (protocol == 898) {
+    if ((protocol == 898) != (source == 898)) {
       static constexpr std::pair<std::string_view, unsigned> knockbackDurations[] = {
           {"minecraft:copper_spear", 100}, {"minecraft:diamond_spear", 80},
           {"minecraft:golden_spear", 110}, {"minecraft:iron_spear", 90},
@@ -312,26 +312,31 @@ struct P944ComponentField {
       if (std::ranges::end(knockbackDurations) == duration) return false;
       const auto damage = FindP944ComponentField(components->value, "minecraft:damage");
       const auto amount = damage ? FindP944ComponentField(damage->value, "value") : std::nullopt;
-      if (!amount || amount->value.type != 2 || amount->value.payload.size() != 2 ||
-          amount->value.payload[1] != 0 || static_cast<unsigned char>(amount->value.payload[0]) > 127) return false;
-      std::string damageByte;
-      named_tag(damageByte, 1, "value");
-      damageByte.push_back(amount->value.payload[0]);
-      patch(amount->encoded, std::move(damageByte));
+      const auto width = source == 898 ? 1U : 2U;
+      if (!amount || amount->value.type != width || amount->value.payload.size() != width ||
+          (width == 2 && amount->value.payload[1] != 0) ||
+          static_cast<unsigned char>(amount->value.payload[0]) > 127) return false;
+      std::string damageValue;
+      named_tag(damageValue, protocol == 898 ? 1 : 2, "value");
+      damageValue.push_back(amount->value.payload[0]);
+      if (protocol != 898) damageValue.push_back(0);
+      patch(amount->encoded, std::move(damageValue));
       const auto weapon = FindP944ComponentField(components->value, "minecraft:kinetic_weapon");
       const auto kinetic = weapon ? FindP944ComponentField(weapon->value, "minecraft:kinetic_weapon") : std::nullopt;
       const auto knockback = kinetic ? FindP944ComponentField(kinetic->value, "knockback_conditions") : std::nullopt;
       const auto max = knockback ? FindP944ComponentField(knockback->value, "max_duration") : std::nullopt;
       if (!max || max->value.type != 2) return false;
-      patch(max->value.payload, std::string{static_cast<char>(duration->second), '\0'});
+      if (source >= 975) patch(max->value.payload, std::string{static_cast<char>(duration->second), '\0'});
       if (name != "minecraft:wooden_spear") {
         const auto sounds = FindP944ComponentField(components->value, "minecraft:swing_sounds");
         if (!sounds) return false;
         const auto replace_sound = [&](const auto& parent, std::string_view key, std::string_view suffix) {
           const auto field = FindP944ComponentField(parent.value, key);
-          const auto original = std::string("item.") + std::string(name.substr(10)) + std::string(suffix);
+          const auto material = std::string("item.") + std::string(name.substr(10)) + std::string(suffix);
+          const auto generic = std::string("item.spear") + std::string(suffix);
+          const auto& original = source == 898 ? generic : material;
           if (!field || !string_is(*field, original)) return false;
-          const auto target = std::string("item.spear") + std::string(suffix);
+          const auto& target = protocol == 898 ? generic : material;
           std::string replacement;
           wire::appendVarUInt32(replacement, static_cast<std::uint32_t>(target.size()));
           replacement.append(target);

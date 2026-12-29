@@ -189,7 +189,7 @@ Delivery bossNotice(Route route, std::string_view body) {
     if (body.size() > kP975EnvironmentBodyBudget || !readBoss(route.host, body, boss)) return {Action::Malformed};
     if (p975_environment::hasPlayer(boss)) return {Action::Omit};
     const auto classic = route.client <= 975;
-    if (route.host == 975 && classic) {
+    if (route.host <= 975 && classic) {
         if (route.client >= 776 || (boss.type != 0 && boss.type != 5)) return {Action::Pass};
         // Keep the original screen flags and colour even for the single-title layout.
         const auto fields = static_cast<std::size_t>(boss.title.data() - body.data());
@@ -198,7 +198,7 @@ Delivery bossNotice(Route route, std::string_view body) {
         single.append(body.substr(fields + boss.title.size() + boss.filtered.size()));
         return Delivery::replace(74, single);
     }
-    if (p975_environment::hasColour(boss) && classic != (route.host == 975)) {
+    if (p975_environment::hasColour(boss) && classic != (route.host <= 975)) {
         if (classic && (boss.colour == 0 || boss.colour == 6)) return {Action::Omit};
         if (classic && boss.colour == 7) boss.colour = 6;
         else if (!classic && boss.colour == 6) boss.colour = 7;
@@ -248,7 +248,7 @@ Delivery bossRequest(Route route, std::string_view body, std::int64_t player) {
     if (!in.finished()) return {Action::Omit};
     StartGameWriter out;
     out.varUInt64(boss);
-    if (route.host == 975) {
+    if (route.host <= 975) {
         out.varUInt32(type);
         out.varSigned64(player);
     } else {

@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_backend_candidate import read_signed_image
 from check_legacy_2632_inputs import check_inputs, check_schema_tree
 from compare_mojang_protocol import load_metadata
-from package_backend import ROOT, check_installation, targets, verify
+from build_backend import release_targets as targets
+from package_backend import ROOT, check_installation, verify
 
 
 def supporting_inputs(lab: Path, inputs: Path) -> dict:

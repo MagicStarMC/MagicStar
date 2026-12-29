@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/host_lab"), str(ROOT / "tools")]
-from build_backend import targets
+from build_backend import release_targets, targets
 from check_release_zip import checkout_version
 from package_backend import server_manifest
 from stage_prerelease import EVIDENCE, check_libraries, reviewed_target
@@ -19,13 +19,13 @@ from verify_report import verify_profile
 class Release(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.targets = targets()
+        cls.targets = release_targets()
         cls.history = {key: json.loads((EVIDENCE / f"{key}.json").read_bytes()) for key in cls.targets}
 
-    def test_five_previews_and_default_package_share_the_download_names(self):
+    def test_current_packages_and_default_package_share_the_download_names(self):
         version = checkout_version()
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for target in self.targets.values():
+        for target in targets().values():
             self.assertEqual(target.version, version)
             suffix = f"/releases/download/v{version}/MagicStar-LL-{target.loader}-windows-x64.zip"
             self.assertEqual(readme.count(suffix), 1)

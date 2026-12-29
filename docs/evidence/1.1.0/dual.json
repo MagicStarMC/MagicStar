@@ -1,0 +1,236 @@
+{
+  "121132": {
+    "probes": {
+      "host": "121132",
+      "archive": "41b352e572e3a21b179cc39bf22bc045dd4dc2ce23e7e738b98b49e0d7cd92e9",
+      "dll": "19f686daac8f25427a0258edf3abfc51067850a836da259bc60a5b5bacb68991",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "online": false,
+      "run": "validg",
+      "server_log": "16f5922ebf5b19639f8558afe2ff5905a0991e337baeae999bd95a6b1001e466",
+      "launch": "0e8febee4d3effd70853fdebefe85e058a2e924a2828566829038257c1cf71b3",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 7,
+      "retired": 7,
+      "bound": 7,
+      "pair": "passed",
+      "probes": {
+        "712": {
+          "world": "passed",
+          "returning": [
+            2,
+            1,
+            2,
+            1
+          ],
+          "checks": {
+            "spawn": true,
+            "movement": true,
+            "drops": true,
+            "own_drop_ack": true,
+            "equipment": true,
+            "changed_held": true,
+            "heartbeat": true,
+            "completed": true,
+            "complete_player_list": true
+          },
+          "peer_movements_at_least": 6100
+        },
+        "2259": {
+          "world": "passed",
+          "returning": [
+            2,
+            1,
+            2,
+            1
+          ],
+          "checks": {
+            "spawn": true,
+            "movement": true,
+            "drops": true,
+            "own_drop_ack": true,
+            "equipment": true,
+            "changed_held": true,
+            "heartbeat": true,
+            "completed": true,
+            "complete_player_list": true
+          },
+          "peer_movements_at_least": 6100
+        }
+      },
+      "overlap_seconds": 309.409,
+      "clock": {
+        "status": "observed",
+        "clock": "2e4ca4f7f3dee54095e90733df553b9b8e3e62f989bbbcbb58aee35ff216e508",
+        "samples": 12,
+        "ticks": 6205,
+        "extra_logins": 0,
+        "observed_populations": [
+          2
+        ],
+        "two_players": true,
+        "elapsed_ns": 310220428100,
+        "elapsed": 310.22,
+        "tps_mean": 20.002,
+        "min_tps_window": 19.952
+      },
+      "prediction_reports": 30,
+      "prediction_samples": 16,
+      "prediction_trace": "37f5493498c739249c97abe83fa7904aa59e24f4ba7c96736a3df21ee49ef6d3",
+      "prediction_probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+      "event_logs": {
+        "five-p2259-soak": "dd4d78045a70fec4aa0b4b14b29550894158ec7a0f23207611ce7e3ad97aaefb",
+        "five-p712-soak": "e631f4396168584be8b262f28f84025e55e140ce0c51c8fbc6936ffdb6ff1a0d",
+        "sample-p2259-world": "8741c120f271b7733451a88e53c7b8c0f01960a0fd3fc71e0c426875e233a639",
+        "sample-p712-world": "1ecc4d79715d70c02f73d6cd39ae3e189ae8bb7a328175715596fbef2b237ec2",
+        "stay2259-1-p2259-soak": "c51cd745abf2d180ddcb85b651748ce9baa193aa7c9ed374e896dc086e4024fb",
+        "stay2259-2-p2259-soak": "7ce3523f497312f3e9bd933f5c59906cd917b9bd8ce3bf5c545e3ed0f092d14c",
+        "stay2259-p712-soak": "dc040e7506e7686b22671bc6f37d49d883f778fd8bb87e8a65931147b08b8574",
+        "stay712-1-p712-soak": "e96fe51907ac0c0d941836648fd3b787e1856c039a2f2d634f04152d183d5464",
+        "stay712-2-p712-soak": "74066bd9858d94131487a50dd6ebffb49257dd2afbce24585242a559fa32ee13",
+        "stay712-p2259-soak": "73bdf9fc22de305400df16b8dae70595fdedd553371c0b05b1cd4f94214e571c",
+        "trade-p2259-pair": "c835f41e702cda1c63a0bcf08e16d609064716cff4a855dd463c6f6b33c1d4d7",
+        "trade-p2259-return": "c0ae88faa81fb99af919c25130f6bce3cca315eef71243a82784f4dcc21ea9cf",
+        "trade-p712-pair": "3ff972d91cdebc9b6dbef5915e855055961f22ecebd3e13791ae55bbf8d8c4a2",
+        "trade-p712-return": "4fc4d693ebfb384749635ab1b4aff246315d914db9a1924ef66d421fdefb4fa6"
+      }
+    },
+    "online_listener": {
+      "host": "121132",
+      "dll": "19f686daac8f25427a0258edf3abfc51067850a836da259bc60a5b5bacb68991",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "archive": "41b352e572e3a21b179cc39bf22bc045dd4dc2ce23e7e738b98b49e0d7cd92e9",
+      "tcp": 50822,
+      "udp": 50820,
+      "allowlist": true,
+      "online": true,
+      "clean_exit": true,
+      "launch": "9084fd3dd21578e5eb7f92386243bc5c94749debc1313f849c59d1ed351cdf75",
+      "server_log": "13de1a6fdd2b268924e20633958024db413597652324c380dbbfc046e31afb17",
+      "signaling": "85be2c52fbb3fb2566472af233208ba998b7e3a41d92718d5126d783aa0d647a"
+    },
+    "retail": {
+      "status": "blocked",
+      "client": "1.26.70.3",
+      "reason": "desktop_security_prompt"
+    }
+  },
+  "2610": {
+    "probes": {
+      "host": "2610",
+      "archive": "cb6a0a6a838cf2de1c025352b9214b2643f1128f53fcdce9d9b79c04ef9714a7",
+      "dll": "7340b353dca785010c3b2f755a0105035a3f0070eb83ff2578a2b69c4e10f304",
+      "companion": "ca94e01852002ecc800173a46cef07bbb7a1e12d55a7961384dfa824a3725f4d",
+      "online": false,
+      "run": "validg",
+      "server_log": "f2376765ab3d3e2d46a600f2844cf083eb5b046701ffc47fec0e98b5be1854a1",
+      "launch": "2eb4f332c4ed9add9883397c40adfb8fe963eb3775e6a58caf97779dc1b8f865",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 7,
+      "retired": 7,
+      "bound": 7,
+      "pair": "passed",
+      "probes": {
+        "712": {
+          "world": "passed",
+          "returning": [
+            2,
+            1,
+            2,
+            1
+          ],
+          "checks": {
+            "spawn": true,
+            "movement": true,
+            "drops": true,
+            "own_drop_ack": true,
+            "equipment": true,
+            "changed_held": true,
+            "heartbeat": true,
+            "completed": true,
+            "complete_player_list": true
+          },
+          "peer_movements_at_least": 6100
+        },
+        "2259": {
+          "world": "passed",
+          "returning": [
+            2,
+            1,
+            2,
+            1
+          ],
+          "checks": {
+            "spawn": true,
+            "movement": true,
+            "drops": true,
+            "own_drop_ack": true,
+            "equipment": true,
+            "changed_held": true,
+            "heartbeat": true,
+            "completed": true,
+            "complete_player_list": true
+          },
+          "peer_movements_at_least": 6100
+        }
+      },
+      "overlap_seconds": 309.602,
+      "clock": {
+        "status": "observed",
+        "clock": "8d4acac5547e7355c7be3b8ef5f2e15ae6963543dd82cfd6a75b8111ccdf90e7",
+        "samples": 12,
+        "ticks": 6213,
+        "extra_logins": 0,
+        "observed_populations": [
+          2
+        ],
+        "two_players": true,
+        "elapsed_ns": 310721210200,
+        "elapsed": 310.721,
+        "tps_mean": 19.995,
+        "min_tps_window": 19.984
+      },
+      "prediction_reports": 30,
+      "prediction_samples": 16,
+      "prediction_trace": "11f04c26a09e60f311d35c7659f2f050cbe347dcc0f903db850c36e2f6abd60c",
+      "prediction_probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+      "event_logs": {
+        "five-p2259-soak": "e64f2fc784ae33ad0726785bb819485807090b58245ae70f08d604284f38b689",
+        "five-p712-soak": "5ee32559b6ecbb58f05a4ac4c5416da9682af5a39a69865c38b21680f63fb912",
+        "sample-p2259-world": "c9dfc27ddb2341a32f0ae9a77621826cc94da251599d9b8462f3a08322d3399e",
+        "sample-p712-world": "c55a8e558e2d675130b93c4407b75b5d9e11a45c3db073be99ef8e1fb079c5b3",
+        "stay2259-1-p2259-soak": "9ad77787d4fc487e8e969e369ea2b134c518029122e8c5fa616abccad2a83680",
+        "stay2259-2-p2259-soak": "e93a8af2c670bef69b27deb85e01b1a2d7d816aba2ec24eaa82596707394b106",
+        "stay2259-p712-soak": "8cb9f32c5abbf6e1c099e2b55a8c985a06b57c722d4c5f62d80d8850e1534856",
+        "stay712-1-p712-soak": "aeb1ab5616601048d7acbccbe033a859f0174d046b192165fe2ce8c5e69c12c9",
+        "stay712-2-p712-soak": "5666ccddb998e4c09ac3457c9ca80f957e29a2b0414b10b3d150cee22695eb1d",
+        "stay712-p2259-soak": "b260c7c2a480142de9202f6f51524a564954618d8e9bb890453cfc3bf27951c9",
+        "trade-p2259-pair": "0104ad7fef273d8499bcf0432c648c6a409caac0a70bc8f224f9192d16356b65",
+        "trade-p2259-return": "b32e6ee4cca83421353ca605f6a48653f5ee901c02411ea11a5203f959587886",
+        "trade-p712-pair": "9b97c9680182dd1e24b5e1f1c559e4b3f6a8464c1cfb254fae98deb75279ca1b",
+        "trade-p712-return": "e58419d71f554e8ba0db3290d89cecfdc2bf619c06adb9bd53b81f70ae6547cc"
+      }
+    },
+    "online_listener": {
+      "host": "2610",
+      "dll": "7340b353dca785010c3b2f755a0105035a3f0070eb83ff2578a2b69c4e10f304",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "archive": "cb6a0a6a838cf2de1c025352b9214b2643f1128f53fcdce9d9b79c04ef9714a7",
+      "tcp": 50820,
+      "udp": 50820,
+      "allowlist": true,
+      "online": true,
+      "clean_exit": true,
+      "launch": "54e195d6e4051a6921c8f852d75672516ac095d762b9d53af5cb229b0351a91b",
+      "server_log": "5df6d6590f5c94fabd5d008f56dd420c5641df38db506c54b1f58292d0c01c08",
+      "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400"
+    },
+    "retail": {
+      "status": "blocked",
+      "client": "1.26.70.3",
+      "reason": "desktop_security_prompt"
+    }
+  }
+}

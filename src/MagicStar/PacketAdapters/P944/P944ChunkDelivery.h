@@ -29,11 +29,11 @@ struct P924ChunkTarget : P944ChunkTarget {
 };
 
 struct SingleHeightMapChunkTarget : P924ChunkTarget {
-  static bool WriteEntry(const P2225SubChunkEntryView& view, std::string_view payload, std::string& output) {
+  static bool WriteEntry(const P2225SubChunkEntryView& view, std::string_view payload, std::string& output,
+                         std::string_view tail = {}) {
     if (!AppendChunkBytes(output, view.offsets)) return false;
     output.push_back(static_cast<char>(view.result));
-    wire::appendVarUInt32(output, static_cast<std::uint32_t>(payload.size()));
-    if (!AppendChunkBytes(output, payload)) return false;
+    if (!AppendSubChunkPayload(output, payload, tail)) return false;
     const auto& map = view.maps.front();
     // Type 4 has no meaning in the single-map format. An absent map is valid.
     output.push_back(static_cast<char>(map.type == 4 ? 0 : map.type));

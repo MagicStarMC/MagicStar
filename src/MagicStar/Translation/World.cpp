@@ -88,9 +88,15 @@ constexpr std::uint64_t checksum(int protocol) {
     }
 }
 
+constexpr std::uint64_t hostChecksum(int host) {
+    if (host == 898) return 0x7685a5e8719968a1ULL;
+    if (host == 944) return 0xab9193e9e7fe5c6bULL;
+    return checksum(host);
+}
+
 bool vanilla(const detail::StartGameSnapshot& data, int host, const Definitions* expected) {
     if (!data.hashes || data.client_generation || data.base_game_version != "*" ||
-        !data.entity_runtime_id || data.checksum != checksum(host) || data.chat_restriction > 2 ||
+        !data.entity_runtime_id || data.checksum != hostChecksum(host) || data.chat_restriction > 2 ||
         data.player_permissions > 3 || data.editor_migration || data.editor_world_type ||
         data.created_in_editor || data.exported_from_editor || data.education_offer ||
         data.education_features_enabled || data.server_editor_connection_policy ||
@@ -114,7 +120,8 @@ Delivery startGame(Route route, std::string_view body, std::string_view embedded
     detail::P2225StartGameSnapshotReader reader{data, body};
     const auto status = detail::VisitHostStartGameThroughJoin(route.host, c, reader);
     if (status == StartGameConversionStatus::UnsupportedWorld) return {Action::Unsupported};
-    if (status != StartGameConversionStatus::Converted || !detail::ReadCompleteStartGameTelemetry(c, data))
+    if (status != StartGameConversionStatus::Converted ||
+        !(route.host == 898 ? c.finished() : detail::ReadCompleteStartGameTelemetry(c, data)))
         return {Action::Malformed};
     if (!vanilla(data, route.host, definitions.get())) return {Action::Unsupported};
     if (P121EmbedsItemRegistry(route.client) && !detail::ValidateP121EmbeddedItemRegistry(embedded))

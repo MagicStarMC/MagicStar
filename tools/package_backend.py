@@ -34,6 +34,8 @@ EXPORTS = {
                 "MSClaim", "MSClaimExcept", "MSDrop", "MSCompleted", "MSRead", "MSEnqueue"},
 }
 DISCOVERY_EXPORTS = {"MSStartDiscoveryV1", "MSUpdateDiscoveryV1", "MSStopDiscoveryV1"}
+NETHERNET_EXPORTS = {"MSNNStartV1", "MSNNStop", "MSNNStatus", "MSNNClaim", "MSNNDrop",
+                     "MSNNRead", "MSNNWrite", "MSNNSent", "MSNNLogin"}
 PAIR = re.compile(rb"msrak-pair-sha256:[0-9a-f]{64}")
 
 
@@ -72,17 +74,31 @@ def check_installation(target: Target, server: Path) -> None:
                 raise ValueError(f"BDS image mismatch for {target.name}")
 
 
-def receipt(target: Target, files: dict[str, str], stamp: str | None) -> dict:
+def receipt(target: Target, files: dict[str, str], stamp: str | None, binary: bytes = b"") -> dict:
     legacy = target.version in LEGACY_VERSIONS
     if legacy:
         status = "prerelease" if "-pre." in target.version else "local-candidate"
     else:
-        status = "candidate" if "-" in target.version else "release"
+        candidate = "-" in target.version or (target.version == "1.0.0" and
+            (target.name in ("121132", "2610") or b"MSNNStartV1" in binary))
+        status = "candidate" if candidate else "release"
     return {"format": 1 if legacy else 2, "profile": asdict(target), "architecture": "windows-x64",
             "status": status,
             "install_directory": target.install + "/MagicStar",
             "required_local_input": {"config/start-game.definitions": DIGEST} if legacy else {},
             "managed_raknet_pair": stamp, "files": files}
+
+
+def check_nethernet_pair(target: Target, binary: bytes, companion: bytes, exports: set[str]) -> None:
+    if b"MAGICSTAR_ISOLATED_FIXTURE" in companion:
+        raise ValueError("refusing a test-only login companion")
+    # Keep previous single-transport ZIPs verifiable, but never mix their components.
+    required = b"MSNNStartV1" in binary
+    supplied = {name for name in exports if name.startswith("MSNN")}
+    historical = target.version in LEGACY_VERSIONS or target.version == "1.0.0"
+    if required or supplied or (target.managed_nethernet and not historical):
+        if not target.managed_nethernet or not required or supplied != NETHERNET_EXPORTS:
+            raise ValueError("incompatible managed NetherNet transport pair")
 
 
 def verify(target: Target, archive: Path) -> dict:
@@ -114,6 +130,7 @@ def verify(target: Target, archive: Path) -> dict:
         binary = (Path(tmp) / "MagicStar.dll").read_bytes()
         if b"MAGICSTAR_ISOLATED_FIXTURE" in binary:
             raise ValueError("refusing a test-only host build")
+        check_nethernet_pair(target, binary, (Path(tmp) / "LegacyLogin.dll").read_bytes(), exports[LOGIN])
         if not target.matches_plugin(binary):
             raise ValueError("plugin does not match the archive profile")
         # Historical candidates predate the discovery ABI. Require its
@@ -124,7 +141,7 @@ def verify(target: Target, archive: Path) -> dict:
         if len(stamps) != int(TRANSPORT in members):
             raise ValueError("missing or unexpected managed transport companion")
         stamp = next(iter(stamps)).decode("ascii") if stamps else None
-        expected = receipt(target, hashes, stamp)
+        expected = receipt(target, hashes, stamp, binary)
         if read_json(bundle.read(RECEIPT)) != expected:
             raise ValueError("archive inventory or digest does not match the receipt")
         return expected
@@ -161,7 +178,7 @@ def package(target: Target, project: Path, archive: Path, login: Path,
                 contents = path.read_bytes()
                 hashes[name] = sha256(contents).hexdigest()
                 bundle.writestr(ZipInfo(name), contents, compress_type=ZIP_DEFLATED)
-            manifest = json.dumps(receipt(target, hashes, stamp), sort_keys=True, indent=2) + "\n"
+            manifest = json.dumps(receipt(target, hashes, stamp, files[DLL].read_bytes()), sort_keys=True, indent=2) + "\n"
             bundle.writestr(ZipInfo(RECEIPT), manifest, compress_type=ZIP_DEFLATED)
         verified = verify(target, staged)
         staged.rename(archive)

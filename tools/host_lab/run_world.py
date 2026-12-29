@@ -203,6 +203,19 @@ def ready_marker(protocol: int, transport: Transport) -> str:
     return f"MagicStar host ready protocol={protocol} mode=shared"
 
 
+def reverse_join_port(target: Target, primary: int, configured: int, log: str, tcp: list[dict]) -> int:
+    ports = re.findall(r"MagicStar NN(\d+) loopback TCP=(\d+)\b", log)
+    if (not target.managed_nethernet or len(ports) != 1 or ports[0][0] != target.name
+            or type(configured) is not int):
+        raise ValueError("missing, ambiguous or mismatched managed NetherNet listener")
+    actual = int(ports[0][1])
+    choices = (configured,) if configured else (primary, primary + 2)
+    if not 1024 <= actual <= 65535 or actual not in choices or tcp != [
+            {"LocalAddress": "127.0.0.1", "LocalPort": actual}]:
+        raise ValueError("unexpected managed NetherNet signaling endpoint")
+    return actual
+
+
 class World:
     def __init__(self, target: Target, server: Path, probes: Path, output: Path, access: Access = Access.PROBES,
                  transport: Transport = Transport.RAKNET, *, nethernet_probes: Path | None = None):
@@ -212,12 +225,14 @@ class World:
         self.root = server.resolve(strict=True)
         self.probes = probes.resolve(strict=True)
         self.nethernet_probes = nethernet_probes.resolve(strict=True) if nethernet_probes else None
-        if transport == Transport.DUAL and (not target.managed_raknet or
+        self.reverse = transport == Transport.DUAL and target.managed_nethernet
+        self.primary = Transport.RAKNET if self.reverse else transport
+        if transport == Transport.DUAL and (not (target.managed_raknet or self.reverse) or
                 (access == Access.PROBES and not self.nethernet_probes)):
             raise ValueError("dual world needs a capable host and separate probe directories")
         self.output = output.resolve()
         self.log = self.output / "server.log"
-        self.port = checked_port(self.root, self.access, self.transport)
+        self.port = checked_port(self.root, self.access, self.primary)
         self.join_port = 0
         self.mod = self.root / target.install / "MagicStar"
         check_installation(target, self.root)
@@ -257,16 +272,28 @@ class World:
             files.append(loader_config)
         bound = {str(path.relative_to(self.root).as_posix()): digest(path) for path in files}
         settings = properties(self.root)
-        if (checked_port(self.root, self.access, self.transport) != self.port
+        if (checked_port(self.root, self.access, self.primary) != self.port
                 or digest(self.root / "server.properties") != bound["server.properties"]
                 or digest(self.root / "allowlist.json") != bound["allowlist.json"]):
             raise ValueError("lab configuration changed before launch")
-        network = {k: settings[k] for k in network_settings(self.access, self.transport, self.port)}
+        network = {k: settings[k] for k in network_settings(self.access, self.primary, self.port)}
         env = {k: v for k, v in os.environ.items() if not k.startswith("MAGICSTAR_")}
-        ready = ready_marker(self.target.protocol, self.transport)
-        if self.transport == Transport.RAKNET:
+        ready = ready_marker(self.target.protocol, self.primary)
+        if self.primary == Transport.RAKNET:
             # RakNet may ignore server-ip. Enforce admission on the actual peer.
             env["MAGICSTAR_LOOPBACK_ONLY"] = "isolated"
+            if self.reverse:
+                fixture = b"MAGICSTAR_ISOLATED_FIXTURE" in (self.mod / "LegacyLogin.dll").read_bytes()
+                if fixture != (self.access == Access.PROBES):
+                    raise ValueError("NetherNet companion does not match the requested authentication mode")
+                if fixture:
+                    env["MAGICSTAR_ISOLATED_FIXTURE"] = "loopback"
+                elif settings.get("allow-list") != "true":
+                    raise ValueError("managed NetherNet online testing requires the allowlist")
+                config = json.loads((self.mod / "config/config.json").read_bytes())
+                if config.get("dualTransport", {}).get("enabled") is not True:
+                    raise ValueError("enable dual transport before the test")
+                self.join_port = config.get("netherNetJoinPort", 0)
         elif self.transport == Transport.DUAL:
             if not (self.mod / "msrak.dll").is_file():
                 raise ValueError("missing managed RakNet companion")
@@ -309,7 +336,7 @@ class World:
                     if "is not allowed" in status and "allowlist without online" in status:
                         raise RuntimeError("unsupported allow-list in the offline test world")
                     if "Server started" in status and ready in status:
-                        if self.transport != Transport.DUAL or "dual_transport status=loopback_bound" in status:
+                        if self.reverse or self.transport != Transport.DUAL or "dual_transport status=loopback_bound" in status:
                             break
                         if "dual_transport status=unavailable" in status:
                             raise RuntimeError("dual listener unavailable")
@@ -335,6 +362,11 @@ class World:
     def check_listeners(self):
         endpoints = self.endpoints("Get-NetUDPEndpoint" if self.transport == Transport.RAKNET
                                    else "Get-NetTCPConnection -State Listen")
+        if self.reverse:
+            self.join_port = reverse_join_port(self.target, self.port, self.join_port, self.server_log(), endpoints)
+            self.check_primary(self.endpoints("Get-NetUDPEndpoint"))
+            write_json(self.output / "signaling.json", {"tcp": endpoints, "port": self.join_port})
+            return
         if self.transport == Transport.DUAL:
             verify_signaling(endpoints, self.port, self.join_port)
             udp = self.endpoints("Get-NetUDPEndpoint")
@@ -395,12 +427,13 @@ class World:
         transport = self.transport
         if transport == Transport.DUAL:
             transport = Transport.NETHERNET if protocol == 2259 else Transport.RAKNET
+        port = self.port if self.reverse and protocol != 2259 else self.join_port or self.port
         write_json(folder / "case.json", dict(protocol=protocol, mode=mode, seconds=seconds, started=now(),
-                   transport=transport.value, port=self.join_port or self.port, server_pid=self.process.pid,
+                   transport=transport.value, port=port, server_pid=self.process.pid,
                    server_offset=self.log.stat().st_size, client=expected))
         with (folder / "events.log").open("xb") as stream:
             return sp.Popen([sys.executable, "-B", str(LIMITER), str(executable), str(folder / "wire"),
-                             f"127.0.0.1:{self.join_port or self.port}", mode], stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT,
+                             f"127.0.0.1:{port}", mode], stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT,
                             env=dict(os.environ, MS_SOAK_SECONDS=str(seconds)), creationflags=sp.CREATE_NO_WINDOW)
 
     def finish(self, process, folder: Path):
