@@ -51,7 +51,32 @@ def check_payload(host, package, run):
             and is_digest(run["launch"]), f"{host} missing run identity or different package")
 
 
-def check_dual(host, package, probes, online_listener, retail):
+def check_retail(host, package, run, client, protocol, nethernet_spawns):
+    require(isinstance(run, dict) and run.get("status") == "passed" and run.get("client") == client,
+            f"{host} missing retail evidence for {client}")
+    check_payload(host, package, run)
+    require(run["online"] is True and run["companion"] == package["runtime"][LOGIN],
+            f"{host} wrong retail companion")
+    require(run.get("spawns") == run.get("disconnects") == 2 and run.get("clean_exit") is True
+            and run["trade_confirmed"] is True and run["balance_retained"] is True
+            and run["allowlist"] is True, f"{host} missing authenticated rejoin or trade")
+    require(run["protocol"] == protocol and run["tcp"] == run["udp"] == 50820
+            and run["attached"] == run["retired"] == run["bound"] == run["nethernet_spawns"] == nethernet_spawns,
+            f"{host} inconsistent authenticated sessions for {client}")
+    screens = run["screens"]
+    require(run["quantity_checks"] == 3 and run["checks_per_session"] == [1, 2]
+            and run["before"] == {"leather": 12, "emerald": 8}
+            and run["after"] == {"leather": 6, "emerald": 9}
+            and screens.keys() == {"before", "trade", "rejoin", "reopen"}
+            and all(is_digest(h) for h in screens.values()) and len(set(screens.values())) == 4,
+            f"{host} incomplete retail inventory evidence")
+    failures = run["prelogin_failure_screens"]
+    require(isinstance(failures, list) and all(is_digest(h) for h in failures)
+            and run["attempts"] == run["spawns"] + len(failures)
+            and not set(failures).intersection(screens.values()), f"{host} unaccounted connection attempts")
+
+
+def check_dual(host, package, probes, online_listener, retail, raknet_retail=None):
     files = package["runtime"]
     for run in (probes, online_listener):
         check_payload(host, package, run)
@@ -83,24 +108,14 @@ def check_dual(host, package, probes, online_listener, retail):
                      "heartbeat", "own_drop_ack", "changed_held"} <= checks.keys()
                 and all(v is True for v in checks.values()), f"{host}/{client} incomplete gameplay proof")
     if retail.get("status") == "blocked":
-        require(retail == {"status": "blocked", "client": "1.26.70.3", "reason": "desktop_security_prompt"},
+        require(raknet_retail is None and
+                retail == {"status": "blocked", "client": "1.26.70.3", "reason": "desktop_security_prompt"},
                 f"{host} cannot claim results for a blocked client")
         return "blocked"
-    require(retail.get("status") == "passed" and retail.get("client") == "1.26.70.3",
-            f"{host} missing retail evidence")
-    check_payload(host, package, retail)
-    require(retail["online"] is True and retail["companion"] == files[LOGIN], "wrong retail companion")
-    require(retail["attached"] == retail["retired"] == retail["bound"]
-            and retail["tcp"] == retail["udp"] == 50820, f"{host} inconsistent authenticated sessions")
-    require(retail["nethernet_spawns"] == retail["bound"] >= 2 and retail["trade_confirmed"] is True
-            and retail["balance_retained"] is True and retail["allowlist"] is True,
-            f"{host} missing authenticated rejoin or trade")
-    require(retail["protocol"] == 2259 and retail["quantity_checks"] >= 2
-            and retail["before"] == {"leather": 12, "emerald": 8}
-            and retail["after"] == {"leather": 6, "emerald": 9}
-            and retail["screens"].keys() == {"before", "trade", "rejoin"}
-            and all(is_digest(h) for h in retail["screens"].values()),
-            f"{host} incomplete retail inventory evidence")
+    check_retail(host, package, retail, "1.26.70.3", 2259, 2)
+    check_retail(host, package, raknet_retail, "1.21.131.1", 898, 0)
+    require(retail["server_log"] != raknet_retail["server_log"] and retail["launch"] != raknet_retail["launch"],
+            f"{host} expected separate retail runs")
     return "passed"
 
 
@@ -130,6 +145,7 @@ def validate(directory: Path | None = None, evidence: Path = EVIDENCE):
     require(listeners.keys() == profiles.keys(), "missing listener checks")
     lines = []
     retail = {}
+    prelogin_failures = {}
     for key, target in profiles.items():
         archive = release[key]
         name = f"MagicStar-LL-{target.loader}-windows-x64.zip"
@@ -143,6 +159,10 @@ def validate(directory: Path | None = None, evidence: Path = EVIDENCE):
         lines.append(f"{archive['sha256']}  {name}\n")
         if key in live:
             retail[key] = check_dual(key, archive, **live[key])
+            if retail[key] == "passed":
+                for run in (live[key]["retail"], live[key]["raknet_retail"]):
+                    if run["prelogin_failure_screens"]:
+                        prelogin_failures[f"{key}/{run['client']}"] = len(run["prelogin_failure_screens"])
         if directory is not None:
             checked(directory / name, archive["sha256"])
             receipt = verify(target, directory / name)
@@ -154,18 +174,18 @@ def validate(directory: Path | None = None, evidence: Path = EVIDENCE):
                 "release checksums differ")
     packets = check_replays(evidence / "replay.csv", {t.protocol for t in profiles.values()})
     return {"packages": len(profiles), "replays": len(profiles) * len(CLIENTS), "packets": packets,
-            "retail": retail}
+            "retail": retail, "prelogin_failures": prelogin_failures}
 
 
 def require_retail(report):
-    missing = [key for key, status in report["retail"].items() if status != "passed"]
+    missing = [key for key in ("121132", "2610") if report["retail"].get(key) != "passed"]
     require(not missing, "retail regression incomplete for " + ", ".join(missing))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", help="all downloaded ZIPs and SHA256SUMS.txt")
-    parser.add_argument("--require-retail", action="store_true", help="fail if either final client run was blocked")
+    parser.add_argument("--require-retail", action="store_true", help="require both retail clients on both new hosts")
     args = parser.parse_args()
     report = validate(args.directory)
     print(report)

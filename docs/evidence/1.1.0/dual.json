@@ -111,9 +111,98 @@
       "signaling": "85be2c52fbb3fb2566472af233208ba998b7e3a41d92718d5126d783aa0d647a"
     },
     "retail": {
-      "status": "blocked",
+      "host": "121132",
+      "archive": "41b352e572e3a21b179cc39bf22bc045dd4dc2ce23e7e738b98b49e0d7cd92e9",
+      "dll": "19f686daac8f25427a0258edf3abfc51067850a836da259bc60a5b5bacb68991",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "online": true,
+      "run": "liveh",
+      "server_log": "039641182098b05e701bc0cd0a693ed238a79a0a03d69bed886c4443d3c0fef7",
+      "launch": "f30cd8b9a6ac61b7dd9f3a0a96ed3417151e98ff3cf41d705d86ce6cc0703da7",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 2,
+      "retired": 2,
+      "bound": 2,
+      "status": "passed",
+      "screens": {
+        "before": "745ae78843fd19f156b01501002d3031b24e6e78cae077f3b195038a3038aac7",
+        "trade": "0f10834b588aca54850492ea62a87dd7582109c93cc951e8cc4357bb5b9b36fe",
+        "rejoin": "d86a1c40874f86094ba24035b7f186feb87273a76796c8e6a04455359c630c2d",
+        "reopen": "54f43897eff0e0f817492eeb7b5a0e1cb896de34c43c362e4c298ce5eb0612fa"
+      },
+      "nethernet_spawns": 2,
+      "allowlist": true,
+      "trade_confirmed": true,
+      "balance_retained": true,
       "client": "1.26.70.3",
-      "reason": "desktop_security_prompt"
+      "protocol": 2259,
+      "before": {
+        "leather": 12,
+        "emerald": 8
+      },
+      "after": {
+        "leather": 6,
+        "emerald": 9
+      },
+      "quantity_checks": 3,
+      "spawns": 2,
+      "disconnects": 2,
+      "checks_per_session": [
+        1,
+        2
+      ],
+      "attempts": 2,
+      "prelogin_failure_screens": [],
+      "clean_exit": true
+    },
+    "raknet_retail": {
+      "host": "121132",
+      "archive": "41b352e572e3a21b179cc39bf22bc045dd4dc2ce23e7e738b98b49e0d7cd92e9",
+      "dll": "19f686daac8f25427a0258edf3abfc51067850a836da259bc60a5b5bacb68991",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "online": true,
+      "run": "live131",
+      "server_log": "fd91cdcdac3eaaac04994027cae648b4f5cc25d2e9edd27bea64926aec968d3b",
+      "launch": "fc78940ec3f3450813e1162d87083c0f37908ee9a3bd70395a606aa8e7c039b0",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 0,
+      "retired": 0,
+      "bound": 0,
+      "status": "passed",
+      "nethernet_spawns": 0,
+      "allowlist": true,
+      "trade_confirmed": true,
+      "balance_retained": true,
+      "client": "1.21.131.1",
+      "protocol": 898,
+      "before": {
+        "leather": 12,
+        "emerald": 8
+      },
+      "after": {
+        "leather": 6,
+        "emerald": 9
+      },
+      "quantity_checks": 3,
+      "screens": {
+        "before": "cf431d1f4600b197cec9884be3fe1f397cf38bdf6b035e1544c715d36d03fdbc",
+        "trade": "efab0538adbe6dba96ed8d19b7032f8197652efe4b536a3a1ac538afd1858d56",
+        "rejoin": "c61d789561808991db92a0b11f8845037ef3fe13fcf5fc6cb78f88eb1bcdc405",
+        "reopen": "8c36f9fa71e43f1acad6864d3e48f27034ee2e2f73320c16f8f9d876c14aec6c"
+      },
+      "spawns": 2,
+      "disconnects": 2,
+      "checks_per_session": [
+        1,
+        2
+      ],
+      "attempts": 3,
+      "prelogin_failure_screens": [
+        "04090252a83bfb234043a4f55ac9c5aeda88d9d6edf96c5fe03fde2c63b0648e"
+      ],
+      "clean_exit": true
     }
   },
   "2610": {
@@ -228,9 +317,96 @@
       "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400"
     },
     "retail": {
-      "status": "blocked",
+      "host": "2610",
+      "archive": "cb6a0a6a838cf2de1c025352b9214b2643f1128f53fcdce9d9b79c04ef9714a7",
+      "dll": "7340b353dca785010c3b2f755a0105035a3f0070eb83ff2578a2b69c4e10f304",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "online": true,
+      "run": "liveh",
+      "server_log": "c7612b8e2cd0c3c3d00004c2c2387b0b7fff6e771cd3ebcee3126f4fa9ae032a",
+      "launch": "fe02cf2575c7d3d50cfee542b18ba502fa4de3c7d535fe0ac80846e84cbf0b5b",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 2,
+      "retired": 2,
+      "bound": 2,
+      "status": "passed",
+      "screens": {
+        "before": "2a158d55684bfb9f3b2add0d9334b8cc4d0bfc7e17f105d3983f31c2b1eb4cb0",
+        "trade": "6d6fe12df54511783c2fe6563fb6926a14515357f868045cc79ebf784ca1cc81",
+        "rejoin": "502fa0d2de61e34bb942754083306f377cddc4e54eb3e1442b459afacac26c55",
+        "reopen": "32a96cbd71e461acbf3de206f61ff7dba272b4adba82b03f2441bc6f83514ec1"
+      },
+      "nethernet_spawns": 2,
+      "allowlist": true,
+      "trade_confirmed": true,
+      "balance_retained": true,
       "client": "1.26.70.3",
-      "reason": "desktop_security_prompt"
+      "protocol": 2259,
+      "before": {
+        "leather": 12,
+        "emerald": 8
+      },
+      "after": {
+        "leather": 6,
+        "emerald": 9
+      },
+      "quantity_checks": 3,
+      "spawns": 2,
+      "disconnects": 2,
+      "checks_per_session": [
+        1,
+        2
+      ],
+      "attempts": 2,
+      "prelogin_failure_screens": [],
+      "clean_exit": true
+    },
+    "raknet_retail": {
+      "host": "2610",
+      "archive": "cb6a0a6a838cf2de1c025352b9214b2643f1128f53fcdce9d9b79c04ef9714a7",
+      "dll": "7340b353dca785010c3b2f755a0105035a3f0070eb83ff2578a2b69c4e10f304",
+      "companion": "13d21683ae0176a92b8680e5285d0b34a56a1c59cc6bcf829630112d1df09d51",
+      "online": true,
+      "run": "live131",
+      "server_log": "a46d6ea001a93944a45ea912a31b3a9722fc6c901c438d7de8d3c3fc0c05d2f5",
+      "launch": "0bc16b3a5d3dfa3fa935189d92191bb4bf207ff54dc8514b8c51b1897dbca81c",
+      "tcp": 50820,
+      "udp": 50820,
+      "attached": 0,
+      "retired": 0,
+      "bound": 0,
+      "status": "passed",
+      "nethernet_spawns": 0,
+      "allowlist": true,
+      "trade_confirmed": true,
+      "balance_retained": true,
+      "client": "1.21.131.1",
+      "protocol": 898,
+      "before": {
+        "leather": 12,
+        "emerald": 8
+      },
+      "after": {
+        "leather": 6,
+        "emerald": 9
+      },
+      "quantity_checks": 3,
+      "screens": {
+        "before": "ef0e58cf00ad8c0a3abc5bfce9a8cefb35d81a25b3b4b142d8914a0bab2b495a",
+        "trade": "1188b2d04c4e4f2526cef050997b5a70fb282b8a56f6681f53d1d42898694a6f",
+        "rejoin": "c16679863a84da86d534b653060fc2cf33bd86a825fd55a1fc9003ea1f2e0b4d",
+        "reopen": "572d5a8a4c99d54fa22eec8b5cf351642ef35e37a4c9d5a2b8091a9523b98bfd"
+      },
+      "spawns": 2,
+      "disconnects": 2,
+      "checks_per_session": [
+        1,
+        2
+      ],
+      "attempts": 2,
+      "prelogin_failure_screens": [],
+      "clean_exit": true
     }
   }
 }
