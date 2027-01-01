@@ -128,6 +128,54 @@ void check2259Routes() {
             "wrong-layout and unrepresentable command block updates preserve the prior output");
 }
 
+void check2259PlayerCommands() {
+    using p2259::Ingress;
+    const auto field = [](std::string_view value) {
+        std::string bytes;
+        wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(value.size()));
+        bytes.append(value);
+        return bytes;
+    };
+    const auto current = field("sameactorblockreplacementretainsitemsfix");
+    const auto suffix = "0123456789abcdef"s + field("request") + "playerId\0"s;
+    const auto player = field("player") + suffix;
+    for (auto line : {"/help", "/sc", "/sc info", "/sc emoji", "/gamemode creative"}) {
+        const auto prefix = field(line) + player;
+        auto request = prefix + current;
+        require(p2259::ProjectRequest(77, request, request) == Ingress::Projected &&
+                    request == prefix + field("latest"),
+                "2259 commands retain the exact line, origin, IDs and internal flag for BDS permission checks");
+        require(p2259::ProjectRequest(77, request, request) == Ingress::Original,
+                "the rewritten player request needs no second translation");
+    }
+
+    const auto prefix = field("/help") + player;
+    const auto request = prefix + current;
+    std::string declared;
+    require(p2259::ProjectRequest(77, prefix + field("SameActorBlockReplacementRetainsItemsFix"), declared) ==
+                Ingress::Projected && declared == prefix + field("latest"), "map the exact 2259 schema spelling");
+    auto output = "keep"s;
+    const auto rejected = [&](std::string_view body) {
+        return p2259::ProjectRequest(77, body, output) == Ingress::Discard && output == "keep";
+    };
+    for (auto origin : {"", "Player", "devconsole", "test", "automationplayer", "dedicatedserver"})
+        require(rejected(field("/help") + field(origin) + suffix + current), "reject non-player command origins");
+    for (auto version : {"", "57", "Latest", "SAMEACTORBLOCKREPLACEMENTRETAINSITEMSFIX",
+                         "sameactorblockreplacementretainsitemsfixx", "gametestrunsetmultitag", "unknown"})
+        require(rejected(prefix + field(version)), "only the verified 2259 current name maps to latest");
+    for (std::size_t n = 0; n < request.size(); ++n)
+        require(rejected(std::string_view(request).substr(0, n)), "reject every incomplete 2259 request");
+    auto badFlag = prefix;
+    badFlag.back() = '\2';
+    require(rejected(field("") + player + current) && rejected(badFlag + current) && rejected(request + '\0') &&
+                rejected(prefix + "\xa8\0"s + current.substr(1)) &&
+                rejected(field(std::string(1024 * 1024, 'x')) + player + current),
+            "reject empty, malformed, noncanonical or excessive 2259 commands before projection");
+    require(p2259::SharedServerPacket(100) &&
+                p2259::ProjectRequest(101, "\1\0\1\0"sv, output) == Ingress::Original && output == "keep",
+            "form requests and client cancellation responses keep their native route");
+}
+
 void check2259CommandAndMovement() {
     using p2259::Ingress;
     auto output = "keep"s;
@@ -452,6 +500,7 @@ void checkThirdSoundBinding() {
 void runPreviewBackendProjectionTests() {
     checkNegotiationOwnership();
     check2259Routes();
+    check2259PlayerCommands();
     check2259CommandAndMovement();
     check2259Terrain();
     checkRouteCategories();

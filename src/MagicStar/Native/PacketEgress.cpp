@@ -83,7 +83,7 @@ void ObserveWorldEncryption(MagicStar& plugin, NetworkSystem& network, NetworkId
 [[nodiscard]] bool CanDispatchMixedNativeLane(
     MagicStar& plugin, NetworkSystem& network, NetworkIdentifier const& source,
     LatestConnectionSelection const& selected, bool primary) noexcept {
-    if (!RequiredMixedNativeLane(selected.protocol)) return true;
+    if (!FindMixedNativeRoute(selected.protocol)) return true;
 
     const auto lane = source.mType == NetworkIdentifier::Type::RakNet ? MixedNativeLane::RakNet :
                       source.mType == NetworkIdentifier::Type::NetherNet ? MixedNativeLane::NetherNet :
@@ -434,7 +434,8 @@ static void DispatchSelectedSend(
             BinaryStream stream;
             packet.write(stream);
             std::string target;
-            const auto project = p120 ? packet_adapters::ProjectP2225DisconnectToP120 :
+            const auto project = p120 && selected.protocol < 622 ? packet_adapters::ProjectDisconnectBefore622 :
+                p120 ? packet_adapters::ProjectP2225DisconnectToP120 :
                 singleMessage ? packet_adapters::ProjectP2225DisconnectToP686 :
                 p1219x ? packet_adapters::ProjectP2225DisconnectReasonToP1219x :
                          packet_adapters::ProjectP2225DisconnectReasonToP2168;

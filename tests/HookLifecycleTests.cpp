@@ -2,6 +2,7 @@
 #include "MagicStar/Native/P121WindowsLogin.h"
 #include "MagicStar/Native/ResidentHooks.h"
 #include "MagicStar/Runtime/CallbackGate.h"
+#include "MagicStar/Runtime/DisconnectDiagnostics.h"
 #include "MagicStar/Runtime/P120Protocol.h"
 
 #include <atomic>
@@ -15,6 +16,46 @@ namespace {
 
 void require(bool condition, char const* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void testDisconnectDiagnostics() {
+    using namespace std::chrono_literals;
+    using Time = DisconnectDiagnostics::Time;
+    struct Record {
+        std::uint64_t sequence;
+        int protocol;
+        std::optional<Time> boundAt;
+    };
+
+    DisconnectDiagnostics ticks;
+    const Time start{};
+    Record early{1, 1001, start};
+    auto sample = ticks.close(early, start + 8ms);
+    require(sample && sample->tickAgeMs == -1 && sample->durationMs == 8, "no tick sample before first tick");
+    require(!ticks.tick(start) && !ticks.tick(start + 249ms), "short intervals must not warn");
+
+    Record native{11, 2225, start};
+    Record newer{6, 2259, start + 100ms};
+    require(ticks.tick(start + 499ms) == 250, "warn at the threshold");
+    require(!ticks.tick(start + 899ms), "rate-limit repeated warnings");
+    sample = ticks.close(newer, start + 920ms);
+    require(sample && sample->protocol == 2259 && sample->sequence == 6 && sample->durationMs == 820 &&
+            sample->tickAgeMs == 21 && sample->recentTickGapMs == 400, "capture latest suppressed gap");
+    require(!ticks.close(newer, start + 921ms), "teardown re-entry must not duplicate a close");
+    sample = ticks.close(native, start + 965ms);
+    require(sample && sample->protocol == 2225 && sample->sequence == 11 && sample->durationMs == 965 &&
+            sample->tickAgeMs == 66 && sample->recentTickGapMs == 400, "two independent closes 45 ms apart");
+
+    Record rejoined{12, 2225, start + 1s};
+    sample = ticks.close(rejoined, start + 1300ms);
+    require(sample && sample->durationMs == 300 && sample->recentTickGapMs == 0 &&
+            sample->tickAgeMs == 401, "a previous generation's gap must not be attributed to a reconnect");
+    Record old{2, 685, start};
+    sample = ticks.close(old, start + 10899ms);
+    require(sample && !sample->recentTickGapMs && sample->tickAgeMs == 10000, "expire stale gaps");
+    require(ticks.tick(start + 10899ms) == 10000, "warn again after cooldown");
+    ticks = {};
+    require(!ticks.tick(start + 1h), "first tick after idle must not report a gap");
 }
 
 void testCloseRacingAnEnteredListener() {
@@ -115,7 +156,13 @@ void testLoginFrameOwnership() {
         require(captured.protocol == protocol && SameIngressPeer(captured.peer, route.peer) &&
                 !pending.take(frame, 1).peer, "registered Windows login must be consumed exactly once");
     }
-    for (int protocol : {618, 623, 684, 687, 799, 820, 897, 899, 924, 2225}) {
+    for (int protocol : {924, 944, 975, 1001, 2168, 2193, 2259}) {
+        route.protocol = protocol;
+        pending.prepare(frame, 1, route);
+        require(pending.take(frame, 1).protocol == protocol && !pending.take(frame, 1).peer &&
+                !native::SupportsLegacyLoginUwp(protocol), "modern login ownership changed platform");
+    }
+    for (int protocol : {617, 623, 684, 687, 799, 820, 897, 899, 2225}) {
         route.protocol = protocol;
         pending.prepare(frame, 1, route);
         require(!pending.take(frame, 1).peer, "other protocols remain native");
@@ -224,6 +271,7 @@ void testExclusiveControlOperations() {
 } // namespace
 
 void runHookLifecycleTests() {
+    testDisconnectDiagnostics();
     testLoginFrameOwnership();
     testLoginPlatformScope();
     testCloseRacingAnEnteredListener();

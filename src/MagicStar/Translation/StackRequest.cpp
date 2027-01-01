@@ -1,4 +1,7 @@
 #include "MagicStar/Translation/StackRequest.h"
+#include "MagicStar/Registries/Items120.h"
+
+#include <algorithm>
 
 namespace magicstar::translation {
 
@@ -15,16 +18,36 @@ bool StackRequest::ingredient() {
         if (!clientId) type = 0;
         else {
             metadata = std::bit_cast<std::int16_t>(cursor.little16());
-            value = items.FindTargetName(clientId).value_or(std::string_view{});
-            hostId = items.SourceId(clientId).value_or(0);
+            const auto variants = BlockItem120::fromClient(route.client, clientId);
+            if (route.client <= 671 && clientId == items.announcedId("minecraft:skull")) {
+                if (metadata < 0 || static_cast<size_t>(metadata) >= std::size(skulls120)) return false;
+                const auto& skull = skulls120[metadata];
+                if (!items.KnowsHostId(skull.id)) return false;
+                value = skull.name;
+                hostId = skull.id;
+                metadata = 0;
+            } else if (variants.size() > 1) {
+                auto selected = std::ranges::find(variants, metadata, &BlockItem120::ingredient);
+                if (metadata < 0 || selected == variants.end() || !items.KnowsHostId(selected->hostId))
+                    return false;
+                value = selected->name;
+                hostId = selected->hostId;
+                metadata = 0;
+            } else {
+                value = items.FindTargetName(clientId).value_or(std::string_view{});
+                hostId = items.SourceId(clientId).value_or(0);
+            }
         }
     } else if (type) {
         value = cursor.readString();
         if (type == 1 || type == 4) {
             metadata = type == 1 ? cursor.signed32() : std::bit_cast<std::int16_t>(cursor.little16());
             type = 1;
-            const auto clientId = items.TargetIdForName(value);
-            if (clientId) hostId = items.SourceId(*clientId).value_or(0);
+            const auto clientId = route.client <= 671 ? items.announcedId(value) : items.TargetIdForName(value);
+            if (clientId) {
+                hostId = items.SourceId(*clientId).value_or(0);
+                value = items.FindTargetName(*clientId).value_or(std::string_view{});
+            }
         } else if (type == 2) metadata = route.client <= 1001 ? cursor.byte() : cursor.little16();
     }
     const auto count = route.client <= 1001 ? cursor.signed32() : cursor.little16();
@@ -61,6 +84,7 @@ bool StackRequest::resultItem() {
     std::uint16_t count{};
     std::uint32_t block{};
     std::optional<std::int16_t> id;
+    std::optional<std::uint32_t> projected;
     if (route.client >= 2168) {
         if (cursor.var32() != 1 || cursor.byte() != 1) return false;
         name = cursor.readString();
@@ -70,14 +94,23 @@ bool StackRequest::resultItem() {
         if (const auto clientId = items.TargetIdForName(name)) id = items.SourceId(*clientId);
     } else {
         const auto clientId = cursor.signed32();
-        name = items.FindTargetName(clientId).value_or(std::string_view{});
-        id = items.SourceId(clientId);
         count = cursor.little16();
         metadata = static_cast<std::int32_t>(cursor.var32());
         block = std::bit_cast<std::uint32_t>(cursor.signed32());
+        if (route.client <= 671) {
+            auto identity = scope.exchange.stack(clientId, metadata, block);
+            if (!identity) return false;
+            id = identity->item;
+            projected = identity->block;
+            if (identity->aux) metadata = static_cast<std::int32_t>(*identity->aux);
+            name = items.FindName(*id).value_or(std::string_view{});
+        } else {
+            name = items.FindTargetName(clientId).value_or(std::string_view{});
+            id = items.SourceId(clientId);
+        }
     }
     const auto nbt = cursor.readString();
-    const auto projected = scope.exchange.block(block);
+    if (!projected) projected = scope.exchange.block(block);
     if (!cursor.valid() || !id || !*id || !count || count > 32767 || name.empty() ||
         metadata < 0 || metadata > 32767 || !projected) return false;
     if (route.host >= 2168) {

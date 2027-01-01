@@ -1,4 +1,4 @@
-add_rules("mode.debug", "mode.release")
+add_rules("mode.debug", "mode.release", "mode.releasedbg")
 
 set_xmakever("3.0.0")
 set_license("MIT")
@@ -121,14 +121,15 @@ target("MagicStar")
     -- The root project remains the 26.60 reference build for regression comparisons.
     if magicstar_host_version then
         add_defines("MAGICSTAR_SHARED_WORLD=1")
-        add_files("src/MagicStar/Native/SharedWorld.cpp",
+        add_files("src/MagicStar/Native/SharedWorld.cpp", "src/MagicStar/Native/SharedWorldIngress.cpp",
+                  "src/MagicStar/Native/SharedWorldEgress.cpp",
                   "src/MagicStar/Translation/*.cpp", "src/MagicStar/Registries/*.cpp")
     end
     if lab ~= "" then
         add_includedirs(lab)
         add_files("tools/managed_raknet/native/ManagedRakPeer.cpp")
         add_files("src/MagicStar/Native/P2259OffhandSwap.cpp")
-        add_defines("MAGICSTAR_MANAGED_RAKNET_LAB=1")
+        add_defines("MAGICSTAR_MANAGED_RAKNET_LAB=1", "MAGICSTAR_LOOPBACK_ICE")
     end
     add_defines("LL_PLAT_S", "NOMINMAX", "UNICODE", "MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD=1")
     if has_config("mixed_native_lanes") then

@@ -2,14 +2,20 @@
 #include "MagicStar/PacketAdapters/P2259/P2259TerrainData.h"
 #include "MagicStar/PacketAdapters/P944/P944Registry.h"
 #include "MagicStar/PacketAdapters/P944/P944ChunkDelivery.h"
+#include "MagicStar/Runtime/CompatibilityPolicy.h"
+#include "MagicStar/Registries/Items120.h"
+#include "MagicStar/Registries/BlockItems120Data.h"
+#include "MagicStar/PacketAdapters/P121/P685Notifications.h"
 #include "MagicStar/Translation/Actors.h"
 #include "MagicStar/Translation/Bootstrap.h"
 #include "MagicStar/Translation/StackResponse.h"
 #include "MagicStar/Translation/Controls.h"
 #include "MagicStar/Translation/Display.h"
+#include "MagicStar/Translation/Effects.h"
 #include "MagicStar/Translation/ResourcePacks.h"
 #include "MagicStar/Translation/Session.h"
 #include "MagicStar/Translation/StackRequest.h"
+#include "MagicStar/Translation/Trade.h"
 
 #include <stdexcept>
 
@@ -59,11 +65,11 @@ std::string world975(std::uint64_t checksum = 12362825084937591915ULL) {
     return out.bytes;
 }
 
-std::string registry() {
+std::string registry(std::string_view name = "minecraft:leather", std::uint16_t id = 413) {
     codecs::StartGameWriter out;
     out.varUInt32(1);
-    out.string("minecraft:leather");
-    out.little16(413);
+    out.string(name);
+    out.little16(id);
     out.boolean(false);
     out.varSigned32(2);
     out.bytes.append("\x0a\0\0", 3);
@@ -387,6 +393,7 @@ void checkWindowAndCatalog() {
     check("0105010a0c210100ffffffff", Action::Unsupported, "");
     window.offers = std::make_shared<const std::vector<std::uint32_t>>(std::initializer_list<std::uint32_t>{33});
     check("0105010a0c210100ffffffff", Action::Replace, "0105010c210100ffffffff");
+    check("0105010a0c110100ffffffff", Action::Unsupported, "");
     window = {};
     check("0105010a0c210100ffffffff", Action::Unsupported, "");
 
@@ -399,6 +406,441 @@ void checkWindowAndCatalog() {
             !ledger.matches(twice), "window close must only retire its own requests");
     ledger.sent(single);
     require(!ledger.matches(single), "only one response per request");
+}
+
+std::string variantRegistry() {
+    codecs::StartGameWriter out;
+    std::vector<std::pair<std::int16_t, std::string_view>> entries{
+        {413, "minecraft:leather"}, {817, "minecraft:planks"}, {611, "minecraft:turtle_scute"},
+        {-286, "minecraft:iron_chain"}, {-312, "minecraft:lightning_rod"}, {-161, "minecraft:barrier"}
+    };
+    for (const auto& skull : skulls120) entries.emplace_back(skull.id, skull.name);
+    for (const auto& row : blockItems120) entries.emplace_back(row.hostId, row.name);
+    std::ranges::sort(entries);
+    auto duplicates = std::ranges::unique(entries);
+    entries.erase(duplicates.begin(), duplicates.end());
+    out.varUInt32(static_cast<std::uint32_t>(entries.size()));
+    for (const auto& [id, name] : entries) {
+        out.string(name);
+        out.little16(static_cast<std::uint16_t>(id));
+        out.boolean(false);
+        out.varSigned32(2);
+        out.bytes.append("\x0a\0\0", 3);
+    }
+    return out.bytes;
+}
+
+std::string variantOffer(std::string_view scute, std::string_view stone, std::string_view states,
+                         std::int32_t palette) {
+    codecs::StartGameWriter out;
+    auto field = [&](std::uint8_t tag, std::string_view key) { out.byte(tag); out.string(key); };
+    auto stack = [&](std::string_view name) {
+        field(8, "Name"); out.string(name);
+        field(2, "Damage"); out.little16(0);
+        field(1, "Count"); out.byte(3);
+    };
+    out.bytes = hex("070f0604f5018002");
+    out.string("Villager");
+    out.bytes += hex("01010a00");
+    field(9, "Recipes"); out.byte(10); out.varSigned32(1);
+    // Intentionally not slot order. The nested custom name must not be rewritten.
+    field(10, "sell");
+    field(10, "Block");
+    field(3, "version"); out.varSigned32(palette);
+    field(10, "states"); out.bytes.append(states);
+    field(8, "name"); out.string(stone);
+    out.byte(0);
+    stack(stone);
+    field(10, "tag"); field(8, "Name"); out.string("minecraft:turtle_scute");
+    out.byte(0); out.byte(0);
+    field(3, "netId"); out.varSigned32(82312);
+    field(10, "buyB"); stack(scute); out.byte(0);
+    field(3, "buyCountA"); out.varSigned32(6);
+    field(10, "buyA"); stack(scute); out.byte(0);
+    out.byte(0); out.byte(0);
+    return out.bytes;
+}
+
+void check120Trade(Route route, const ItemTable& binding, const BlockMap& blocks) {
+    const auto* scute = route.client <= 630 ? "minecraft:scute" : "minecraft:turtle_scute";
+    const auto id = binding.announcedId(scute);
+    require(id && binding.TargetId(611) == id && binding.SourceId(*id) == 611 &&
+            binding.FindTargetName(*id) == "minecraft:turtle_scute" &&
+            binding.TargetIdForName("minecraft:turtle_scute") == id && !binding.ContainsName("minecraft:scute"),
+            "scute is reversible without authorizing an extra host identity");
+    const auto input = variantOffer("minecraft:turtle_scute", "minecraft:chiseled_stone_bricks", "\0"s, 18168865);
+    Window window{7, 15};
+    auto response = offers(route, input, binding, blocks, window);
+    require(response.action == Action::Replace && window.offers &&
+            *window.offers == std::vector<std::uint32_t>{82312}, "one complete merchant recipe");
+    if (route.client == 622 || route.client == 671) {
+        const auto expected = variantOffer(scute, "minecraft:stonebrick", "\010\020stone_brick_type\010chiseled\0"s,
+                                           route.client == 622 ? 18098179 : 18108419);
+        require(response.bytes == Frame::encode(80, expected), "preserve tags, order, prices, damage and IDs");
+    }
+    auto trader = [&](int version, int secondId) {
+        auto moss = variantOffer("minecraft:turtle_scute", "minecraft:pale_moss_block", "\0"s, version);
+        const auto start = input.find("\012\004sell");
+        auto header = input.substr(0, start);
+        header.back() = 4; // Two compounds, signed varint.
+        header.replace(8, 9, "\034entity.wandering_trader.name");
+        codecs::StartGameWriter second;
+        second.bytes = moss.substr(start, moss.find("\003\005netId") - start);
+        second.bytes.append("\003\005netId");
+        second.varSigned32(secondId);
+        second.bytes += "\003\004uses\0\003\007maxUses\012"s;
+        second.bytes += moss.substr(moss.find("\012\004buyB"));
+        return header + input.substr(start, input.size() - start - 1) + second.bytes;
+    };
+    auto masked = offers(route, trader(18168865, 33), binding, blocks, window);
+    require(masked.action == Action::Replace && masked.bytes.find("minecraft:barrier") != std::string::npos &&
+            masked.bytes.find("pale_moss") == std::string::npos && masked.bytes.find("\003\004uses\012") != std::string::npos &&
+            *window.offers == std::vector<std::uint32_t>{82312}, "unavailable sale stays in place but cannot execute");
+    const auto original = window.offers;
+    require(offers(route, trader(18168865, 82312), binding, blocks, window).action == Action::Malformed &&
+            window.offers == original, "duplicates checked before masking");
+    for (const auto& bad : {
+             trader(18168864, 33),
+             variantOffer("minecraft:missing", "minecraft:chiseled_stone_bricks", "\0"s, 18168865),
+             variantOffer("minecraft:turtle_scute", "minecraft:chiseled_stone_bricks", hex("0101780100"), 18168865),
+             variantOffer("minecraft:turtle_scute", "minecraft:chiseled_stone_bricks", "\0"s, 18168864),
+             input.substr(0, input.size() - 1)}) {
+        auto rejected = offers(route, bad, binding, blocks, window);
+        require(rejected.action == Action::Unsupported && rejected.bytes.empty() && original == window.offers,
+                "untrusted merchant data cannot replace active offers");
+    }
+}
+
+void check120ScuteIngredient(Route route, const ItemTable& binding, const BlockMap& blocks) {
+    const auto* scute = route.client <= 630 ? "minecraft:scute" : "minecraft:turtle_scute";
+    Window window{};
+    Directory recipes{{17}, {}};
+    std::vector<std::uint32_t> ids;
+    const StackScope scope{{binding, blocks, PacketDirection::ClientToServer}, window, &recipes, nullptr, ids};
+    codecs::StartGameWriter expected;
+    if (route.host == 975) {
+        expected.bytes = hex("0105010d1101010101630200000200ffffffff");
+    } else {
+        expected.bytes = hex("0105010b0d1101010101");
+        expected.string("minecraft:turtle_scute");
+        expected.varSigned32(0);
+        expected.little16(1);
+        expected.bytes += hex("00ffffffff");
+    }
+    for (std::string_view name : {"minecraft:scute", "minecraft:turtle_scute"}) {
+        codecs::StartGameWriter request;
+        request.bytes = hex("0105010d11010104");
+        request.string(name);
+        request.little16(0);
+        request.varSigned32(1);
+        request.bytes += hex("00ffffffff");
+        ids.clear();
+        std::string output;
+        const auto status = StackRequest(route, request.bytes, scope).translate(output);
+        if (name == scute)
+            require(status == Action::Replace && output == expected.bytes,
+                    "translate the advertised ingredient to the host ID or canonical name");
+        else require(status == Action::Unsupported && output.empty(), "deny an unannounced ingredient alias");
+    }
+}
+
+void check120BlockItems() {
+    const auto encoded = variantRegistry();
+    const auto digest = +[](std::string_view bytes) -> std::optional<std::string> {
+        return bytes == variantRegistry() ? fixtureDigest(registry()) : std::nullopt;
+    };
+    for (int client : kP120Protocols) {
+        const Route route{975, client};
+        const auto binding = ItemTable::prepare(route, encoded, digest).binding;
+        require(binding && binding->TargetId(413), "bind real 1.20 block item names");
+        BlockMap blocks(route);
+        const Exchange down{*binding, blocks, PacketDirection::ServerToClient};
+        const Exchange up{*binding, blocks, PacketDirection::ClientToServer};
+        check120Trade(route, *binding, blocks);
+        check120ScuteIngredient(route, *binding, blocks);
+        const auto chain = binding->announcedId("minecraft:chain").value();
+        const auto skull = binding->announcedId("minecraft:skull").value();
+        require(down.stack(-286, 0, 3830269682U).value().item == chain &&
+                up.stack(chain, 0, 0).value().block == 3830269682U &&
+                !up.stack(chain, 0, 1) && !up.stack(chain, 1, 0), "chain stack and invalid variants");
+        require(down.stack(-312, 0, 1504023697U).value().block == 2155657291U &&
+                up.stack(-312, 0, 2155657291U).value().block == 1504023697U &&
+                !down.stack(-312, 0, 0), "lightning rod uses the unpowered item state");
+        for (unsigned aux = 0; aux < std::size(skulls120); ++aux) {
+            auto modernHead = up.stack(skull, aux, 0).value();
+            auto legacyHead = down.stack(modernHead.item, modernHead.aux.value(), modernHead.block).value();
+            require(modernHead.item == skulls120[aux].id && legacyHead.aux == aux && legacyHead.item == skull &&
+                    !legacyHead.block && !up.stack(skull, aux, 1), "head species must round trip");
+        }
+        require(!up.stack(skull, 7, 0) && !up.stack(skull, 32767, 0), "no wildcard skull stacks");
+        const Route modern{2225, client};
+        const auto canonical = ItemTable::prepare(modern, registry("minecraft:turtle_scute", 582),
+            +[](std::string_view bytes) -> std::optional<std::string> {
+                if (bytes != registry("minecraft:turtle_scute", 582)) return {};
+                return std::string(codecs::kP2193CanonicalSourceItemsSha256);
+            }).binding;
+        require(canonical && canonical->TargetId(582), "bind a modern named ingredient");
+        check120ScuteIngredient(modern, *canonical, BlockMap(modern));
+        for (const auto& row : blockItems120) {
+            if (client < row.first || client > row.last) continue;
+            const auto target = codecs::HashP2225TradeBlock({row.clientName, 0, {10, row.clientStates, 0}});
+            require(target && target->network_id == row.clientBlock &&
+                    binding->announcedId(row.clientName) == row.clientId &&
+                    BlockItem120::fromHost(client, row.name) == &row,
+                    "every legacy trade state agrees with inventory, registry and the canonical palette");
+            const auto server = row.hostBlock(route.host);
+            auto forward = down.stack(row.hostId, 0, server);
+            auto back = up.stack(row.clientId, 0, row.clientBlock);
+            require(forward && forward->item == row.clientId && forward->block == row.clientBlock &&
+                    back && back->item == row.hostId && back->block == server &&
+                    binding->FindName(back->item) == row.name, "legacy block stack must round-trip");
+            require(!up.stack(row.clientId, 1, row.clientBlock) && !up.stack(row.clientId, 0, 0xffffffffU) &&
+                    !down.stack(row.hostId, 0, 0xffffffffU), "inconsistent state and item identity");
+        }
+        if (client <= 622) {
+            const auto planks = BlockItem120::fromClient(client, 5);
+            const auto* acacia = BlockItem120::fromHost(client, -742);
+            require(planks.size() == 6 && acacia && acacia->ingredient == 4 &&
+                    acacia->clientBlock == 0x764c339dU && !binding->SourceId(5) && !binding->TargetId(817) &&
+                    !up.stack(5, 0, 0) && !up.stack(5, 0, 0x9a4fc1cbU),
+                    "planks require a wood state, never the host placeholder or a stone state");
+        } else {
+            require(BlockItem120::fromClient(client, 5).empty() && binding->SourceId(5) == 5,
+                    "flattened oak planks retain their own ID");
+        }
+        if (client <= 618) {
+            auto chest = down.stack(54, 0, 0xbc85430eU);
+            require(chest && chest->block == 0xc42db772U &&
+                    blocks.toClient(0xbc85430eU) == 0xcb81c780U && blocks.toHost(0xcb81c780U) == 0xbc85430eU &&
+                    !blocks.toHost(0xc42db772U), "chest item states are not placement states");
+        }
+    }
+    require(!BlockItem120::fromHost(685, -742) && BlockItem120::fromClient(617, 5).empty(),
+            "1.20 material rules are scoped to known protocols");
+}
+
+void check120Clients() {
+    struct Profile {
+        int protocol, leather;
+        std::size_t items, roots;
+    };
+    constexpr Profile cases[] = {
+        {589, 383, 1296, 59}, {594, 383, 1328, 76}, {618, 383, 1392, 77}, {622, 383, 1392, 77},
+        {630, 384, 1461, 78}, {649, 384, 1499, 78}, {662, 385, 1531, 78}, {671, 386, 1568, 79}
+    };
+    // /a with a string argument, a chained subcommand, and a rational range.
+    const auto commands = hex("00010178000001016301000001016100000003616e79ffffffff010000000003"
+                              "0001017038001000000001010170000010080000000101701800100000000000");
+    for (auto [client, leather, items, roots] : cases) {
+        require(!P120GameVersion(client).empty() && Route{819, client}.known() &&
+                CompatibilityPolicy{}.allows(client, 819), "819 accepts the reviewed 1.20 protocols");
+        for (auto host : hosts)
+            require(Route{host, client}.known() && CompatibilityPolicy{}.allows(client, host),
+                    "each shared host must admit configured 1.20 clients");
+        CompatibilityPolicy policy;
+        policy.disabledProtocols = {client};
+        require(!policy.allows(client) && policy.allows(685), "one exclusion cannot disable another group");
+        policy.disabledProtocols.clear();
+        policy.enable120 = false;
+        require(!policy.allows(client) && policy.allows(818), "1.20 opt-out must leave 1.21 enabled");
+
+        const auto* catalog = Items120::get(client);
+        require(catalog && catalog->entries.size() == items && catalog->find("minecraft:leather") == leather &&
+                static_cast<unsigned char>(catalog->components.front()) == roots, "1.20 native definitions");
+        Session session({975, client}, {}, fixtureDigest);
+        join(session);
+        const auto offer = session.prepare({6, std::string(23, '\0')});
+        const auto stack = session.prepare({7, std::string(9, '\0')});
+        require(offer.packet.action == Action::Replace && offer.packet.bytes.size() ==
+                    (client < 618 ? 8 : client < 662 ? 9 : 10) &&
+                stack.packet.action == Action::Replace && stack.packet.bytes.size() == (client < 671 ? 10 : 11),
+                "resource negotiation respects URL, addon and editor flags");
+        require(session.prepare({11, world975()}).packet.action == Action::Omit,
+                "never send a legacy world before the host registry arrives");
+        auto published = session.prepare({162, registry()});
+        require(published.packet.action == Action::Replace && published.before.size() == 1 &&
+                published.before.front().find(catalog->embedded) != std::string::npos &&
+                published.packet.bytes == Frame::encode(162, catalog->components) && published.items &&
+                published.items->TargetId(413) == leather && published.items->SourceId(leather) == 413 &&
+                !published.items->SourceId(64), "announce the client registry, map only actual server entries");
+        session.sent(162, published);
+        require(session.prepare({201, "LL"}).packet.action == Action::Omit, "LL runtime extension is not vanilla");
+        const auto expected = client == 589 ? hex("00000001016100000000ffffffff010101702c00100000000000")
+            : hex("000101780000010163010000000001016100000000ffffffff010000") +
+              (client < 662 ? hex("02000101702c0010000000010101700000100800000000")
+                            : hex("030001017038001000000001010170000010080000000101701800100000000000"));
+        require(session.prepare({76, commands}).packet.bytes == Frame::encode(76, expected),
+                "1.20 command tables, overloads and parameter types use the client grammar");
+        require(session.prepare({76, std::string_view(commands).substr(0, commands.size() - 1)}).packet.action ==
+                    Action::Unsupported, "truncated command constraints cannot publish a partial table");
+        auto close = hex("2f0000");
+        require(session.receive(close) == Action::Replace && close == hex("2f00ff00") &&
+                session.prepare({47, hex("00ff00")}).packet.bytes == hex("2f0000"), "old two-byte window close");
+        auto tick = std::string(14, '\0');
+        tick.front() = 1;
+        tick.back() = 5;
+        const auto motion = session.prepare({40, tick}).packet;
+        const auto mode = session.prepare({151, hex("020401")}).packet;
+        require(client < 662 ? motion.bytes == Frame::encode(40, tick.substr(0, 13)) : motion.action == Action::Pass,
+                "SetActorMotion tick starts in 662");
+        require(client < 671 ? mode.bytes == Frame::encode(151, hex("0204")) : mode.action == Action::Pass,
+                "UpdatePlayerGameType tick starts in 671");
+        std::string event;
+        require(codecs::WriteLegacyEvent(hex("040201010607e6010200"), event, client) &&
+                event == hex(client < 671 ? "0402010ee6010200" : "040201060ee6010200"),
+                "EntityInteract includes the actor ID starting in 671");
+        const auto column = session.prepare({58, std::string(6, '\0')}).packet;
+        require(client < 649 ? column.bytes == Frame::encode(58, std::string(5, '\0'))
+                             : column.action == Action::Pass, "column dimension starts in 649");
+        const BlockMap blocks({975, client});
+        const auto stone = blocks.toClient(0x80310e21U);
+        require(stone && *stone == (client < 630 ? 0x9a4fc1cbU : 0x80310e21U) &&
+                blocks.toHost(*stone) == 0x80310e21U, "stone is reversible across the flattening boundary");
+    }
+    require(!Route{975, 617}.known() && !Route{975, 672}.known() && !Items120::get(590),
+            "nearby preview protocols are not stable releases");
+}
+
+void check819Bootstrap() {
+    const auto swing = hex("0204");
+    // Hurt events carry a damage cause, independent of registry numbering.
+    const auto binding = ItemTable::prepare({975, 712}, registry(), fixtureDigest).binding;
+    require(binding != nullptr, "bind the hurt event fixture");
+    for (const int client : {712, 859, 975, 2225}) {
+        const Route route{819, client};
+        BlockMap blocks(route);
+        const Exchange down{*binding, blocks, PacketDirection::ServerToClient};
+        const auto hurt = hex("020204");
+        const auto event = effect(route, {27, hurt}, down);
+        require((client < 975 ? event.action == Action::Pass : event.bytes == Frame::encode(27, hex("02020400"))) &&
+                effect(route, {27, hex("02020400")}, down).action == Action::Omit,
+                "819 hurt events have no position flag on input");
+        Session observer(route, {}, nullptr);
+        join(observer);
+        const auto seen = observer.prepare({44, swing}).packet;
+        const auto expected = client == 859 ? "020400000000" :
+                              client == 975 ? "01040000000000" : "0104000000000000";
+        require(client == 712 ? seen.action == Action::Pass : seen.bytes == Frame::encode(44, hex(expected)),
+                "observers see another actor swing with their own protocol layout");
+    }
+    require(animation({712, 819}, {44, swing}, 4).action == Action::Pass &&
+            animation({712, 819}, {44, swing}, 5).action == Action::Unsupported &&
+            animation({859, 819}, {44, hex("020400000000")}, 4).bytes == Frame::encode(44, swing) &&
+            animation({898, 819}, {44, hex("01040000000000")}, 4).bytes == Frame::encode(44, swing),
+            "819 requires a signed swing type, the bound actor and no extra fields");
+    const auto open = hex("0604");
+    const auto tagged = hex("060400");
+    require(playerControl({819, 622}, {33, open}, 4).action == Action::Pass &&
+            playerControl({819, 2225}, {33, tagged}, 4).bytes == Frame::encode(33, open) &&
+            playerControl({819, 898}, {33, tagged}, 5).action == Action::Omit,
+            "819 accepts its own inventory request without an optional position tag");
+    const auto correction = std::string(25, 0) + hex("013b");
+    require(notification({819, 622}, {161, correction}).bytes == Frame::encode(161, correction.substr(1)) &&
+            notification({819, 712}, {161, correction}).action == Action::Pass &&
+            notification({819, 975}, {161, correction}).bytes ==
+                Frame::encode(161, std::string(34, 0) + hex("013b")), "819 player correction layout");
+    const auto message = hex("0600026869000000");
+    require(notification({819, 975}, {9, message}).bytes == Frame::encode(9, hex("000006026869000000")) &&
+            notification({819, 622}, {9, message}).bytes == Frame::encode(9, hex("06000268690000")) &&
+            notification({819, 975}, {9, message.substr(0, 4)}).action == Action::Omit,
+            "819 text category, filtered text and malformed payload");
+    const auto stack = hex("000000012a000000000000");
+    require(packStack({819, 712}, stack).action == Action::Pass &&
+            packStack({819, 622}, stack).bytes == Frame::encode(7, hex("000000012a0000000000")) &&
+            packStack({819, 898}, stack).bytes == Frame::encode(7, hex("0000012a000000000000")),
+            "819 resource stack preserves the editor flag only when supported");
+    auto behavior = stack;
+    behavior[1] = 1;
+    require(packStack({819, 898}, behavior).action == Action::Unsupported,
+            "cannot discard a required behavior pack");
+    const auto rules = hex("0101780102ac02");
+    require(bootstrap({819, 712}, {72, rules}, nullptr).action == Action::Pass &&
+            bootstrap({819, 844}, {72, rules}, nullptr).bytes == Frame::encode(72, hex("01017801022c010000")),
+            "819 integer game rules become fixed-width at 844");
+    const auto biome = hex("01000000") + std::string(39, 0) + hex("01056f6365616e");
+    const auto snow = bootstrap({819, 898}, {122, biome}, nullptr);
+    require(snow.action == Action::Replace && snow.bytes.find("minecraft:ocean") != std::string::npos,
+            "819 biome without ID must resolve through the dictionary");
+    for (std::size_t n = 0; n < biome.size(); ++n)
+        require(bootstrap({819, 898}, {122, std::string_view(biome).substr(0, n)}, nullptr).action == Action::Malformed,
+                "truncated 819 biome must not be published");
+    for (const auto& invalid : {hex("ffffffff0f"), hex("00000001017801ff"), hex("000000000001")})
+        require(bootstrap({819, 975}, {76, invalid}, nullptr).action == Action::Unsupported,
+                "reject truncated 819 command tables");
+}
+
+void checkAdjacent819() {
+    static_assert(Route{819, 818}.adjacent819() && Route{819, 819}.adjacent819());
+    static_assert(Route{819, 827}.known() && !Route{819, 827}.adjacent819() && !Route{819, 820}.known());
+    require(CompatibilityPolicy{}.allows(818, 819) && !CompatibilityPolicy{}.allows(819, 819) &&
+             CompatibilityPolicy{}.allows(827, 819) && CompatibilityPolicy{}.allows(2225, 819) &&
+             CompatibilityPolicy{}.allows(2259, 819), "1.4.4 routes cross-version clients and keeps native 819");
+    Session session({819, 818}, {}, nullptr);
+    join(session);
+    const auto packStackBody = hex("000000012a000000000000");
+    require(session.prepare({7, packStackBody}).packet.action == Action::Pass,
+            "1.21.93 and 1.21.90 use the native pack stack");
+    auto world = session.prepare({11, "native"});
+    require(world.packet.action == Action::Pass, "keep the native world and palette");
+    session.sent(11, world);
+    codecs::StartGameWriter disc;
+    disc.string("minecraft:music_disc_lava_chicken");
+    disc.little16(805);
+    disc.boolean(false);
+    disc.varSigned32(2);
+    disc.bytes.append("\x0a\0\0", 3);
+    const auto source = "\x02"s + registry().substr(1) + disc.bytes;
+    require(session.prepare({162, source.substr(0, source.size() - 1)}).packet.action == Action::Malformed &&
+            session.prepare({162, registry()}).packet.action == Action::Unsupported,
+            "reject truncated or unrelated registry layouts");
+    auto published = session.prepare({162, source});
+    require(published.needsCommit(162) && published.packet.bytes == Frame::encode(162, registry()),
+            "remove only the extra disc and retain native item identifiers");
+    session.sent(162, published);
+    require(session.prepare({162, source}).packet.action == Action::Malformed,
+            "the adjacent registry commits once");
+    const auto group = hex("01010000000000");
+    const auto first = hex("01ca0c010000000000");
+    const auto second = hex("04ba06010000000000");
+    const auto creative = group + "\x02" + first + second;
+    require(session.prepare({145, creative}).packet.bytes == Frame::encode(145, group + "\x01" + second),
+            "preserve creative network IDs across the disc gap");
+    require(session.prepare({145, creative + "x"}).packet.action == Action::Malformed,
+            "no trailing creative bytes");
+    const auto stack = hex("ca0c010000010a00020000");
+    const auto display = hex("e104010000010a03020000");
+    auto checkStack = [&](unsigned id, std::string prefix, std::string suffix) {
+        auto packet = session.prepare({id, prefix + stack + suffix});
+        require(packet.packet.action == Action::Replace &&
+                packet.packet.bytes == Frame::encode(id, prefix + display + suffix), "818 disc display");
+        require(session.prepare({id, prefix + display + suffix}).packet.action == Action::Pass,
+                "818 ordinary stack stays byte-identical");
+        require(session.prepare({id, prefix + stack.substr(0, stack.size()-1)}).packet.action == Action::Malformed,
+                "truncated 819 stack");
+    };
+    checkStack(49, hex("000200"), hex("000000"));
+    checkStack(50, hex("0001000000"), {});
+    checkStack(31, hex("01"), hex("000000"));
+    checkStack(32, hex("010000"), hex("0000"));
+    checkStack(15, hex("0201"), std::string(26, '\0'));
+    checkStack(12, std::string(17, '\0') + hex("01") + std::string(37, '\0'), hex("000000"));
+    require(session.prepare({49, hex("0002") + stack + stack + hex("000000")}).packet.bytes ==
+            Frame::encode(49, hex("0002") + display + display + hex("000000")), "multiple disc stacks");
+    const auto itemName = "\x21minecraft:music_disc_lava_chicken"s;
+    const auto beforeName = hex("04c5ffffff0f020a000a044974656d0105436f756e740108044e616d65");
+    const auto afterName = hex("0008044c6f7265") + itemName + hex("08026964094974656d4672616d6500");
+    const auto frame = beforeName + itemName + afterName;
+    require(session.prepare({56, frame}).packet.bytes ==
+                Frame::encode(56, beforeName + "\x11minecraft:unknown" + afterName),
+            "project only the frame item name, preserving lore and position");
+    require(session.prepare({56, beforeName + "\x11minecraft:leather" + afterName}).packet.action == Action::Pass &&
+            session.prepare({56, frame.substr(0, frame.size() - 1)}).packet.action == Action::Malformed,
+            "preserve ordinary frames and reject truncated block actor NBT");
+    auto sound = Frame::encode(123, hex("b104"));
+    require(session.receive(sound) == Action::Omit &&
+            session.prepare({123, hex("b104")}).packet.action == Action::Omit &&
+            session.prepare({123, hex("b004")}).packet.action == Action::Pass,
+            "sound 561 is not defined on 818");
 }
 
 void checkOlderHosts() {
@@ -680,7 +1122,26 @@ void checkMovementCorrection() {
     // A 26.51 server correcting a player's position during a dimension change.
     const auto player = hex("000000003f723d95420000003f000000002e90a0bd00000000000000000000000000015b");
     const auto legacy = hex("000000003f723d95420000003f000000002e90a0bd00000000015b");
+    // Stock 1.20.62.03 #161. A non-zero first coordinate byte distinguishes
+    // the trailing 649 type from the leading 671 type.
+    const auto stock649 = hex("727df83f0eaf8542919ecfbe467ec93d47beb7be902c7dbd003100");
+    const auto position = stock649.substr(0, 24);
+    const auto oldPlayer = stock649.substr(0, 26);
+    const auto correction = hex("00") + position + std::string(9, '\0') + hex("0031");
+    auto riding = correction;
+    riding[0] = 1;
     for (int host : hosts) {
+        for (int client : {589, 594, 618, 622, 630, 649, 662, 671}) {
+            const auto projected = client < 649 ? oldPlayer : client < 671 ? stock649 : hex("00") + oldPlayer;
+            require(notification({host, client}, {161, correction}).bytes == Frame::encode(161, projected),
+                    "stock player correction layout including the 649 trailing type");
+            if (client < 649)
+                require(notification({host, client}, {161, riding}).action == Action::Omit,
+                        "vehicle correction must not move a legacy player");
+            else if (client < 671)
+                require(notification({host, client}, {161, riding}).bytes == Frame::encode(161, oldPlayer + hex("01")),
+                        "649 and 662 carry a trailing vehicle type");
+        }
         for (int client : {685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819}) {
             require(notification({host, client}, {161, player}).bytes == Frame::encode(161, legacy),
                     "player correction must omit the entire vehicle suffix before 827");
@@ -705,7 +1166,53 @@ void checkMovementCorrection() {
     require(notification({975, 712}, {161, player + "\0"s}).action == Action::Malformed, "trailing correction");
 }
 
+void checkNegativeHeightUpdates() {
+    // The captured two halves of a closed south-facing wooden door change
+    // direction encoding at 776. The Y encoding changes independently at 944.
+    auto door = [](int version) {
+        codecs::StartGameWriter out;
+        out.bytes = hex(version < 944 ? "00c0ffffff0f0002" : "007f0002");
+        out.bytes += hex(version < 944 ? "04c4ffffff0f00" : "047700");
+        out.varUInt32(version < 776 ? 0x7c68dd88U : 0x26c8edf0U);
+        out.byte(3);
+        out.varUInt64(UINT64_MAX);
+        out.byte(0);
+        out.bytes += hex(version < 944 ? "04c5ffffff0f00" : "047500");
+        out.varUInt32(version < 776 ? 0xbb4f90d3U : 0x65afa13bU);
+        out.byte(2);
+        out.varUInt64(UINT64_MAX);
+        out.byte(0);
+        out.byte(0);
+        return out.bytes;
+    };
+    auto dirt = [](int version) {
+        if (version < 712) return hex("35c3ffffff0f11a6a2aec0060300");
+        if (version < 944) return hex("35c3ffffff0f1186dfbb92080300");
+        return hex("35791186dfbb92080300");
+    };
+    for (int host : hosts) {
+        auto check = [&](int client) {
+            const Route route{host, client};
+            const BlockMap blocks{route};
+            auto project = [&](std::uint32_t packet, const auto& fixture) {
+                const auto source = fixture(host);
+                const auto expected = fixture(client);
+                const auto result = terrain(route, {packet, source}, blocks, nullptr);
+                require(source == expected ? result.action == Action::Pass :
+                        result.action == Action::Replace && result.bytes == Frame::encode(packet, expected),
+                        "negative Y, block states, layers and synchronization flags must agree");
+            };
+            project(21, dirt);
+            project(172, door);
+        };
+        for (int client : kP120Protocols) check(client);
+        for (int client : packet_adapters::kP121SupportedProtocols) check(client);
+        for (int client : clients26) check(client);
+    }
+}
+
 void checkTerrain() {
+    checkNegativeHeightUpdates();
     const BlockMap copper{{2225, 2259}};
     constexpr auto jukebox = 0x5fb247a6U;
     bool testedAlias = false;
@@ -734,6 +1241,12 @@ void checkTerrain() {
     codecs::StartGameWriter layer;
     layer.bytes = hex("09010001");
     layer.varSigned32(jukebox);
+    const Route classicRoute{975, 622};
+    const BlockMap oldBlocks{classicRoute};
+    codecs::StartGameWriter legacyHeader;
+    legacyHeader.bytes = hex("0000");
+    for (const auto coordinate : {-100000, -1, 50000}) legacyHeader.varSigned32(coordinate);
+    legacyHeader.bytes += hex("01000000");
     // Cross the one- and two-byte payload length limits on the same cached storage.
     for (const auto& suffix : {""s, "player one"s, "other private suffix"s, std::string(127 - layer.bytes.size(), 'a'),
                                std::string(128 - layer.bytes.size(), 'b'), std::string(16384, '\0')}) {
@@ -747,6 +1260,17 @@ void checkTerrain() {
                 "uncached storage must retain the same private suffix");
         const auto roundTrip = terrain(toClassic, *Frame::primary(packet.bytes), reverse, &cache);
         require(roundTrip.bytes == Frame::encode(174, section.bytes), "subchunk cache must not share private suffixes");
+        auto legacy = legacyHeader.bytes + section.bytes.substr(9);
+        legacy[legacyHeader.bytes.size() + 1] = 1;
+        const auto hot = terrain(classicRoute, {174, legacy}, oldBlocks, &cache);
+        const auto cold = terrain(classicRoute, {174, legacy}, oldBlocks, nullptr);
+        require(hot.action == Action::Replace && hot.bytes == cold.bytes &&
+                Frame::primary(hot.bytes)->body.starts_with(legacyHeader.bytes) &&
+                Frame::primary(hot.bytes)->body.find(suffix) != std::string_view::npos,
+                "classic header retains multi-byte coordinates and per-player payload");
+        legacy[legacyHeader.bytes.size() + 1] = 0;
+        require(terrain(classicRoute, {174, legacy}, oldBlocks, &cache).action == Action::Malformed,
+                "classic header reuse still checks the layer height");
         section.bytes[3] = 2;
         require(terrain(toModern, {174, section.bytes}, forward, &cache).action == Action::Malformed,
                 "subchunk absolute y must match center and offset");
@@ -792,6 +1316,10 @@ void checkTerrain() {
 } // namespace
 
 void runMultiBackendTests() {
+    check120Clients();
+    check120BlockItems();
+    check819Bootstrap();
+    checkAdjacent819();
     checkOlderHosts();
     checkInitialization();
     checkPackRoutes();

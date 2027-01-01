@@ -57,7 +57,7 @@ inline CameraPresetsStatus ProjectCameraPresets(int host, int protocol, std::str
         const auto name = c.text();
         auto parent = c.text();
         for (unsigned field = 0; field < 5; ++field) { c.optionalFloats(1); }
-        since(685);
+        since(618);
         c.optionalFloats(1); c.optionalBool();
         since(729);
         c.optionalFloats(2); c.optionalFloats(2); c.optionalBool();
@@ -73,7 +73,7 @@ inline CameraPresetsStatus ProjectCameraPresets(int host, int protocol, std::str
         c.optionalFloats(1); c.optionalFloats(1);
         since(776);
         c.optionalEnum(1); c.optionalBool();
-        since(685);
+        since(618);
         // AlignTargetAndCameraForward was optional only in these layouts.
         if (protocol >= 748 && protocol < 818) {
             if (protocol >= 786 && name == "minecraft:fixed_boom") converted.push_back(1);

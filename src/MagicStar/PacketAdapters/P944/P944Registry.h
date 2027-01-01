@@ -186,11 +186,13 @@ struct P944ComponentField {
   const auto apple = name == "minecraft:apple";
   const auto spear = name.ends_with("_spear");
   const auto windCharge = name == "minecraft:wind_charge";
-  const auto removeHidden = protocol <= 827 &&
+  const auto hiddenProperty =
       (apple || windCharge || name == "minecraft:breeze_rod" || name == "minecraft:bundle" ||
        name.ends_with("_bundle") || name == "minecraft:trial_key" || name == "minecraft:ominous_trial_key");
+  const auto removeHidden = protocol <= 827 && hiddenProperty;
+  const auto addHidden = source == 819 && protocol > 827 && hiddenProperty;
   const auto removeCooldownType = protocol <= 860 && windCharge;
-  if (!apple && !spear && !removeHidden && !removeCooldownType) {
+  if (!apple && !spear && !removeHidden && !addHidden && !removeCooldownType) {
     output.assign(body);
     return true;
   }
@@ -216,6 +218,17 @@ struct P944ComponentField {
     StartGameCursor value(field.value.payload);
     return ReadNetworkNbtString(value, field.value.payload) == expected && value.finished();
   };
+  if (addHidden) {
+    const auto properties = FindP944ComponentField(components->value, "item_properties");
+    if (!properties || properties->value.type != 10 ||
+        FindP944ComponentField(properties->value, "hidden_in_commands")) return false;
+    const auto next = FindP944ComponentField(properties->value, "liquid_clipped");
+    if (!next) return false;
+    std::string field;
+    named_tag(field, 1, "hidden_in_commands");
+    field.push_back(2);
+    patch(next->encoded.substr(0, 0), std::move(field));
+  }
   if (removeHidden) {
     const auto properties = FindP944ComponentField(components->value, "item_properties");
     if (!properties || properties->value.type != 10) return false;
@@ -236,6 +249,14 @@ struct P944ComponentField {
         patch(side->encoded, {});
       }
     }
+  }
+  if (source == 819 && windCharge && protocol > 860) {
+    const auto cooldown = FindP944ComponentField(components->value, "minecraft:cooldown");
+    if (!cooldown || cooldown->value.type != 10 || FindP944ComponentField(cooldown->value, "type")) return false;
+    std::string field;
+    named_tag(field, 8, "type");
+    field.append("\x03use");
+    patch(cooldown->value.payload.substr(cooldown->value.payload.size() - 1, 0), std::move(field));
   }
   if (removeCooldownType) {
     const auto cooldown = FindP944ComponentField(components->value, "minecraft:cooldown");
@@ -262,6 +283,14 @@ struct P944ComponentField {
         field.append("\x06" "always");
         patch(duration->encoded.substr(0, 0), std::move(field));
       }
+    }
+    if (source == 819 && apple && protocol > 844) {
+      const auto next = FindP944ComponentField(modifiers->value, "movement_modifier");
+      if (!next || FindP944ComponentField(modifiers->value, "emit_vibrations")) return false;
+      std::string field;
+      named_tag(field, 1, "emit_vibrations");
+      field.push_back(1);
+      patch(next->encoded.substr(0, 0), std::move(field));
     }
     if (apple && protocol <= 844) {
       if (const auto emit = FindP944ComponentField(modifiers->value, "emit_vibrations")) {

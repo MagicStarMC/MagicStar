@@ -25,9 +25,11 @@
 #include "MagicStar/Native/HookManager.h"
 #include "MagicStar/ProtocolRegistry.h"
 #include "MagicStar/Runtime/CallbackGate.h"
+#include "MagicStar/Runtime/DisconnectDiagnostics.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "mc/common/SubClientId.h"
 #include "mc/network/NetworkIdentifier.h"
+#include "mc/network/connection/DisconnectFailReason.h"
 
 #include <atomic>
 #include <cstdint>
@@ -60,6 +62,7 @@
 #    endif
 #    include "MagicStar/Runtime/RecipeDelivery.h"
 #    include "MagicStar/Native/LegacyLogin.h"
+#    include "MagicStar/Native/OfflineLogin.h"
 #    include "MagicStar/Runtime/StartGameDelivery.h"
 #    include "mc/network/NetworkPeer.h"
 #    include <thread>
@@ -314,11 +317,14 @@ public:
         BatchedNetworkPeer const* peer, std::string& frame,
         LatestConnectionSelection const& captured,
         packet_adapters::InventoryRequestObservation*) noexcept;
+    [[nodiscard]] bool completeOfflinePlayerChat(LatestConnectionSelection const&, std::string& frame) noexcept;
     bool processLatestLogin(NetworkIdentifier const& source,
                             std::optional<NativeBootstrapHeader> header,
                             LatestConnectionSelection& captured) noexcept;
-    void bindVerifiedLogin(LatestConnectionSelection const&, Packet const&);
+    void bindDecodedLogin(LatestConnectionSelection const&, Packet const&);
     std::optional<native::LegacyIdentity> takeVerifiedLogin(NetworkIdentifier const&, Packet const&);
+    std::optional<native::LegacyIdentity> takeOfflineLogin(NetworkIdentifier const&, Packet const&);
+    native::OfficialProfile resolveOfficialLogin(NetworkIdentifier const&, Packet const&, std::string const& xuid);
     bool IsLatestLoginProtocolReady(int protocol) const;
     bool IsLatestWorldProtocolReady(int protocol) const;
 #if defined(MAGICSTAR_SHARED_WORLD)
@@ -449,7 +455,7 @@ public:
 #endif
 
     [[nodiscard]] IngressSelection<BatchedNetworkPeer> BeginNativeClose(
-        NetworkIdentifier const&, CallbackGate::Lease const&) noexcept;
+        NetworkIdentifier const&, CallbackGate::Lease const&, Connection::DisconnectFailReason) noexcept;
     void onServerTick(ll::event::ServerLevelTickEvent& event);
 
 private:
@@ -488,10 +494,17 @@ private:
         std::uint64_t sequence;
         NetworkIdentifier::Type transport;
         int protocol;
+        std::optional<DisconnectDiagnostics::Time> boundAt = DisconnectDiagnostics::Clock::now();
         bool firstFrameObserved = false;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         LatestLoginState loginState = LatestLoginState::None;
         std::shared_ptr<native::VerifiedLogin> verifiedLogin;
+        std::shared_ptr<native::OfflineLogin> offlineLogin;
+        struct ChatIdentity {
+            std::string author, xuid;
+        };
+        std::optional<ChatIdentity> offlineChat;
+        Packet const* decodedLogin = nullptr;
 #if defined(MAGICSTAR_SHARED_WORLD)
         std::shared_ptr<translation::Session> sharedWorld;
 #endif
@@ -625,6 +638,7 @@ private:
     using IngressLedger = IngressConnections<BatchedNetworkPeer, IngressRecord>;
     std::mutex mIngressMutex;
     IngressLedger mIngressConnections;
+    DisconnectDiagnostics mDisconnectDiagnostics;
     std::uint64_t mRequestAdmissionEpoch = 0; // Protected by mIngressMutex.
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     void configureTranslationCache(int budgetMiB);
@@ -652,6 +666,7 @@ private:
     void sampleMixedPlayers(Level& level, std::uint64_t tick) noexcept;
 #endif
     void observeLatestAttack(ll::event::PlayerAttackEvent& event) noexcept;
+    std::atomic_bool mLegacySelfSigned{false};
     std::atomic_bool mLatestLoginReady{false};
     std::atomic_bool mP2193LoginReady{false};
     std::atomic_bool mP2259BootstrapReady{false};

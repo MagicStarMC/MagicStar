@@ -15,8 +15,9 @@ struct StackScope {
     std::vector<std::uint32_t>& requestIds;
 
     bool advertised(std::uint32_t id) const {
-        return (recipes && recipes->advertised(id)) ||
-               (window.offers && std::ranges::binary_search(*window.offers, id));
+        // The crafting directory cannot authorize a disabled merchant slot.
+        if (window.offers) return std::ranges::binary_search(*window.offers, id);
+        return recipes && recipes->advertised(id);
     }
 };
 
@@ -48,11 +49,12 @@ class StackRequest {
             !scope.window.offers) denied = true;
         out.byte(container);
         std::optional<std::uint32_t> dynamic;
-        if (route.client == 712) {
+        const auto layout = wire_layout::forProtocol(route.client).dynamicId;
+        if (layout == wire_layout::DynamicId::Fixed) {
             const auto value = cursor.little32();
             if (container == 63) dynamic = value;
             else if (value) cursor.invalidate();
-        } else if (route.client > 712 && cursor.boolean()) {
+        } else if (layout == wire_layout::DynamicId::Optional && cursor.boolean()) {
             dynamic = cursor.little32();
         }
         out.boolean(dynamic.has_value());
@@ -107,7 +109,7 @@ class StackRequest {
         }
         case 13: {
             const auto recipe = cursor.var32();
-            if (!scope.recipes || !scope.recipes->advertised(recipe)) denied = true;
+            if (scope.window.offers || !scope.recipes || !scope.recipes->advertised(recipe)) denied = true;
             out.varUInt32(recipe);
             const auto count = cursor.byte();
             if (!count || (route.client > 686 && route.client <= 1001 && count != cursor.byte())) return false;

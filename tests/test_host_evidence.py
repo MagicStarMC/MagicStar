@@ -13,13 +13,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host_lab"))
 from benchmark import BASELINE, CACHE, COMMON, compare_tables, verify_benchmark
 from decode_replay import diagnostics
 from evidence import (gameplay, leather_response_712, live_case, pack_exchange, paired_summary, player_list, server_clock,
-                      soak_case, world_observations)
+                      soak_case, world_observations, merchant_observations)
 from report import (COMPONENTS, COMPONENT_DIGEST, DIGEST, VERSIONS, actor_padding_change, check_nethernet, check_retail_path,
                     check_preflight, outcome, overview, reader_index, registry_publication, retail_observation,
                     route_summary, same_candidate, targets, tick_summary, trade_lines)
 from check_backend_candidate import PROJECT_PROFILE, compare_declarations
 from run_world import (Access, OFFLINE_MAGIC, checked_port, managed_announcement, network_settings,
-                       pong_receipt, reverse_join_port, verify_signaling, World)
+                       pong_receipt, require_probe_admission, reverse_join_port, verify_signaling, World)
 from tick_trial import CAPTURE_ROOTS, capture_path, memory_peaks, parse_capture, verify_retention
 from stock_compare import (WireReader, compare_frames, compare_table, first_difference, leather_slots,
                            legacy_delta_flags, legacy_deltas, merchant_event, table)
@@ -65,6 +65,40 @@ TRACE = [{"direction": direction, "id": packet}
 
 
 class Proof(unittest.TestCase):
+    def test_merchant_requires_ordered_payment_use_and_rejoin(self):
+        events = """merchant_offer minecraft:leather 6 minecraft:emerald 1 0
+response -7 1
+refused_without_payment
+request_payment minecraft:leather 6
+inventory 6 minecraft:leather 6 1
+response -9 0
+ack -9 12 6 0 0
+response -11 0
+ack -11 47 4 0 0
+ack -11 12 7 1 2
+trade_applied
+close_ack 2
+uses_verified 1
+close_ack 3
+reopen_confirmed true true"""
+        inventory = "inventory 6 air 0 0\ninventory 7 minecraft:emerald 1 4\nreturn_done"
+        self.assertEqual(merchant_observations(events, inventory)["cost"], 6)
+        for old, new in (("response -7 1", "response -7 0"), ("uses_verified 1", "uses_verified 2"),
+                         ("ack -9 12 6 0", "ack -9 12 6 1"), ("inventory 6", "inventory 5")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                merchant_observations(events.replace(old, new), inventory)
+        with self.assertRaises(ValueError):
+            merchant_observations(events, inventory.replace("emerald 1", "emerald 2"))
+
+    def test_offline_native_only_world_cannot_start_without_admission(self):
+        require_probe_admission({})
+        require_probe_admission({"compatibility": {"1.21": False}})
+        for config in ({"compatibility": {"1.21": False, "1.26": False}},
+                       {"configVersion": 3}, {"configVersion": True}, {"compatibility": None},
+                       {"compatibility": {"1.20": 0}}, {"compatibility": {"disabledProtocols": [712]}}):
+            with self.assertRaises(ValueError):
+                require_probe_admission(config)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
@@ -179,6 +213,15 @@ world_done
         proof = world_observations(events, server * 2, packets, 712)
         self.assertTrue(all(v for v in proof.values() if isinstance(v, bool)))
         self.assertEqual(proof["correction_bytes"], [27])
+        grouped = [dict(row, id="172") if row["id"] == "21" else row for row in packets]
+        observed = events.replace("block_change", "world_update 172 42\nblock_change").replace(
+            "break_change", "world_update 172 11\nbreak_change")
+        self.assertTrue(world_observations(observed, server * 2, grouped, 712)["break"])
+        for invalid in (events, observed.replace("172 42", "172 9"), observed.replace("172 11", "21 11"),
+                        observed + "world_update 999 0\n", observed.replace("break_change", "block_change")):
+            self.assertFalse(world_observations(invalid, server * 2, grouped, 712)["break"])
+        self.assertFalse(world_observations(events + "block_change 42\n", server * 2, packets, 712)["break"])
+        self.assertFalse(world_observations(observed, server, grouped, 712)["break"])
         self.assertFalse(world_observations(events, server, packets, 712)["break"])
         self.assertFalse(world_observations(events.replace("terrain 1", ""), server * 2, packets, 712)["dimensions"])
         self.assertFalse(world_observations(events + "9 unread bytes", server * 2, packets, 712)["clean_decode"])
@@ -727,6 +770,10 @@ level-name=mslab-pinned
         body = b"MCPE;MS;1001;1.26.32;0;2;1234;flat;Survival;1;50834;50834;"
         packet = lambda b: header + len(b).to_bytes(2, "big") + b
         self.assertEqual(managed_announcement(packet(body), 1001, 50834)["port"], 50834)
+        full = packet(body.replace(b";0;2;", b";0;32;"))
+        self.assertEqual(managed_announcement(full, 1001, 50834, 32)["port"], 50834)
+        with self.assertRaises(ValueError):
+            managed_announcement(full, 1001, 50834, 8)
         for bad in (b"", body.replace(b"MS", b""), body.replace(b"50834", b"50832"),
                     body.replace(b"1234", b"2345"), body.replace(b"1001", b"2225")):
             with self.assertRaises(ValueError):

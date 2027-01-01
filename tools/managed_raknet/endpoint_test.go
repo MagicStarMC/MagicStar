@@ -129,8 +129,8 @@ func pendingGUID(t *testing.T, e *endpoint, guid uint64) (*peer, *testConn) {
 
 func TestProtocolSet(t *testing.T) {
 	all := supportedProtocols[:]
-	lab := append([]uint16{622, 630, 649, 662, 671}, all...)
-	for _, protocol := range experimental120 {
+	lab := append([]uint16{589, 594, 618, 622, 630, 649, 662, 671}, all...)
+	for _, protocol := range legacy120 {
 		request := bytes.Clone(settings)
 		binary.BigEndian.PutUint32(request[4:], uint32(protocol))
 		if !validProtocols(2193, lab) || !acceptsSettings(request, lab) || acceptsSettings(request, all) ||
@@ -138,8 +138,8 @@ func TestProtocolSet(t *testing.T) {
 			t.Fatalf("%d must be explicitly selected and never advertised", protocol)
 		}
 	}
-	if validProtocols(2225, []uint16{2225, 618}) {
-		t.Fatal("unexpected 1.20.30 admission")
+	if validProtocols(2225, []uint16{2225, 617}) {
+		t.Fatal("unexpected adjacent protocol admission")
 	}
 	for protocol, version := range map[uint16]string{1001: "1.26.32", 2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60"} {
 		if advertisedVersion(protocol) != version || !validProtocols(protocol, []uint16{protocol, 712}) ||
@@ -163,7 +163,7 @@ func TestProtocolSet(t *testing.T) {
 
 func TestTwoPeers(t *testing.T) {
 	e := testEndpoint()
-	e.status = serverStatus{online: 2, capacity: 10}
+	e.status = serverStatus{online: 2, capacity: 2}
 	p, c := pending(t, e)
 	if e.admit(1, &testConn{guid: 42}) {
 		t.Fatal("duplicate GUID")
@@ -172,7 +172,7 @@ func TestTwoPeers(t *testing.T) {
 	if e.admit(1, &testConn{guid: 44}) || e.claim(1, 0) != p || e.claim(1, 0) != q || e.claim(1, 0) != nil {
 		t.Fatal("capacity or FIFO")
 	}
-	if e.status.online != 2 || e.status.capacity != 10 {
+	if e.status.online != 2 || e.status.capacity != 2 {
 		t.Fatal("transport admission changed the BDS roster")
 	}
 	if e.enqueue(p.id, settings) != 1 || e.enqueue(q.id, settings) != 1 {
@@ -200,6 +200,39 @@ func TestTwoPeers(t *testing.T) {
 	e.stop(1)
 	if e.completed(q.id) != -1 || e.completed(s.id) != -1 || d.closed.Load() != 1 || f.closed.Load() != 1 || e.admit(1, c) {
 		t.Fatal("stop did not revoke both peers")
+	}
+}
+
+func TestRosterCapacityAndNativeDrain(t *testing.T) {
+	for _, capacity := range []int{1, 3, 8, 16, 32, 100} {
+		e := testEndpoint()
+		e.status.capacity = capacity
+		ids := make([]uint64, capacity)
+		for i := range ids {
+			ids[i] = uint64(i + 100)
+			p, _ := pendingGUID(t, e, ids[i])
+			if e.claim(1) != p {
+				t.Fatalf("claim %d of %d", i, capacity)
+			}
+		}
+		if e.admit(1, &testConn{guid: 999}) {
+			t.Fatal("exceeded BDS capacity")
+		}
+		first := e.peers[0].id
+		e.drop(first)
+		next, _ := pendingGUID(t, e, ids[0])
+		if e.claim(1, ids...) != nil || e.claim(1, ids[1:]...) != next {
+			t.Fatal("GUID still draining or not reclaimed")
+		}
+		e.drop(first)
+		if e.completed(next.id) != 0 {
+			t.Fatal("late drop reached replacement")
+		}
+		e.status.capacity = 1
+		if e.admit(1, &testConn{guid: 999}) || len(e.peers) != capacity {
+			t.Fatal("shrinking must not evict existing connections")
+		}
+		e.stop(1)
 	}
 }
 

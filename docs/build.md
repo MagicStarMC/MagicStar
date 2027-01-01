@@ -4,13 +4,25 @@
 
 ## Windows x64 Release
 
-[目标清单](../config/backends/targets.json)和[版本对照](multi-backend.md#版本对照)固定七组独立的加载器、BDS、运行数据与安装目录。使用 Windows x64、xmake 3.0 以上、LLVM、Visual Studio C++ 工具、Windows SDK、Python 3.11 以上、Go、Zig 和 Git。所有 xmake 构建串行运行，单次不超过四个任务。每条命令出错时先停止，修复原因后再继续。
+[目标清单](../config/backends/targets.json)保留 [1.1.0 的七个后端](multi-backend.md#版本对照)。当前构建命令采用 [1.2 开发版](development-1.2.md)，另含目标 `12193`。复现正式版请使用其对应标签。使用 Windows x64、xmake 3.0 以上、LLVM、Visual Studio C++ 工具、Windows SDK、Python 3.11 以上、Go、Zig 和 Git。所有 xmake 构建串行运行，单次不超过四个任务。每条命令出错时先停止，修复原因后再继续。
 
 ### 生成发布包
 
 在无空格的 ASCII 路径中操作。为目标准备匹配的 SDK、LeviBuildScript 和 prelink。离线环境可给 `build_backend.py` 传入 `--offline --repo <本地仓库>` 并设置对应的 xmake 包目录和 PATH。历史 SDK 在全新机器上的可获取性未逐一验证。
 
-一次生成七个后端共用的协议表。已有带历史记录的 CloudburstMC/Data 时跳过克隆，直接传入仓库路径。输出必须是新目录。
+### 构建 1.21.93.1
+
+目标 `12193` 使用 LeviLamina 1.4.4、LeviBuildScript 0.4.1 和 `1.21.93-server.6`。这个后端使用原生登录和世界目录，省去运行数据、`LegacyLogin.dll` 和 `msrak.dll`。用实际的隔离服务端目录替换示例中的 `./lab/12193`。
+
+```powershell
+python -B tools/build_backend.py 12193 -j 2
+python -B tools/package_backend.py 12193 build/MagicStar-LL-1.4.4-windows-x64.zip --server ./lab/12193
+python -B tools/package_backend.py 12193 build/MagicStar-LL-1.4.4-windows-x64.zip --verify --server ./lab/12193
+```
+
+### 构建其余七个后端
+
+一次生成七个后端共用的协议表。已有带历史记录的 CloudburstMC/Data 时跳过克隆，直接传入仓库路径。输出必须是新目录。1.20 的物品和方块表已随源码提供，检查或重新生成见[验证工具](../tools/host_lab/README.md)。
 
 ```powershell
 git clone --mirror https://github.com/CloudburstMC/Data.git ./lab/CloudburstData.git
@@ -35,7 +47,7 @@ python -B tools/package_backend.py 2640 build/MagicStar-LL-26.40.6-windows-x64.z
 
 ### 根目录对照构建
 
-根目录工程保留用于 26.60 的历史对照。打包七个后端时使用上面的独立构建命令。下方对照构建没有启用独立工程的共享世界宏。
+根目录工程保留用于 26.60 的历史对照。打包任一开发版后端时使用上面的独立构建命令。下方对照构建没有启用独立工程的共享世界宏。
 
 需要 xmake 3.0 以上、LLVM（含 `clang-cl`、`llvm-readobj` 和 `llvm-dlltool`）、Visual Studio C++ 工具、Windows SDK、Python 3.11+、Go 和 Zig。使用无空格、纯 ASCII 的源码目录。首次配置取得 SDK 后，生成经过回环测试的传输库，再配置双入口。`tools/check_managed_raknet.py --output` 的目录必须尚不存在，避免复用旧 DLL。P120 还需要显式回环门控，不能把它当作正式版默认能力。每次使用新的输出目录和 ZIP 名称。任何一步失败均须停止。
 
@@ -53,7 +65,9 @@ if ($LASTEXITCODE) { throw "构建失败" }
 
 根目录对照构建的单入口清单版本为 `1.1.0-dev.single`。复现历史版本可从 [v0.3.2 对应源码](https://github.com/MagicStarMC/MagicStar/tree/v0.3.2) 开始。
 
-### 1.20 回环实验
+### 根目录历史工程的 1.20 回环实验
+
+下面的环境开关限于历史对照。1.2 独立构建使用 `compatibility.1.20` 控制八组客户端，详见[接入指南](development-1.2.md)。
 
 注册表可以识别 622、630、649、662 和 671。要启用它们，请使用上述双入口构建，按[双入口配置](../README.md#开启双入口)启用 `dualTransport.enabled`，并让隔离 BDS 进程使用默认回环地址。**启动环境中必须没有 `MAGICSTAR_RAKNET_IPV4`**，显式填写 `127.0.0.1` 也会跳过实验自检。
 
@@ -120,6 +134,6 @@ python -B -m unittest discover -s tools/protocol_codegen -p 'test_*.py'
 
 ## 代码布局
 
-多后端工程的 [Translation](../src/MagicStar/Translation) 管理协议布局、交易和会话状态，[Registries](../src/MagicStar/Registries) 管理标识符映射。[原生接入](../backends/host)供前四个目标共用，26.60 通过 [SharedWorld](../src/MagicStar/Native/SharedWorld.cpp) 接入相同核心。
+多后端工程的 [Translation](../src/MagicStar/Translation) 管理协议布局、交易和会话状态，[Registries](../src/MagicStar/Registries) 管理标识符映射。[原生接入](../backends/host)供 1.21.93.1 至 26.51 的七个目标共用，26.60 通过 [SharedWorld](../src/MagicStar/Native/SharedWorld.cpp) 接入相同核心。
 
 `Common/` 放通用读写组件，`Runtime/` 管理会话和运行状态，`Native/` 对接 BDS SDK。`PacketAdapters/` 下的 `Common/` 放跨协议包体工具，`P<协议号>/` 放各版本编解码和投影，生成表归入相应版本的 `Data/`。`P121/` 是共享 1.21 适配层，和 924/944 共用路由；预览适配单独放在 `Preview/`。C++ 文件名采用 PascalCase，入口保留惯例 `main.cpp`。

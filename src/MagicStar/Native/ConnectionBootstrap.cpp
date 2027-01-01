@@ -163,6 +163,15 @@ void native::handleLegacyLogin(
   try {
     // _validateBase repeats the platform check before verifying the signatures.
     BaseConnectionRequest const* request = captured.peer && packet ? packet->mConnectionRequest.get() : nullptr;
+    if (captured.protocol == 2259 && request) {
+      // Distinguish missing online credentials from a rejected full login without logging token contents.
+      try {
+        plugin.getSelf().getLogger().info(
+            "MagicStar latest_login stage=auth_request sequence={} protocol=2259 auth_type={} has_server_token={}",
+            captured.sequence, static_cast<int>(request->mAuthenticationType),
+            !request->mUnverifiedGameServerToken->mValue.empty());
+      } catch (...) {}
+    }
     LoginPlatformScope scope(captured.protocol, request);
     (handler.*origin)(source, std::move(packet));
   } catch (...) {

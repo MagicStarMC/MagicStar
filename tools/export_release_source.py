@@ -26,8 +26,31 @@ CREDENTIAL_MARKERS = re.compile(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-
                                rb'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')
 REQUIRED_CONTENTS = PUBLIC_FILES | {
     '.github/ISSUE_TEMPLATE/bug-report.yml', 'assets/readme/magicstar-milestone.svg', 'tools/stage_prerelease.py',
+    'assets/icons/magicstar-pixel-network.svg', 'assets/icons/magicstar-pixel-star.svg',
+    'assets/icons/magicstar-pixel-terrain.svg', 'backends/121132/README.md',
     'config/backend-image.json', 'config/backend-profile.lua', 'docs/build.md',
-    'config/backends/121132-image.json', 'config/backends/2610-image.json',
+    'config/backends/12193-image.json', 'config/backends/121132-image.json', 'config/backends/2610-image.json',
+    'docs/development-1.2.md', 'tools/host_lab/development_report.py', 'tools/host_lab/check_120_registry.py',
+    'tools/verify_candidate.py', 'docs/evidence/1.2.0-rc.1/matrix.json',
+    'docs/evidence/1.2.0-rc.2/checkpoints.json',
+    'docs/evidence/1.2.0-rc.2/gameplay.json',
+    'docs/evidence/1.3.0-dev.1/offline256.json', 'docs/evidence/1.3.0-dev.1/bootstrap-819.json',
+    'docs/evidence/1.3.0-dev.1/live-819.json',
+    'docs/evidence/1.3.0-dev.2/dual-819.json', 'docs/evidence/1.3.0-dev.2/attack-819.json',
+    'docs/evidence/1.3.0-dev.2/horse-819.json',
+    '.github/workflows/offline.yml', 'tools/check_workspace.py',
+    'tools/host_lab/prepare_120_replay.py', 'tools/host_lab/build_120_raknet.py', 'tools/host_lab/paired_120_report.py',
+    'docs/evidence/1.2.0-dev.1/matrix.json', 'docs/evidence/1.2.0-dev.1/client-818.json',
+    'docs/evidence/1.2.0-dev.1/movement.json', 'docs/evidence/1.2.0-dev.1/network.json',
+    'docs/evidence/1.2.0-dev.1/adjacent.json',
+    'docs/evidence/1.2.0-dev.2/matrix.json', 'docs/evidence/1.2.0-dev.2/client-818.json',
+    'docs/evidence/1.2.0-dev.2/trades.json', 'docs/evidence/1.2.0-dev.2/retail.json',
+    'docs/evidence/1.2.0-dev.2/network.json', 'docs/evidence/1.2.0-dev.2/adjacent.json',
+    'tools/protocol_codegen/bedrock_120.py', 'tools/protocol_codegen/generate_120_items.py',
+    'tools/protocol_codegen/generate_120_blocks.py', 'src/MagicStar/Registries/Blocks120.h',
+    'tools/protocol_codegen/generate_120_variants.py', 'src/MagicStar/Registries/BlockItems120Data.h',
+    'tools/host_lab/check_120_creative.py', 'tools/host_lab/check_120_trades.py',
+    'tools/legacy_login/nethernet_network_windows.go', 'tools/legacy_login/nethernet_network_windows_test.go',
     'docs/older-hosts.md', 'docs/evidence/older-hosts.csv', 'docs/releases/1.1.0.md',
     'docs/evidence/1.1.0/replay.csv', 'docs/evidence/1.1.0/dual.json',
     'docs/evidence/1.1.0/packages.json', 'docs/evidence/1.1.0/listeners.json', 'tools/verify_release.py',
@@ -66,6 +89,10 @@ def git(*args):
 
 def public_file(name):
     path = PurePosixPath(name)
+    # Signed-client runs produce private JSON sidecars alongside sanitized
+    # summaries. Only the explicitly reviewed files belong in a public copy.
+    if path.parts[:2] == ('docs', 'evidence') and len(path.parts) >= 3 and path.parts[2].startswith(('1.2.0-', '1.3.0-')):
+        return name in REQUIRED_CONTENTS
     return name in REQUIRED_CONTENTS or name in README_ART or name in REPORT_LEDGERS or (
         len(path.parts) > 1
         and path.parts[0] in PUBLIC_DIRECTORIES

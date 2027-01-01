@@ -259,14 +259,15 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   writer.varSigned32(snapshot.dimension);
   writer.varSigned32(snapshot.generator);
   writer.varSigned32(snapshot.world_game_mode);
-  writer.boolean(snapshot.hardcore);
+  if (protocol >= 671) writer.boolean(snapshot.hardcore);
   writer.varSigned32(snapshot.difficulty);
   writer.varSigned32(snapshot.spawn_x);
   const auto y = snapshot.spawn_y;
   writer.varUInt32(protocol <= 924 ? ((y >> 1) ^ (0U - (y & 1))) : y);
   writer.varSigned32(snapshot.spawn_z);
   writer.boolean(snapshot.achievements_disabled);
-  writer.varSigned32(snapshot.editor_world_type);
+  if (protocol < 618) writer.boolean(snapshot.editor_world_type != 0);
+  else writer.varSigned32(snapshot.editor_world_type);
   writer.boolean(snapshot.created_in_editor);
   writer.boolean(snapshot.exported_from_editor);
   if (protocol >= 2225) writer.byte(snapshot.editor_migration);
@@ -319,7 +320,7 @@ inline void WriteStartGameWorld(StartGameWriter& writer, const StartGameSnapshot
   if (protocol >= 1001) {
     writer.varSigned32(snapshot.server_editor_connection_policy);
     writer.boolean(snapshot.allow_anonymous_block_drops_in_editor_worlds);
-  } else if (protocol <= 898) {
+  } else if (protocol >= 685 && protocol <= 898) {
     writer.string(snapshot.server_id);
     writer.string(snapshot.world_id);
     writer.string(snapshot.scenario_id);

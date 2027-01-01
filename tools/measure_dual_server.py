@@ -134,7 +134,7 @@ def measure(lab):
 
     probe = None
     try:
-        wait_for("status=loopback_bound port=19132 advertised=2193 protocols=23 slots=2", 100)
+        wait_for(r"status=loopback_bound port=19132 advertised=2193 protocols=\d+ slots=(?:2|dynamic)", 100)
         command("list", "There are 0/2 players online")
         command("tickingarea add circle 0 64 0 3 msperf true", "Added ticking area")
         time.sleep(5)

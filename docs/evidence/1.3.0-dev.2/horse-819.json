@@ -1,0 +1,172 @@
+{
+  "horseafter": {
+    "archive": "8801c6038f22141615cb408939fea5e8f08267dc38b27895c7348e84f4416ee3",
+    "cases": {
+      "712": {
+        "case": "test0-p712-horse",
+        "client_platform": 7,
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T14:23:58.063462+00:00",
+        "equip": "5cdbe6421a4879adb775838642228551ba0360b55c0e0b44bb8fd9cdb9d22d7c",
+        "events": "daaba9ca2b5d2cbf748a2c4d97b01bea2e3f45c5db62abf79ccec045eb24898c",
+        "network_settings": true,
+        "outcome": "horse-window-and-close-ack",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20875,
+            20875
+          ]
+        },
+        "probe": "7c0736ede688562fcc34b9948ebf2b129280ff1fd0788c2330d2d899aa5118a8",
+        "sampled_packets": 148,
+        "server_bytes": [
+          7317,
+          8903
+        ],
+        "slots": "ec43ed4f59df576aa104691a4327b0d831f38125263ccbd444332b3bb8a4e9e9",
+        "spawn": true,
+        "start": "2026-12-31T14:23:53.674627+00:00",
+        "start_game": true,
+        "trace": "17a276cacb23da3fee1cb130f0fc9403c3fe004035e0a3f0c8447e5186b01560"
+      },
+      "819": {
+        "case": "test1-p819-horse",
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T14:24:02.958486+00:00",
+        "equip": "895359ee80b4d467f2beedb2494ff0757d4f7a48e41555f48c2d0891f22d453e",
+        "events": "27c3fc23662f40a3446fe54b04dbafd873465f68eda49fd86207d59458a0291b",
+        "network_settings": true,
+        "outcome": "horse-window-and-close-ack",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20879,
+            20879
+          ]
+        },
+        "probe": "bb786525d1816affba56383d6792833a114d9aa0d20d2ba08b07d70a2cedf0b8",
+        "sampled_packets": 161,
+        "server_bytes": [
+          8903,
+          9649
+        ],
+        "slots": "ec43ed4f59df576aa104691a4327b0d831f38125263ccbd444332b3bb8a4e9e9",
+        "spawn": true,
+        "start": "2026-12-31T14:23:58.671024+00:00",
+        "start_game": true,
+        "trace": "c47e2c6e12c2e9bdfd339329e33103661328050e623144449dabfbe098ea29ad"
+      }
+    },
+    "launch": "daf42179879e27752cbe5344133aecc0ab7549541f5f39fca2b1dc6464b035c0",
+    "plugin": "cb9cc178ccf105d2ef562b07fc026663b47114e1bfae9c4c5c1be523105136df",
+    "server": "42ab1a8f9b7bd5cd810b2d9627a4da0bb0ac0ec2e0b8f6b8421635450c194c29"
+  },
+  "horseprior": {
+    "archive": "0bfd82d33d810f952f8e76654143dad55fcc7d8f6dca1c31a201900088a67f1a",
+    "cases": {
+      "712": {
+        "case": "test1-p712-horse",
+        "client_platform": 7,
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T14:23:18.222727+00:00",
+        "events": "8a8bcc1a079e8370de1d2e53cfbe7d1537bf92639278f4b53e9eeb5158cbb003",
+        "network_settings": true,
+        "outcome": "rejected-update-equip",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20875,
+            20875
+          ]
+        },
+        "probe": "7c0736ede688562fcc34b9948ebf2b129280ff1fd0788c2330d2d899aa5118a8",
+        "sampled_packets": 145,
+        "server_bytes": [
+          8541,
+          9783
+        ],
+        "spawn": true,
+        "start": "2026-12-31T14:22:56.963971+00:00",
+        "start_game": true,
+        "trace": "e2416c688e264c06c5514df253fed42c1acef660f6f2b0c7b29ee58a770059e6"
+      },
+      "819": {
+        "case": "test0-p819-horse",
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T14:22:56.322904+00:00",
+        "equip": "5cdbe6421a4879adb775838642228551ba0360b55c0e0b44bb8fd9cdb9d22d7c",
+        "events": "4c75501cbab269ce38e990280c8a9283a759b67c3d65bab5d14b2ba15341bf07",
+        "network_settings": true,
+        "outcome": "horse-window-and-close-ack",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20879,
+            20879
+          ]
+        },
+        "probe": "bb786525d1816affba56383d6792833a114d9aa0d20d2ba08b07d70a2cedf0b8",
+        "sampled_packets": 141,
+        "server_bytes": [
+          7317,
+          8541
+        ],
+        "slots": "ec43ed4f59df576aa104691a4327b0d831f38125263ccbd444332b3bb8a4e9e9",
+        "spawn": true,
+        "start": "2026-12-31T14:22:51.800089+00:00",
+        "start_game": true,
+        "trace": "c5666d6eec6ee7e826a8713e71c346eb9afa49b11127d0043b10fa1a289cd930"
+      }
+    },
+    "launch": "38abe58ec4b54e65b834213e9cf3aa85c29b1f32672cba5b86aff3e0c4747d68",
+    "plugin": "e94ad915441789e3673ee092cda12eab85984fafe3c7fae53f6ba010711482d5",
+    "server": "adaa18ec97abc3a9aab3ed40ca50052ae47d75ae984326c0e87e6a45f2eb7bba"
+  },
+  "host": 819,
+  "mode": "synthetic-raknet"
+}

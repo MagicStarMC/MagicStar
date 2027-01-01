@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 #include "MagicStar/PacketAdapters/P924/P924Wire.h"
 #include "MagicStar/PacketAdapters/P975/P975BlockActor.h"
 #include "MagicStar/PacketAdapters/P975/P975Gameplay.h"
@@ -65,7 +66,8 @@ inline bool RewriteP924BlockPosForNative(std::string_view body, StartGameCursor&
 
 [[nodiscard]] inline bool ConvertP924PlayerActionToP2225(
     int protocol, std::string_view body, std::string& output, std::uint64_t runtime) {
-    if ((protocol != 924 && !P121ReadinessBit(protocol)) || body.size() > 64 || !runtime) return false;
+    if ((protocol != 924 && !P121ReadinessBit(protocol) && !P120ReadinessBit(protocol)) ||
+        body.size() > 64 || !runtime) return false;
     detail::StartGameCursor cursor(body);
     if (cursor.var64() != runtime) return false;
     const auto action = cursor.signed32();

@@ -39,6 +39,13 @@ void checkLayouts() {
     const auto saddle = equipSlot(0, "minecraft:saddle", detail::kP2225Saddle);
     const auto carpet = equipSlot(1, "minecraft:carpet", detail::kP2225Carpet);
     const auto horse = equipSlot(1, "minecraft:horsearmoriron", detail::kP2225HorseArmor);
+    const auto oldHorse = equipSlot(1, "minecraft:horsearmoriron", detail::kP819HorseArmor);
+    const auto oldWindow = updateEquip(1, {saddle, oldHorse});
+    using Layout = detail::P2225MountEquipLayout;
+    require(detail::ReadP2225MountEquipLayout(oldWindow, detail::kP819HorseArmor) == Layout::HorseArmor &&
+            detail::ReadP2225MountEquipLayout(oldWindow) == Layout::Invalid &&
+            detail::ReadP2225MountEquipLayout(updateEquip(1, {saddle, horse}), detail::kP819HorseArmor) == Layout::Invalid,
+            "the four horse armor descriptors are specific to the 819 host");
     const auto nautilus = equipSlot(1, "minecraft:nautilusarmor", detail::kP2225NautilusArmor);
     auto mount = P944MountWindow::Read(updateEquip(1, {saddle}));
     require(mount.id() == 1 && mount.matches(1, 0) && !mount.matches(1, 1) && !mount.matches(2, 0),

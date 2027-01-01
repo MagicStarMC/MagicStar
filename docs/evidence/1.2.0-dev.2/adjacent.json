@@ -1,0 +1,113 @@
+{
+  "candidate": "5ecd2bcd39228c3d372d68af8247d3dbb253aa5e32f8de29b147e21a52ef885b",
+  "host": 819,
+  "launch": "1d9722206067d80a4794cf23b314cc076dd6ebc87f92cb2fdb30ac738ca80de4",
+  "listeners": "f410a3ba1c78af2d616cbcd65ea163f67fceab5e65b06aa9ab1d00629f469f48",
+  "loaded": {
+    "MagicStar.dll": "5ef085d775335ddc481410454892cd05acd22a6f360ddf01478e69dc13b695a6",
+    "manifest.json": "9f2897081c7499e4c84012211a611cf6d485f2a113cb30572386762c78ae9933"
+  },
+  "mode": "synthetic-raknet",
+  "pairs": {
+    "818": {
+      "clients": [
+        {
+          "initial_emeralds": 4,
+          "play": "d7e17d7ff9257e3bb90d81132396158a07c6894b0fff75e99f34eca4c3ce90ff",
+          "port": 50820,
+          "probe": "884d5d82fb7a84aed4666964d17c8e99d2a7a40b26a5663d3a76911c68288605",
+          "protocol": 818,
+          "reconnect": "d55a41867ed06d003ee8a294372869d72476a3dc4850f1a57f685e50ad372180",
+          "transport": "raknet"
+        },
+        {
+          "initial_emeralds": 9,
+          "play": "bbe345beb7d2b541a5ed349b0e7c7524d7b52c56fb0d661fa17208e2baec56da",
+          "port": 50820,
+          "probe": "b77731bbae768d9a560f634d4754b7dcf7ed0bf0a4fccef26cc35347a49beba1",
+          "protocol": 819,
+          "reconnect": "753bf279c98d5ac77bbda47526087f8ebca26d4aa6ca6a76dd48400b6c450125",
+          "transport": "raknet"
+        }
+      ],
+      "concurrent_requests": true,
+      "reverse_reconnect": true
+    }
+  },
+  "rejection": {
+    "before_settings": true,
+    "play_status": 1,
+    "probe": "f769ac315a00fd3ed3c28ca5c8d73213f7f4da775bc6ccfadefaf564812745c0",
+    "protocol": 671,
+    "trace": "050377dc3a148fffde6efcc1fcaecdca6573938d5f7c1c79a08d0b578a7fcc2a"
+  },
+  "retail": false,
+  "server_log": "8e30a1fa1117fce77272a5c879e8b6d07509234474538b1c5aa8ce044efda181",
+  "soak": {
+    "checks": {
+      "818": [
+        "changed_held",
+        "complete_player_list",
+        "completed",
+        "drops",
+        "equipment",
+        "heartbeat",
+        "movement",
+        "own_drop_ack",
+        "spawn"
+      ],
+      "819": [
+        "changed_held",
+        "complete_player_list",
+        "completed",
+        "drops",
+        "equipment",
+        "heartbeat",
+        "movement",
+        "own_drop_ack",
+        "spawn"
+      ]
+    },
+    "clock": "5fe0b22a636021f60e67d5a35e7f810962cde58f99a45a526a2d40cb89473e28",
+    "overlap_seconds": 308.763,
+    "players": [
+      2
+    ],
+    "protocols": [
+      818,
+      819
+    ],
+    "server_seconds": 310.211,
+    "traces": {
+      "818": "9972092a3bba493e9c5ca89e5f5d4363b22c24ef80ff91f50638828ef260ea58",
+      "819": "9ea8692b87be7c9e00c2434841b3ce2ce0012c40ff670d798f3ecf59c8e65929"
+    }
+  },
+  "substituted": null,
+  "wire": {
+    "pair818-p818-pair": {
+      "decoded": 192,
+      "events": "92696fa9ae95f2f9cbb2b617f186ac8589cee2ed9127d5e970ebb1980ee5c292",
+      "packets": 255,
+      "trace": "d7e17d7ff9257e3bb90d81132396158a07c6894b0fff75e99f34eca4c3ce90ff"
+    },
+    "pair818-p818-return": {
+      "decoded": 76,
+      "events": "5f5459d2cd8abe816ce4d224d27e1ca6fd921e52c6a499c14420011905d02b35",
+      "packets": 110,
+      "trace": "d55a41867ed06d003ee8a294372869d72476a3dc4850f1a57f685e50ad372180"
+    },
+    "pair818-p819-pair": {
+      "decoded": 193,
+      "events": "7015defba62c01c2e6a33f03703111703410769ad74d1d71cc917b0a40f8bf29",
+      "packets": 256,
+      "trace": "bbe345beb7d2b541a5ed349b0e7c7524d7b52c56fb0d661fa17208e2baec56da"
+    },
+    "pair818-p819-return": {
+      "decoded": 75,
+      "events": "8a3fc5b6cc29485690a1915f980e52d0cee69ac341f09ad373d019d60f9597f3",
+      "packets": 110,
+      "trace": "753bf279c98d5ac77bbda47526087f8ebca26d4aa6ca6a76dd48400b6c450125"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 #include "MagicStar/Registries/ItemTable.h"
+#include "MagicStar/Registries/Items120.h"
 #include "MagicStar/PacketAdapters/P121/P121Bootstrap.h"
 #include "MagicStar/PacketAdapters/P2168/Data/P2168ItemRegistryData.h"
 #include "MagicStar/PacketAdapters/P2193/P2193ItemRegistry.h"
@@ -26,6 +27,7 @@ constexpr std::array<detail::P121NamedItem, 10> doorAliases{{
 // network ID. BDS enumeration order changes across boots, even on one image.
 constexpr std::string_view registryDigest(int host) {
     switch (host) {
+    case 819: return "a4b0385d2cbafcad04e1e8511c1e747c2477025167d057d85742f52b5fcabc17";
     case 898: return "709d5562eef3633abbe9ae7ca7f5b8c2ace00d57483deb3be6672c18798b1bea";
     case 944: return "705d5bf20ca081440ed5d7d39b0a8d1effc4d0eb924a92970997deee992ba659";
     case 975: return "1b1841567418cd87756fdd77a5a3dc558638263fa9902d1c51c137606d3a015a";
@@ -73,6 +75,8 @@ std::optional<std::int16_t> identity(const Fact& item, int protocol, const detai
 PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest digest) {
     using Record = detail::P2225ItemRegistryEntryView;
     std::vector<Record> records;
+    // Offline registry projection is independent of network admission. The
+    // 819 host has its own signed-ID ordering and a pair of legacy aliases.
     if (!route.known() || !digest || detail::ReadP2225ItemRegistry(body, records) != ItemRegistryStatus::Converted)
         return {};
     std::ranges::sort(records, {}, &Record::item_id);
@@ -84,8 +88,10 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
     converted.clear();
 
     const auto* delta = detail::FindP121RegistryDelta(route.client);
-    const auto embedded = P121EmbedsItemRegistry(route.client);
-    if (embedded && !delta) return {};
+    const auto* sourceDelta = detail::FindP121RegistryDelta(route.host);
+    const auto* legacy = Items120::get(route.client);
+    const auto embedded = route.embeddedItems();
+    if (embedded && !delta && !legacy) return {};
     std::shared_ptr<ItemTable> table(new ItemTable(route));
     table->entries.reserve(records.size());
     table->hostIds.reserve(records.size());
@@ -93,6 +99,8 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
     std::string components;
     for (const auto& record : records) {
         table->hostIds.push_back(record.item_id);
+        if (route.host == 819 && (record.name == "minecraft:chain" || record.name == "minecraft:item.chain"))
+            continue; // No bijection to the modern iron_chain item and its block.
         const auto* fact = byName(detail::kP975ItemRegistryFacts, record.name);
         // Through 26.20 BDS registers ten item.*_door block aliases. They have no
         // authenticated gameplay identity on the other hosts.
@@ -100,16 +108,28 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
         if (!fact) return {};
         // The 944 projection preserves server-assigned IDs for clients, but
         // the native 944 and 898 servers use the old table's target column.
-        if (route.host <= 944) {
+        if (route.host == 819) {
+            if (!sourceDelta || identity(*fact, route.host, sourceDelta) != record.item_id) return {};
+        } else if (route.host <= 944) {
             const auto* native = byName(detail::kP944Items, record.name);
             if (!native || native->target_id != record.item_id) return {};
         } else if (identity(*fact, route.host, nullptr) != record.item_id) return {};
-        auto id = route.native() ? std::optional{record.item_id} : identity(*fact, route.client, delta);
+        auto id = legacy ? legacy->find(Items120::clientName(route.client, record.name)) :
+                  route.native() ? std::optional{record.item_id} : identity(*fact, route.client, delta);
+        if (legacy) {
+            if (record.name == "minecraft:skull") continue; // obsolete placeholder, not a species
+            const auto* variant = BlockItem120::fromHost(route.client, record.item_id);
+            if (variant && variant->name != record.name) return {};
+            // Modern registries still declare old placeholders such as "planks".
+            // Do not bind them to the playable stack shared by six real items.
+            if (id && !variant && !BlockItem120::fromClient(route.client, *id).empty()) continue;
+        }
         if (!id) continue;
         const auto bits = static_cast<std::uint16_t>(*id);
         if (!bits || seen.test(bits)) return {};
         seen.set(bits);
         table->entries.push_back({fact->name, record.item_id, *id});
+        if (legacy) continue;
 
         const auto offset = record.name.data() + record.name.size() - record.raw_entry.data();
         converted.append(record.raw_entry.substr(0, offset));
@@ -126,7 +146,7 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
         }
     }
     std::size_t announced = table->size();
-    if (route.client <= 975) {
+    if (!legacy && route.client <= 975) {
         // Publish the client's own definitions without adding reversible
         // entries. For example, legacy chain and modern iron_chain do not
         // have interchangeable item and block IDs.
@@ -157,6 +177,7 @@ PreparedItems ItemTable::prepare(Route route, std::string_view body, Digest dige
     std::ranges::sort(table->byClient, {}, [&](auto i) { return table->entries[i].client; });
     table->nameOrder = table->byClient;
     std::ranges::sort(table->nameOrder, {}, [&](auto i) { return table->entries[i].name; });
+    if (legacy) return {std::move(table), legacy->embedded};
     std::string registry;
     registry.reserve(converted.size() + 5);
     wire::appendVarUInt32(registry, static_cast<std::uint32_t>(announced));
@@ -182,6 +203,11 @@ std::optional<std::int16_t> ItemTable::SourceId(std::int32_t id) const {
 }
 std::optional<std::string_view> ItemTable::FindName(std::int32_t id) const {
     if (auto entry = fromHost(id)) return entry->name;
+    if (route.client <= 671 && KnowsHostId(id))
+        for (const auto& skull : skulls120)
+            if (skull.id == id) return skull.name;
+    if (const auto* item = BlockItem120::fromHost(route.client, id); item && KnowsHostId(id))
+        return item->name;
     return {};
 }
 std::optional<std::string_view> ItemTable::FindTargetName(std::int32_t id) const {
@@ -194,6 +220,7 @@ std::optional<std::int16_t> ItemTable::TargetIdForName(std::string_view name) co
     return {};
 }
 std::optional<std::int16_t> ItemTable::announcedId(std::string_view name) const {
+    if (const auto* legacy = Items120::get(route.client)) return legacy->find(name);
     if (const auto id = TargetIdForName(name)) return id;
     if (route.client > 975) return {};
     if (const auto* delta = detail::FindP121RegistryDelta(route.client)) {

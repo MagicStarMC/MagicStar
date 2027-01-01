@@ -15,10 +15,11 @@ void require(bool ok, const char* message) {
 int main() {
     {
         std::string settings("\xfe\x06\xc1\x01\0\0\0\0", 8);
-        for (int protocol : {618, 622, 623, 630, 649, 662, 671, 685, 2193, 2225}) {
+        for (int protocol : {589, 590, 594, 618, 622, 623, 630, 649, 662, 671, 685, 2193, 2225}) {
             settings[6] = static_cast<char>(protocol >> 8);
             settings[7] = static_cast<char>(protocol);
-            require(usesFixedBatchCodec(settings) == (protocol == 622 || protocol == 630), "batch codec boundary");
+            require(usesFixedBatchCodec(settings) == (protocol == 589 || protocol == 594 || protocol == 618 ||
+                    protocol == 622 || protocol == 630), "batch codec boundary");
             require(!usesFixedBatchCodec(settings + '\0'), "trailing settings bytes");
             for (size_t n = 0; n < settings.size(); ++n)
                 require(!usesFixedBatchCodec(settings.substr(0, n)), "truncated settings");
@@ -87,7 +88,17 @@ int main() {
         return {};
     };
     const auto defaults = parse(good);
+    require(port("online-mode=true\nallow-list=false\ntransport=nethernet\nserver-port=30688\n") == 30688,
+            "online BDS may explicitly disable its allow list");
+    require(!port("online-mode=false\nallow-list=false\ntransport=nethernet\nserver-port=30688\n") &&
+            !port("online-mode=true\nallow-list=off\ntransport=nethernet\nserver-port=30688\n"),
+            "public admission still requires authentication and an unambiguous allow-list setting");
     require(defaults && defaults->address == "127.0.0.1" && defaults->joinPort(0) == 19134, "automatic endpoint");
+    require(!defaults->explicitLoopback && !parse(good + "server-ip=\n")->explicitLoopback &&
+            !parse(good + "server-ip=0.0.0.0\n")->explicitLoopback &&
+            !parse(good + "server-ip=192.168.1.1\n")->explicitLoopback &&
+            parse(good + "server-ip=127.0.0.1\n")->explicitLoopback,
+            "skip public STUN only for an explicit IPv4 loopback listener");
     require(defaults->name == "Dedicated Server" && parse(good + "server-name=MS Local\n")->name == "MS Local",
             "non-empty RakNet pong even when the native server handler has no name");
     require(defaults->joinPort(50940) == 50940 && !defaults->joinPort(19132) &&

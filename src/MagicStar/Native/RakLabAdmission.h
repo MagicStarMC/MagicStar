@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MagicStar/Runtime/P120Protocol.h"
+
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -12,12 +14,12 @@
 
 namespace magicstar::lab {
 
-// Go admits exactly one primary RequestNetworkSettings before a slot is
-// claimed. Only these two requests negotiate a fixed codec for every batch.
+// Go admits exactly one primary RequestNetworkSettings before a slot is claimed.
 [[nodiscard]] constexpr bool usesFixedBatchCodec(std::string_view settings) noexcept {
     using namespace std::string_view_literals;
-    return settings == "\xfe\x06\xc1\x01\x00\x00\x02\x6e"sv ||  // 622
-           settings == "\xfe\x06\xc1\x01\x00\x00\x02\x76"sv;    // 630
+    if (settings.size() != 8 || !settings.starts_with("\xfe\x06\xc1\x01\0\0"sv)) return false;
+    const auto protocol = (static_cast<unsigned char>(settings[6]) << 8) | static_cast<unsigned char>(settings[7]);
+    return UsesFixedCompression(protocol);
 }
 
 // BDS may retain the closed connection until a later runEvents pass. Never
@@ -42,6 +44,7 @@ struct NetherNetBinding {
     std::uint16_t portV6{19133};
     std::string address{"127.0.0.1"};
     std::string name{"Dedicated Server"};
+    bool explicitLoopback{};
 
     // The legacy BDS owns its TCP signaling socket, so the compatibility
     // HTTP listener and the managed UDP listener share a second number.
@@ -78,12 +81,13 @@ inline std::optional<NetherNetBinding> netherNetBinding(std::istream& properties
             continue;
         }
         if (key == "online-mode") bit = line == "online-mode=true" ? 1 : 0;
-        else if (key == "allow-list") bit = line == "allow-list=true" ? 2 : 0;
+        else if (key == "allow-list") bit = (line == "allow-list=true" || line == "allow-list=false") ? 2 : 0;
         else if (key == "transport") bit = line == "transport=nethernet" ? 4 : 0;
         else if (key == "server-ip") {
             constexpr std::string_view prefix = "server-ip=";
             if (!line.starts_with(prefix)) return {};
             if (line.size() != prefix.size()) binding.address = line.substr(prefix.size());
+            binding.explicitLoopback = line == "server-ip=127.0.0.1";
             bit = 16;
         } else if (key == "server-port" || key == "server-portv6") {
             const std::string_view prefix = key == "server-port" ? "server-port=" : "server-portv6=";

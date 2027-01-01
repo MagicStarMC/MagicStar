@@ -222,7 +222,8 @@ func TestNNFirstJoinGrace(t *testing.T) {
 }
 
 func TestNNBind(t *testing.T) {
-	if l, err := nnBind(80, 0); err == nil {
+	local := net.IPv4(127, 0, 0, 1)
+	if l, err := nnBind(local, 80, 0); err == nil {
 		l.Close()
 		t.Fatal("reserved port accepted")
 	}
@@ -236,11 +237,11 @@ func TestNNBind(t *testing.T) {
 		if p > 65533 {
 			continue
 		}
-		if l, err := nnBind(p, p); err == nil {
+		if l, err := nnBind(local, p, p); err == nil {
 			l.Close()
 			t.Fatal("explicit conflict silently relocated")
 		}
-		l, err := nnBind(p, 0)
+		l, err := nnBind(local, p, 0)
 		if err != nil {
 			continue
 		}

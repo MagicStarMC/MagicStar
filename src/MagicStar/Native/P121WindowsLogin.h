@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MagicStar/Runtime/CompatibilityPolicy.h"
 #include "MagicStar/Runtime/IngressConnections.h"
 #include "MagicStar/Runtime/P120Protocol.h"
 
@@ -34,7 +35,8 @@ public:
 
     void prepare(std::string_view frame, std::size_t offset, IngressSelection<Peer> const& route) {
         clear();
-        if (!SupportsLegacyLoginUwp(route.protocol)) return;
+        // Frame ownership is independent of whether the platform enum needs translation.
+        if (!CompatibilityPolicy::supports(route.protocol)) return;
         route_ = {route.protocol, route.sequence, {}, route.connection_identity};
         peer_ = route.peer;
         size_ = frame.size();

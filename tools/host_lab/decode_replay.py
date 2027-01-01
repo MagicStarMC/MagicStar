@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from build_probe import CLIENTS
+from build_probe import CLIENTS, CLIENTS_120
 from evidence import checked, digest, read_json, replay_case
 from limited_probe import limit_process
 
@@ -34,6 +34,12 @@ def verify_bodies(probe: Path, folder: Path) -> dict:
         names = [row["output"] for row in csv.DictReader(stream) if row["direction"] == "down" and row["output"]]
     if not names or sorted(names) != sorted(f.name for f in folder.glob("*.bin")):
         raise ValueError(f"unexpected bodies in {folder}")
+    errors = decode_files(probe, folder, names)
+    return {"status": "failed" if errors else "passed", "errors": errors, "probe": checksum,
+            "bodies": len(names), "ledger": digest(folder / "packets.csv")}
+
+
+def decode_files(probe: Path, folder: Path, names: list[str]) -> list[str]:
     try:
         completed = subprocess.run([str(probe), "decode", *names], cwd=folder,
                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=25,
@@ -44,14 +50,13 @@ def verify_bodies(probe: Path, folder: Path) -> dict:
             errors.append(f"decoder-exit-{completed.returncode}" if completed.returncode else "decoder-stderr")
     except subprocess.TimeoutExpired:
         errors = ["decoder-timeout"]
-    return {"status": "failed" if errors else "passed", "errors": errors, "probe": checksum,
-            "bodies": len(names), "ledger": digest(folder / "packets.csv")}
+    return errors
 
 
-def verify_batch(root: Path, probes: Path, hosts: list[int]) -> list[dict]:
+def verify_batch(root: Path, probes: Path, hosts: list[int], clients=CLIENTS) -> list[dict]:
     rows = []
     for host in hosts:
-        for client in CLIENTS:
+        for client in clients:
             directory = root / str(host) / str(client)
             replay = replay_case(root, host, client)
             decoded = verify_bodies(probes / f"{client}.exe", directory)
@@ -60,7 +65,7 @@ def verify_batch(root: Path, probes: Path, hosts: list[int]) -> list[dict]:
             rows.append({"host": host, "client": client, "replay": replay, "reader": decoded})
             if replay["errors"] or decoded["errors"]:
                 print(host, client, replay["errors"], decoded["errors"][:8], flush=True)
-        print("checked", host, len(CLIENTS), flush=True)
+        print("checked", host, len(clients), flush=True)
     return rows
 
 
@@ -70,11 +75,13 @@ def main():
     parser.add_argument("probes", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--hosts", type=int, nargs="+", default=[975, 1001, 2168, 2193, 2225])
+    parser.add_argument("--1.20", dest="early", action="store_true", help="verify the eight 1.20 client groups")
     args = parser.parse_args()
     if args.output.exists() or len(set(args.hosts)) != len(args.hosts):
         parser.error("use a new evidence file and unique host protocols")
     job = limit_process()  # Kept alive for the lifetime of the parent and all probe children.
-    rows = verify_batch(args.root.resolve(strict=True), args.probes.resolve(strict=True), args.hosts)
+    rows = verify_batch(args.root.resolve(strict=True), args.probes.resolve(strict=True), args.hosts,
+                        CLIENTS_120 if args.early else CLIENTS)
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(rows, stream, indent=2, sort_keys=True)
         stream.write("\n")

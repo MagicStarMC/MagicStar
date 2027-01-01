@@ -19,6 +19,7 @@ import (
 
 const (
 	maxFrame         = 4 << 20
+	maxManagedPeers  = 128 // IngressConnections::Capacity
 	maxPendingBytes  = 16 << 20
 	maxPendingFrames = 256
 	settingsTimeout  = 5 * time.Second
@@ -65,12 +66,12 @@ func (e *endpoint) start(port, protocol uint16) uint64 {
 	return e.startProtocols("127.0.0.1", port, protocol, []uint16{2225, protocol})
 }
 
-var experimental120 = [...]uint16{622, 630, 649, 662, 671}
+var legacy120 = [...]uint16{589, 594, 618, 622, 630, 649, 662, 671}
 
-const maxListenerProtocols = len(supportedProtocols) + len(experimental120)
+const maxListenerProtocols = len(supportedProtocols) + len(legacy120)
 
-func isExperimental120(protocol uint16) bool {
-	return slices.Contains(experimental120[:], protocol)
+func isLegacy120(protocol uint16) bool {
+	return slices.Contains(legacy120[:], protocol)
 }
 
 func advertisedVersion(protocol uint16) string {
@@ -93,7 +94,7 @@ func validProtocols(advertised uint16, protocols []uint16) bool {
 		return false
 	}
 	for i, protocol := range protocols {
-		if (!isExperimental120(protocol) && !slices.Contains(supportedProtocols[:], protocol)) || slices.Contains(protocols[:i], protocol) {
+		if (!isLegacy120(protocol) && !slices.Contains(supportedProtocols[:], protocol)) || slices.Contains(protocols[:i], protocol) {
 			return false
 		}
 	}
@@ -113,8 +114,7 @@ func validClientIPv4(ip net.IP) bool {
 }
 
 func (e *endpoint) startProtocols(host string, port, protocol uint16, protocols []uint16) uint64 {
-	if !validBindAddress(host) || !validProtocols(protocol, protocols) ||
-		(host != "127.0.0.1" && slices.ContainsFunc(protocols, isExperimental120)) {
+	if !validBindAddress(host) || !validProtocols(protocol, protocols) {
 		return 0
 	}
 	e.Lock()
@@ -149,7 +149,7 @@ func listField(value string) string {
 	}, value)
 }
 
-// The roster is level-wide. The two managed peer slots only limit admission.
+// The roster is level-wide. BDS enforces the combined limit across transports.
 func (e *endpoint) setServerStatus(owner uint64, next serverStatus) {
 	e.Lock()
 	defer e.Unlock()
@@ -212,7 +212,12 @@ func (e *endpoint) admit(owner uint64, conn rakConnection) bool {
 			return false
 		}
 	}
-	if len(e.peers) >= 2 {
+	limit := e.status.capacity
+	if limit == 0 {
+		// Bound admission before the first BDS status snapshot.
+		limit = 2
+	}
+	if len(e.peers) >= min(limit, maxManagedPeers) {
 		return false
 	}
 	e.serial++
@@ -311,7 +316,7 @@ func (p *peer) queueBatch(frame []byte) bool {
 	return false
 }
 
-func (e *endpoint) claim(owner, reservedGUID uint64) *peer {
+func (e *endpoint) claim(owner uint64, reserved ...uint64) *peer {
 	e.Lock()
 	defer e.Unlock()
 	if owner != e.owner {
@@ -320,7 +325,7 @@ func (e *endpoint) claim(owner, reservedGUID uint64) *peer {
 	for _, p := range e.peers {
 		// Native teardown can outlive the UDP connection. A reconnect must
 		// keep its settings and admission deadline until that route is gone.
-		if !p.claimed && p.conn.ClientGUID() != reservedGUID && len(p.queued) != 0 && p.conn.Context().Err() == nil {
+		if !p.claimed && len(p.queued) != 0 && p.conn.Context().Err() == nil && !slices.Contains(reserved, p.conn.ClientGUID()) {
 			// An expiry callback may already be waiting for this lock.
 			if !p.deadline.Stop() {
 				continue

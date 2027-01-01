@@ -17,12 +17,13 @@ import subprocess as sp
 import sys
 import time
 
-from build_probe import CLIENTS, Transport
+from build_probe import CLIENTS, CLIENTS_120, PROBE_CLIENTS, PROFESSIONS, RAKNET_CLIENTS, Transport
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from extract_host_definitions import COMPONENTS, verified_components
-from package_backend import check_installation, verified_definitions, targets, Target
-from tick_trial import tick_trial
+from package_backend import ADJACENT_ONLY_DLLS, check_installation, verified_definitions, targets, Target
+from build_backend import build_targets
+from tick_trial import memory_sample, tick_trial
 
 LIMITER = Path(__file__).with_name("limited_probe.py")
 # Some repeated synthetic identities received disconnect 44 even after
@@ -109,6 +110,9 @@ def checked_port(server: Path, access: Access = Access.PROBES, transport: Transp
     settings = properties(server)
     port = int(settings["server-port"])
     required = network_settings(access, transport, port)
+    if (access == Access.PROBES and transport == Transport.DUAL
+            and settings.get("level-name", "").startswith("mslab-roster-")):
+        required["max-players"] = "32" if settings["level-name"].startswith("mslab-roster-32-") else "8"
     if transport == Transport.RAKNET:
         restricted = access == Access.ONLINE and settings.get("allow-list") == "true"
         required.update({"allow-list": "true" if restricted else "false",
@@ -118,7 +122,7 @@ def checked_port(server: Path, access: Access = Access.PROBES, transport: Transp
             or any(settings.get(key) != value for key, value in required.items())):
         raise ValueError("only an explicitly isolated loopback test world is supported")
     allowed = json.loads((server / "allowlist.json").read_bytes())
-    identities = {f"MSV040A{v}" for v in CLIENTS}
+    identities = {f"MSV040A{v}" for v in PROBE_CLIENTS}
     if access == Access.ONLINE and settings["allow-list"] == "true":
         if (len(allowed) not in ((1, 2) if transport == Transport.DUAL else (1,))
                 or len({entry["name"] for entry in allowed}) != len(allowed)
@@ -167,7 +171,7 @@ def pong_receipt(packet: bytes, protocol: int, port: int) -> dict:
             "sha256": hashlib.sha256(packet).hexdigest()}
 
 
-def managed_announcement(packet: bytes, protocol: int, port: int) -> dict:
+def managed_announcement(packet: bytes, protocol: int, port: int, capacity: int = 2) -> dict:
     # This listener is IPv4-only. It publishes the same port in both fields.
     # go-raknet uses signed server IDs, including negative decimal text.
     if (not 35 < len(packet) <= 1024 or packet[0] != 28 or packet[17:33] != OFFLINE_MAGIC
@@ -176,7 +180,7 @@ def managed_announcement(packet: bytes, protocol: int, port: int) -> dict:
     fields = packet[35:].decode("utf-8").split(";")
     guid = int.from_bytes(packet[9:17], "big")
     if (len(fields) != 13 or fields[0] != "MCPE" or not fields[1] or fields[2] != str(protocol)
-            or not fields[3] or fields[4:6] != ["0", "2"] or not fields[7]
+            or not fields[3] or fields[4:6] != ["0", str(capacity)] or not fields[7]
             or fields[6] not in (str(guid), str(int.from_bytes(packet[9:17], "big", signed=True)))
             or fields[10:] != [str(port), str(port), ""]):
         raise ValueError("managed RakNet status does not describe this world")
@@ -193,6 +197,21 @@ def read_announcement(port: int) -> bytes:
     if packet[1:9] != stamp:
         raise ValueError("unexpected RakNet ping response")
     return packet
+
+
+def require_probe_admission(config: dict) -> None:
+    # Native-only mode skips the admission hook. BDS can bind wildcard UDP
+    # even when its server-ip property specifies the loopback interface.
+    if not isinstance(config, dict):
+        raise ValueError("invalid offline configuration")
+    groups = config.get("compatibility", {})
+    version = config.get("configVersion", 1)
+    if (not isinstance(groups, dict) or type(version) is not int or version not in (1, 2)
+            or groups.keys() - {"1.20", "1.21", "1.26", "disabledProtocols"}
+            or groups.get("disabledProtocols", []) != []
+            or any(type(groups.get(key, True)) is not bool for key in ("1.20", "1.21", "1.26"))
+            or not any(groups.get(key, True) is True for key in ("1.21", "1.26"))):
+        raise ValueError("offline probes require a lab profile without exclusions and with loopback admission")
 
 
 def ready_marker(protocol: int, transport: Transport) -> str:
@@ -242,9 +261,14 @@ class World:
 
         self.blocks = table("start-game.definitions")
         self.items = table(COMPONENTS)
-        verified_definitions(self.blocks)
-        verified_components(self.items)
-        if any(not (self.mod / name).is_file() for name in ("MagicStar.dll", "LegacyLogin.dll")):
+        self.runtime_files = [self.mod / "MagicStar.dll", self.mod / "manifest.json"]
+        if target.protocol != 819 or digest(self.mod / "MagicStar.dll") not in ADJACENT_ONLY_DLLS:
+            verified_definitions(self.blocks)
+            verified_components(self.items)
+            self.runtime_files.extend((self.blocks, self.items))
+        if target.protocol != 819 or target.managed_nethernet:
+            self.runtime_files.append(self.mod / "LegacyLogin.dll")
+        if any(not path.is_file() for path in self.runtime_files):
             raise ValueError("install a complete test candidate before starting")
 
     def command(self, text: str):
@@ -261,8 +285,7 @@ class World:
     def serve(self):
         program = self.root / "bedrock_server_mod.exe"
         files = [program, self.root / "bedrock_runtime_data", self.root / "server.properties", self.root / "allowlist.json",
-                 self.blocks, self.items, self.mod / "manifest.json",
-                 self.mod / "MagicStar.dll", self.mod / "LegacyLogin.dll",
+                 *self.runtime_files,
                  self.root / self.target.install / "LeviLamina/LeviLamina.dll"]
         for name in ("msrak.dll", "config/config.json"):
             if (self.mod / name).exists():
@@ -272,6 +295,9 @@ class World:
             files.append(loader_config)
         bound = {str(path.relative_to(self.root).as_posix()): digest(path) for path in files}
         settings = properties(self.root)
+        config_file = self.mod / "config/config.json"
+        if self.access == Access.PROBES and self.primary == Transport.RAKNET and config_file.exists():
+            require_probe_admission(json.loads(config_file.read_bytes()))
         if (checked_port(self.root, self.access, self.primary) != self.port
                 or digest(self.root / "server.properties") != bound["server.properties"]
                 or digest(self.root / "allowlist.json") != bound["allowlist.json"]):
@@ -333,6 +359,12 @@ class World:
                 deadline = time.monotonic() + 100
                 while self.running() and time.monotonic() < deadline:
                     status = self.server_log()
+                    # Older preloaders can start vanilla BDS after a failed load.
+                    # Its wildcard RakNet socket has no loopback admission hook.
+                    if (re.search(r"\[PreLoader\].*Can't load .*LeviLamina\.dll", status, re.I)
+                            or "MagicStar disabled:" in status
+                            or (self.access == Access.PROBES and " mode=native" in status)):
+                        raise RuntimeError("required loader or plugin unavailable, stopping the test world")
                     if "is not allowed" in status and "allowlist without online" in status:
                         raise RuntimeError("unsupported allow-list in the offline test world")
                     if "Server started" in status and ready in status:
@@ -344,10 +376,10 @@ class World:
                 else:
                     raise RuntimeError("BDS did not reach Server started")
                 self.check_listeners()
-                self.command("gamerule domobspawning false")
                 self.command("gamerule dodaylightcycle false")
                 self.command("time set day")
                 if self.access == Access.PROBES:
+                    self.command("gamerule domobspawning false")
                     self.command("scoreboard objectives add msproof dummy")
                 print("ready", self.target.name, self.process.pid, self.port, flush=True)
                 yield self
@@ -376,7 +408,7 @@ class World:
                 raise RuntimeError("expected a loopback-only managed UDP listener on the join port")
             advertised = 2193 if self.target.protocol == 2225 else self.target.protocol
             packet = read_announcement(port)
-            status = managed_announcement(packet, advertised, port)
+            status = managed_announcement(packet, advertised, port, int(properties(self.root)["max-players"]))
             with (self.output / "announcement.bin").open("xb") as stream:
                 stream.write(packet)
             write_json(self.output / "listeners.json", {"tcp": endpoints, "udp": udp, "status": status})
@@ -411,12 +443,13 @@ class World:
                 out.write(packet)
             pong_receipt(packet, self.target.protocol, self.port)
 
-    def client(self, folder: Path, protocol: int, mode: str, seconds: int = 0):
+    def client(self, folder: Path, protocol: int, mode: str, seconds: int = 0, *, replica: int = 0):
         if self.access != Access.PROBES:
             raise ValueError("synthetic probes are disabled for normal online authentication")
         if self.transport == Transport.NETHERNET and protocol != 2259:
             raise ValueError("this NetherNet lab uses the 2259 probe only")
-        if protocol not in CLIENTS or mode not in {"move", "play", "return", "soak", "world", "pair"}:
+        if protocol not in PROBE_CLIENTS or mode not in {
+                "move", "play", "return", "soak", "world", "pair", "merchant", "watch", "take", "attack", "horse"}:
             raise ValueError("unknown protocol or scenario")
         probes = self.nethernet_probes if self.transport == Transport.DUAL and protocol == 2259 else self.probes
         executable = probes / f"{protocol}.exe"
@@ -434,7 +467,8 @@ class World:
         with (folder / "events.log").open("xb") as stream:
             return sp.Popen([sys.executable, "-B", str(LIMITER), str(executable), str(folder / "wire"),
                              f"127.0.0.1:{port}", mode], stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT,
-                            env=dict(os.environ, MS_SOAK_SECONDS=str(seconds)), creationflags=sp.CREATE_NO_WINDOW)
+                            env=dict(os.environ, MS_SOAK_SECONDS=str(seconds),
+                                     MS_ROSTER_REPLICA=str(replica) if replica else ""), creationflags=sp.CREATE_NO_WINDOW)
 
     def finish(self, process, folder: Path):
         process.wait(timeout=60)
@@ -464,11 +498,15 @@ class World:
         self.command("scoreboard players set SlotProbe msproof 42")
         self.command(f"hud {name} hide paperdoll")
         time.sleep(.45)
-        self.command(f"replaceitem entity {name} slot.hotbar 0 dirt 4")
+        # A development probe places the exact stack it crafted before
+        # reconnecting. Standalone world checks still receive their own dirt.
+        wood = "wood_ready" in (folder / "events.log").read_text(errors="replace").splitlines()
+        if not wood:
+            self.command(f"replaceitem entity {name} slot.hotbar 0 dirt 4")
         time.sleep(.45)
         self.command("setblock 2 -60 0 stone")
         if await_event("placed_observed", 2.5):
-            self.command("testforblock 2 -59 0 dirt")
+            self.command("testforblock 2 -59 0 " + ("acacia_planks" if wood else "dirt"))
             if await_event("broken_observed", 2.5):
                 self.command("testforblock 2 -59 0 air")
         if process.poll() is not None or not self.running():
@@ -489,23 +527,42 @@ class World:
                                   (2, "gold_ingot", 2), (3, "air", 1)]:
             self.command(f"replaceitem entity {name} slot.hotbar {slot} {item} {count}")
 
-    def run_case(self, label: str, protocol: int, mode: str):
+    def run_case(self, label: str, protocol: int, mode: str, *, profession: str = "farmer"):
+        if profession not in PROFESSIONS or (profession != "farmer" and mode != "move"):
+            raise ValueError("a profession requires a villager window probe")
         folder = self.output / f"{label}-p{protocol}-{mode}"
         process = self.client(folder, protocol, mode)
         deadline = time.monotonic() + 32
         while self.running() and process.poll() is None and time.monotonic() < deadline:
             if b"spawn " in (folder / "events.log").read_bytes():
-                if mode == "world":
+                if mode == "horse":
+                    name = f"MSV040A{protocol}"
+                    self.command(f"tp {name} 0.5 -60 0.5 0 20")
+                    time.sleep(.9)
+                    self.command(f"execute at {name} run summon horse ~ ~ ~2 0 0 minecraft:on_tame")
+                    time.sleep(.45)
+                    self.command(f"execute at {name} run ride {name} start_riding @e[type=horse,c=1,r=5] teleport_rider")
+                elif mode == "attack":
+                    name = f"MSV040A{protocol}"
+                    self.command(f"tp {name} 0.5 -60 0.5 0 20")
+                    time.sleep(.9)
+                    self.command(f"execute at {name} run summon pig ~ ~ ~2")
+                elif mode == "world":
                     self.world_interactions(process, folder, f"MSV040A{protocol}")
                 elif mode in {"move", "play"}:
                     name = f"MSV040A{protocol}"
                     self.command("tp @e[type=villager_v2] 90 -60 90")
                     self.supply(name, 4)
+                    if protocol in CLIENTS_120 and mode == "play":
+                        self.command(f"replaceitem entity {name} slot.hotbar 0 air 1")
+                        self.command(f"replaceitem entity {name} slot.hotbar 4 acacia_log 2")
                     time.sleep(.55)
                     self.command("setblock 2 -60 0 air")
                     self.command("setblock 2 -60 0 wooden_door")
                     time.sleep(.4)
-                    self.command(f"execute at {name} run summon villager ~ ~ ~1 0 0 minecraft:become_farmer")
+                    # The vanilla behavior pack spells the shepherd event "sheperd".
+                    event = "sheperd" if profession == "shepherd" else profession
+                    self.command(f"execute at {name} run summon villager ~ ~ ~1 0 0 minecraft:become_{event}")
                 break
             time.sleep(.10)
         self.finish(process, folder)
@@ -521,8 +578,71 @@ class World:
             time.sleep(.1)
         time.sleep(.55)
 
+    def shared_chest(self, label: str):
+        if self.target.protocol != 898 or self.access != Access.PROBES:
+            raise ValueError("shared chest requires an isolated 898 world")
+        clients = []
+        try:
+            for protocol, mode in ((898, "watch"), (622, "take")):
+                folder = self.output / f"{label}-p{protocol}-{mode}"
+                process = self.client(folder, protocol, mode)
+                clients.append((process, folder))
+                deadline = time.monotonic() + 15
+                while "spawn " not in (folder / "events.log").read_text(errors="replace"):
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("chest probe failed to spawn")
+                    time.sleep(.1)
+                self.command(f"tp MSV040A{protocol} 0.5 -60 0.5")
+            time.sleep(1.4)
+            self.command("setblock 2 -60 0 chest")
+            time.sleep(1.3)
+            self.command("replaceitem block 2 -60 0 slot.container 4 emerald 6")
+            time.sleep(1)
+            self.command("testfor @a[hasitem={item=emerald,quantity=6}]")
+        finally:
+            for process, folder in clients:
+                self.finish(process, folder)
+        time.sleep(IDENTITY_REUSE_DELAY)
+        for protocol in (622, 898):
+            self.run_case(label, protocol, "return")
+
+    def merchant(self, profession: str, protocol: int):
+        if profession not in (*PROFESSIONS, "wandering_trader") or self.access != Access.PROBES:
+            raise ValueError("unknown isolated merchant scenario")
+        folder = self.output / f"{profession}-p{protocol}-merchant"
+        name = f"MSV040A{protocol}"
+        process = self.client(folder, protocol, "merchant")
+        summoned = False
+        try:
+            until = time.monotonic() + 35
+            while self.running() and process.poll() is None and time.monotonic() < until:
+                events = (folder / "events.log").read_text(errors="replace")
+                if not summoned and "spawn " in events:
+                    self.command("tp @e[type=villager_v2] 90 -60 90")
+                    self.command("tp @e[type=wandering_trader] 90 -60 90")
+                    self.command(f"clear {name}")
+                    time.sleep(1)
+                    event = "sheperd" if profession == "shepherd" else profession
+                    entity = ("wandering_trader ~ ~ ~1" if profession == "wandering_trader"
+                              else f"villager ~ ~ ~1 0 0 minecraft:become_{event}")
+                    self.command(f"execute at {name} run summon {entity}")
+                    summoned = True
+                # Never splice arbitrary probe text into a console command.
+                price = re.search(r"^request_payment minecraft:([a-z0-9_]{1,64}) ([1-9]\d?)$", events, re.M)
+                if summoned and price and "refused_without_payment" in events:
+                    count = int(price[2])
+                    if count > 64:
+                        raise ValueError("payment exceeds one stack")
+                    self.command(f"replaceitem entity {name} slot.hotbar 6 {price[1]} {count}")
+                    break
+                time.sleep(.1)
+        finally:
+            self.finish(process, folder)
+        time.sleep(IDENTITY_REUSE_DELAY)
+        self.run_case(profession, protocol, "return")
+
     def paired_trades(self, label: str, pair: list[int]):
-        if len(pair) != 2 or len(set(pair)) != 2 or not set(pair).issubset(CLIENTS):
+        if len(pair) != 2 or len(set(pair)) != 2 or not set(pair).issubset(PROBE_CLIENTS):
             raise ValueError("paired trades need two distinct client protocols")
         self.command("tp @e[type=villager_v2] 90 -60 90")
         cases = []
@@ -550,6 +670,86 @@ class World:
             if not self.running():
                 return
             self.run_case(label, v, "return")
+
+    def roster(self, label: str):
+        capacity = int(properties(self.root)["max-players"])
+        if (self.access != Access.PROBES or self.transport != Transport.DUAL or self.reverse
+                or capacity not in (8, 32)):
+            raise ValueError("requires an isolated RakNet roster lab")
+        cases = []
+        try:
+            for i in range(capacity):
+                replica, index = divmod(i, len(CLIENTS_120))
+                version = CLIENTS_120[index]
+                folder = self.output / f"{label}-{replica}-p{version}-soak"
+                seconds = 75 if capacity == 32 else 40
+                cases.append((self.client(folder, version, "soak", seconds, replica=replica), folder))
+                time.sleep(.45)
+                if i+1 not in (3, 8, 16, 32):
+                    continue
+                until = time.monotonic() + 20
+                while time.monotonic() < until:
+                    if not self.running() or any(p.poll() is not None for p, _ in cases):
+                        raise RuntimeError("lost a player before capacity was reached")
+                    if all(b"spawn " in (d / "events.log").read_bytes() for _, d in cases):
+                        break
+                    time.sleep(.2)
+                else:
+                    raise RuntimeError("incomplete roster")
+                offset = self.log.stat().st_size
+                self.command("list")
+                time.sleep(1)
+                if f" {i+1}/{capacity} players online".encode() not in self.log.read_bytes()[offset:]:
+                    raise RuntimeError("BDS did not confirm the roster")
+                print("confirmed roster", i+1, capacity, flush=True)
+            overflow = self.output / f"{label}-full"
+            denied = self.client(overflow, 671, "soak", 5, replica=5)
+            self.finish(denied, overflow)
+            if b"spawn " in (overflow / "events.log").read_bytes():
+                raise RuntimeError("overflow admitted")
+        finally:
+            for process, folder in cases:
+                process.wait(timeout=100)
+                self.finish(process, folder)
+        if any(p.returncode or b"soak_done" not in (d / "events.log").read_bytes() for p, d in cases):
+            raise RuntimeError("incomplete roster session")
+        replacement = self.output / f"{label}-refill"
+        self.finish(self.client(replacement, 671, "soak", 5, replica=5), replacement)
+        if b"soak_done" not in (replacement / "events.log").read_bytes():
+            raise RuntimeError("failed to refill after release")
+
+    def roster_cycles(self, label: str):
+        if self.access != Access.PROBES or not self.target.managed_raknet or self.transport != Transport.DUAL:
+            raise ValueError("requires an isolated managed RakNet fixture")
+        capacity = int(properties(self.root)["max-players"])
+        samples = []
+        for cycle in range(4):
+            begin = self.log.stat().st_size
+            if cycle:
+                self.roster(f"{label}-{cycle}")
+                time.sleep(IDENTITY_REUSE_DELAY)
+            self.command("list")
+            time.sleep(.75)
+            with self.log.open("rb") as stream:
+                stream.seek(begin)
+                events = stream.read()
+            expected = capacity + 1 if cycle else 0
+            counts = {key: events.count(f"status={key} ".encode())
+                      for key in ("peer_attached", "first_native_read", "peer_draining", "peer_retired")}
+            if (set(counts.values()) != {expected} or b"status=cleanup_pending" in events or
+                    f"There are 0/{capacity} players online".encode() not in events):
+                raise RuntimeError(f"incomplete roster retirement: {counts}")
+            working, private = memory_sample(self.process)
+            threads = int(sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                          f"(Get-Process -Id {self.process.pid}).Threads.Count"],
+                                         creationflags=sp.CREATE_NO_WINDOW))
+            udp = self.endpoints("Get-NetUDPEndpoint")
+            port = self.join_port or self.port
+            if sum(e["LocalPort"] == port and e["LocalAddress"] == "127.0.0.1" for e in udp) != 1:
+                raise RuntimeError("expected exactly one managed listener after retirement")
+            samples.append(dict(cycle=cycle, offset=begin, counts=counts, working=working, private=private,
+                                threads=threads, udp_sockets=len(udp)))
+        write_json(self.output / f"{label}-cycles.json", samples)
 
     def soak(self, label: str, pair: list[int], seconds: int):
         if len(set(pair)) != 2 or len(pair) != 2 or not 5 <= seconds <= 2400:
@@ -648,6 +848,28 @@ class World:
         self.command(f"summon villager 0.5 -60 8.5 180 0 minecraft:become_{profession}")
         print("showcase", label, profession, flush=True)
 
+    def development(self, label: str):
+        if self.access != Access.PROBES or self.transport != Transport.RAKNET:
+            raise ValueError("development runs require isolated RakNet probes")
+        # 1.21.93 may not send the first Nether column within the probe's
+        # deadline, even to the native 819 client. Keep the terrain checks.
+        adjacent = self.target.protocol == 819
+        versions = CLIENTS_120
+        if adjacent:
+            versions = RAKNET_CLIENTS if self.blocks in self.runtime_files else (818, 819)
+        area = "msdev" + str(self.process.pid)
+        if adjacent:
+            self.command(f"execute in nether run tickingarea add circle 0 72 0 2 {area} true")
+        try:
+            for mode in ("play", "return", "world"):
+                for version in versions:
+                    if not self.running():
+                        raise RuntimeError("BDS exited during the development run")
+                    self.run_case(label, version, mode)
+        finally:
+            if adjacent and self.running():
+                self.command(f"execute in nether run tickingarea remove {area}")
+
     def interact(self):
         for line in sys.stdin:
             if not self.running() or line.strip() == "stop":
@@ -660,6 +882,8 @@ class World:
                     self.showcase(label, args[0])
                 elif self.access == Access.ONLINE:
                     raise ValueError("online lab accepts only showcase and stop")
+                elif action == "development" and not args:
+                    self.development(label)
                 elif action == "ticks" and len(args) == 1:
                     for round_id in range(1, 6):
                         # AB then BA starts B again.
@@ -678,9 +902,31 @@ class World:
                     self.soak(label, list(map(int, args[:2])), int(args[2]))
                 elif action == "pair":
                     self.paired_trades(label, list(map(int, args)))
+                elif action == "roster-cycles" and not args:
+                    self.roster_cycles(label)
+                elif action == "merchant" and len(args) == 1:
+                    self.merchant(label.replace("-", "_"), int(args[0]))
+                elif action == "chest" and not args:
+                    self.shared_chest(label)
+                elif action in {"attack", "horse"} and len(args) == 1:
+                    self.run_case(label, int(args[0]), action)
+                elif action == "villager" and args == ["898"] and label == "all":
+                    if self.target.protocol != 898:
+                        raise ValueError("capture native trades on the 898 host")
+                    for index, profession in enumerate(PROFESSIONS):
+                        if index:
+                            time.sleep(IDENTITY_REUSE_DELAY)
+                        if not self.running():
+                            break
+                        self.run_case(profession, 898, "move", profession=profession)
+                elif action == "villager" and args == ["1.20"] and label in PROFESSIONS:
+                    for version in CLIENTS_120:
+                        if not self.running():
+                            break
+                        self.run_case(label, version, "move", profession=label)
                 elif action in {"play", "move", "return", "matrix", "world"}:
                     versions = CLIENTS if args == ["all"] else list(map(int, args))
-                    if not versions or not set(versions).issubset(CLIENTS) or len(versions) != len(set(versions)):
+                    if not versions or not set(versions).issubset(PROBE_CLIENTS) or len(versions) != len(set(versions)):
                         raise ValueError("expected distinct supported protocols")
                     # Let BDS retire each previous identity. Keeping the full
                     # batch between rounds also tests persistence across joins.
@@ -692,14 +938,14 @@ class World:
                                 break
                             self.run_case(label, version, mode)
                 else:
-                    raise ValueError("expected play, move, return, matrix, world, pair, survivor, soak, ticks, showcase or stop")
+                    raise ValueError("expected development, play, move, villager, return, matrix, world, pair, survivor, soak, ticks, showcase or stop")
                 print("batch_finished", label, flush=True)
             except (IndexError, ValueError, OSError) as error:
                 print("case_error", error, flush=True)
 
 
 def main():
-    profiles = targets()
+    profiles = build_targets()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=profiles)
     parser.add_argument("server", type=Path)

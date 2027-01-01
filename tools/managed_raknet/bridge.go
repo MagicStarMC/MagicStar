@@ -79,6 +79,20 @@ func MSClaimExcept(owner, reservedGUID C.uint64_t, guid *C.uint64_t) C.uint64_t 
 	return C.uint64_t(p.id)
 }
 
+//export MSClaimAvailable
+func MSClaimAvailable(owner C.uint64_t, reserved *C.uint64_t, count C.int, guid *C.uint64_t) C.uint64_t {
+	if guid == nil || count < 0 || count > maxManagedPeers || (count > 0 && reserved == nil) {
+		return 0
+	}
+	// Borrow the scheduler's snapshot for this call only.
+	p := loopback.claim(uint64(owner), unsafe.Slice((*uint64)(unsafe.Pointer(reserved)), int(count))...)
+	if p == nil {
+		return 0
+	}
+	*guid = C.uint64_t(p.conn.ClientGUID())
+	return C.uint64_t(p.id)
+}
+
 //export MSDrop
 func MSDrop(id C.uint64_t) { loopback.drop(uint64(id)) }
 

@@ -35,7 +35,7 @@ class MixedLabZipTests(unittest.TestCase):
         self.header = self.plugin / "msrak.h"
         self.header.write_bytes(header)
         self.dll = self.plugin / "MagicStar.dll"
-        self.dll.write_bytes(pe_image(b"MSClaimExcept\0MSSetServerStatus\0MagicStar dual_transport status=requested protocol=2225\0"
+        self.dll.write_bytes(pe_image(b"MSClaimAvailable\0MSSetServerStatus\0MagicStar dual_transport status=requested protocol=2225\0"
                                       b"MagicStar mixed_players tick=\0" + stamp))
         self.metadata = dict(name="MagicStar", entry="MagicStar.dll", type="native",
                              platform="server", version=release.checkout_version())

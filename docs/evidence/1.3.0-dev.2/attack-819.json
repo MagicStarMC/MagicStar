@@ -1,0 +1,131 @@
+{
+  "attackafter": {
+    "archive": "0bfd82d33d810f952f8e76654143dad55fcc7d8f6dca1c31a201900088a67f1a",
+    "cases": {
+      "712": {
+        "case": "test0-p712-attack",
+        "client_platform": 7,
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T13:41:29.941425+00:00",
+        "events": "b990e9e542cfacafe9577b05ce505fc0ccae46170005663a187c28424d80788a",
+        "network_settings": true,
+        "outcome": "hurt-and-inventory-ack",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20875,
+            20875
+          ]
+        },
+        "probe": "843e3fe4d043f8ddce763e585bb42761b8ac22eb3551c038f9aa878d5284caf0",
+        "sampled_packets": 149,
+        "server_bytes": [
+          7319,
+          8781
+        ],
+        "spawn": true,
+        "start": "2026-12-31T13:41:25.800331+00:00",
+        "start_game": true,
+        "trace": "45da5147df270ff8aeed7bf035876314880b6bebdf5c750a5483f7e7ee5b5d3e"
+      }
+    },
+    "launch": "76dfb5dca66f94cdd3de6e916af921edcb7b1349b65246a53875c8aca7d2655b",
+    "plugin": "e94ad915441789e3673ee092cda12eab85984fafe3c7fae53f6ba010711482d5",
+    "server": "230c4634574201cf665476969d14c047f59c18b4c8d722ec94c6405315a8920a"
+  },
+  "attackprior": {
+    "archive": "55cc0c679ecc47af06e4fb41c88fc2ae990b637714fc77a927f4598e6ebe7544",
+    "cases": {
+      "712": {
+        "case": "test0-p712-attack",
+        "client_platform": 7,
+        "code": 0,
+        "disconnect_packet": true,
+        "disconnect_reason": 90,
+        "end": "2026-12-31T13:41:01.597859+00:00",
+        "events": "6386d6285dd7a5ce9c77ac7bf142d5c5c879f230b356f22c636966b22575e248",
+        "network_settings": true,
+        "outcome": "badPacket",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20875,
+            20875
+          ]
+        },
+        "probe": "843e3fe4d043f8ddce763e585bb42761b8ac22eb3551c038f9aa878d5284caf0",
+        "sampled_packets": 122,
+        "server_bytes": [
+          7319,
+          8781
+        ],
+        "spawn": true,
+        "start": "2026-12-31T13:40:57.705464+00:00",
+        "start_game": true,
+        "trace": "96b9ab482451bbc9363e794a66d782478574d5e8c816da5f9f8c8288bf87e0c1"
+      },
+      "819": {
+        "case": "test1-p819-attack",
+        "code": 0,
+        "disconnect_packet": false,
+        "end": "2026-12-31T13:41:05.047116+00:00",
+        "events": "69d5495891243ae6df8eafc903679c720368fce6c5a73c245e95e678c29a61ad",
+        "network_settings": true,
+        "outcome": "hurt-and-inventory-ack",
+        "pack_exchange": true,
+        "player_list": {
+          "complete": true,
+          "decode_failures": [],
+          "entries": [
+            1,
+            1
+          ],
+          "remaining": [
+            0,
+            0
+          ],
+          "sizes": [
+            20879,
+            20879
+          ]
+        },
+        "probe": "be39eb6eac7e9c5ff662c3e7ed92e2364abf11485599eac096c416ff1268d6c7",
+        "sampled_packets": 143,
+        "server_bytes": [
+          8781,
+          9411
+        ],
+        "spawn": true,
+        "start": "2026-12-31T13:41:02.166580+00:00",
+        "start_game": true,
+        "trace": "6e659990fe8d5c2d0b0d5d4b87b13b118f570da68d048e5a007d1ec1c808ac0f"
+      }
+    },
+    "launch": "6bf5ffdf3097535f7fd04daa86a200a5aad55b55ea599996ea8368e39ab5009b",
+    "plugin": "c2083539e746b738c41b99bea1460c931ec6cfe985cbc78f6391f1814ff2e9e5",
+    "server": "090e176339c48e67c3c0ba98513208d0bf7dff1af0f3850f2575f9d1769d7149"
+  },
+  "host": 819,
+  "mode": "synthetic-raknet"
+}

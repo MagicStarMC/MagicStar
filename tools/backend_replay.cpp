@@ -1,12 +1,15 @@
 // Offline projection of sanitized, locally captured vanilla packet bodies.
 // The transport and the authentication exchange are deliberately not replayed.
 #include "MagicStar/Translation/Session.h"
+#include "MagicStar/Registries/Items120.h"
 #include "MagicStar/Native/VanillaDefinitions.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 
@@ -135,8 +138,55 @@ public:
 } // namespace
 
 int main(int argc, char** argv) try {
-    if (argc != 6) {
-        std::cerr << "backend_replay HOST_PROTOCOL SERVER_SAMPLES CLIENT_INPUTS DEFINITIONS OUTPUT\n";
+    if (argc == 6 && std::string_view(argv[1]) == "--bootstrap") {
+        const int host = std::stoi(argv[2]);
+        const auto body = load(fs::path(argv[3]) / name(162));
+        const auto world = load(fs::path(argv[3]) / name(11));
+        const auto definitions = magicstar::native::loadDefinitions(argv[4], argv[4]);
+        if (!definitions || definitions->items.empty()) throw std::runtime_error("missing definitions");
+        const fs::path directory(argv[5]);
+        if (!fs::create_directory(directory)) throw std::runtime_error("expected a new bootstrap directory");
+        unsigned failures = 0;
+        const auto project = [&](int protocol) {
+            const Route route{host, protocol};
+            const auto items = ItemTable::prepare(route, body, Sha256Lowercase);
+            if (!items.binding || items.body.empty()) {
+                std::cerr << protocol << " unsupported registry\n";
+                ++failures;
+                return;
+            }
+            AnnouncedPlayer player;
+            const auto game = startGame(route, world, items.body, definitions, player);
+            const auto frame = Frame::primary(game.bytes);
+            if (game.action != Action::Replace || !frame || frame->id != 11 || !player.runtime) {
+                std::cerr << protocol << " rejected StartGame " << describe(game.action) << '\n';
+                ++failures;
+                return;
+            }
+            const auto target = directory / std::to_string(protocol);
+            fs::create_directory(target);
+            const auto write = [&](unsigned id, std::string_view bytes) {
+                std::ofstream file(target / name(id), std::ios::binary);
+                file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                file.close();
+                if (!file || bytes.empty()) throw std::runtime_error("could not write bootstrap packet");
+            };
+            write(11, frame->body);
+            if (const auto* legacy = Items120::get(protocol)) write(162, legacy->components);
+            else if (route.embeddedItems()) write(162, legacyComponents(*definitions, *items.binding));
+            else write(162, items.body);
+            std::cout << protocol << ',' << (route.embeddedItems() ? "embedded" : "registry")
+                      << ',' << items.binding->size() << ',' << Sha256Lowercase(items.body).value() << '\n';
+        };
+        for (int client : magicstar::kP120Protocols) project(client);
+        for (int client : magicstar::packet_adapters::kP121SupportedProtocols) project(client);
+        for (int client : clients26) project(client);
+        return failures ? 1 : 0;
+    }
+    const bool clients120 = argc == 7 && std::string_view(argv[6]) == "--1.20";
+    if (argc != 6 && !clients120) {
+        std::cerr << "backend_replay HOST_PROTOCOL SERVER_SAMPLES CLIENT_INPUTS DEFINITIONS OUTPUT [--1.20]\n";
+        std::cerr << "backend_replay --bootstrap HOST_PROTOCOL SERVER_SAMPLES DEFINITIONS_DIR OUTPUT\n";
         return 2;
     }
     const int host = std::stoi(argv[1]);
@@ -186,11 +236,24 @@ int main(int argc, char** argv) try {
         send(148);
         replay.incoming(47, input);
         send(47);
+        // Extra windows have different recipe IDs. Keep the recorded purchase
+        // above paired with its original merchant, then replay offers alone.
+        const auto offers = source / "offers";
+        if (fs::is_directory(offers)) {
+            const auto count = std::distance(fs::directory_iterator(offers), fs::directory_iterator{});
+            if (count < 1 || count > 98) throw std::runtime_error("expected 1 to 98 extra trade samples");
+            for (unsigned i = 2; i <= static_cast<unsigned>(count) + 1; ++i)
+                replay.outgoing(80, i, load(offers / name(80, i)));
+        }
         if (!replay.complete()) ++failures;
         std::cout << host << ',' << client << ',' << (replay.complete() ? "projected" : "incomplete") << '\n';
     };
-    for (int client : magicstar::packet_adapters::kP121SupportedProtocols) run(client);
-    for (int client : clients26) run(client);
+    if (clients120) {
+        for (int client : magicstar::kP120Protocols) run(client);
+    } else {
+        for (int client : magicstar::packet_adapters::kP121SupportedProtocols) run(client);
+        for (int client : clients26) run(client);
+    }
     return failures ? 1 : 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

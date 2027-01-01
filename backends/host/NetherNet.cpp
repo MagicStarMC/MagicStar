@@ -2,6 +2,7 @@
 #include "../../tools/managed_raknet/native/RakFlushQueue.h"
 #include "Companion.h"
 #include "MagicStar/BackendProfile.h"
+#include "MagicStar/Native/RuntimeConfig.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/server/ServerStoppingEvent.h"
@@ -23,6 +24,19 @@
 #include <cstring>
 #include <list>
 #include <unordered_map>
+
+#ifdef MAGICSTAR_HOST_819
+// 1.4.4 declares the abstract base but exports none of its out-of-line
+// virtuals. This DLL constructs only Channel, which overrides every slot.
+// The base owns just the SDK's RAII peer storage and has no BDS handle.
+NetworkPeer::~NetworkPeer() = default;
+void NetworkPeer::update() {}
+void NetworkPeer::flush(std::function<void()>&& callback) {
+  if (callback) callback();
+}
+bool NetworkPeer::isLocal() const { return false; }
+bool NetworkPeer::isEncrypted() const { return false; }
+#endif
 
 // These SDKs leave this value type's trivial constructor undefined. Only
 // use the P2P alternative after the native ID round-trips its decimal form.
@@ -59,7 +73,12 @@ ll::event::ListenerPtr listen(std::string_view qualified, auto callback) {
 // Before LL 26.20 there is no constructor taking a NetherNet ID. Populate
 // just its active variant, never the RakNet GUID of the primary connector.
 struct PeerId final : NetworkIdentifier {
+#ifdef MAGICSTAR_HOST_819
+  explicit PeerId(const ::NetherNet::NetworkID &remote)
+      : NetworkIdentifier{{}, {UINT64_MAX, UINT16_MAX}, {}, Type::NetherNet} {
+#else
   explicit PeerId(const ::NetherNet::NetworkID &remote) : NetworkIdentifier{} {
+#endif
     using P2P = ::NetherNet::P2P::NetworkID;
     mNetherNetId.emplace<P2P>().mUnk9df456 = std::get<P2P>(remote).mUnk9df456;
     mType = Type::NetherNet;
@@ -70,7 +89,11 @@ using PeerId = NetworkIdentifier;
 #endif
 
 struct Api {
+#ifdef MAGICSTAR_EXTERNAL_NETHERNET
+  int (*start)(uint16_t, uint16_t, const char *, int, uint16_t *);
+#else
   int (*start)(uint16_t);
+#endif
   void (*stop)();
   void (*status)(int, int);
   uint64_t (*claim)(uint64_t *);
@@ -170,11 +193,29 @@ std::mutex bindings;
 std::unordered_map<BatchedNetworkPeer *, std::weak_ptr<Channel>> channels;
 
 void notifyLost(auto &net, NetworkIdentifier const &id) {
+#ifdef MAGICSTAR_HOST_819
+  constexpr auto reason = ::Connection::DisconnectFailReason::ConnectionLostDeprecated;
+#else
   constexpr auto reason = ::Connection::DisconnectFailReason::ConnectionLost;
+#endif
   if constexpr (requires { net.onConnectionClosed(id, reason, {}, {}, true, Json::Value{}); })
     net.onConnectionClosed(id, reason, {}, {}, true, Json::Value{});
-  else
+  else if constexpr (requires { net.onConnectionClosed(id, reason, {}, true, Json::Value{}); })
     net.onConnectionClosed(id, reason, {}, true, Json::Value{});
+  else
+    net.onConnectionClosed(id, reason, {}, true);
+}
+
+// The 1.4.4 SDK exposes the connection list without an ID lookup method.
+// Callers retain the recursive network lock while using the borrowed pointer.
+NetworkConnection* connectionLocked(NetworkSystem& net, const NetworkIdentifier& id) {
+#ifdef MAGICSTAR_HOST_819
+  for (const auto& c : net.mConnections.get())
+    if (c && c->mId.get() == id) return c.get();
+  return nullptr;
+#else
+  return net.getConnectionFromId(id);
+#endif
 }
 
 struct Slot {
@@ -191,7 +232,7 @@ struct Slot {
   enum class Route { Gone, Exact, Other };
   Route route(NetworkSystem &net) {
     std::scoped_lock lock(*net.mConnectionsMutex);
-    auto c = net.getConnectionFromId(id);
+    auto c = connectionLocked(net, id);
     if (!c)
       return Route::Gone;
     auto target = leaf.lock();
@@ -199,7 +240,7 @@ struct Slot {
     if (!target || !b || batch.owner_before(b) || b.owner_before(batch))
       return Route::Other;
     bool seen = false;
-    auto p = c->mPeer;
+    std::shared_ptr<NetworkPeer> p = c->mPeer;
     for (int i = 0; p && i < 16; ++i, p = p->mPeer) {
       if (p == b)
         seen = true;
@@ -263,11 +304,13 @@ void poll(NetworkSystem &net) {
   static_assert(sizeof(peer.mUnk9df456) == sizeof(value));
   std::memcpy(&peer.mUnk9df456, &value, sizeof(value));
   PeerId id{temp.mNetherNetId};
-  if (id.mType != NetworkIdentifier::Type::NetherNet || id.isUnassigned() ||
-      id.getNetherNetOrRakNetIDAsString() != std::to_string(value) ||
-      net.getConnectionFromId(id)) {
-    api.drop(generation);
-    return;
+  {
+    std::scoped_lock lock(*net.mConnectionsMutex);
+    if (id.mType != NetworkIdentifier::Type::NetherNet || id.isUnassigned() ||
+        id.getNetherNetOrRakNetIDAsString() != std::to_string(value) || connectionLocked(net, id)) {
+      api.drop(generation);
+      return;
+    }
   }
   auto p = std::make_shared<Channel>(generation, value);
   if (!net.onNewIncomingConnection(id, std::shared_ptr<NetworkPeer>(p))) {
@@ -275,7 +318,7 @@ void poll(NetworkSystem &net) {
     return;
   }
   std::scoped_lock lock(*net.mConnectionsMutex);
-  auto c = net.getConnectionFromId(id);
+  auto c = connectionLocked(net, id);
   auto b = c ? c->mBatchedPeer.lock() : nullptr;
   auto &slot = slots.emplace_back(id.mNetherNetId, p, b);
   if (!b || slot.route(net) != Slot::Route::Exact) {
@@ -340,7 +383,7 @@ bool admit(BatchedNetworkPeer *peer, std::string_view frame, bool routed) {
   return false;
 }
 
-void start(ll::mod::NativeMod &mod, unsigned short port) {
+void start(ll::mod::NativeMod &mod, native::RuntimeConfig const &options) {
   logger = &mod.getLogger();
   HMODULE module = companion(mod.getModDir());
   if (!module) {
@@ -352,7 +395,12 @@ void start(ll::mod::NativeMod &mod, unsigned short port) {
         GetProcAddress(module, name));
     return fn != nullptr;
   };
-  if (!resolve(api.start, "MSNNStartV1") || !resolve(api.stop, "MSNNStop") ||
+#ifdef MAGICSTAR_EXTERNAL_NETHERNET
+  constexpr auto startName = "MSNNStartV2";
+#else
+  constexpr auto startName = "MSNNStartV1";
+#endif
+  if (!resolve(api.start, startName) || !resolve(api.stop, "MSNNStop") ||
       !resolve(api.claim, "MSNNClaim") || !resolve(api.status, "MSNNStatus") ||
       !resolve(api.drop, "MSNNDrop") || !resolve(api.read, "MSNNRead") ||
       !resolve(api.write, "MSNNWrite") || !resolve(api.sent, "MSNNSent") ||
@@ -365,7 +413,14 @@ void start(ll::mod::NativeMod &mod, unsigned short port) {
     logger->warn("MagicStar NN{} event hook unavailable", backend::kHostTarget);
     return;
   }
-  int bound = api.start(port);
+  uint16_t dataPort{};
+#ifdef MAGICSTAR_EXTERNAL_NETHERNET
+  const auto &address = options.netherNetPublicIP;
+  int bound = api.start(options.netherNetJoinPort, options.netherNetDataPort,
+                        address.data(), static_cast<int>(address.size()), &dataPort);
+#else
+  int bound = api.start(options.netherNetJoinPort);
+#endif
   if (bound <= 0) {
     logger->warn("MagicStar NN{} unavailable stage={}", backend::kHostTarget, bound);
     return;
@@ -392,7 +447,10 @@ void start(ll::mod::NativeMod &mod, unsigned short port) {
     return;
   }
   active = true;
-  logger->info("MagicStar NN{} loopback TCP={}", backend::kHostTarget, bound);
+  if (dataPort)
+    logger->info("MagicStar NN{} network TCP={} WebRTC UDP={}", backend::kHostTarget, bound, dataPort);
+  else
+    logger->info("MagicStar NN{} loopback TCP={}", backend::kHostTarget, bound);
 }
 void stop() {
   if (active.exchange(false))

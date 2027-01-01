@@ -106,11 +106,23 @@ enum class Ingress { Original, Projected, Discard };
         // The extra 2259 actor flags have no meaning to 2225.
         return ValidateP2225MovementPredictionSyncBody(body) ? Ingress::Original : Ingress::Discard;
     case 77: {
-        // This connection sees the backend's own command catalogue. "latest"
-        // selects that server's command semantics, not a new command grammar.
-        preview_command::VersionPolicy policy;
-        return preview_command::InspectRequest(body, policy) && policy != preview_command::VersionPolicy::Unverified
-            ? Ingress::Original : Ingress::Discard;
+        if (body.size() > preview_command::kRequestBodyBudget) return Ingress::Discard;
+        const auto version = ReadP2225PlayerCommandVersion(body);
+        if (!version) return Ingress::Discard;
+        if (IsP2225KnownCommandVersion(*version)) return Ingress::Original;
+
+        // 2259 gives Latest (57) a second name. Only this alias selects
+        // the receiver's command catalogue. 2225 calls its own Latest 55.
+        constexpr std::string_view current = "sameactorblockreplacementretainsitemsfix";
+        constexpr std::string_view declared = "SameActorBlockReplacementRetainsItemsFix";
+        if (*version != current && *version != declared) return Ingress::Discard;
+
+        // The validated final string has a canonical one-byte length. Keep
+        // the command, player origin, IDs and internal flag byte-for-byte.
+        static_assert(current.size() == declared.size() && current.size() < 128);
+        output.assign(body.substr(0, body.size() - current.size() - 1));
+        output.append("\6latest");
+        return Ingress::Projected;
     }
     default:
         return preview_backend::ProjectPacket({PacketDirection::ClientToServer, {2259, 2225}, id}, body, output)

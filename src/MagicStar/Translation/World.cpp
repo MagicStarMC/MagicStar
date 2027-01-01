@@ -89,6 +89,7 @@ constexpr std::uint64_t checksum(int protocol) {
 }
 
 constexpr std::uint64_t hostChecksum(int host) {
+    if (host == 819) return 0x785a70f4807d37acULL;
     if (host == 898) return 0x7685a5e8719968a1ULL;
     if (host == 944) return 0xab9193e9e7fe5c6bULL;
     return checksum(host);
@@ -121,10 +122,10 @@ Delivery startGame(Route route, std::string_view body, std::string_view embedded
     const auto status = detail::VisitHostStartGameThroughJoin(route.host, c, reader);
     if (status == StartGameConversionStatus::UnsupportedWorld) return {Action::Unsupported};
     if (status != StartGameConversionStatus::Converted ||
-        !(route.host == 898 ? c.finished() : detail::ReadCompleteStartGameTelemetry(c, data)))
+        !(route.host <= 898 ? c.finished() : detail::ReadCompleteStartGameTelemetry(c, data)))
         return {Action::Malformed};
     if (!vanilla(data, route.host, definitions.get())) return {Action::Unsupported};
-    if (P121EmbedsItemRegistry(route.client) && !detail::ValidateP121EmbeddedItemRegistry(embedded))
+    if (route.embeddedItems() && !detail::ValidateP121EmbeddedItemRegistry(embedded))
         return {Action::Malformed};
     if (route.client <= 1001 && std::ranges::any_of(data.game_rules, [](const auto& rule) {
             return rule.value.index() == 0;

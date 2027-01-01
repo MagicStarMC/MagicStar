@@ -28,10 +28,11 @@ Action bitsetMovement(Route route, std::string& frame, const StackScope& scope) 
                 return nested<ItemStackRequestConversionStatus>(StackRequest(route, bytes, scope).prefix(consumed, body));
             });
     };
-    const auto status = route.client <= 686 ? convert.template operator()<Layout::P685>()
-        : route.client == 712 ? convert.template operator()<Layout::P712>()
-        : route.client == 729 ? convert.template operator()<Layout::P729>()
-        : route.client == 748 ? convert.template operator()<Layout::P748>()
+    const auto layout = wire_layout::forProtocol(route.client).movement;
+    const auto status = layout == wire_layout::Movement::Bits685 ? convert.template operator()<Layout::P685>()
+        : layout == wire_layout::Movement::Bits712 ? convert.template operator()<Layout::P712>()
+        : layout == wire_layout::Movement::Bits729 ? convert.template operator()<Layout::P729>()
+        : layout == wire_layout::Movement::Bits748 ? convert.template operator()<Layout::P748>()
         : convert.template operator()<Layout::Modern>();
     if (status == Status::OmitFrame) return Action::Omit;
     if (status == Status::Unsupported) return Action::Unsupported;
@@ -51,7 +52,7 @@ Action listMovement(Route route, std::string& frame, const StackScope& scope) {
         return body.substr(begin, in.offset() - begin);
     };
     const auto position = floats(8);
-    const auto outer = route.client == 2168;
+    const auto outer = wire_layout::forProtocol(route.client).movement == wire_layout::Movement::WrappedList;
     detail::MovementFlags flags;
     const auto count = !outer || in.boolean() ? in.var32() : 0U;
     if (count > detail::MovementFlags::count) return Action::Malformed;
@@ -121,7 +122,10 @@ Action listMovement(Route route, std::string& frame, const StackScope& scope) {
 
 Action movement(Route route, std::string& frame, const StackScope& scope) {
     if (frame.size() > kPlayerAuthInputFrameBudget) return Action::Malformed;
-    return route.client <= 1001 ? bitsetMovement(route, frame, scope) : listMovement(route, frame, scope);
+    const auto layout = wire_layout::forProtocol(route.client).movement;
+    if (layout == wire_layout::Movement::Unknown) return Action::Unsupported;
+    return layout == wire_layout::Movement::List || layout == wire_layout::Movement::WrappedList
+        ? listMovement(route, frame, scope) : bitsetMovement(route, frame, scope);
 }
 
 } // namespace magicstar::translation

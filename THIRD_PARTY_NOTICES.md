@@ -895,6 +895,31 @@ no standalone license or notice file. CloudburstMC/Protocol and gophertunnel are
 separate references for serializer facts; no source from those codecs is copied
 into the registry adapter or linked by that adapter.
 
+## Bedrock 1.20 protocol and registry facts
+
+The [1.20 block generator](tools/protocol_codegen/generate_120_blocks.py)
+uses the pinned 589 through 671 palettes from
+[CloudburstMC/Data](https://github.com/CloudburstMC/Data) and the 685 reference below.
+Credit goes to CloudburstMC/Data contributors. These snapshots predate the
+repository's Apache-2.0 license addition. Their hashes are projected with steps
+0201 through 0281 of the [CC0 block upgrade rules](https://github.com/opencollab-incubator/BedrockBlockUpgradeSchema/tree/0686edd229b93e9318579ce819d031eb8319a33b).
+
+The [block item generator](tools/protocol_codegen/generate_120_variants.py)
+cross-checks these releases' creative inventory states against the
+[898 reference](https://github.com/CloudburstMC/Data/tree/cbcbb9a816f160db7c2142149542a7f06bcf2651).
+It uses the same block rules plus steps 0291, 0301 and 0351 and the
+[CC0 item upgrade rules](https://github.com/opencollab-incubator/BedrockItemUpgradeSchema/tree/146507e04e03c75751ffb14eaa8b8ac832b9a754)
+to match block states and recipe ingredients.
+
+The [1.20 identity and component tables](src/MagicStar/PacketAdapters/P120/Data)
+contain typed vanilla protocol facts derived from
+[mc-zuri/bedrock-data f86a4c3](https://github.com/mc-zuri/bedrock-data/tree/f86a4c3d0e17598955068c4dc32b3bf10f1c92f6).
+The [item generator](tools/protocol_codegen/generate_120_items.py) checks item IDs
+against CloudburstMC/Data and records differences with the pinned
+[pmmp/BedrockData](https://github.com/pmmp/BedrockData) reference. The
+[input checksums](tools/protocol_codegen/bedrock_120.py) also cover protocol
+618, which shares its generated tables with protocol 622.
+
 ## Bedrock 1.21 protocol and registry facts
 
 `P121RegistryDelta.h` stores block-state hashes, item identities and component

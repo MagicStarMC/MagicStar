@@ -16,12 +16,19 @@ struct Window {
 };
 
 struct Exchange {
+    struct StackIdentity {
+        std::int16_t item;
+        std::uint32_t block;
+        std::optional<std::uint32_t> aux{};
+    };
+
     const ItemTable& items;
     const BlockMap& blocks;
     PacketDirection direction;
 
     std::optional<std::int16_t> id(std::int32_t value) const;
     std::optional<std::uint32_t> block(std::uint32_t value) const;
+    std::optional<StackIdentity> stack(std::int32_t item, std::uint32_t metadata, std::uint32_t state) const;
 };
 
 enum class ItemLayout { ShortAir, TaggedStack, Fixed };

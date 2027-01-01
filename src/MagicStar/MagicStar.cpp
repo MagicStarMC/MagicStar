@@ -1,5 +1,8 @@
 #    include "MagicStar/PacketAdapters/P120/P120OlderChat.h"
 #include "MagicStar/MagicStar.h"
+#if defined(MAGICSTAR_SHARED_WORLD)
+#include "MagicStar/Registries/Items120.h"
+#endif
 #include "MagicStar/Native/DiagnosticEnvironment.h"
 #if MAGICSTAR_MANAGED_RAKNET_LAB
 #    include "MagicStar/Native/ManagedRakLab.h"
@@ -330,8 +333,13 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     std::vector<P2168DisconnectRequest> disconnects;
+#endif
+    std::optional<std::int64_t> tickGap;
     {
         std::scoped_lock lock(mIngressMutex);
+        if (mIngressConnections.empty()) mDisconnectDiagnostics = {};
+        else tickGap = mDisconnectDiagnostics.tick(DisconnectDiagnostics::Clock::now());
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mLatestLevelThread = std::this_thread::get_id();
         // Retire idle peers without sweeping the ledger for every inbound packet.
         PurgeExpiredIngressLocked();
@@ -342,7 +350,14 @@ void MagicStar::onServerTick(ll::event::ServerLevelTickEvent& event) {
                 });
         }
         disconnects.swap(mP2168Disconnects);
+#endif
     }
+    if (tickGap && !isStopping()) {
+        try {
+            getSelf().getLogger().warn("MagicStar server_tick stage=gap gap_ms={}", *tickGap);
+        } catch (...) {}
+    }
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     for (auto& request : disconnects) DisconnectP2168Peer(std::move(request));
     auto tick = mLatestPositionTick.fetch_add(1, std::memory_order_relaxed) + 1;
     sampleLatestPositions(event.level(), tick);
@@ -502,6 +517,7 @@ void MagicStar::clearRuntimeState() {
     {
         std::scoped_lock lock(mIngressMutex);
         (void)mIngressConnections.clear();
+        mDisconnectDiagnostics = {};
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         mP2168Disconnects.clear();
         mLatestLevelThread = {};
@@ -1268,7 +1284,8 @@ void MagicStar::sampleMixedPlayers(Level& level, std::uint64_t tick) noexcept {
                     session->protocol != record->protocol) return;
                 if (record->protocol != kCanonicalProtocol) {
                     const auto lane = record->transport == Type::RakNet ? MixedNativeLane::RakNet : MixedNativeLane::NetherNet;
-                    if (RequiredMixedNativeLane(record->protocol) != lane ||
+                    const auto* route = FindMixedNativeRoute(record->protocol);
+                    if (!route || !route->accepts(lane) ||
                         record->loginState != LatestLoginState::Forwarded || !record->authenticated_player ||
                         record->authenticated_player->runtime_id != target->runtimeId) return;
                     if (record->protocol == 2193 &&
@@ -1328,7 +1345,11 @@ void MagicStar::sampleLatestPositions(Level& level, std::uint64_t tick) noexcept
 #else
         constexpr bool refreshOffhand = false;
 #endif
+#if defined(MAGICSTAR_SHARED_WORLD)
+        constexpr bool observe120 = false; // Shared sessions consume the authenticated player event directly.
+#else
         const bool observe120 = mP120BootstrapReady.load(std::memory_order_acquire) != 0;
+#endif
         if (!ready() && !refreshOffhand && !observe120) return;
         auto pending = mLatestMovementProbeEnabled.load(std::memory_order_acquire)
             ? mLatestMovementProbe.pending(tick) : std::vector<MovementPositionProbe::Pending>{};
@@ -3770,6 +3791,8 @@ bool MagicStar::installHooks() {
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
     const auto settings = native::loadRuntimeConfig(getSelf().getConfigDir() / "config.json", logger);
+    mLegacySelfSigned.store(settings.legacySelfSigned, std::memory_order_release);
+    logger.info("MagicStar legacy_self_signed enabled={}", settings.legacySelfSigned);
     if (settings.dualTransportRequested) {
 #if MAGICSTAR_MANAGED_RAKNET_LAB
         logger.info("MagicStar dual_transport status=requested protocol=2225");
@@ -3780,11 +3803,11 @@ bool MagicStar::installHooks() {
         logger.info("MagicStar dual_transport status=disabled");
     }
     const auto& policy = settings.compatibility;
-    logger.info("MagicStar compatibility configured_1.21={} configured_1.26={} exclusions={}",
-                policy.enable121, policy.enable126, policy.disabledProtocols.size());
+    logger.info("MagicStar compatibility configured_1.20={} configured_1.21={} configured_1.26={} exclusions={}",
+                policy.enable120, policy.enable121, policy.enable126, policy.disabledProtocols.size());
     configureTranslationCache(settings.cacheMiB);
 #if defined(MAGICSTAR_SHARED_WORLD)
-    if ((policy.enable121 || policy.enable126) && !loadSharedDefinitions()) return false;
+    if ((policy.enable120 || policy.enable121 || policy.enable126) && !loadSharedDefinitions()) return false;
 #endif
     bool latest_world_verified = false;
     bool p2168_bootstrap_verified = false;
@@ -3818,7 +3841,14 @@ bool MagicStar::installHooks() {
         p975_bootstrap_verified = policy.allows(975) && native::validateP2225ToP975Bootstrap(getSelf());
         p944_bootstrap_verified = policy.allows(944) && native::validateP2225ToP944Bootstrap(getSelf());
         p924_bootstrap_verified = policy.allows(924) && native::validateP2225ToP924Bootstrap(getSelf());
-#if MAGICSTAR_MANAGED_RAKNET_LAB && MAGICSTAR_MIXED_NATIVE_LANES
+#if defined(MAGICSTAR_SHARED_WORLD)
+        if (policy.enable120 && native::validateP2225LoadingEnd(getSelf())) {
+            for (const int protocol : kP120Protocols) {
+                if (policy.allows(protocol) && translation::Items120::get(protocol))
+                    p120_bootstrap_verified |= P120ReadinessBit(protocol);
+            }
+        }
+#elif MAGICSTAR_MANAGED_RAKNET_LAB && MAGICSTAR_MIXED_NATIVE_LANES
         const bool all120 = native::DiagnosticRequested("MAGICSTAR_P120_LOOPBACK");
         if (settings.dualTransportRequested && (all120 || native::DiagnosticRequested("MAGICSTAR_P671_LOOPBACK")) &&
             !GetEnvironmentVariableA("MAGICSTAR_RAKNET_IPV4", nullptr, 0) && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
@@ -3872,7 +3902,7 @@ bool MagicStar::installHooks() {
     }
 #if MAGICSTAR_MANAGED_RAKNET_LAB
     // The listener snapshots enabled protocols once on its first network tick.
-    if (settings.dualTransportRequested) lab::arm();
+    if (settings.dualTransportRequested) lab::arm(settings.rakNetBindIPv4);
 #endif
 #endif
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD

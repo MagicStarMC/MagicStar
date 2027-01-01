@@ -15,10 +15,10 @@ inline bool ProjectP944CommandSymbol(std::uint32_t source, std::uint32_t& target
     return true;
 }
 
+inline constexpr std::string_view commandPermissions[] = {"any", "gamedirectors", "admin", "host", "owner", "internal"};
 inline std::optional<char> ProjectP121CommandPermission(std::string_view permission) {
-    constexpr std::string_view levels[] = {"any", "gamedirectors", "admin", "host", "owner", "internal"};
-    for (unsigned i = 0; i < std::size(levels); ++i)
-        if (levels[i] == permission) return static_cast<char>(i);
+    for (unsigned i = 0; i < std::size(commandPermissions); ++i)
+        if (commandPermissions[i] == permission) return static_cast<char>(i);
     return std::nullopt;
 }
 } // namespace detail

@@ -1,4 +1,5 @@
 #include "MagicStar/Registries/BlockMap.h"
+#include "MagicStar/Registries/Blocks120.h"
 #include "MagicStar/Registries/NeutralStates.h"
 #include "MagicStar/PacketAdapters/P2168/P2168BlockProjection.h"
 #include "MagicStar/PacketAdapters/P2193/P2193BlockProjection.h"
@@ -19,6 +20,15 @@ State copper(Id id) {
     if (auto row = FindBlockProjectionRow(detail::kP2259TerrainReplacements, id)) return row->target;
     return vanilla(id);
 }
+
+State olderState(int protocol, Id id) {
+    auto row = std::ranges::lower_bound(blockChanges120, id, {}, &BlockChange120::from);
+    for (; row != std::end(blockChanges120) && row->from == id; ++row) {
+        if (protocol >= row->first && protocol <= row->last)
+            return row->to ? State(row->to) : std::nullopt;
+    }
+    return id;
+}
 } // namespace
 
 class Palette {
@@ -27,8 +37,18 @@ class Palette {
     Projection exact = nullptr;
     Projection terrain = nullptr;
     const detail::P121RegistryDelta* delta = nullptr;
+    int older = 0;
+
+    State project(Id id) const {
+        auto value = exact(id);
+        return older && value ? olderState(older, *value) : value;
+    }
 
     void build(int protocol) {
+        if (P120ReadinessBit(protocol)) {
+            older = protocol;
+            protocol = 685;
+        }
         switch (protocol) {
         case 2259: exact = p2259::ProjectExactBlock; terrain = copper; break;
         case 2225: exact = terrain = vanilla; return;
@@ -48,7 +68,7 @@ class Palette {
         // Ambiguous or missing identities never fall back to a display alias.
         std::vector<Substitution> candidates;
         for (const auto& row : detail::kP2225BlockProjectionRows) {
-            auto value = exact(row.source);
+            auto value = project(row.source);
             if (value && *value != row.source) candidates.push_back({*value, row.source});
         }
         std::ranges::sort(candidates, {}, &Substitution::local);
@@ -60,7 +80,7 @@ class Palette {
                 selected = std::find_if(first, end, neutral);
                 if (selected != end && std::any_of(selected + 1, end, neutral)) selected = end;
             }
-            if (selected != end && exact(selected->local) != selected->local) changes.push_back(*selected);
+            if (selected != end && project(selected->local) != selected->local) changes.push_back(*selected);
             first = end;
         }
     }
@@ -68,13 +88,15 @@ class Palette {
 public:
     static const Palette& get(int protocol) {
         static constexpr auto legacy = std::size(kP121SupportedProtocols);
-        static constexpr auto count = legacy + std::size(clients26);
+        static constexpr auto modern = legacy + std::size(clients26);
+        static constexpr auto count = modern + kP120Protocols.size();
         static Palette cache[count];
         static std::once_flag initialized[count];
-        const auto index = protocol < 924
-            ? std::ranges::find(kP121SupportedProtocols, protocol) - kP121SupportedProtocols.begin()
-            : legacy + (std::ranges::find(clients26, protocol) - std::begin(clients26));
-        if (index >= count || (protocol < 924 && index == legacy)) {
+        const auto index = P120ReadinessBit(protocol)
+            ? modern + (std::ranges::find(kP120Protocols, protocol) - kP120Protocols.begin())
+            : protocol < 924 ? std::ranges::find(kP121SupportedProtocols, protocol) - kP121SupportedProtocols.begin()
+                             : legacy + (std::ranges::find(clients26, protocol) - std::begin(clients26));
+        if (index >= count || (protocol < 924 && index == legacy) || (protocol >= 924 && index == modern)) {
             static const Palette unknown;
             return unknown;
         }
@@ -83,19 +105,26 @@ public:
     }
     State reference(Id id) const {
         if (!exact) return {};
-        if (exact(id) == id) return id;
+        if (project(id) == id) return id;
         auto found = std::ranges::lower_bound(changes, id, {}, &Substitution::local);
         if (found != changes.end() && found->local == id) return found->reference;
         return {};
     }
     State draw(Id id) const {
         if (!terrain) return {};
-        return delta ? ProjectP2225TerrainToP121(id, *delta) : terrain(id);
+        auto value = delta ? ProjectP2225TerrainToP121(id, *delta) : terrain(id);
+        if (!older || !value) return value;
+        if (auto projected = olderState(older, *value)) return projected;
+        // Multiple tallgrass variants were flattened into each plant. Keep
+        // these aliases out of the reversible item and transaction paths.
+        if (*value == 0xa88e6325U) return 0xf2b5e94aU;
+        if (*value == 0xbbab0b0aU) return 0x33dc77e8U;
+        return olderState(older, 0x80310e21U);
     }
     State reciprocal(Id id, const Palette& destination) const {
         auto source = reference(id);
         if (!source || !destination.exact) return {};
-        auto projected = destination.exact(*source);
+        auto projected = destination.project(*source);
         if (!projected || destination.reference(*projected) != source) return {};
         return projected;
     }

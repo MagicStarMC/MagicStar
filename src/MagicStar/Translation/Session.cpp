@@ -1,4 +1,6 @@
 #include "MagicStar/Translation/Session.h"
+#include "MagicStar/Translation/Adjacent819.h"
+#include "MagicStar/Registries/Items120.h"
 #include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #include "MagicStar/PacketAdapters/P121/P121Gameplay.h"
 #include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
@@ -32,6 +34,8 @@ Action Session::receive(std::string& bytes) {
         return Action::Replace;
     }
     if (phase == Phase::Settings || phase == Phase::Login) return Action::Malformed;
+    if (route.adjacent819())
+        return frame->id == 123 && !route.native() ? adjacent819::sound(frame->body) : Action::Pass;
     if (frame->id == 5 && route.client <= 686) {
         std::string control;
         if (!ConvertLegacyDisconnectToP2225(route.client, frame->body, control)) return Action::Malformed;
@@ -91,10 +95,17 @@ Action Session::receive(std::string& bytes) {
         return swing.action;
     }
     if (frame->id == 47) {
-        if (frame->body.size() != 3 || static_cast<unsigned char>(frame->body[2]) > 1) return Action::Malformed;
+        const auto length = route.client <= 671 ? 2U : 3U;
+        if (frame->body.size() != length || static_cast<unsigned char>(frame->body.back()) > 1)
+            return Action::Malformed;
         // A stale client close must not close a later window.
         const auto id = static_cast<std::uint8_t>(frame->body[0]);
         if (id && id <= 100 && window.id && window.id != id) return Action::Omit;
+        if (length == 2) {
+            if (id && id <= 100 && window.id != id) return Action::Omit;
+            bytes.insert(bytes.size() - 1, 1, static_cast<char>(id == window.id && id ? window.type : 255));
+            return Action::Replace;
+        }
     }
     return Action::Pass;
 }
@@ -102,9 +113,12 @@ Action Session::receive(std::string& bytes) {
 Publication Session::prepare(Frame frame) {
     std::scoped_lock lock(mutex);
     if (frame.id == 5) {
+        if (route.adjacent819()) return {{Action::Pass}};
         std::string control;
         if (route.client <= 686) {
-            if (!ProjectP2225DisconnectToP686(frame.body, control)) return {{Action::Malformed}};
+            const auto project = route.client < 622 ? ProjectDisconnectBefore622 :
+                                 route.client <= 671 ? ProjectP2225DisconnectToP120 : ProjectP2225DisconnectToP686;
+            if (!project(frame.body, control)) return {{Action::Malformed}};
             return {Delivery::replace(5, control)};
         }
         if (IsP1219xProtocol(route.client) && ProjectP2225DisconnectReasonToP1219x(frame.body, control))
@@ -122,6 +136,13 @@ Publication Session::prepare(Frame frame) {
         return {{Action::Pass}};
     }
     if (phase == Phase::Settings || phase == Phase::Login) return {{Action::Malformed}};
+    if (route.adjacent819()) {
+        if (frame.id == 11 && phase != Phase::Joining) return {{Action::Malformed}};
+        if (frame.id == 162 && phase != Phase::World) return {{Action::Malformed}};
+        return {route.native() ? Delivery{Action::Pass} : adjacent819::outbound(frame)};
+    }
+    // LeviLaminaRuntimePacket occupies a title-specific ID absent from vanilla 1.20.
+    if (frame.id == 201 && P120ReadinessBit(route.client)) return {{Action::Omit}};
     if (frame.id == 6) return {packInfo(route, frame.body)};
     if (frame.id == 7) return {packStack(route, frame.body)};
     if (frame.id == 63) {
@@ -142,7 +163,7 @@ Publication Session::prepare(Frame frame) {
     if (frame.id == 11) {
         if (phase != Phase::Joining || !deferredWorld.empty() || frame.body.empty() ||
             frame.body.size() > kStartGameBodyBudget) return {{Action::Malformed}};
-        if (P121EmbedsItemRegistry(route.client)) {
+        if (route.embeddedItems()) {
             // Old clients require the item IDs in #11. Keep #165 in its original
             // position and never publish a world with an unverified item table.
             deferredWorld.assign(frame.body);
@@ -153,7 +174,7 @@ Publication Session::prepare(Frame frame) {
         return result;
     }
     if (frame.id == 162) {
-        const auto embedded = P121EmbedsItemRegistry(route.client);
+        const auto embedded = route.embeddedItems();
         if (items || (embedded ? deferredWorld.empty() : phase != Phase::World)) return {{Action::Malformed}};
         auto registry = ItemTable::prepare(route, frame.body, digest);
         if (!registry.binding) return {{Action::Unsupported}};
@@ -169,7 +190,9 @@ Publication Session::prepare(Frame frame) {
             result.packet.bytes = std::move(bytes);
         };
         for (const auto& property : actorProperties) append(property);
-        if (embedded && definitions && !definitions->items.empty()) {
+        if (const auto* legacy = Items120::get(route.client)) {
+            append(Frame::encode(162, legacy->components));
+        } else if (embedded && definitions && !definitions->items.empty()) {
             auto components = legacyComponents(*definitions, *result.items);
             if (components.empty()) return {{Action::Unsupported}};
             append(Frame::encode(162, components));
@@ -199,7 +222,8 @@ Publication Session::prepare(Frame frame) {
     if (IsUnavailableEarlyP121Packet(route.client, frame.id) ||
         (route.client < 924 && frame.id >= 337 && frame.id <= 343)) return {{Action::Omit}};
     switch (frame.id) {
-    case 9: case 19: case 28: case 38: case 79: case 88: case 138: case 161: case 308: case 326: case 341:
+    case 9: case 19: case 28: case 38: case 40: case 79: case 88: case 138: case 151:
+    case 161: case 308: case 326: case 341:
         return {notification(route, frame)};
     case 67: return {mapUpdate(route, frame.body)};
     case 74: return {bossNotice(route, frame.body)};
@@ -220,7 +244,31 @@ Publication Session::prepare(Frame frame) {
     case 26: case 36: case 43: case 56: case 72: case 76: case 119:
     case 122: case 198: case 302: case 303: case 337:
         return {bootstrap(route, frame, items.get())};
-    case 44: return {animation({route.host, route.client}, frame, player.runtime)};
+    case 44:
+        if (route.host == 819) {
+            // Server animations can belong to other players and mobs.
+            // Never apply the local player's request check to them.
+            detail::PacketCursor in(frame.body);
+            const auto action = in.signed32();
+            const auto runtime = in.offset();
+            if (!in.var64() || action < 0 || action > 255) return {{Action::Malformed}};
+            const auto end = in.offset();
+            if (action & 128) in.finiteFloat();
+            if (!in.finished()) return {{Action::Malformed}};
+            if (route.client < 859) return {{Action::Pass}};
+            if (route.client <= 860) {
+                std::string legacy(frame.body);
+                legacy.insert(end, 4, '\0');
+                return {Delivery::replace(44, legacy)};
+            }
+            std::string modern(1, static_cast<char>(action));
+            modern.append(frame.body.substr(runtime, end - runtime));
+            if (action & 128) modern.append(frame.body.substr(end));
+            else modern.append(4, '\0');
+            modern.append(route.client >= 2225 ? 2 : 1, '\0');
+            return {Delivery::replace(44, modern)};
+        }
+        return {animation({route.host, route.client}, frame, player.runtime)};
     case 316: case 320: {
         if (!items) return {{Action::Malformed}};
         Publication result{{Action::Malformed}};
@@ -250,6 +298,10 @@ Publication Session::prepare(Frame frame) {
         if (frame.id == 47) {
             if (frame.body.size() != 3 || static_cast<unsigned char>(frame.body[2]) > 1) return {{Action::Malformed}};
             Publication result{{Action::Pass}};
+            if (route.client <= 671) {
+                const char legacy[]{frame.body[0], frame.body[2]};
+                result.packet = Delivery::replace(47, std::string_view(legacy, sizeof(legacy)));
+            }
             if (id == window.id) result.window = Window{};
             return result;
         }
@@ -257,7 +309,11 @@ Publication Session::prepare(Frame frame) {
         if (frame.id == 46) result.packet = bootstrap(route, frame, items.get());
         result.window = Window{id, static_cast<std::uint8_t>(frame.body[1])};
         if (frame.id == 80) result.packet = offers(route, frame.body, *items, blocks, *result.window);
-        if (frame.id == 81 && !ValidateLegacyUpdateEquip(frame.body, *items)) return {{Action::Unsupported}};
+        if (frame.id == 81) {
+            const std::span<const std::string_view> armor = route.host == 819
+                ? detail::kP819HorseArmor : std::span<const std::string_view>{detail::kP2225HorseArmor};
+            if (!ValidateLegacyUpdateEquip(frame.body, *items, armor)) return {{Action::Unsupported}};
+        }
         return result;
     }
     if (frame.id == 30 || frame.id == 31 || frame.id == 32 || frame.id == 49 || frame.id == 50) {
@@ -302,6 +358,7 @@ void Session::sent(std::uint32_t id, Publication& publication) {
         else if (id == 145) creative = std::move(publication.directory);
     }
     if (id == 11) phase = Phase::World;
+    if (id == 162 && route.adjacent819()) phase = Phase::Playing;
     if (publication.items) {
         items = std::move(publication.items);
         deferredWorld.clear();

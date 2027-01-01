@@ -1,0 +1,331 @@
+{
+  "backend": "121132",
+  "protocol": 622,
+  "runs": {
+    "rc2merchant": {
+      "archive": "07367697d0767286dd1edc771f7687b861fe01f02104f83e719aae16e270e39e",
+      "launch": "8418e7bf183be2efaf8f67bdf6e2a44ddc415f930d6a59f33d4c61cc49d6a6d2",
+      "server": "aeb18d980784748f7bba715397bb1fefe7b71182ee31b549a4071e0f3dc65607",
+      "exit": "14ad322a9fefe1044b8d6859348032dba29bc99dae78c455f53bbd58100dfdb1"
+    },
+    "rc2jobs": {
+      "archive": "07367697d0767286dd1edc771f7687b861fe01f02104f83e719aae16e270e39e",
+      "launch": "3b07b02f9fa4e95e485a44e103eb791f9cad7f25326b9e3278d650987bb38bf5",
+      "server": "920bf909d41842c0dcbea1dd0046650ef4670164f810b3f78e8598e0470792cb",
+      "exit": "7b9c21279c153fe23a6ee02fdee047d81f6507fd6346466aa6551bfc5581d61c"
+    },
+    "packrc2a": {
+      "archive": "07367697d0767286dd1edc771f7687b861fe01f02104f83e719aae16e270e39e",
+      "launch": "e6b0440b916450665d0242b80966ce5467e72551f198096a837421e6b40f53fd",
+      "server": "e4417696451a018b4e348a29c390aafccaf4e470f9ab43d078034ad8c50d0bc2",
+      "exit": "cf5bf1a6972528c4d032fddbb5f71527d34a38dd83cc6f62d7a3d6656dd80aaf"
+    },
+    "rc2cycles": {
+      "archive": "2811a2eaefa3c703701cbaaf57ddc57e00287da6f2cfc8e954e29ec391cec777",
+      "launch": "6ef4a6643cf747ec6d9446a0347d9c23fe76e64f3db7144336ac37e83edcbcab",
+      "server": "c7b298efe4b3e2884fe919c6b80bcfe3c972cc992b3afefb088581f362c62e24",
+      "exit": "9857a0d65235cf9f0c62027120e48768eddb109c3f6bfa3ad0d588a29a512cb1"
+    },
+    "rc2chest": {
+      "archive": "07367697d0767286dd1edc771f7687b861fe01f02104f83e719aae16e270e39e",
+      "launch": "8c02a14ba1372606450afeb9b16875f3f8ee4dd8b821c9a7b564a67acefe2c6d",
+      "server": "c8df7822a0916e6ced46e898191497ac78f081e3f366f4ca5acd224162761246",
+      "exit": "c31004481bc4e5996f9fddb53f39b1185ebf27bbc983abd0d6ca5923a3d415b3"
+    }
+  },
+  "merchants": {
+    "farmer": {
+      "status": "passed",
+      "payment": "minecraft:carrot",
+      "cost": 22,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2merchant",
+      "play": "684f121a6de4c668257d92ebd94da0b6e82cf1d76ecca3e37053e92839b657f2",
+      "events": "563eabe7ef5196d118aa90233f82cdd507f750bfba0cede74edc7416c425db00",
+      "rejoin": "ad88e269ac2cef47cb81260e5050ac264190379fcf2f4427a98c6bdb2e6f85ca"
+    },
+    "leatherworker": {
+      "status": "passed",
+      "payment": "minecraft:leather",
+      "cost": 6,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2merchant",
+      "play": "84cc4ef71b92bfeec4ac9355767163ed327eabf25a4e3e5f3b8579587da1e8ee",
+      "events": "b865e0da785affb267dad96af28e850acdd5062a5bc6567297d307e81824af92",
+      "rejoin": "4d92aa4b3ee0e237ed47190d538ab3cd71e4475c6404cacd6ed56c9a2f0e429f"
+    },
+    "wandering_trader": {
+      "status": "failed",
+      "cause": "update-trade-rejected",
+      "run": "rc2merchant",
+      "play": "49bf50f7c8dbe36685c27fd8b7d471c307c6a7859a62ef475c39fd37300ebaae",
+      "events": "3fcabfa121b861e657679bf4ee0fa63c6467a052d304dde83cef2fcd97404840",
+      "rejoin": "dc56f301793caf5ae729c1fa368befd947e1dbbf1e280cf08ab77ffa2cfecbc4"
+    },
+    "armorer": {
+      "status": "passed",
+      "payment": "minecraft:coal",
+      "cost": 15,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "8e21904bd31685970522e6bc66804cfebf8cf6492d04195d1a7c4b6152d0064e",
+      "events": "84a0988fe2ebb681481a18d4029af66b24c0b6b302b2c05979d826d888c5605e",
+      "rejoin": "b18177504be2c2ae747cc4267b4c04664845dd3974a025b7caf9b8733f1fb1b4"
+    },
+    "butcher": {
+      "status": "passed",
+      "payment": "minecraft:porkchop",
+      "cost": 7,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "a14bdb3bbf8f29049e9e837b8a86c09f4ae8c64979ee2c5db31d979af23b1b01",
+      "events": "aff1014cc0215821ef8c949ae5e29b4eb90fc37b309b74a46a589a4a66d401d6",
+      "rejoin": "38998ab9787a682f926fe51b9547cc4a7024d61927a9ca4e1c7db937b517da0e"
+    },
+    "cartographer": {
+      "status": "failed",
+      "cause": "update-trade-rejected",
+      "run": "rc2jobs",
+      "play": "c41c1fbfe7bdc32fa2284ade0d32c881956e9ab8012f6eb6f8f829d4aec53ee4",
+      "events": "60a60846b530ebd4f9a2a0f4749cc30c8154837041c3604bee578af3bfa779e8",
+      "rejoin": "62c345909dba54aa26f16ba28326b177f6642978de0525521c7d7b81731d67b7"
+    },
+    "cleric": {
+      "status": "passed",
+      "payment": "minecraft:rotten_flesh",
+      "cost": 32,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "b594f1caacc889124b44fd76cb921b3aaa8a9926e6cc9c10da13df91c81bae91",
+      "events": "d6a5898d6738302db1195af71a60231e1591d9db768ff61a8afef740574708ba",
+      "rejoin": "069a2f9f2e881d35a4e43f5f930e3717800c0268890efd3307a5454cf57f41f9"
+    },
+    "fisherman": {
+      "status": "passed",
+      "payment": "minecraft:coal",
+      "cost": 10,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "7c12adad50a081a684702329c44733f48e5d1da3d1fda59c7bb665f13475a093",
+      "events": "b46e0c98b78ead0c6372da95385bab1adefdf0f220083ea9d162d13c6d5a6ae1",
+      "rejoin": "97ba6116a890a796491aff479f60717510ca0427e1524a2fd4d73d426d9df266"
+    },
+    "fletcher": {
+      "status": "passed",
+      "payment": "minecraft:stick",
+      "cost": 32,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "be238e23457375265638e5745bc696a96463973bf7523bca9bbada88742271df",
+      "events": "ef1a4b3c3d01f3d2b6a5176700b40304ced19d9e526b3de97690bec62458b9cd",
+      "rejoin": "df12a95dfd8d176480384278e3f42f9f522572bc02dc6a364f6f090d0feb5976"
+    },
+    "librarian": {
+      "status": "passed",
+      "payment": "minecraft:paper",
+      "cost": 24,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "8dac1d671bdb55a3be919ca97c9399bc6c320b053a16c3aafef6ae3d1ccbea59",
+      "events": "a69b2d876c2c3b7ce5d9d53e0662237a5d96e8d1de002ff9fefe7ab8617ccdc2",
+      "rejoin": "e6f18adbe5a86400faad4fe5aa75116b4c9c5d0c99282b5961f0f1518debe188"
+    },
+    "mason": {
+      "status": "passed",
+      "payment": "minecraft:clay_ball",
+      "cost": 10,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "ece5422d9effed4d19d486a6f4f73be7bdb1107bf38a59aeb1e6d6d1cb1dff5f",
+      "events": "d6407bafda2ed880ff10529b2698e0dc424c37964e38f18473b252cb52cac38a",
+      "rejoin": "9e1531d9a16ec1b1e654b656f70f5863b837f5006e71fa2f8a60397d2b3b490d"
+    },
+    "shepherd": {
+      "status": "passed",
+      "payment": "minecraft:white_wool",
+      "cost": 18,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "f03610093ee71a0ce604242417a0a255d40bfbf6765308f9d064e8baaeb7e522",
+      "events": "524bcb977d78dfed9f22490c01d733b786ef17b92ff85eb540ff7f4f22602163",
+      "rejoin": "8e7a884fd4b61a8c6c850ec3567aaf0780bf1f7d411ac93b236ed63c0219cd1f"
+    },
+    "toolsmith": {
+      "status": "passed",
+      "payment": "minecraft:coal",
+      "cost": 15,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "01f0d09d6d29e2c1efa8e864a2c57e2572a6cc11da40b5109f7a65963e7f1442",
+      "events": "3fa509a1d26231099df87a632ea7c18ba9f15b8f3738af9926d42189b7b62b82",
+      "rejoin": "549ba2ca9fbf1ba5f7fe724bf239bd67c1a78e31a92d5b45730af60108aa3896"
+    },
+    "weaponsmith": {
+      "status": "passed",
+      "payment": "minecraft:coal",
+      "cost": 15,
+      "product": "minecraft:emerald",
+      "count": 1,
+      "uses": 1,
+      "run": "rc2jobs",
+      "play": "3dce8f13e691fa37eba808c499651dea118cd5da9b98691253638282d559bacd",
+      "events": "bc2ad9b274cd3adb87766c6e40dcb53523adbf435b8c3702e9ee9b36db3140ae",
+      "rejoin": "d3bb7777a11463ab661faf33a9af3efef85edf1816ba5b9a8df2fa09c5623422"
+    }
+  },
+  "pack": {
+    "accept": {
+      "events": "9d72d858855c26ce0373e5bb60090d707a701fb02cd78b851a0acf1648a30c20",
+      "trace": "228ccc1cb73a6bb25c861b7487525f40c9d2da91ec5fdf1f234b66afed6c9656",
+      "sequence": [
+        6,
+        8,
+        82,
+        84,
+        83,
+        8,
+        7,
+        8,
+        11,
+        5
+      ],
+      "spawn": true,
+      "pack": "fabf6f6f6c8b618d5a5da9f98cb5a421f5e4f176d8bda9bb20d4818895e997e5"
+    },
+    "cached": {
+      "events": "d9f328607c221f0d6145810047b8d3b5cfec22a722164726dbdfdef231a1a763",
+      "trace": "c54b8194f26cd534fe694f612640d8c3b595819f9fea560a24b6e3ff2de9847c",
+      "sequence": [
+        6,
+        8,
+        7,
+        8,
+        11,
+        5
+      ],
+      "spawn": true
+    },
+    "refuse": {
+      "events": "2b784ec75c16d24389bdcecd3c8164ce0a6015ee8cb53f3b37f7db4df8742879",
+      "trace": "8062bf6c8b35f364c26b6006c2076bed0781b93a45dddf1fadb491e227247962",
+      "sequence": [
+        6,
+        8,
+        5
+      ],
+      "spawn": false
+    },
+    "rejoin": {
+      "events": "880e1342d22884eb232ec90b6ce989f897015bd01967649107b9db62e723dbac",
+      "trace": "76e7c97d14d729f5924dadce63a5ed1d4f570b0aec7d0c53fed481a6985c300a",
+      "sequence": [
+        6,
+        8,
+        82,
+        84,
+        83,
+        8,
+        7,
+        8,
+        11,
+        5
+      ],
+      "spawn": true,
+      "pack": "fabf6f6f6c8b618d5a5da9f98cb5a421f5e4f176d8bda9bb20d4818895e997e5"
+    }
+  },
+  "chest": {
+    "622": {
+      "events": "984a081b60a29ff7596b3fe3b4f2713d39e4ef5b93486cfde2672f1ec22ff6f9",
+      "trace": "32a09c4a001202f8139cb70e569d246b348ee7a20045c959f443a76412a04991",
+      "rejoin": "9eece85cc8be347048c1045b8c45c5355a8de6854cf31504ec1a8bbc3434412c",
+      "closeAck": true
+    },
+    "898": {
+      "events": "1e4e0bcc2ca008506f7241b66cb1c01e6b11fcdfa3428cda5b927e21334a8a36",
+      "trace": "60ecbfbb9ef39a0b99d2ea16c2f7ed4fc6eaeda0cbd7a59d19f7ed55be68ef2f",
+      "rejoin": "7ed416c53315d51e84330975e57459fe3c8c3699a0cba7e66a04fdbe5e33af72",
+      "closeAck": false
+    }
+  },
+  "cycles2632": [
+    {
+      "counts": {
+        "first_native_read": 0,
+        "peer_attached": 0,
+        "peer_draining": 0,
+        "peer_retired": 0
+      },
+      "cycle": 0,
+      "offset": 4789,
+      "private": 475869184,
+      "threads": 40,
+      "udp_sockets": 2,
+      "working": 529129472
+    },
+    {
+      "counts": {
+        "first_native_read": 9,
+        "peer_attached": 9,
+        "peer_draining": 9,
+        "peer_retired": 9
+      },
+      "cycle": 1,
+      "offset": 5125,
+      "private": 521101312,
+      "threads": 38,
+      "udp_sockets": 2,
+      "working": 562843648
+    },
+    {
+      "counts": {
+        "first_native_read": 9,
+        "peer_attached": 9,
+        "peer_draining": 9,
+        "peer_retired": 9
+      },
+      "cycle": 2,
+      "offset": 14160,
+      "private": 552271872,
+      "threads": 33,
+      "udp_sockets": 2,
+      "working": 565047296
+    },
+    {
+      "counts": {
+        "first_native_read": 9,
+        "peer_attached": 9,
+        "peer_draining": 9,
+        "peer_retired": 9
+      },
+      "cycle": 3,
+      "offset": 23211,
+      "private": 556228608,
+      "threads": 34,
+      "udp_sockets": 2,
+      "working": 567427072
+    }
+  ]
+}

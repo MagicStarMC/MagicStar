@@ -22,7 +22,7 @@ inline std::optional<NetherNetBinding> netherNetBinding(std::istream& properties
         else if (key == "allow-list") bit = value == "false" ? 4 : 0;
         else if (key == "online-mode") bit = value == "false" ? 8 : 0;
         else if (key == "enable-lan-visibility") bit = value == "false" ? 16 : 0;
-        else if (key == "max-players") bit = value == "2" ? 32 : 0;
+        else if (key == "max-players") bit = (value == "2" || value == "8" || value == "32") ? 32 : 0;
         else if (key == "level-name") {
             if (!value.starts_with("mslab-") || value.size() > 54 || value.size() == 6 ||
                 value.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != value.npos) return {};
@@ -42,5 +42,6 @@ inline std::optional<NetherNetBinding> netherNetBinding(std::istream& properties
     const auto rtc = std::to_string(binding.port + 10);
     if (!properties.eof() || properties.bad() || seen != 1023 || binding.portV6 != binding.port + 1 ||
         udp != "127.0.0.1:" + rtc + ":" + rtc) return {};
+    binding.explicitLoopback = true;
     return binding;
 }

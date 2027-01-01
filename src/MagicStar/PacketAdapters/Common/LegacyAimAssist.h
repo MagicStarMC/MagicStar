@@ -124,7 +124,7 @@ inline bool KnownAimBlock(std::string_view name) {
         copy(begin);
         // No target catalog binds block tags or entity families. A nonempty
         // unsupported list would change targeting, so skip the whole update.
-        if (c.var32() || (source >= 924 && c.var32())) return std::nullopt;
+        if ((source >= 898 && c.var32()) || (source >= 924 && c.var32())) return std::nullopt;
         target.append(protocol >= 924 ? 2 : protocol == 898 ? 1 : 0, '\0');
         const auto defaults = c.offset();
         if (c.boolean()) c.skip(4);
@@ -141,26 +141,55 @@ inline bool KnownAimBlock(std::string_view name) {
         if (update.catalog.presets.size() > 1024) return std::nullopt;
         copy(begin);
         if (groupedCategories) appendCategoryGroup();
-        const auto blocks = c.count(c.var32(), 1);
-        const auto blockStart = c.offset();
-        for (unsigned j = 0; j < blocks && c.valid(); ++j)
-            if (!detail::KnownAimBlock(name())) return std::nullopt;
-        const auto blockEnd = c.offset();
-        const auto actors = c.count(c.var32(), 1);
-        const auto actorStart = c.offset();
-        for (unsigned j = 0; j < actors && c.valid(); ++j)
-            if (!hasActor(name())) return std::nullopt;
-        // The 1.21.93 vanilla exclusion_list includes both bedrock and arrow.
-        wire::appendVarUInt32(target, protocol < 898 ? blocks + actors : blocks);
-        target.append(body.substr(blockStart, blockEnd - blockStart));
-        if (protocol >= 898) wire::appendVarUInt32(target, actors);
-        copy(actorStart);
-        if (c.var32() || (source >= 924 && c.var32())) return std::nullopt;
+        if (source == 819) {
+            // The 819 exclusion list combines block and entity identifiers.
+            // Only split entries whose directory membership is unambiguous.
+            std::string blocks, actors;
+            unsigned blockCount{}, actorCount{};
+            const auto count = c.count(c.var32(), 1);
+            for (unsigned j = 0; j < count && c.valid(); ++j) {
+                const auto offset = c.offset();
+                const auto key = name();
+                const bool block = detail::KnownAimBlock(key);
+                if (block == hasActor(key)) return std::nullopt;
+                (block ? blocks : actors).append(body.substr(offset, c.offset() - offset));
+                ++(block ? blockCount : actorCount);
+            }
+            wire::appendVarUInt32(target, protocol < 898 ? count : blockCount);
+            target.append(blocks);
+            if (protocol >= 898) wire::appendVarUInt32(target, actorCount);
+            target.append(actors);
+        } else {
+            const auto blocks = c.count(c.var32(), 1);
+            const auto blockStart = c.offset();
+            for (unsigned j = 0; j < blocks && c.valid(); ++j)
+                if (!detail::KnownAimBlock(name())) return std::nullopt;
+            const auto blockEnd = c.offset();
+            const auto actors = c.count(c.var32(), 1);
+            const auto actorStart = c.offset();
+            for (unsigned j = 0; j < actors && c.valid(); ++j)
+                if (!hasActor(name())) return std::nullopt;
+            // The 1.21.93 vanilla exclusion_list includes both bedrock and arrow.
+            wire::appendVarUInt32(target, protocol < 898 ? blocks + actors : blocks);
+            target.append(body.substr(blockStart, blockEnd - blockStart));
+            if (protocol >= 898) wire::appendVarUInt32(target, actors);
+            copy(actorStart);
+            if (c.var32() || (source >= 924 && c.var32())) return std::nullopt;
+        }
         target.append(protocol >= 924 ? 2 : protocol == 898 ? 1 : 0, '\0');
-        const auto settings = c.offset();
         const auto liquids = c.count(c.var32(), 1);
-        for (unsigned j = 0; j < liquids && c.valid(); ++j)
-            if (!hasItem(name())) return std::nullopt;
+        wire::appendVarUInt32(target, liquids);
+        for (unsigned j = 0; j < liquids && c.valid(); ++j) {
+            auto key = name();
+            // The 819 aim preset alone calls bamboo rafts boats. Never
+            // register these spellings as alternate inventory identities.
+            if (source == 819 && key == "minecraft:bamboo_boat") key = "minecraft:bamboo_raft";
+            if (source == 819 && key == "minecraft:bamboo_chest_boat") key = "minecraft:bamboo_chest_raft";
+            if (!hasItem(key)) return std::nullopt;
+            wire::appendVarUInt32(target, static_cast<std::uint32_t>(key.size()));
+            target.append(key);
+        }
+        const auto settings = c.offset();
         const auto items = c.count(c.var32(), 2);
         for (unsigned j = 0; j < items && c.valid(); ++j)
             if (!hasItem(name()) || !update.catalog.categories.contains(name())) return std::nullopt;

@@ -1,5 +1,11 @@
 {
   "version": "1.1.0",
+  "development": {
+    "version": "1.3.0-dev.2",
+    "targets": {
+      "12193": {"loader": "1.4.4", "runtime": "1.21.93-server.6", "image": "config/backends/12193-image.json", "install": "plugins"}
+    }
+  },
   "targets": {
     "121132": {"loader": "1.9.9", "runtime": "1.21.132-server.10", "image": "config/backends/121132-image.json", "install": "plugins"},
     "2610": {"loader": "26.10.14", "runtime": "26.10.4-server.17", "image": "config/backends/2610-image.json", "install": "plugins"},
@@ -7,6 +13,6 @@
     "2632": {"loader": "26.32.0", "runtime": "26.32.2-server.4", "image": "config/backends/2632-image.json", "install": "plugins"},
     "2640": {"loader": "26.40.6", "runtime": "26.40.8-server.9", "image": "config/backends/2640-image.json", "install": "plugins"},
     "2651": {"loader": "26.51.9", "runtime": "26.51.1-server.12", "image": "config/backends/2651-image.json", "install": "plugins"},
-    "2660": {"loader": "26.60.9", "runtime": "26.60.6-server.17", "image": "config/backend-image.json", "install": "mods"}
+    "2660": {"loader": "26.60.14", "runtime": "26.60.6-server.21", "image": "config/backend-image.json", "install": "mods"}
   }
 }

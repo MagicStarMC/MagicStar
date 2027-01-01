@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 class BatchedNetworkPeer;
 class Level;
 class NetworkIdentifier;
@@ -13,7 +14,7 @@ namespace magicstar::lab {
 struct NetherNetBinding;
 void arm(ll::mod::NativeMod&, const CompatibilityPolicy&, const NetherNetBinding&, unsigned short port) noexcept;
 #else
-void arm() noexcept;
+void arm(const std::string& bindAddress) noexcept;
 #endif
 void seal() noexcept;
 bool ownsListener() noexcept;

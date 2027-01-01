@@ -2,6 +2,7 @@
 #include "MagicStar/Common/PacketCursor.h"
 
 #include "MagicStar/PacketAdapters/P975/P975Catalogs.h"
+#include "MagicStar/Registries/Items120.h"
 
 namespace magicstar::translation {
 using namespace packet_adapters;
@@ -37,12 +38,14 @@ struct CatalogItems {
             air(writer);
             return true;
         }
-        const auto id = exchange.id(item.item_id);
-        const auto block = exchange.block(std::bit_cast<std::uint32_t>(item.block_network_id));
-        if (!id || !block || !item.count) return false;
-        detail::P975Signed32(writer, *id);
-        writer.append(item.count_and_metadata_bytes);
-        detail::P975Signed32(writer, std::bit_cast<std::int32_t>(*block));
+        const auto identity = exchange.stack(item.item_id, item.metadata, std::bit_cast<std::uint32_t>(item.block_network_id));
+        if (!identity || !item.count) return false;
+        detail::P975Signed32(writer, identity->item);
+        if (identity->aux) {
+            writer.append(item.count_and_metadata_bytes.substr(0, 2));
+            writer.var32(*identity->aux);
+        } else writer.append(item.count_and_metadata_bytes);
+        detail::P975Signed32(writer, std::bit_cast<std::int32_t>(identity->block));
         writer.append(item.user_data_bytes);
         return true;
     }
@@ -114,7 +117,28 @@ class Recipes : public detail::RecipeTail<ItemTable> {
         } else if (kind == P2225IngredientKind::Named) {
             const auto* fact = detail::P975CatalogRecipeName(value, metadata);
             if (!fact) { unavailable = true; return; }
-            const auto id = binding_.TargetIdForName(fact->name);
+            auto id = binding_.TargetIdForName(fact->name);
+            if (!id && items.target <= 671 && (metadata == 0 || metadata == 32767)) {
+                for (int aux = 0; aux < static_cast<int>(std::size(skulls120)); ++aux) {
+                    const auto& skull = skulls120[aux];
+                    if (skull.name != fact->name || !binding_.KnowsHostId(skull.id)) continue;
+                    id = binding_.announcedId("minecraft:skull");
+                    metadata = aux;
+                    break;
+                }
+            }
+            if (const auto* variant = BlockItem120::fromHost(items.target, fact->source_id);
+                variant && variant->ingredient >= 0) {
+                if (variant->name != fact->name || !binding_.KnowsHostId(variant->hostId) ||
+                    (metadata != 0 && metadata != 32767)) {
+                    unavailable = true;
+                    return;
+                }
+                // A wildcard for one modern species must not select every
+                // species sharing its legacy item ID.
+                id = variant->clientId;
+                metadata = variant->ingredient;
+            }
             if (!id || metadata < -32768 || metadata > 32767) { unavailable = true; return; }
             recipe.one();
             if (grouped()) {
@@ -172,6 +196,9 @@ public:
                    !(tag == 0 && (station == "stonecutter" || station == "cartography_table"))) unavailable = true;
     }
     void Raw(std::string_view bytes) { if (!unavailable) recipe.append(bytes); }
+    void Symmetry(std::string_view flag) {
+        if (items.target >= 671) Raw(flag);
+    }
     void Grid(std::int32_t, std::int32_t, std::string_view dimensions, std::uint32_t count, std::string_view) {
         Raw(dimensions);
         if (grouped()) recipe.var32(count);
@@ -208,7 +235,9 @@ public:
         ingredient(source.kind, source.value, metadata, source.count);
     }
     void UnlockHeader(const P2225CraftingUnlockView& unlock) {
-        skipUnlock = family == 5 && items.target <= 729;
+        const auto layout = wire_layout::forProtocol(items.target).recipeUnlock;
+        skipUnlock = layout == wire_layout::RecipeUnlock::None ||
+                     (family == 5 && layout == wire_layout::RecipeUnlock::ExceptFamily5);
         if (skipUnlock) return;
         if (grouped()) {
             byte(recipe, unlock.present);

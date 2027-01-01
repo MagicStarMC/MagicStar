@@ -59,6 +59,13 @@ Delivery level(const PaletteWriter& writer, std::string_view body) {
     const auto route = writer.route;
     auto view = levelView(route.host, body);
     if (!view) return {Action::Malformed};
+    if (route.client < 649) {
+        // #58 gained a dimension after the two signed column coordinates in 1.20.60.
+        ChunkCursor position(view->position);
+        position.Signed32();
+        position.Signed32();
+        view->position = view->position.substr(0, position.Offset());
+    }
     if (view->cached || !view->hashes.empty() || (view->limit && view->count) ||
         (view->biome_update && route.client < 2225)) return {Action::Unsupported};
     std::string output;
@@ -128,19 +135,27 @@ Delivery subChunks(const PaletteWriter& writer, std::string_view body) {
     ChunkCursor in(body);
     P2225SubChunkHeaderView header;
     std::string center;
-    if (route.host >= 2168) header = ReadP2225SubChunkHeader(in);
-    else {
+    std::int32_t centerY{};
+    if (route.host >= 2168) {
+        header = ReadP2225SubChunkHeader(in);
+        if (!in.Valid()) return {Action::Malformed};
+        centerY = std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4)));
+    } else {
         header.cached = in.Boolean();
         header.dimension = in.Signed32();
-        for (unsigned i = 0; i < 3; ++i) AppendChunkFixed32(center, std::bit_cast<std::uint32_t>(in.Signed32()));
-        header.center = center;
+        const auto x = in.Signed32();
+        centerY = in.Signed32();
+        const auto z = in.Signed32();
+        if (route.client >= 2168) {
+            for (auto value : {x, centerY, z}) AppendChunkFixed32(center, std::bit_cast<std::uint32_t>(value));
+            header.center = center;
+        }
         const auto count = in.Take(4);
         if (!in.Valid()) return {Action::Malformed};
         header.count = wire::little32(count);
     }
     if (!in.Valid() || header.count > in.Remaining() / 7 || header.count > 4096) return {Action::Malformed};
     if (header.cached) return {Action::Unsupported};
-    const auto centerY = std::bit_cast<std::int32_t>(wire::little32(header.center.substr(4, 4)));
     std::string output;
     // Modern envelopes add presence fields and, from 2193, one length
     // byte per 16-byte height row. Bound the estimate for sparse replies.
@@ -149,7 +164,10 @@ Delivery subChunks(const PaletteWriter& writer, std::string_view body) {
     if (route.host < 2193 && route.client >= 2193)
         reserve += std::min<std::size_t>(32 * header.count, body.size() / 16);
     output.reserve(std::min(reserve, kP2225ChunkBodyBudget) + 2);
-    if (route.client <= 1001) P1001ChunkTarget::WriteHeader(header, output);
+    // Through 1001 both sides use the same varint coordinates and fixed count.
+    // Retain the validated header without a round-trip via fixed-width coordinates.
+    if (route.host <= 1001 && route.client <= 1001) output.append(body.substr(0, in.Offset()));
+    else if (route.client <= 1001) P1001ChunkTarget::WriteHeader(header, output);
     else UncachedVarintChunkEnvelope::WriteHeader(header, output);
     for (std::uint32_t i = 0; i < header.count; ++i) {
         auto entry = subEntry(in, route.host);

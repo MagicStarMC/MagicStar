@@ -162,7 +162,9 @@ Delivery roster(Route route, std::string_view body, std::vector<std::string>& be
                 if (!(classic ? skinTail(in, skin, trusted) : detail::ReadRosterSkinTail(in, skin)))
                     return {Action::Malformed};
             }
-            for (unsigned b = 0; b < 3; ++b) entry.byte(in.boolean());
+        for (unsigned b = 0; b < 2; ++b) entry.byte(in.boolean());
+        const auto subClient = in.boolean();
+        if (route.client >= 649) entry.byte(subClient);
             auto color = in.take(4);
             if (!in.valid()) return {Action::Malformed};
             if (route.client >= 800) {

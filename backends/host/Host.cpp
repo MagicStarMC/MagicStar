@@ -8,6 +8,7 @@
 #include "MagicStar/BackendProfile.h"
 #include "MagicStar/Native/BackendAbiValidator.h"
 #include "MagicStar/Native/LocalWorld.h"
+#include "MagicStar/Native/P1219xLoginShape.h"
 #include "MagicStar/Native/P121WindowsLogin.h"
 #include "MagicStar/Native/RuntimeConfig.h"
 #include "MagicStar/Native/VanillaDefinitions.h"
@@ -19,6 +20,7 @@
 #include "ll/api/mod/RegisterHelper.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/BatchedNetworkPeer.h"
+#include "mc/network/CompressedNetworkPeer.h"
 #include "mc/network/IPacketHandlerDispatcher.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkSystem.h"
@@ -54,7 +56,8 @@ std::atomic<std::shared_ptr<const HostSettings>> settings;
 void presentWindows(auto& presentation) {
     if (presentation.mBuildPlatform != BuildPlatform::UwpDeprecated) return;
     const auto config = settings.load();
-    if (config && config->policy.enable121) presentation.mBuildPlatform = BuildPlatform::Win32;
+    if (config && (config->policy.enable120 || config->policy.enable121))
+        presentation.mBuildPlatform = BuildPlatform::Win32;
 }
 
 using RosterCtor = void* (PlayerListEntry::*)(Player const&);
@@ -151,10 +154,31 @@ LL_STATIC_HOOK(
         return origin(dispatcher, source, callback, packet);
     auto network = ll::service::getNetworkSystem();
     if (!network) return origin(dispatcher, source, callback, packet);
+#ifdef MAGICSTAR_HOST_819
+    // The 1.4 SDK has no getConnectionFromId. Hold the connection list lock
+    // only while taking the strong reference, never through dispatch.
+    std::shared_ptr<Peer> peer;
+    std::shared_ptr<CompressedNetworkPeer> codec;
+    {
+        std::scoped_lock lock(network->mConnectionsMutex.get());
+        for (auto const& connection : network->mConnections.get()) {
+            if (connection && connection->mId.get() == source) {
+                peer = connection->mBatchedPeer.lock();
+                codec = connection->mCompressedPeer.lock();
+                break;
+            }
+        }
+    }
+#else
     auto connection = network->getConnectionFromId(source);
     if (!connection) return origin(dispatcher, source, callback, packet);
     auto peer = connection->mBatchedPeer.lock();
+    auto codec = connection->mCompressedPeer.lock();
+#endif
+    if (UsesFixedCompression(route.client) && (!codec || codec->mCompressionEnabled)) return;
     if (!peer || !connections.bind(peer, route, *config)) return;
+    // 1.20.50 and earlier negotiate one codec and do not carry a per-batch tag.
+    if (UsesFixedCompression(route.client)) codec->mHybridCompressionEnabled = false;
     log->info("MagicStar route host={} client={}", route.host, route.client);
     const auto owner = packet;
     struct Restore {
@@ -199,7 +223,16 @@ LL_TYPE_INSTANCE_HOOK(
                 auto pending = Connection::Loading::Waiting;
                 binding->legacyEnd.compare_exchange_strong(pending, Connection::Loading::Ready);
             }
-            if (header->id != 1 || prepareLogin(*binding, bytes)) return status;
+            if (header->id != 1) return status;
+            if constexpr (backend::kProtocol == 819) {
+                // BDS 1.21.93 verifies the original signed chain itself.
+                // Adapt only the outer envelope, never a token or identity.
+                if (native::LegacyChainEnvelope(session->route.client) != native::ChainEnvelope::Direct) return status;
+                const auto prefix = packet_adapters::InspectLoginPrefix(bytes, backend::kProtocol);
+                if (prefix.status == packet_adapters::LoginFrameStatus::Ready &&
+                    (native::login_shape::observe(bytes, prefix).shape != "chain_only" ||
+                     native::login_shape::wrapLegacyChain(bytes, prefix))) return status;
+            } else if (prepareLogin(*binding, bytes)) return status;
         }
         if (result == Action::Omit) return Status::NoData;
         if (result == Action::Reply) {
@@ -257,7 +290,7 @@ public:
         if (!native::validateBackendAbi(logger)) return false;
         log = &logger;
         const auto options = native::loadRuntimeConfig(mod.getConfigDir() / "config.json", logger);
-        if (!options.compatibility.enable121 && !options.compatibility.enable126) {
+        if (!options.compatibility.enable121 && !options.compatibility.enable126 && !options.compatibility.enable120) {
             logger.info("MagicStar host ready protocol={} mode=native", backend::kProtocol);
             return true;
         }
@@ -267,18 +300,20 @@ public:
         if (options.dualTransportRequested)
             logger.warn("MagicStar managed dual transport is unavailable on this loader");
 #endif
-        config->definitions = native::loadDefinitions(mod.getConfigDir(), mod.getModDir());
-        if (!config->definitions) {
-            logger.error("MagicStar missing or mismatched vanilla world or item definitions");
-            return false;
+        {
+            config->definitions = native::loadDefinitions(mod.getConfigDir(), mod.getModDir());
+            if (!config->definitions) {
+                logger.error("MagicStar missing or mismatched vanilla world or item definitions");
+                return false;
+            }
+            if (options.compatibility.enable121 && config->definitions->items.empty())
+                logger.warn("MagicStar legacy-item-components.bin missing, no separate item components for protocols 685-766");
         }
-        if (options.compatibility.enable121 && config->definitions->items.empty())
-            logger.warn("MagicStar legacy-item-components.bin missing, no separate item components for protocols 685-766");
         if (options.cacheMiB)
             config->cache = std::make_shared<TranslationCache>(std::size_t{1U << 20} * options.cacheMiB);
         dispatcherAddress = native::resolveRequestSettingsDispatcher(logger);
         if (!dispatcherAddress ||
-            (options.compatibility.enable121 &&
+            (backend::kProtocol != 819 && (options.compatibility.enable121 || options.compatibility.enable120) &&
                 (!installLogin(hooks, mod.getModDir()) || !installPlayerPresentation(hooks))) ||
             hooks.ensure(NetworkHook::IngressReceive, [] { return Inbound::hook(); }) ||
             hooks.ensure(NetworkHook::SingleSend, [] { return Outbound::hook(); }) ||
@@ -294,7 +329,7 @@ public:
         settings.store(std::move(config));
 #ifdef MAGICSTAR_MANAGED_NETHERNET
         if (options.dualTransportRequested && options.compatibility.allows(2259, backend::kProtocol))
-            nether::start(mod, options.netherNetJoinPort);
+            nether::start(mod, options);
 #endif
         if (native::localWorldOnly()) logger.info("MagicStar local lab admission enabled");
         logger.info("MagicStar host ready protocol={} mode=shared", backend::kProtocol);

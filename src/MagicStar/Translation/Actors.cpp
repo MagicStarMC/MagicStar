@@ -47,7 +47,8 @@ Status parse(Route route, Frame frame, const ItemCodec& items, View& view) {
     view.metadata_offset = in.offset();
     using Selector = detail::ActorMetadataSelector;
     const auto status = detail::ReadP2225ActorMetadata(in, view.metadata,
-        route.host >= 2168 ? Selector::TypeAndSelector : Selector::LegacyTypeOnly);
+        wire_layout::forProtocol(route.host).metadata == wire_layout::Metadata::Selector
+            ? Selector::TypeAndSelector : Selector::LegacyTypeOnly);
     if (status != Status::Converted || view.metadata.size() > 4096) return Status::Malformed;
     view.metadata_end = in.offset();
     if (id == 15) in.boolean();
@@ -83,7 +84,7 @@ Delivery actor(Route route, Frame frame, Exchange exchange) {
     };
     const auto project = [&](std::uint32_t state) { return exchange.blocks.display(state); };
     std::string body;
-    if (route.client <= 1001) {
+    if (wire_layout::forProtocol(route.client).metadata == wire_layout::Metadata::Type) {
         const auto result = route.client <= 944
             ? detail::WriteLegacyClientActor(frame.id, frame.body, body, view, route.client, item, project)
             : detail::WriteLegacyActorEnvelope(frame.body, view, body, item, project);
@@ -126,7 +127,7 @@ Delivery actor(Route route, Frame frame, Exchange exchange) {
 }
 
 Delivery playerAttributes(Route route, Frame frame) {
-    if (!P121ReadinessBit(route.client)) return {Action::Pass};
+    if (!P121ReadinessBit(route.client) && !P120ReadinessBit(route.client)) return {Action::Pass};
     std::string output;
     Status status;
     switch (frame.id) {

@@ -1,0 +1,1696 @@
+{
+  "live": {
+    "121132": {
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 106,
+            "packets": 156,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "18b1cd1a220d08ce8f973c5b31e10cd8f8721ecc5a4b9ece0d0c07f0a3531166",
+            "windows": [
+              "a177df769b368558fe4ca1ba4abfa667ee630e497ef46b37103ee5549f096a9e",
+              "eed67e5231f3c066be2644fbb6f9168a54e57e819039dc9830bebc207b4bf7d0"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "0cfe89b671367e2f28c6d1e5683e008e615838276d4f2abc330b03ad5d996c8f",
+            "windows": [
+              "815c5fca7f1761309fc2d59645aef38f2be4f4c5905c6e20b74f014500dc6d5c",
+              "389616430aa7737046deaffcbb8aa6827d9c63787fb8caa0bda7997f0a367bd3"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 115,
+            "packets": 165,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "cdaefc334fd346eb452ae0556a8e65871d95b02d9ddf39d44fd62026fdb7fed3",
+            "windows": [
+              "4a392f163f2d868953337fd6af03ad0d171f051a172824fc0789a12df3765f35",
+              "0c18489a0d18e32b8b73e7f830226d6e0906e6dc723ff997264e449e3392f3db"
+            ]
+          },
+          "mason": {
+            "decoded": 116,
+            "packets": 166,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "7bd990d6a85f5cd8d2fe131cd0e61ba54a3d3b618cb3052990e1594042206642",
+            "windows": [
+              "146c738dfe7be2156725792cf7d25d152bb490d205a52a8ae416c08ba6545da1",
+              "0eec9c3e20c5a04267836ea2488e185bd9d9927e944dce1a459b5ee7712ae558"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 116,
+            "packets": 166,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "bb190dc4ce4cd786805915e6e492937feaba29def908b029a1879d5d25c13a91",
+            "windows": [
+              "d6614dab2b51f050cf61210854d36eec4ea0a37f3fc803c3a58d31e3e1f08fc7",
+              "f1af0eaa943ce1a88e02dcb094bbd23d2e274483165362a845e786d95ec5dd47"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "0f5ab40df281dca6e0a2a4955accac41a9f5c24019754e05748cb19ee2209b38",
+            "windows": [
+              "e94263d3b6e4c8e4f28deaf62925fb975b1308f19448f901289174a600e94096",
+              "c0f96e5faca49730f8d5979113e419bc104268116b0117b85573dcd6bc1644a0"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "38d591b9658158ec40d04936dcc8af1a05105cb90d53940fb8c35c99f68ea453",
+            "windows": [
+              "fd14231778e016cd292e54deaf4349611ea357bddfa13a268e0cbc2dbc174b81",
+              "aff9a8af359e444a3dfd9e75b8a4cd5f3ed9a6a9ac24fd758266d07c57eeb292"
+            ]
+          },
+          "mason": {
+            "decoded": 119,
+            "packets": 169,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "63bca147bb1b6bc198aa2e8fcd98469ba83b1f3a6c05228bd99761cbe3a30991",
+            "windows": [
+              "34a7a61c2ed8d48898e0e84b2318b2686d4e4656653344a94eb86c232c93f0da",
+              "91230992633c6065a968d4537c138d3646e950ef10c249a2a50054c603c2d7bc"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 116,
+            "packets": 166,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "49ea7271bd2c96210d3180cdaaf8b4258311ee0ed9c2c97a6c66a5780863d471",
+            "windows": [
+              "d15accbbbe956961a4d63e032070e01ba0e616f7225ac33cb8a6601e6ff6a735",
+              "43d86d01d7b169ae38488578e90998e0a82546c59c974d21921f95d45b0d1fda"
+            ]
+          },
+          "mason": {
+            "decoded": 119,
+            "packets": 169,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "a11ad4c75060df84ccb0414019864fd40d36f5f150bbd2768a1a958a3324e3fb",
+            "windows": [
+              "b4f62f16b29a4cb701581aee099fc5bfd96ae8954854ab92b1a99f065e263cd7",
+              "c395a5e14ae296f605cc4ef7026e7f4e857b1c6bddd52f63cb2c85f18294ef0d"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "f3491ebebf0e9c2f3b07f806bdc9634b148f6f6322d11121cd73fc6f5e47b312",
+            "windows": [
+              "94ec658821bc7301449e5648da49598dbbfc77091e0d0eb86777bc21f131c05d",
+              "c812c652f5810a369447119420040c77922cca767d66d8c195ccc35ec7ae5b5a"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "231d189fb45e3fd47014965f931bebc5dd4dc343df4664df5be21cb6ce0a08da",
+            "windows": [
+              "4f988583aae318dd4b2231a87bd5755a3834eedf60ea5ac3ec434545171068de",
+              "e837ff728f1d4b5799f34dcc707bf9cd5aaae2087ac9c1e4ae521eda9dd086a8"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 116,
+            "packets": 166,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "c3ad5335c44b7e53971302ed6f31bd6c0b733d89550fc2c6ef08dbf417d194a5",
+            "windows": [
+              "dda27c236168fa13466a28c2df97968b45ee2c5eaf4b3fd19a6288cd6b6df9eb",
+              "8479fff51059340dc898b8ed4187cd208c330fc12642fb99b98c789690ab7d5b"
+            ]
+          },
+          "mason": {
+            "decoded": 128,
+            "packets": 178,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "4a9d94f6e4cf778dc04aa002e4493c3fa59ffdae769c9e9f420335aca2292805",
+            "windows": [
+              "e4f091f696d78604fc344e0a3e0756b692295b6c3e7498da1e382f4e70b78247",
+              "a167bdf244bae3ca754b2decf709de4f7fd76670010597e06cff10e3476cac54"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 116,
+            "packets": 166,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "840452336ad56e22dddf3784936d6a99ed7c90469ff2bbd08aed6f7ae4dc6116",
+            "windows": [
+              "3e0ef35e7775fca8963c09f22d19b2eb55e414bf9ebde53b6132201bee926c31",
+              "ec6e7c34e937612cb972cfeb204d6255d1622885848fd66494a7a8cff8709e06"
+            ]
+          },
+          "mason": {
+            "decoded": 134,
+            "packets": 184,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "144145919e0c26afeb036571af0ff22f641317537ac3bb39146534fae1a7b751",
+            "windows": [
+              "c88076b81dda63d2b497e30a3243b541e913b5fb5c5ae5c7ce994d69b8412cf3",
+              "6b06c5df6b9eeaad268a3279a7b772d4fdd8785887a7b72b7d24ea88b10addf1"
+            ]
+          }
+        }
+      },
+      "host": 898,
+      "launch": "84e6d18a59e90c05118e57f18e59989e25da8eb7d5a26d0a04868629443eb4ed",
+      "magicstar": "d2626270d509948913a280e70a16c6e30f8c7ef82e36f11a5ea64e9a0d62f622",
+      "server_log": "4490b97b9a7f4eb72e13f6a956f412d13cd1fe9e4cb7d00cba1a98fe3217f579"
+    },
+    "2610": {
+      "candidate": "f0c372a9e5bc271d1031cd7f33784f0a2f108edfb284e30c33167760205dead4",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 108,
+            "packets": 158,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "45d2e11c398aa323b83d74459bef5d2e695460153cc0b542d2bcd85794f1407c",
+            "windows": [
+              "13e73e89ef9a639355b45b40dea1988227142fbc0e87c0ae47759d076006176c",
+              "494ce46b51b2cc3392796d326b4f030981b5bbea674be7370c53494b55127450"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "db6d43075be058b93ea8ffde4f6ef1327bf70780f2997acf48c3f0dd6c54517b",
+            "windows": [
+              "c87090071ceb4b34e58c1e2606490210f256104cf898f1bb3a950dea0b3e575e",
+              "329bb5adafd78a4949445e00b8a2384a42c57fffa0bd7bd4c345d6e463d44821"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 169,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "036f88953621f960e6e29d66a70251bb5022f8f9e620b0531421b7db3780b658",
+            "windows": [
+              "2b80b88f6a077e701583c26891dd4811cab86d0c9724a3bf175b82456dbff242",
+              "7cdd390e0c361891038392d783cb333198beeb2a0693945a29125ac94dfcd122"
+            ]
+          },
+          "mason": {
+            "decoded": 123,
+            "packets": 173,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "7b35abab5c6840fb01a2bd78e696ee1969b17558335be90aa493ae1dfd098f63",
+            "windows": [
+              "3a5d58363259ec5de39b051d4c6e550a65fd38e26055b056584629a331096a2e",
+              "a9c7f82602c94b8ea39ff3e5074743d19ee283471058b77e78b728d9bdbd8b1f"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "414c6e160f865535eb01dc182d70ae294f201e55c62f083dcef4354cf9382bce",
+            "windows": [
+              "11288a853154efcaa13aa1032a47ff91d886dc4103094b80f14f0e6c6ac08bf0",
+              "962a4c7ee499fbaf9a65fde061d60c4da88fdffced6e83476d137a12f8a1893a"
+            ]
+          },
+          "mason": {
+            "decoded": 128,
+            "packets": 178,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "56e14e8840493efe94df79050302156d18f49a88b20931dfe1240cb1a12e2292",
+            "windows": [
+              "86b0034dbb967faa982524cb0b5716fef8ef666886e970d8c0dae375347e97c3",
+              "b5c31aadc7b3156d22efa9a54e31febc59b1bcfc06186376c789437cd1433c37"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 121,
+            "packets": 171,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "6c81c0d6c80791ad8f09ae5a491c46f17d4b05a05351d65de2abef9e780c437d",
+            "windows": [
+              "1eb60385eb2df83af8ef3f844faa1307b5355acd2f2d44237d3f028754b30998",
+              "98b73e707c624f7a28cf58f734567ef5a9a8c1dd8cfa9992a8024e01f4b2c78c"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "1eb163e438668f47d4cf66a56c0fd02b11e3d83ee4ea8a94ddbace99c47fdb0a",
+            "windows": [
+              "5291c1edf39f2ad31255ce6ec5acd1df6d9dd435f1d8fcccff40c2edb3457be6",
+              "1100800d4a33efae19410fd14c7416809f0beb86ae8ae2b55c5fdebd2e42c11a"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 121,
+            "packets": 171,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "e405df4e2ac0befc4570736979ff956e103532a07cc5882498ca02cbb7eabec2",
+            "windows": [
+              "88b6210fbc4a3f28ac3cf08db36d44f381cc3cb3af9c49c7bd5735c78565689d",
+              "fe678e3f72cf6ddd77f47da17c595ec94f45e12cf566cb2e66f4603dc265f118"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "2ad1b532a4351e3012c2b33224f926aeb00a2d3829d89cd2f316dc0403be558a",
+            "windows": [
+              "509d8f6f49e864f9425034eeb6ab54380693bd32e1ad93f5d9dc4a3dccc5d2a2",
+              "57456babb176b6298a63a07ef66f11d9aacb76b2980e73c7c69a60a6d8bcb2f1"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "6995ad7be0fdf2e3fdfc1e6712a0a930677659cebeb16110a53ddafeeb08c9c7",
+            "windows": [
+              "e8057e69e3fb7607a1e1494556188d116b4bcf9c5408f2206a79f81dfff8cfcb",
+              "cd4a076f693f2b1a6e3252aa33b169c69dbcd9b0daf659cb4d63acc35b8d0d4a"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 179,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "c293dc15d0318d91de5ff70a4d95be7bd32e647135e442824c24b131c4e6d178",
+            "windows": [
+              "6a0a12d3691b10df80d20b4d889e918468f62a20978ae503285c2d4dab62f30d",
+              "3516207739b2b37e2b7b778b96b54c0b3e66dc63326433b9a762347543aa5c2f"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 126,
+            "packets": 176,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "8500c473fd332b3b2380d58c8b03f3fc08d136a549053d195ca392b233631deb",
+            "windows": [
+              "5b441a43051885fd412752a0e38f035c97e7c4dcea71acbf0465878d5a5bfb7e",
+              "62f14f05b4465d02af491b2f04156ef6525ddedb86f8bdda3fdc7251fb479db2"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "353c9f76b2c2fa20f1f16d657ea24260e4d1ced929901526cb5bdd6ef3bd46f2",
+            "windows": [
+              "1c6e83b9190a4882245872ac568090f4a157f0d08f324f0cd43053162b4f910a",
+              "b511ff37dc5a69bf7818e7e2f112f1d7cc76f54d67a5c8bb7c248dabe11986da"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "9579fc3f1b6821c90bc7e69b09e61ae42adce114335380a0681c2c042930084c",
+            "windows": [
+              "826738593ce378346bec49cc2a4006e56e944f969d3e5fa849fe1d02e94c78da",
+              "e66f6d61cb46f2d65c56c72b824bd02049d838875a9f683e150d3c6aa5f45de4"
+            ]
+          },
+          "mason": {
+            "decoded": 135,
+            "packets": 185,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "54adf3ca6cd7ff39f567eb12bc9573f5c0a95890b6b549524a47a5f6e1d445f8",
+            "windows": [
+              "c804f0160d481bcc771ce2e958e1ac83f0fd0ddceb0d45166ae46a0295ac5212",
+              "a89ae4131be4f9469210602e906d52037f9de68c683d4af6f535af751d84fa8f"
+            ]
+          }
+        }
+      },
+      "host": 944,
+      "launch": "ed4f83aab19c86f717fd81b7369d0632393dcfb13622c76ca63eb129843e17a3",
+      "magicstar": "35c284767c598a7cd604e93331d77cf35b88ee90831f6dd34afd31eff4383f1a",
+      "server_log": "da89123a5dbb8de9496b5816a0b76a30c44cfad066f7b5b8fb19c9ea35691125"
+    },
+    "2620": {
+      "candidate": "120c21ef71e125c6b87d3b88643688e5f4f00a84340c201ced46e59e795930b2",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 108,
+            "packets": 158,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "64ad6ba4dc1d25a9de1e3297bec94f5bc895083c3b0e485a99235425f9b7f8b8",
+            "windows": [
+              "d7f3b1253fbe5ee77f1673f40af362a66e03c47c3dd2e9deaf00ba58ddf55aaf",
+              "74b5bbf2eecba4c21177f275a59f958260a3ae90786eaf8bb4e140f48b373149"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "44ac361c3e3423711f075072d42b7ff675b1cb6a10568007aa00be7f92565b9d",
+            "windows": [
+              "075a2ad0eb14a8efe79019e931d4575f8e89f55dfabd9376f0ab64e15b2604de",
+              "93684a982a944a8b041a6415fca93e70c490829db395853392eb75e5ce33c124"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 167,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "d8c5beb519ffea9ea944ec4b7f3150f2926188c5f0ef1cd5eaa6016c8b2c2a53",
+            "windows": [
+              "b88c85c3e49d2cebc5f15c464fd2dbf566f07aad9f9c37fc9bb8c60a411783a5",
+              "b543ae842285145c28b11ff6b8471016cd5413672b42a866476bd289bdf97bbe"
+            ]
+          },
+          "mason": {
+            "decoded": 117,
+            "packets": 167,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "87f7697ddec9cae91664037eb4386b476ad8bce2e21286dc650876ccf5b6702a",
+            "windows": [
+              "e6b335889b299a5e6013f5cb16080f05f92bbfa8d3f815e12ffe3dc164704645",
+              "14895dc5f9524df360036c076c30e5bff4c316bb7f8f918c5c04563d7e639b36"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "a1201d4f964b9abdf4e19bb29fc225cd00bdcd53651cbcbac7d601660d2b7477",
+            "windows": [
+              "ab4b1deea49f76dfaf382ea737588e15456f46e676e220a0379022bea4f454a0",
+              "c0cab41d55ec785e9a4b2cfe116067123740603e3a0b7def744bac7519f29562"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 168,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "1c9997314d9f5d7af326fca4dd7bb8bb36d8635fe642c743b496710651e720cd",
+            "windows": [
+              "e48fc322827ba3a90ca57604889ab2ef418433443bd57f86bcc517278d1a11e4",
+              "33099ac748b9624c89344b5fa27bd928f1d4f2e75a17d39f6e8bb00cf46d3b54"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 167,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "0145c5f7551bf2868dbe387da95969e439af09b0fc63ee258cb8fbd8e4795906",
+            "windows": [
+              "75f011a19dd11ea71c71babb19b7caac54e1221f65fe2553babb71e1040bad12",
+              "156b040dc809ff9d3ade11a39bac903fe0bf6616acf88df15b2eeb6a7c0e942e"
+            ]
+          },
+          "mason": {
+            "decoded": 123,
+            "packets": 173,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "1251456ed21ae70442e703e2497e7177b1aa3599f9efecdb4a20f9ef16a13a1b",
+            "windows": [
+              "2fa5a956963308e9764772c7216ff30a97acffcf8b53cf66c8a1fd220866e3e9",
+              "f17314e6a5d9f09d7102e906f2083515da1e98c60b22830f6104f98819e592e9"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 167,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "5f7ff110b7734d96886157d0430b989b007a2a0624e6711e22e83d907597b673",
+            "windows": [
+              "ed7f98a34e1dc038893e4c2b0b1017dc54c26013c0adda46d22ddeb00cd04889",
+              "e88aef8cd38c100b478d9dc3678016aeadd068a5246eea9224b884c6866eb255"
+            ]
+          },
+          "mason": {
+            "decoded": 128,
+            "packets": 178,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "bacb6423d3f5dfe4b30303789fe1e527af15ed6fc7b5753313618f2cc197350e",
+            "windows": [
+              "36da81b4dfc7eabbaf69ff3a8c3f9eb48c2804a9897861d82893b579d1bb13a1",
+              "74a836accd66742a85a5387b953c5caa878e7fe9b2625a060ebabf697ef92d87"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 120,
+            "packets": 170,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "dba1727191a4b455d3c703bbc6181de784668bbd4b0e6e0dae1e70f6059b72fb",
+            "windows": [
+              "3242cb72e01f8870f3bdeb9eff7defe39eb381c9af241df33d5eade8a3041c2c",
+              "0e7ada124736ab4405169fbbab304622871f1da0f538ed2b8dbe0f02f02112f3"
+            ]
+          },
+          "mason": {
+            "decoded": 135,
+            "packets": 185,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "1d8c66e8ef542b7f96fc3b4000b5959c7ac716e3bed95fad7834a7434b770eaf",
+            "windows": [
+              "c5fb30d7c803759da6ae03b74500e1a89285eb55f4832156e96ef923e6c95df2",
+              "8ea37fd0d0762b4bbdcd51c391cfecdb70c98de6013b1f6978b87844dbeebe06"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 125,
+            "packets": 175,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "1054596d8aff6bfcefe511fc4223a6a2f95b685881788a3da058382f21ec72c3",
+            "windows": [
+              "e3096cadde3425c63ac2206f35f1c720a5c35351a0a49877e878ccfceb2341e5",
+              "781c6b1b87f0f87fdf85146ed475929a091446dd3357f52cb7d6422ea9d28146"
+            ]
+          },
+          "mason": {
+            "decoded": 135,
+            "packets": 185,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "cb2ab5d0256c528945e3f542740650da2df7b57455b4ac1cb0effe253ecbb203",
+            "windows": [
+              "3a8bbb6eeec814406055610c17b0f48819b9f57abaa002c1130af34c97998b46",
+              "a4beb3cb1d17d5faea6f652e22a9949bff3722a1912e9b120af725a970fd89cb"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 121,
+            "packets": 171,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "32904471a776de967cb30754e2c2c68196d0b78d352a8fe0ff7bc6d150e8316b",
+            "windows": [
+              "0b9123e1be196af83a9f5896f6543ae51ece5be4059a173319475d27b5088b2a",
+              "4e88ccc56adaeac836ee806d03d200e5d9326a070bfaa345c3d34cb6694430c1"
+            ]
+          },
+          "mason": {
+            "decoded": 127,
+            "packets": 177,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "3dc995987484413724715c7f9b6b8a20b85cf64f45f31ce335472aa7340ce770",
+            "windows": [
+              "15bf240bc449133c5e5acd8e1084bff0f32de934688dfb7ab7d6bf9ab4e6f068",
+              "8537cc7dbea3ba416a209ea4561ac9576a7ec4ca27738c444ca68e546a17c2e4"
+            ]
+          }
+        }
+      },
+      "host": 975,
+      "launch": "fb5a2cb40e9b9d16e10658fb3ed2e26cba212c9e46e530c8c296e30c5edebb96",
+      "magicstar": "5daaf94824130aee47ebb7dfa9e8a0d82a71c2ed19ae319b920f2dbdf505e45d",
+      "server_log": "cb7beec568f7008ceae02aabec839422c4ad91ddef5890df99712801d494e846"
+    },
+    "2632": {
+      "candidate": "974bb28e376e698c8a9cf47581cc06d03ee2510656146fce809cb11fd62fa022",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 109,
+            "packets": 158,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "38ee482198f8d34587cad1443c44423780b0bd1a205d3b548cb36034baf1cf1a",
+            "windows": [
+              "2bcfa7efc90a38fb5fd0909da0115b1f7c1bebae9a86fd1c19feb28bc54e643c",
+              "1d0df51779c873ecb3c43a469f7170ea3a09e5fe48376e847b5e4aa6674d5f85"
+            ]
+          },
+          "mason": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "3aaf363cc806169c778cac44c0133f3989d04a90d5f701bee76fdd308935b06d",
+            "windows": [
+              "8b21e95fd2df9fdaf2d76e44edb394d1cf2750b1ba48ddfe2c580437daecffa8",
+              "a874afe09640baabf6776f007c3b5eff5ddf63c3f0d392564dacbcbaafdae503"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 166,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "75dc8a20d57dca013e0b80ba32bacecf8a4e4190809bad666e6db8b4c4fc7ee4",
+            "windows": [
+              "debd9ef645097bc652e3fe0f81320e6c07e837fa3662c65c5d964648cb4a9aa3",
+              "e3d6c7fc293246234bf66b43d40e3ad74e7fbb3b34cf94fe2e5f5ffa9b5ecc01"
+            ]
+          },
+          "mason": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "1b304b28b8d9c67926bfc06e8e6e26e175498423fca06e0ac8ac63aa85acf5e1",
+            "windows": [
+              "0962cf662e48b8a201829949cc7651e25d8ec29e0c8bc4fd9037f2572eea4da2",
+              "0692b02faf3d53c7c91528399e564d13ff8d0f9dc4ecba19fa292e263fdc30de"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 122,
+            "packets": 171,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "f228cfbfc4e0c45678729436c04a3e0b3257461eade19c6d651b9f5979464310",
+            "windows": [
+              "7ed104f0895f2931a492f1425c398288c07b4a2c14006df250bd382e122bc63d",
+              "aef15c16cd726b5038c40a57e5bdff982f9d307fd86ff783d5c0075f837d1528"
+            ]
+          },
+          "mason": {
+            "decoded": 135,
+            "packets": 184,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "88e3a1dfcec79b2b595e275d1ffac9db21d579013ade143df976a10a40e502af",
+            "windows": [
+              "b99ccc18426860367fb26e0976dfc1c517da772372610c9fc5723723dcc60eb4",
+              "c28b04a64a7bce744bcb7b737e80e0ccf770c70952ea2a59f085bbe1b12b32bf"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 166,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "155cf98ea9b302567a43325a4b025ae14980b332d04aa6c0db9e9ed6ec4e4b2a",
+            "windows": [
+              "056d86c4cafaebce2d8476afa130738160de9f3f750ab2c24a4d14436f54ca74",
+              "a74ac6b95ec769edc3352426f1d1e0c3ef974117fae72e2c3ba98ecce226472b"
+            ]
+          },
+          "mason": {
+            "decoded": 131,
+            "packets": 180,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "b3905ce12d1fc7ab2d7337865237354ed4aab0a3c88a45f8b783fe5b611442c6",
+            "windows": [
+              "d8c9323eca2f2585be4111efa816769a4aaf95345d6c17c4cd03e2b5ea5c87b8",
+              "2d79b62b3171177b53c63a4873d276b0deffa086ac1adb01bcf1e79adc76219c"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 166,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "d020ccfcc6e89fcc026e9f60a8be3db8bbbbe06006b63c343f7821977fb02cc2",
+            "windows": [
+              "3e483902de98a7f529950ad6d989d8b984a6851dc45f33bf8f3819612229ccb6",
+              "f76b7ee6dcd0d943e78df028d221b7141013d8c033c33ce036700e562d90e542"
+            ]
+          },
+          "mason": {
+            "decoded": 138,
+            "packets": 187,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "3545ce9d422fb19dd8d2ccd08b69a3374966b19a6de7cb07b3781cec420682e9",
+            "windows": [
+              "83698c7f34d0cda21b0fe31426a5e905685ba2a87fd1e383f1871c27df1fc233",
+              "dbb24ba1f55aea17983fa52f5c59d09476b4474cc63b27f978a4d50228861352"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "0e3101163582544b343b7ef5b9373b30e61940337848f19784f1aa41cbf70d53",
+            "windows": [
+              "d5e3e8ec741c5bb02fa4d227da31c2cad3b2744a00ac44186ef8be2d00d56f55",
+              "ab5111defe307a72ca37c281933c7f600c17ecc05d32827d6937fb25c44e3e5a"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 178,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "105260cd6b6b3656c8df9cedc0e587f94477777247e1af3739d7cb762a81e495",
+            "windows": [
+              "082225ee5d60da1144f62dad68cd881fe2dd6f28e51b2bf3f95be393a255e12a",
+              "be1fbcdf0f521d604a95a0b5c71093fc8936b87518605f689bcb1118523a1737"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 126,
+            "packets": 175,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "81c79989c3561374b95a613fe204c0e6584b00e31438642bb85d2e39d613f1c0",
+            "windows": [
+              "87a4ad5873b9532c87ea2d3804c27e001df67044a9cb9089d91705c85b5d55ba",
+              "411b5eaa5c4aab2a55d1030f845ad4ebffb5b5dfbd55ff7f3b5f8b544c871276"
+            ]
+          },
+          "mason": {
+            "decoded": 130,
+            "packets": 179,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "95afe6230da058af988ac878842493a09bfcc012e49b5c1e5588dc2cba8b00e4",
+            "windows": [
+              "c6e27b1e2731396dc5aaeca02d691167895d7c6571cc9157dcbe98f828b1352a",
+              "85b0a0fd6d81346582c8cb11e2335ac484beea9b1bbfa71e94e2ff2dbc2f3a3e"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "a6f9074d0e71ac8cea260863924a495511c8ca6ab0c07e6178e88eda56790cf9",
+            "windows": [
+              "d845c6a5d79470203d92bcfa8ebff67371dee946ca9f27dbea0ff3a3b317ee8a",
+              "7e84ffce17daf3f9083819d43364029560bb52eea57b8fa03c3b38774bed5175"
+            ]
+          },
+          "mason": {
+            "decoded": 122,
+            "packets": 171,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "d736a5e8a3afd3cd5a0f1047173128acdbd192dfd818dc6de2a0ac4dcf3780ae",
+            "windows": [
+              "ccf7849938b0b849fc2d46513b80eec4980ed408010dc2eed22839d7a9e62ca3",
+              "05a153347ef1e1e87425b4a79f2ebe7d6d1ba58ed53187f3e3f7c99537e6a7ea"
+            ]
+          }
+        }
+      },
+      "host": 1001,
+      "launch": "676e880658436dd80f1a254ccd0db96349ecf240f10eaf808e2a472b800b8b46",
+      "magicstar": "79ac147af927abba0774983fb96b19b0a927e4c76066d9fbd836f774c262117d",
+      "server_log": "8ee119bca67411b05562add2a9323859ec483a73ba95cf59f122b13c9abe5a26"
+    },
+    "2640": {
+      "candidate": "d18667a31dc08517a97a82ce26df8909ce7581c048015a0a3bc22ff6778725ec",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 109,
+            "packets": 158,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "4256ec8f6b6ab9d2ad3c8f50be84308af2f553891de5d93ce69cfef284e1df52",
+            "windows": [
+              "a20ed43f0d2a0bda594ca9153558a9f4b3b4b2fbe1a910f32eab5c9ab69a6d69",
+              "84a11ad0772bef9d1578f935a80df2e67be34eee2bd539aa0ea6d124bdb04c05"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 178,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "181d87de31fa14ac4f772964687a1b716e39a174179636bc2a753b633b71922e",
+            "windows": [
+              "b534bec7860aa9c49eb2be8aa4f18fe7a96ed97e5ce501647085566b3b26c1da",
+              "215eda1d717ebbbbfa2b163684565d14a3a6394980b24a50fc229da365dc5f4e"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "056956fa68306c3965f4bb32b01893d1893f07f35b9282f1ed0169643f07759a",
+            "windows": [
+              "03ebf1b936399136d1a2419419e3630ac6fb8fa0d3d7b1f0129dc7ef3344640b",
+              "ad59ee87f3c3524078a5d45cf6bd6fbff03bf4e95548421cadeaea2781642f6b"
+            ]
+          },
+          "mason": {
+            "decoded": 125,
+            "packets": 174,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "407a5414a08261832bc7f1e2d8c53bbaddf0962efb6d24a25a215f505cb72258",
+            "windows": [
+              "3085ebd1afc77ae4168701791871dcf598bcc8857a313b459b5a62905140cf4b",
+              "fe4819dcf90ba998dda142c0afe7248e7610770f26d9a24952aae3c3d25c4ead"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "6f181bcf4ee57a99e2240907063e3a6f015e6163715a3de23a7ab764d2fefb31",
+            "windows": [
+              "26a47088f8093896acf7dbfd198ec34f4a1d2896dda81568f76766581400c229",
+              "b08b6b1e4cfd9efc276b90c56f810f404ee7c98d4f7d88a03f3f827ab259188a"
+            ]
+          },
+          "mason": {
+            "decoded": 124,
+            "packets": 173,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "3fef822afc3a9266fe714e74313c8645fcd30d7690293c6537c9ff60cb5f936e",
+            "windows": [
+              "9896e6ba67e91243b08a505f7089bd82103759a92a8f2411caaaa5e0d282bf87",
+              "2fa96ef06c60ac721b311c87888afc13646e0ea074644f1a658332ac6f470aa6"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 126,
+            "packets": 175,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "3d1fef95ded3d3c98ce80b1b0062eae81a23c9f6925c1c88fe1123a90d9e5e60",
+            "windows": [
+              "5a1d70ffd96f3dc6f24d49ce649b96dba1d7dc6d001732a7422ad36e44be8e06",
+              "b02d8881c8367420d6536f07c0dc808a97f732adfee04f3b32f3eb76ad068539"
+            ]
+          },
+          "mason": {
+            "decoded": 121,
+            "packets": 170,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "c74254fb4ecf7a44e61e5b8530b5e177b6e5f3a33b09c49630de4ca7c8b8f154",
+            "windows": [
+              "a63435b8a39a427c38a9a64bf41ea827bcf4f53b96e6a572620af83d7c6ebfa4",
+              "d5a643a69dc8d0fdd042e71046b58ea5f837e541eed4740d806835bdb504d562"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "f1887ca0ad3a85377bcd17976167763f35298feca3341605e20834a1aaa41340",
+            "windows": [
+              "91f517b96e4479098c838a4fbb15cb8e717f7867592a9f1018121aee3ffba398",
+              "4dcdbc101a1b88355868011a519bf17e5779718aeb1edf0ca68b4704fb14b8d0"
+            ]
+          },
+          "mason": {
+            "decoded": 128,
+            "packets": 177,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "2d30f5fc44db75cfaeaff0587f7abddfbad920bc401a2d6dccac5ba011d87e87",
+            "windows": [
+              "fddbf17b4639a9936b8dcd88d61f4653505ed5d1851c6898c541d0903da7d948",
+              "1ccb5c2dcf081b02996ab24c4a0c0467d1a9a52b49b8ee434ee7819bc6e60907"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "87c96d6b3db7755782e7d1294ed682d4caaf074181a200f98517303121c83c1f",
+            "windows": [
+              "b23054a0f03c5d31bc37c547718e1f67776fd2de0ebbdaa3da104a4abfd833dd",
+              "3c767f1b28f7128e07f97ff4a6b558cdfa483b41c68db268f505b444eee1af10"
+            ]
+          },
+          "mason": {
+            "decoded": 131,
+            "packets": 180,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "0bb899a5fedf4ca67011e64d6cc3230739fc12f0b6d20f1caa41e0141299800c",
+            "windows": [
+              "750aa0e85bb5854ad8744e34b7fb94f23a92af7d6aba395d06e612323aa916c9",
+              "c0aa05f1e0a54af0d8fb5377a5e6964a1166e6cfe161bdca45bd0fabb501c134"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "0e0616991607d3151c51ef5ee219c02745fe202080581e448d95e9adb685a1f8",
+            "windows": [
+              "cf3e47fca40d91096976419d1ad338f6952add99c34ee693a401d19fa31b00c6",
+              "680cac45aeb24df4bdec2769ddbc5565b30932ff8b17729b8121c4908755fc2f"
+            ]
+          },
+          "mason": {
+            "decoded": 133,
+            "packets": 182,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "66017002937f5e39e77c389a6abecabf010e53872e50ba4ca8ce71b2d45222f2",
+            "windows": [
+              "8e7b16f15790446f257144cdc877e5c6351553d14b81e5785021f9bc23ae86a3",
+              "1d6d23f944aa675a208c4e89081d9cbb9057c8a0bf7d0609961e057f9181cef4"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "05cae82f2db792dbf6067b9dd9d9a6cef2cad811b87d14da5d834537b33e5a58",
+            "windows": [
+              "8279c4f857626b8de80f37a60aaa207c5d480625628b6ba8e39225b169da9d56",
+              "5ac44d9513cdf5d173990505252602e3706ff58a2ac2ea7ecd90ecd136def05e"
+            ]
+          },
+          "mason": {
+            "decoded": 122,
+            "packets": 171,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "1df2bbe87db29d0de38dedad5e97cdc1c52556781c18c2e41148d9b418312b24",
+            "windows": [
+              "509ce205f78e3ff313ac481cb90b0fa4ae2f1feae2b05e1053043841b62a27b1",
+              "ecf6ec4899d45b3f05c8ed2eb3b0a99e7ddcbfa10dcf29f5c85a95e086b9573c"
+            ]
+          }
+        }
+      },
+      "host": 2168,
+      "launch": "ec2f4d5ae2628b255048faa8fc2922a146334a68929f3f1ee33288149b95290b",
+      "magicstar": "dc8196686c37974f19764df9af837921d53551823aafd3b8158c6f43ed76353b",
+      "server_log": "2f3dc94c798473fe95cfff18a2f48d129328d20384deee026e793a2b0c81629e"
+    },
+    "2651": {
+      "candidate": "7131c675bc581a061e7beb3e1f080d9ed743446cafae06a463932fd690adbf5e",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 113,
+            "packets": 162,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "2c38b1b10a13dc31106d6d6e8ae35358c08e3078dce282ce3f8a1ae33bed048f",
+            "windows": [
+              "dd37d63287677fa59bda2b0bdb903afc31193ea67443bb95d2c019b6c22dd82d",
+              "7791e27d18d0ed19781b1b1c463adbfb643b5abd099b05a1c2e61a666d97bc39"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 169,
+            "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+            "recipes": 9,
+            "trace": "b168c63d0c705eb69ff816f203eb7f6a902f0272a90728487e092f756a62279b",
+            "windows": [
+              "8ff75764e4f93fe20248d0c0a84a8f416acbfb2913799fedc195dcb383e7536d",
+              "3f7d8ebe780059228ecb3ef040d58c80feb279c8571d5974ead0c6585323ab18"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "fdba74e1862471829754e1d4362a0a6f8149f4ba305fd0f937abf24a4fcb0749",
+            "windows": [
+              "ed47b410b595f94c84c5ae8ec19c729751e0a975420558515cc06a673364d150",
+              "3110225944882ac34457a1a36c10ee7686eda9bd527dd816765158dab159e05e"
+            ]
+          },
+          "mason": {
+            "decoded": 124,
+            "packets": 173,
+            "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+            "recipes": 9,
+            "trace": "7c46ce36d2b2c369b9f9e395b51a7d7af6eb5ab2f1415e7fc0909b959d15b4f3",
+            "windows": [
+              "525f91ff3a8029c5af5c1ff8ac001e093c07763b3d7d6f9fe9641b03889849f8",
+              "5d7b0a5479c1f8f376060a4d43675c4502df5151e4e8346ee886f67e9f64229b"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 128,
+            "packets": 177,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "ab5fc0633e26c9871aad484e8f058be4de3b79ab5201e3f08f191425a76cbce0",
+            "windows": [
+              "dd51007228596c687ecfd19671c89a334f4407fb50a8d5adbbe2043ae093bc85",
+              "19f0f7edcb61399dfe0f5c946eabc6fed82607fa0ca6f398bdc5aaa5e320acf1"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 169,
+            "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+            "recipes": 9,
+            "trace": "6ab3716875114e5a7897d86d7fb39aca5e6c8f8dcbccb3136ca4227c4e96314b",
+            "windows": [
+              "27b43f7054e9a72fc1f84f55cabd7ca3a6bf5c4a92cfaa3a150924ebe7814a70",
+              "b0b81b25cddab4db08f0d9897f91cb6f81df99b36852917cc92fdce6b12998d2"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 120,
+            "packets": 169,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "3dca4515052ee87e934af0aa4c3c6fc7119ea7bbbae18ea84ccef8e1f6ce9897",
+            "windows": [
+              "c921e5a8d9d7300407e85c6b8cc31fb4b1cf3cc23479575f4548731b5ba8529a",
+              "98f51666da7f74e2df53f9514aeac0e0f43e252e7ea0421c500813740551e45e"
+            ]
+          },
+          "mason": {
+            "decoded": 132,
+            "packets": 181,
+            "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+            "recipes": 9,
+            "trace": "97e0217783d94284d720027b049edbde8fd5fa8dc0cc551b33600a32a3d8f6ea",
+            "windows": [
+              "71b4fb34286d6548f0133a6b8ef8d52749632844c5c46c39ea0b77e666b400a5",
+              "c3100e94a2ed350ed58236ebdd3ea150a86cd9abacc01db07ae500abed003d4a"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "a6fd0a143a9067aaab20c9a9241fe96c11069200b616e5298723b4332a2fae13",
+            "windows": [
+              "6b997ed3680f03aa313fe1b28d2c0c70f901eee2d39599ded329755e3a93bb73",
+              "0fe081820fab72a70ba404225bf39c7f2aa9e41c7d74a746d3df7e4fbe1bab57"
+            ]
+          },
+          "mason": {
+            "decoded": 130,
+            "packets": 179,
+            "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+            "recipes": 9,
+            "trace": "663cb009d5128d974dd97c36714ecdeb9447bbd415157b1a3c8383e2d61e8daa",
+            "windows": [
+              "634dccf1082fc75d4ff1d3caafa2dd569a236bcbaf3ec923573ba3e1f450072e",
+              "861cc6a18bdf1fd436d130f172053203259a0bdc23b2e97e101898a1a8bea879"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "f662b878dc9d2d30d55b71e74e7bc6225977bf61b36cd2e2a743a582bcdd2942",
+            "windows": [
+              "88df36c7c8d51898053eafc524725b8c230ddcdd42382de702a54e2659300c03",
+              "3107952843a0c90cc80c1c80cff8e3983827fa42c28e175bc4431999132732d8"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 178,
+            "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+            "recipes": 9,
+            "trace": "3fa53f107c5d57b5df9895bb841fe5ef56c8174f233abc83ba6ca00790fa850d",
+            "windows": [
+              "2926ce123d2b001c2c3db2c420058a68b29985cd2f5a97702c529fe7c01566a3",
+              "e9d7a7a9ea5f5b53ba613a9ef85ef8d7efde5bcf458651e6df3b490257adaa16"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 166,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "62831e479150e1a71aad740c7a5e847099fb45dee47a100a84993632f8897d78",
+            "windows": [
+              "f45daeeee5fe78c77ee4ee23c627a5006014ccddb8dea8c96db9fb94c43bce03",
+              "df5295c2d43eda26be4da3c6ff69e6aac6a51cead07d7db76aebfaea7738064c"
+            ]
+          },
+          "mason": {
+            "decoded": 123,
+            "packets": 172,
+            "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+            "recipes": 9,
+            "trace": "77408e442d88706e4c7e68eee1c78959354ec6cdc60f38e27903182230a674b6",
+            "windows": [
+              "2be3e61e5f6c1d10569ce20356688e01d3ae5d7c5d3333540ecd7de51b97b0ce",
+              "95b1967abacb66fd6c6a57fba24ff423f35545dec36f8c2a87166f552655bb92"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "ead43a0f8b546a56f60bef21522e53b8c145d0229f51f4d2189317b7c4dcaa54",
+            "windows": [
+              "f88df060ac1bff87f91d1a14e5f63914091f7839447ff79219ca918243f54399",
+              "e7af5f44c6e1a49b398a2d73b61c383106bb8217c38c798191c16c0a5abdf867"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 178,
+            "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+            "recipes": 9,
+            "trace": "4595a7a418d2827f57639497b1392274fe5097b6910369c6b123bce2199208ad",
+            "windows": [
+              "ebd567846cd97eba1a2ec0ef609f2f1703005044d5d8a3f852d603cddaac6e5a",
+              "78298c7aa7cd7e073baf811305b661d6648a32eb786c3a7af03b00f8faaa28a3"
+            ]
+          }
+        }
+      },
+      "host": 2193,
+      "launch": "687022f13637712d4fbe9c40f3a024ecc165e9d26ddd6d785ebbb1683ec16031",
+      "magicstar": "df18eb3bb3b1330a1c6671f02700615cd83bc47618c30a6dc4855a51b020f3f3",
+      "server_log": "adc7f3ede1574a9d5e92d522625847a020f284a6871c7ea7e62f1a3619cb441f"
+    },
+    "2660": {
+      "candidate": "cffb3faa1144df3127f1375eaba2927d841a2e1a0537ccfcffd4c19330e09d55",
+      "clients": {
+        "589": {
+          "leatherworker": {
+            "decoded": 109,
+            "packets": 158,
+            "probe": "0f7355734e23469b32bff6b696696a22a3d16fe5534c7fe24f305a8e5030e2ac",
+            "recipes": 9,
+            "trace": "6349627f2a19a3ac44ceb64a21854aa425c1e5e704e840e4f39e6867dfd61438",
+            "windows": [
+              "8a6ad611740e07edaa423dc8b7297a8d92d095ab0df5ea5168eb76dc2716720e",
+              "1a78366e118b02e51d055821a170e0de56914c37cfbfa7db60b655eb2f5592de"
+            ]
+          },
+          "mason": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "0f7355734e23469b32bff6b696696a22a3d16fe5534c7fe24f305a8e5030e2ac",
+            "recipes": 9,
+            "trace": "298993c5734b711f2805906459741e09316d0f9ce54d9faf1896622796fbc30e",
+            "windows": [
+              "b247ad680f0a962f95229ee31eb5586c0b9b104bd12598c11446c1ac6bda4838",
+              "dfd59f7849f51d3eb8b860504fccdcbc17544e6e7d612472abcd55c5243bd969"
+            ]
+          }
+        },
+        "594": {
+          "leatherworker": {
+            "decoded": 117,
+            "packets": 166,
+            "probe": "e0494c2a5413ebe27f1aed519fb9f5939e36779d2bcd17319225c5c58f9ca18f",
+            "recipes": 9,
+            "trace": "5da6611251e6bf894b1189b97fd3e670da29fdefa84f48aac96a7059e431fd3b",
+            "windows": [
+              "0c0c9b3ebdd3cea1f5e5e170d27b8e50decc239bb7b55e93636eb9e13e8311af",
+              "963de70dbf7367d3ab1126bc08d1f60ad23a70cb7ba7cda4fe2cc0edd3979875"
+            ]
+          },
+          "mason": {
+            "decoded": 120,
+            "packets": 169,
+            "probe": "e0494c2a5413ebe27f1aed519fb9f5939e36779d2bcd17319225c5c58f9ca18f",
+            "recipes": 9,
+            "trace": "a0abc1a8788fa325dc2fc249fe4a655443cd2ab90013a246b50be2c9f3a7a016",
+            "windows": [
+              "395f05d1df0d9717335ea640b0dd87a4168ca3452ed035d4d61e82b910a5397f",
+              "b3cb013b4e65daaeceffba958d06b5b4ce85a0cfe5e55ebf5dfff3478a756ae6"
+            ]
+          }
+        },
+        "618": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "2a61e74a6041f756252ed0ec620898633821f7aa011135843b37f7a25498e5ff",
+            "recipes": 9,
+            "trace": "b1337439731be1063f8c023af25889b7c4a9a1fec1aa11aab8631a4b1d4c53d7",
+            "windows": [
+              "143634cb22beb8ef685cc8918542ef159fbae8ec5f309014e8e8da814eabd8fe",
+              "d3fda48fd5bc6500d1fb96baa4d6bff9ab203a8b389448bec260069b05b9e239"
+            ]
+          },
+          "mason": {
+            "decoded": 136,
+            "packets": 185,
+            "probe": "2a61e74a6041f756252ed0ec620898633821f7aa011135843b37f7a25498e5ff",
+            "recipes": 9,
+            "trace": "62fe335a0c74032b7a4970cac3442397c88c25a8c10872400074ced98d5df2e9",
+            "windows": [
+              "098a793e75665e8f903e1a1896c2c344630faba0d737333d5968f0acb6308eed",
+              "e2908b8429c51eda9626a1e28ac8f8555168e4590d294ae4c9b320d20a140e97"
+            ]
+          }
+        },
+        "622": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "cb5df71c4d92e49c6714fae44313d30771862476bd56df92eb3c5847e1e8e160",
+            "recipes": 9,
+            "trace": "7b89ef3b025e6cb15adcf033ca5851d1cff9f9afed9b2a3d6dee3e435280d8ee",
+            "windows": [
+              "7bc07d3067258da87f6d4845fd4cd159053dfaed4eb3d170fc1ddce34b274f79",
+              "4a25163eab005d8664cc004f90d2d7d86f03f24676df207229ea7a3cee14448d"
+            ]
+          },
+          "mason": {
+            "decoded": 126,
+            "packets": 175,
+            "probe": "cb5df71c4d92e49c6714fae44313d30771862476bd56df92eb3c5847e1e8e160",
+            "recipes": 9,
+            "trace": "aedc3c21186f3eefed89de0833beda8e7fd917830e84494d054f5be4e231849b",
+            "windows": [
+              "56dad78f1f7ba73c2464a3bc5e770a9c23240382fcf43d1f3754980e536a7065",
+              "28b9ae038b2aa8ecafeef26549be3736d567f5ec379536fbf5e115a1c0d4c5e0"
+            ]
+          }
+        },
+        "630": {
+          "leatherworker": {
+            "decoded": 123,
+            "packets": 172,
+            "probe": "9278309fba46f42bddc0264a9afd19940cb0037a19c6a404f6a06c5806bf50b7",
+            "recipes": 9,
+            "trace": "e2324319e8ba43b9115ca2a3a677ac52bbd46232dc6a9b017c08ea47b3ae3589",
+            "windows": [
+              "ff71c2caa52a0ddf9618cd726cac6901d4cc143ad0f435c5d1c8dc0e36119f52",
+              "8ae1188d1cc2e7b7d3286fc0e536728a65793ae92b0a28d518662c9d8e5c8d30"
+            ]
+          },
+          "mason": {
+            "decoded": 122,
+            "packets": 171,
+            "probe": "9278309fba46f42bddc0264a9afd19940cb0037a19c6a404f6a06c5806bf50b7",
+            "recipes": 9,
+            "trace": "58b117623a752fa13a51828994672ba737f80ebc070e3cda19d34f9fb0a2eb6d",
+            "windows": [
+              "ebb3004eb33ed1db522e37b2eb67af005529ddba27b78a48e352815927787314",
+              "43e8f09b1bb2d7601ac5eb61b0a7af3761ab552b98abfb4929bfecb2a60e351b"
+            ]
+          }
+        },
+        "649": {
+          "leatherworker": {
+            "decoded": 119,
+            "packets": 168,
+            "probe": "35049ee950fee101d5b26cc3780f5ddb62a42ad92239e5cc83c7bea4a0cdc46b",
+            "recipes": 9,
+            "trace": "da74bfd7312c6ec83a359ad63ea0e19ace022050b5ab8cbd4f80ade803f95293",
+            "windows": [
+              "fe85b1e9f0eaf16cfa7f73289d3cff0adb489b413e643d12d77d9c184193f528",
+              "db32220ff161d54ce44a21491cba73c878fa131b24eedc5175d02b135b419f7e"
+            ]
+          },
+          "mason": {
+            "decoded": 121,
+            "packets": 170,
+            "probe": "35049ee950fee101d5b26cc3780f5ddb62a42ad92239e5cc83c7bea4a0cdc46b",
+            "recipes": 9,
+            "trace": "09495992b184335fd84185da95b84c3f049c6a2f0fd1c8a83a611db217c5d943",
+            "windows": [
+              "29b884dbae27a152010f420c5975ea9b9e3eafbe09d80361da69bf3470d910c0",
+              "e5ca6868153d0dd11c3062d11af330bce79815cf7cd8dad36720578859cfedf0"
+            ]
+          }
+        },
+        "662": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "995691e301a875fe93b3b417af87eaddd695686a30b849cb78d8dc47dd2bb95e",
+            "recipes": 9,
+            "trace": "c9cc1f991501a16025d227bb6d25bc7ab38f3004f758b31840d246f3a5321d8e",
+            "windows": [
+              "e1a7bbdeac4c3a8f57206e618f2c01c4706deceaaed1b04f3d3d047890d49229",
+              "bb71faa40645b65985826f0aa35c830b2f484628563f69a61918d14e164d9283"
+            ]
+          },
+          "mason": {
+            "decoded": 129,
+            "packets": 178,
+            "probe": "995691e301a875fe93b3b417af87eaddd695686a30b849cb78d8dc47dd2bb95e",
+            "recipes": 9,
+            "trace": "d3ae6241c04cb658fa8cfb2ec02211a50e8da3e20dc80f830c4b438e55cfd162",
+            "windows": [
+              "74e6d4e9756890cecf140632fab54f9296f7bc12d8dc0e9a13698d2bed792516",
+              "83c6b25cc93a3db5da0902ed8def3c506ace8b4261b5e98f545dfc5760c79fa4"
+            ]
+          }
+        },
+        "671": {
+          "leatherworker": {
+            "decoded": 118,
+            "packets": 167,
+            "probe": "f769ac315a00fd3ed3c28ca5c8d73213f7f4da775bc6ccfadefaf564812745c0",
+            "recipes": 9,
+            "trace": "c3631af2bd72bd16f6bf48d0d3d318b979346555974793b249bc0bdf2cba5686",
+            "windows": [
+              "60fca74db07d1a59da2af74ad80bfaeeb0d5a936d8eac9260e002d3bcf6184c2",
+              "a2321913a74c829803207538beac8f60580c515d7433268ce1eae8a668b7a159"
+            ]
+          },
+          "mason": {
+            "decoded": 126,
+            "packets": 175,
+            "probe": "f769ac315a00fd3ed3c28ca5c8d73213f7f4da775bc6ccfadefaf564812745c0",
+            "recipes": 9,
+            "trace": "c6bc046369b18fd5aae5fd1017c0d0a1ee9ad5c1a3632d268a9242c71ccf7450",
+            "windows": [
+              "f1dba7e2b9d6aee64f63202bf0111d8f566ae007236a321ae8bae8ee072429a1",
+              "349e9d7a8cebf0427d7438fdbbb27a9619803123789b9fd799ecc3a9d28d1b49"
+            ]
+          }
+        }
+      },
+      "host": 2225,
+      "launch": "6a50d96c241c96c0d1e9cb66715ac746c881d3054a1eee7ef8918bb39711019e",
+      "magicstar": "55ea361821366f480a60015af582cc1e1a6e611ea1a5cc4fbac7ea754e24ba83",
+      "server_log": "c7507345272f61ac57a948699a9747c91bff0fff6ae4c1fffb43d20e182531f1"
+    }
+  },
+  "live_counts": {
+    "decoded": 13604,
+    "offers_including_reopen": 2016,
+    "packets": 19140,
+    "sessions": 112,
+    "windows": 224
+  },
+  "mode": "synthetic-raknet",
+  "native": {
+    "candidate": "937a40ddce1c9105887c7e0e9d387c86e94afb0338ced1ade8110efa6d2b1710",
+    "cases": {
+      "armorer": {
+        "decoded": 127,
+        "packets": 178,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "9e5d50de8ff2f03132fd29d35b3e513b5fef2d02a20f0dfc83ca2debb396e3fc",
+        "windows": [
+          "34d2a435036691dbda7dcf0b5920786307cf36e592cc521038e6b701510e96bf",
+          "e2bbd49f4b2e140ec888d2693d658d450c4bd780ca69f3ebfe119e663e78bc89"
+        ]
+      },
+      "butcher": {
+        "decoded": 137,
+        "packets": 188,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 7,
+        "trace": "ce4770def7b214e72588fa25771c35bf955b93d893035ea916abba97036320d7",
+        "windows": [
+          "fa0bc261225256441097618666e844cab526ea2d048a8dbede540a171bba4428",
+          "8d7190135f6738ee6c1be6751a7de592d1f2e141b8eadce26e8db37c853e48ca"
+        ]
+      },
+      "cartographer": {
+        "decoded": 130,
+        "packets": 181,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 10,
+        "trace": "1418537545f9e7336803a674c6af47ce313cb3dde2291a526990384a67faf415",
+        "windows": [
+          "b250972e9c8c1c5d52e94ee1537e7d38a8e9047dd1c08a044bc71b8c6ec28898",
+          "3472fbbcceb6b7cfe15cf31c2da7bc68ea36599ac3ceb7275cb5a4e783ba1807"
+        ]
+      },
+      "cleric": {
+        "decoded": 122,
+        "packets": 173,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 10,
+        "trace": "79636a284fa73e0194de32eb264fe2ddc379db6e55df6c36008f5d339578ccde",
+        "windows": [
+          "6345585a69367620551ed54f1f338699b6b7d1cc4441e2d76a9cd1c112805122",
+          "fe77b7c7d7330c48f411280b2ff2953cd1b59a1eba1e9093a98175bec451e824"
+        ]
+      },
+      "farmer": {
+        "decoded": 130,
+        "packets": 181,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "a99a98daa40a71ddb331d54c3e376e66a567fc2007cd20b5c83b5b161685f6c5",
+        "windows": [
+          "383f32cd12c1e21bad295636025dd14cb8eac4ae5080ee682a76152c7892cf53",
+          "bf70834d48c688ab7a349af85506af22f181cdf7fc51011627d420dc8a0e1321"
+        ]
+      },
+      "fisherman": {
+        "decoded": 123,
+        "packets": 174,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "dc306fcb0ffd0728df535282502f7631709adeee3dbe9e5943c34731c6bd2dfe",
+        "windows": [
+          "840e8d7a150c19b1ed5478b02bbe63f8d1c4edc8da6a3f9b3b71cbd74b538764",
+          "9ccb6392228b222f35bc813665f4f8cbef23971a21c73a353ff9c2fe6c68580c"
+        ]
+      },
+      "fletcher": {
+        "decoded": 138,
+        "packets": 189,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 10,
+        "trace": "533d5e110e9c40cd36ac6122d705f9938d0cc985d22afea821556c2bde4132fb",
+        "windows": [
+          "f09345763cd87bff5decdf147ed1557c1fd58238541f3e1b743b79a34af1990e",
+          "784c8c4fe1c066d312caa9d99195762b9bfa28b466dee30748b3c2518837d729"
+        ]
+      },
+      "leatherworker": {
+        "decoded": 111,
+        "packets": 162,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "8d08f79d407ae156eba8a7ee50e318191ffddffb4ec85c2772a76461d0effd55",
+        "windows": [
+          "979f94cac0a0e925ccd4c5fdde756fcab6e1424a7e3821cdbdb502f5f671d834",
+          "e14b6bdbc09083842f26f9c42d393a9bbcf360027712a20a909eaa613224416c"
+        ]
+      },
+      "librarian": {
+        "decoded": 127,
+        "packets": 178,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "3a4138b795e706db92250ec46b73804d1100a67f5ec2273911875d4e21648997",
+        "windows": [
+          "698ce1c7a778a5f97db4dcc15b99a32fe98dd0714adac286276b5c9e8f69e26a",
+          "580443bb7d35bf6e244a397cdc79f2ce26fb80605a780bceeb3ff42103bc80e5"
+        ]
+      },
+      "mason": {
+        "decoded": 123,
+        "packets": 174,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "da4ed401651094550c2e873bfc5ba572dc32a74364da75bbe709f8618a8cb938",
+        "windows": [
+          "bc26cbd0588a50a7b3ad57fc77c12c62400ca60080eea2e95529e0106146fed5",
+          "051c00a34cc09621a061a198ab078bcc722443d67f5aa98d4ae439e983256acb"
+        ]
+      },
+      "shepherd": {
+        "decoded": 128,
+        "packets": 179,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "8b1f8a26458603e07d0d74fcc14eb4644989cde74f0cee2df1a8eb74323d55ef",
+        "windows": [
+          "e0b998b7cd1ce882a19aaabcc3ab6188d469da5ad8476a82a9de4329d7232cda",
+          "3cdbce8d6ba757df57aee472c04fb37e3b59667f6178821f19ece42c8baeb771"
+        ]
+      },
+      "toolsmith": {
+        "decoded": 128,
+        "packets": 179,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "ecd4965f7f5df6eeceb52a19aeff0987fa15121754ad575984f2769b21ae8423",
+        "windows": [
+          "86a694b0545698588be08ea80a15756b043e005b3f7df27a90ede3e820a06c23",
+          "1d0da8f1199590aa7427600401a5d7105dac49f978dda4f4f796240a2c564427"
+        ]
+      },
+      "weaponsmith": {
+        "decoded": 130,
+        "packets": 181,
+        "probe": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+        "recipes": 9,
+        "trace": "be91619097c3ad5be70bbb759b3e2cd71d4aac832c410d806315044a1be919d1",
+        "windows": [
+          "94994ed22283b672fe7ba156210e0e7389244d86feaf8b9251bc2f7923fbcb71",
+          "63bc1898bac6b493af4d08ef70dbeae9bc6d450fdad6bc268dfd304289ccdc9b"
+        ]
+      }
+    },
+    "counts": {
+      "decoded": 1654,
+      "offers_including_reopen": 236,
+      "packets": 2317,
+      "sessions": 13,
+      "windows": 26
+    },
+    "host": 898,
+    "launch": "941315396d2c3482e44301522b34eed27c1e6461417bcbde39eb1eaf3c38ffe9",
+    "magicstar": "76cc3aa9d319de22462df636c5066697ef86b8f4aa353b0d302e82db45bfccfe",
+    "server_log": "ef5b4673c94f66c465974ae7901d45f65ee2101d3c851c7a5c2451e9f0a2750b",
+    "source": "native-898",
+    "version": "1.2.0-dev.1"
+  },
+  "regression": {
+    "baseline": "4555183229626db7499b40cc17f3216bbfc846ec",
+    "before": {
+      "589": {
+        "ledger": "0f6a5eb328eb3ff53f10845f88fdf0b286524a2be2cb865918021254fd75daca",
+        "rejected": {
+          "leatherworker": 2,
+          "mason": 2
+        }
+      },
+      "594": {
+        "ledger": "660514ab7253d18250ad55fa7931afb343b449a5b232ce7ae48a95b04d0ed753",
+        "rejected": {
+          "leatherworker": 2,
+          "mason": 2
+        }
+      },
+      "618": {
+        "ledger": "b662b003fca658d3631a54640ed1a5a5495e222f4acca34db46d72cd7e92388b",
+        "rejected": {
+          "leatherworker": 2,
+          "mason": 2
+        }
+      },
+      "622": {
+        "ledger": "d54775c34bd0c816b5ce7e0577f1f1eef21931a2576885c0cd59ee045c92fd7b",
+        "rejected": {
+          "leatherworker": 2,
+          "mason": 2
+        }
+      },
+      "630": {
+        "ledger": "7a9a0f656cd860126fa2a07fd4dabf9a56d79b39c7ffac83716cd06ac3c104cb",
+        "rejected": {
+          "leatherworker": 2,
+          "mason": 2
+        }
+      },
+      "649": {
+        "ledger": "f05a6f7b4d0bf6bc66a7bf166fd0b586aa207db8d7bef3cd117524786adeedbc",
+        "rejected": {
+          "mason": 2
+        }
+      },
+      "662": {
+        "ledger": "0fca601b4c720279f794d220a0e0c2fefe611f49f8f2857776a0f26556651934",
+        "rejected": {
+          "mason": 2
+        }
+      },
+      "671": {
+        "ledger": "f728a46cb0ee64eee8ea9add8d71306c86778a86ab4b0c0438ac3df593714830",
+        "rejected": {
+          "mason": 2
+        }
+      }
+    },
+    "rejected_after": 0,
+    "rejected_before": 26
+  },
+  "replay": {
+    "589": {
+      "ledger": "7b66b349532bd51d8379169d07422f19e690662f62e5d4ffba5b2e94e3bd9fc8",
+      "reader": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+      "recipes": 236,
+      "windows": 26
+    },
+    "594": {
+      "ledger": "73aec88919009346938c93b0029ff4a2307beba4e52d91c9f82690be97581d87",
+      "reader": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+      "recipes": 236,
+      "windows": 26
+    },
+    "618": {
+      "ledger": "5ef22b44dfd99fe53c272d993ebbda9218c9e0c9d367c36e098cfb05ca42d8d2",
+      "reader": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+      "recipes": 236,
+      "windows": 26
+    },
+    "622": {
+      "ledger": "60a5c77467b1c01905aad49935fcefad7443745882cd1fa765cd11a454d7b4e7",
+      "reader": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+      "recipes": 236,
+      "windows": 26
+    },
+    "630": {
+      "ledger": "e8026a419fb812af7afa11def613222260cb7c4918ed771585bd313f6cab64cd",
+      "reader": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+      "recipes": 236,
+      "windows": 26
+    },
+    "649": {
+      "ledger": "addc59ec60b125aeb2ee1f55613aed7b1db73d9c7bd2abca8339650ff4b97b6e",
+      "reader": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+      "recipes": 236,
+      "windows": 26
+    },
+    "662": {
+      "ledger": "fba829b160c32751152365888fd81f60957fc6995b708a070a1bfaca1680ca6a",
+      "reader": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+      "recipes": 236,
+      "windows": 26
+    },
+    "671": {
+      "ledger": "29d7e50e9e666ebe9f5e8081a03f0cb91bcc8706fc1651d8c957e8d1ff7529de",
+      "reader": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+      "recipes": 236,
+      "windows": 26
+    }
+  },
+  "replay_counts": {
+    "offers_including_reopen": 1888,
+    "windows": 208
+  },
+  "retail": false,
+  "transactions": false
+}

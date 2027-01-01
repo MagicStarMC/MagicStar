@@ -52,8 +52,8 @@ func TestLoopbackDLL(t *testing.T) {
 	busy.Close()
 	var stale, oldOwner uintptr
 	// Test the actual DLL with the same sets passed by the native listener.
-	// An older transport can have all exports and still reject all 28 routes.
-	for round, extra := range [][]uint16{nil, nil, {671}, {622, 630, 649, 662, 671}} {
+	// An older transport can have all exports and still reject the full set.
+	for round, extra := range [][]uint16{nil, nil, {671}, legacy120[:]} {
 		if call("MSListenProtocol", port, 2259) != 0 {
 			t.Fatal("NetherNet protocol advertised on RakNet")
 		}
@@ -121,6 +121,11 @@ func TestLoopbackDLL(t *testing.T) {
 		checkOnline("4", "10", "Adventure")
 		setStatus(owner, 4, 12, 0)
 		checkOnline("4", "12", "Survival")
+		if round == 0 {
+			setStatus(owner, 0, 32, 0)
+			checkManagedRoster(t, addr, owner, call)
+			setStatus(owner, 4, 12, 0)
+		}
 		for i := -1; i < 2+len(extra); i++ {
 			c, err := raknet.DialTimeout(addr, 4*time.Second)
 			if err != nil {
@@ -137,7 +142,7 @@ func TestLoopbackDLL(t *testing.T) {
 			}
 			settings := []byte{0xfe, 6, 0xc1, 1, 0, 0, 8, 0xb1}
 			if i < 0 {
-				denied := [...]uint32{2193, 671, 622, 618}
+				denied := [...]uint32{2193, 671, 622, 617}
 				binary.BigEndian.PutUint32(settings[4:], denied[round])
 			} else if i == 0 && round != 0 {
 				binary.BigEndian.PutUint32(settings[4:], 2193)
@@ -247,4 +252,49 @@ func TestLoopbackDLL(t *testing.T) {
 		t.Fatal(err)
 	}
 	control.Close()
+}
+
+func checkManagedRoster(t *testing.T, addr string, owner uintptr, call func(string, ...uintptr) uintptr) {
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	var guid uint64
+	var reserved [32]uint64
+	pin.Pin(&guid)
+	pin.Pin(&reserved[0])
+	claim := func(n int) uintptr {
+		return call("MSClaimAvailable", owner, uintptr(unsafe.Pointer(&reserved[0])), uintptr(n), uintptr(unsafe.Pointer(&guid)))
+	}
+	var ids [32]uintptr
+	for i := range ids {
+		c, err := raknet.DialTimeout(addr, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		reserved[i] = c.ClientGUID()
+		if _, err := c.Write(settings); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() bool {
+			if claim(i+1) != 0 {
+				t.Fatal("claimed a reserved route")
+			}
+			ids[i] = claim(i)
+			return ids[i] != 0
+		})
+		if guid != reserved[i] {
+			t.Fatal("wrong GUID")
+		}
+		for _, id := range ids[:i+1] {
+			if call("MSCompleted", id) != 0 {
+				t.Fatalf("lost survivor at %d", i+1)
+			}
+		}
+	}
+	for _, id := range ids {
+		call("MSDrop", id)
+		if int64(call("MSCompleted", id)) != -1 {
+			t.Fatal("slot retained after drop")
+		}
+	}
 }

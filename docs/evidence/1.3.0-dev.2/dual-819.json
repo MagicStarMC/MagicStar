@@ -1,0 +1,85 @@
+{
+  "candidate": "55cc0c679ecc47af06e4fb41c88fc2ae990b637714fc77a927f4598e6ebe7544",
+  "host": 819,
+  "launch": "a6d74cb60f9dc933caaa5adac18a7e34f74bd6a7ebb906074476c54be162ae92",
+  "listeners": "450de8b3f0ee962e038b0a93a0d4f26ab2815fcb3875bffed0458b3edd1e8458",
+  "loaded": {
+    "LegacyLogin.dll": "1432cfe443f652aa891bcc4e6e1cf379cd52c69b79388e177cf403088df00f87",
+    "MagicStar.dll": "c2083539e746b738c41b99bea1460c931ec6cfe985cbc78f6391f1814ff2e9e5",
+    "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+    "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+    "manifest.json": "2f79313ba023a851255749c55b31eb2c030bef8041b2e2be844f202ffa865a9f"
+  },
+  "mode": "synthetic-dual",
+  "pairs": {
+    "671": {
+      "clients": [
+        {
+          "initial_emeralds": 4,
+          "play": "62c400194787967d56a524e2e394348e00e771bd7e3c54c3d0609304d9d43c92",
+          "port": 50820,
+          "probe": "986b65c9c1337e0ccb7d686c0c78a3521cb02a48c46ff958090451017b45bd66",
+          "protocol": 671,
+          "reconnect": "f70f91c0907da6012a398277ebaaf594db04e4732d5ef1e57072086707e2ec05",
+          "transport": "raknet"
+        },
+        {
+          "initial_emeralds": 9,
+          "play": "e452924c308ccd08c3eb52a6bafff7be905bd206ea0d3caf55d78024e6b481c9",
+          "port": 50820,
+          "probe": "373d762748fb02e0141b80ea7e291def264bba99dde7c1667c03344d0079948a",
+          "protocol": 2259,
+          "reconnect": "e86d0c54cb2b211a178cb89e7585571a7decc0723e8818990a0a7ede2e2489a0",
+          "transport": "nethernet"
+        }
+      ],
+      "concurrent_requests": true,
+      "reverse_reconnect": true
+    }
+  },
+  "server_log": "94f60f5d15f7a43861520e1498ae733d6317b11381a52703c1078537d54e7b35",
+  "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400",
+  "soak": {
+    "clock": "30b423489b9a688376ec9b91c5ca6ede8a012f5a41b11eca098d85b25e668322",
+    "overlap_seconds": 309.561,
+    "players": [
+      2
+    ],
+    "protocols": [
+      671,
+      2259
+    ],
+    "server_seconds": 312.688,
+    "traces": {
+      "2259": "0df572d242228f6c90b243a4283798ef3a3d07a3ebfe9136673300d7af6ba5b6",
+      "671": "059d8bd01cda36aa6cbfad52cfa5710a61dd0521624950d9f4ea7d92e06a184a"
+    }
+  },
+  "substituted": "LegacyLogin.dll",
+  "wire": {
+    "pair671-p2259-pair": {
+      "decoded": 181,
+      "events": "46a41c727b513c8090e4a31a3bdc076b902faf5dd51499f1d4ad7204d6381cf2",
+      "packets": 243,
+      "trace": "e452924c308ccd08c3eb52a6bafff7be905bd206ea0d3caf55d78024e6b481c9"
+    },
+    "pair671-p2259-return": {
+      "decoded": 72,
+      "events": "413c7a56335b0ec24f6f6f3d4fd6502b41c4ae70619268aa5f21b1db3e025347",
+      "packets": 107,
+      "trace": "e86d0c54cb2b211a178cb89e7585571a7decc0723e8818990a0a7ede2e2489a0"
+    },
+    "pair671-p671-pair": {
+      "decoded": 183,
+      "events": "f46963d05b018887a90fdd24bb95f4b06c95b5e306af105f1729ee6677c47051",
+      "packets": 246,
+      "trace": "62c400194787967d56a524e2e394348e00e771bd7e3c54c3d0609304d9d43c92"
+    },
+    "pair671-p671-return": {
+      "decoded": 82,
+      "events": "8b1e3c8a9b04bb9830483361b519225475bab8b034e3608e1c0dbd4868093a6b",
+      "packets": 116,
+      "trace": "f70f91c0907da6012a398277ebaaf594db04e4732d5ef1e57072086707e2ec05"
+    }
+  }
+}

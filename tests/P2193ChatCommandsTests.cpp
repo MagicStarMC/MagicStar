@@ -19,6 +19,54 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void checkSelfSignedChatIdentity() {
+    using namespace packet_adapters;
+    using namespace std::string_literals;
+    constexpr auto local = "10935940238181169406"sv;
+    const auto field = [](std::string_view text) {
+        std::string bytes;
+        wire::appendVarUInt32(bytes, static_cast<std::uint32_t>(text.size()));
+        bytes.append(text);
+        return bytes;
+    };
+    const auto original = "\x09\0\1\1"s + field("ChatLab");
+    const auto suffix = field("platform") + '\1' + field("filtered");
+    for (auto msg : {"123"s, "1"s, std::string(130, 'x'), "hello \xe4\xbd\xa0"s}) {
+        const auto prefix = original + field(msg);
+        const auto missing = prefix + '\0' + suffix;
+        const auto expected = prefix + field(local) + suffix;
+        auto frame = missing;
+        FillMissingOfflineChatXuid(frame, "ChatLab", local);
+        require(frame == expected && ValidateP2168PlayerChat(std::string_view(frame).substr(1)),
+                "insert only the selected XUID and retain author, text, platform and filtered message");
+        FillMissingOfflineChatXuid(frame, "ChatLab", local);
+        require(frame == expected, "an already complete packet stays exact");
+    }
+    const auto plain = original + field("123") + "\0\0\0"s;
+    auto withoutFilter = plain;
+    FillMissingOfflineChatXuid(withoutFilter, "ChatLab", local);
+    require(withoutFilter == original + field("123") + field(local) + "\0\0"s, "no filtered message");
+    const auto unchanged = [&](std::string frame) {
+        const auto before = frame;
+        FillMissingOfflineChatXuid(frame, "ChatLab", local);
+        return frame == before;
+    };
+    for (std::size_t i = 0; i < plain.size(); ++i)
+        require(unchanged(plain.substr(0, i)), "truncation is never repaired");
+    require(unchanged(original + field("123") + field("13579") + suffix) &&
+            unchanged("\x09\0\1\1"s + field("Different") + field("123") + "\0\0\0"s) &&
+            unchanged("\x89\x08"s + plain.substr(1)) && unchanged("\x4d"s + plain.substr(1)) &&
+            unchanged("\x09\0\1\7"s + plain.substr(4)) && unchanged(plain + '\0') &&
+            unchanged(original + field("") + "\0\0\0"s) &&
+            unchanged(original + field("1") + "\x80\0\0\0"s) &&
+            unchanged(original + field("1") + "\0\0\2"s),
+            "do not mask explicit claims or reinterpret other origins, non-chat frames or invalid data");
+    auto unverified = plain;
+    FillMissingOfflineChatXuid(unverified, "ChatLab", "");
+    FillMissingOfflineChatXuid(unverified, "ChatLab", "invalid");
+    require(unverified == plain, "no projection without the verified account");
+}
+
 void checkCommandPublication() {
     P2193CommandCatalog catalog;
     P2193CommandCatalog replacementPeer;
@@ -62,6 +110,7 @@ void checkCommandPublication() {
 } // namespace
 
 void runChatCommands2193Tests() {
+    checkSelfSignedChatIdentity();
     checkCommandPublication();
     using namespace packet_adapters;
 

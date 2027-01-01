@@ -5,6 +5,8 @@ namespace magicstar::tests {
 void runAdapterContractTests();
 void runProtocolRegistryTests();
 void runSessionMapTests();
+void runOfflineAccountTests();
+void runLegacyLoginEnvelopeTests();
 void runTranslationCacheTests();
 void runFixtureEnvelopeTests();
 void runBootstrapContractsTests();
@@ -78,6 +80,10 @@ int main() {
 #if !defined(MAGICSTAR_PROTOCOL_TESTS_ONLY)
         magicstar::tests::runProtocolRegistryTests();
         magicstar::tests::runSessionMapTests();
+        magicstar::tests::runOfflineAccountTests();
+        std::cout << "OfflineAccountTests passed\n";
+        magicstar::tests::runLegacyLoginEnvelopeTests();
+        std::cout << "LegacyLoginEnvelopeTests passed\n";
         magicstar::tests::runTranslationCacheTests();
         magicstar::tests::runConnectionProtocolRoutesTests();
         magicstar::tests::runHookLifecycleTests();

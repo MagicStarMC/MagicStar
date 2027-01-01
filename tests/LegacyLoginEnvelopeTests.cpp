@@ -1,14 +1,18 @@
 #include "MagicStar/Native/P1219xLoginShape.h"
 #include "MagicStar/Native/LegacyLogin.h"
+#include "MagicStar/Native/P2259OnlineLogin.h"
+#include "MagicStar/Native/OfflineLogin.h"
 
+#include <cstring>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 
 namespace {
 using namespace magicstar::packet_adapters;
 
-void require(bool ok) {
-    if (!ok) throw std::runtime_error("legacy Login envelope mismatch");
+void require(bool ok, std::source_location line = std::source_location::current()) {
+    if (!ok) throw std::runtime_error("legacy Login envelope mismatch at line " + std::to_string(line.line()));
 }
 
 std::string member(std::string_view bytes) {
@@ -24,17 +28,105 @@ std::string login(std::string_view outer, std::string_view client) {
     wire::appendVarUInt32(frame, static_cast<std::uint32_t>(request.size()));
     return frame + request;
 }
+
+void testLoginChecks2259() {
+    using namespace magicstar::native;
+    auto frame = login(R"({"AuthenticationType":2,"Token":"example"})", "client");
+    SharedWriteLoginProtocolVersion(frame, InspectLoginPrefix(frame, 622), 2259);
+    const auto prefix = InspectLoginPrefix(frame, 2259);
+    const auto original = frame;
+    constexpr auto verified = +[](const char*, std::uint32_t, OfflineIdentityWire* out) {
+        *out = OfflineIdentityWire{"10799783341309477835", "Player", "public",
+                                   "36f9f589-9a36-35b5-a2db-4c5655c82b1e", "33a01a05-65c7-4d26-8bf4-000000000001"};
+        return 4;
+    };
+    const auto noVerifier = checkLogin(2259, frame, prefix, nullptr, nullptr);
+    require(noVerifier.online == 0 && noVerifier.offline == 0 && frame == original);
+    auto full = checkLogin(2259, frame, prefix, [](const char* bytes, std::uint32_t size) {
+        return static_cast<int>(std::string_view(bytes, size).find(":2") + 2);
+    }, verified);
+    require(full.online == 1 && full.offline == 0 && full.proof.selfSignedId.empty() && frame.find(":0") != frame.npos);
+    frame = original;
+    auto offline = checkLogin(2259, frame, prefix, [](const char*, std::uint32_t) { return -32; }, verified);
+    require(offline.online == -32 && offline.offline == 4 && offline.proof.identity.name == std::string_view("Player") &&
+            offline.proof.selfSignedId == "33a01a05-65c7-4d26-8bf4-000000000001" && frame == original);
+    auto skipped = checkLogin(2259, frame, prefix, [](const char*, std::uint32_t) { return 0; }, verified);
+    require(skipped.online == 0 && skipped.offline == 4 && frame == original);
+    for (int protocol : {589, 671, 685, 800, 818, 819, 860, 898, 924, 944, 975, 1001, 2168, 2193}) {
+        const auto layout = LegacyChainEnvelope(protocol);
+        const auto outer = layout == ChainEnvelope::Direct ? R"({"chain":["single"]})" :
+                           layout == ChainEnvelope::Certificate ? R"({"AuthenticationType":2,"Certificate":"chain","Token":""})" :
+                           R"({"AuthenticationType":2,"Certificate":"placeholder","Token":"example"})";
+        auto sample = login(outer, "signed.client");
+        SharedWriteLoginProtocolVersion(sample, InspectLoginPrefix(sample, 622), protocol);
+        const auto p = InspectLoginPrefix(sample, protocol);
+        SharedWriteLoginProtocolVersion(sample, p, 2225);
+        const auto before = sample;
+        require(checkLogin(protocol, sample, p, nullptr, nullptr).offline == 0 && sample == before);
+        const auto checked = checkLogin(protocol, sample, p, nullptr, verified);
+        require(checked.offline == 4 && login_shape::observe(sample, p).layout == "self_signed");
+        require(sample.ends_with(member("signed.client")));
+        require((sample != before) == (layout == ChainEnvelope::Direct));
+    }
+    for (int protocol : {819, 1001, 2225, 9999}) {
+        for (auto outer : {R"({"AuthenticationType":0,"Certificate":"c","Token":""})",
+                           R"({"AuthenticationType":1,"Token":"t"})", R"({"chain":["single"]})"}) {
+            auto sample = login(outer, "client");
+            const auto p = InspectLoginPrefix(sample, 622);
+            require(checkLogin(protocol, sample, p, nullptr, verified).offline == 0);
+        }
+    }
+    auto& proof = offline.proof;
+    require(prepareOfflineLogin(frame, prefix, nullptr, proof) == 0 && proof.selfSignedId.empty());
+    require(prepareOfflineLogin(frame, prefix, [](const char*, std::uint32_t, OfflineIdentityWire*) { return -5; }, proof) == -5);
+    require(prepareOfflineLogin(frame, prefix, [](const char*, std::uint32_t, OfflineIdentityWire*) { return 1; }, proof) == -1);
+    require(prepareOfflineLogin(frame, prefix, [](const char*, std::uint32_t, OfflineIdentityWire*) { return 99; }, proof) == -1);
+    require(prepareOfflineLogin(frame, prefix, [](const char*, std::uint32_t, OfflineIdentityWire*) { return 4; }, proof) == -1);
+    static std::size_t field;
+    for (field = 0; field < 5; ++field) {
+        require(prepareOfflineLogin(frame, prefix, [](const char* bytes, std::uint32_t n, OfflineIdentityWire* out) {
+            verified(bytes, n, out);
+            constexpr std::size_t offsets[]{0, 32, 96, 352, 389, 426};
+            std::memset(reinterpret_cast<char*>(out) + offsets[field], 'X', offsets[field + 1] - offsets[field]);
+            return 4;
+        }, proof) == -1 && proof.selfSignedId.empty());
+    }
+    for (std::size_t n = 0; n < frame.size(); ++n)
+        require(prepareOfflineLogin(std::string_view(frame).substr(0, n), prefix, verified, proof) == 0 &&
+                proof.selfSignedId.empty());
+}
+
 } // namespace
 
-int main() {
+namespace magicstar::tests {
+void runLegacyLoginEnvelopeTests() {
+    testLoginChecks2259();
+    {
+        using magicstar::native::prepareOnlineLogin;
+        auto frame = login(R"({"AuthenticationType":2,"Token":"sample2"})", std::string(256, '2'));
+        SharedWriteLoginProtocolVersion(frame, InspectLoginPrefix(frame, 622), 2259);
+        const auto prefix = InspectLoginPrefix(frame, 2259);
+        const auto original = frame;
+        require(prepareOnlineLogin(frame, prefix, nullptr) == 0 && frame == original);
+        require(prepareOnlineLogin(frame, prefix, [](const char*, std::uint32_t){ return -3; }) == -3 &&
+                frame == original);
+        require(prepareOnlineLogin(frame, prefix, [](const char*, std::uint32_t n){ return int(n + 1); }) == -1 &&
+                frame == original);
+        require(prepareOnlineLogin(frame, prefix, [](const char* bytes, std::uint32_t n){
+            return static_cast<int>(std::string_view(bytes, n).find('2', 4) + 1);
+        }) == 1);
+        auto expected = original;
+        expected[expected.find(":2") + 1] = '0';
+        require(frame == expected);
+    }
     using magicstar::native::login_shape::wrapLegacyChain;
     constexpr auto chain = R"({ "chain" : ["sample.1","sample.2"] })";
     using magicstar::native::ChainEnvelope;
     using magicstar::native::LegacyChainEnvelope;
     using magicstar::native::login_shape::certificateRequest;
-    for (int other : {671, 687, 711, 713, 728, 730, 801, 820, 898, 2225})
+    for (int other : {687, 711, 713, 728, 730, 801, 820, 898, 2225, 2259})
         require(LegacyChainEnvelope(other) == ChainEnvelope::Native);
-    for (int protocol : {685, 686, 712, 729, 748, 766, 776, 786, 800}) {
+    for (int protocol : {671, 685, 686, 712, 729, 748, 766, 776, 786, 800}) {
         require(LegacyChainEnvelope(protocol) == ChainEnvelope::Direct);
         constexpr auto legacy = R"({"chain":["a","b","c"]})";
         auto frame = login(legacy, "signed.client.data");
@@ -90,3 +182,4 @@ int main() {
     const auto prefix = InspectLoginPrefix(frame, 622);
     require(prefix.status == LoginFrameStatus::Ready && !wrapLegacyChain(frame, prefix) && frame == copy);
 }
+} // namespace magicstar::tests

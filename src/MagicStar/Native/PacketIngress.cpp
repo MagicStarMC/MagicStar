@@ -4,6 +4,7 @@
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
 #    include "MagicStar/Native/DiagnosticEnvironment.h"
+#    include "MagicStar/Runtime/MixedNativeLane.h"
 #    include "MagicStar/Common/PacketCursor.h"
 #    include "MagicStar/PacketAdapters/P120/P618ChunkDelivery.h"
 #    include "MagicStar/PacketAdapters/P120/P622ChunkDelivery.h"
@@ -17,15 +18,19 @@
 #    include "MagicStar/PacketAdapters/P120/P671Movement.h"
 #    include "MagicStar/PacketAdapters/P120/P671PostPackControl.h"
 #    include "MagicStar/Native/P121WindowsLogin.h"
+#    include "MagicStar/Native/P2259OnlineLogin.h"
+#    include "MagicStar/Native/OfflineLogin.h"
 #    include "MagicStar/Native/LegacyLoginProof.h"
 #    include "MagicStar/PacketAdapters/Common/InventoryFeedbackObservation.h"
 #    include "MagicStar/PacketAdapters/Common/LoginFrame.h"
 #    include "MagicStar/PacketAdapters/P2225/P2225Disconnect.h"
+#    include "MagicStar/PacketAdapters/P2168/P2168PlayerChat.h"
 #    include "MagicStar/PacketAdapters/P2259/P2259Routes.h"
 #    include "MagicStar/Native/LegacyPacketObservation.h"
 #    include "ll/api/mod/NativeMod.h"
 #endif
 
+#include <atomic>
 #include <utility>
 
 namespace magicstar {
@@ -182,6 +187,10 @@ NetworkPeer::DataStatus native::receiveIngress(
       } catch (...) {}
     }
     status = plugin.prepareLatestIngressFrame(&peer, outData, captured, inventory ? &*inventory : nullptr);
+    // Only an admitted primary Text packet reaches this point. Applying the
+    // local identity here leaves every protocol's own input validation in place.
+    if (status == Status::HasData && captured.peer && !outData.empty() && outData.front() == '\x09' &&
+        !plugin.completeOfflinePlayerChat(captured, outData)) status = Status::NoData;
     if (status == Status::HasData) {
       if (inventory && inventory->total) plugin.ObserveInventoryRequests(captured, *inventory);
       if (!sourceBody.empty()) plugin.ObserveInventoryRequestBodies(captured, sourceBody, outData);
@@ -203,6 +212,23 @@ NetworkPeer::DataStatus native::receiveIngress(
 }
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+bool MagicStar::completeOfflinePlayerChat(LatestConnectionSelection const& captured, std::string& frame) noexcept {
+  try {
+    std::scoped_lock lock(mIngressMutex);
+    const auto* current = mIngressConnections.findUnique(captured);
+    if (!current) return false;
+    if (!current->offlineChat) return true;
+    if (current->loginState != LatestLoginState::Forwarded ||
+        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active ||
+        !mSessions.isAuthenticated(current->identity.ownerKey, current->identity.connectionToken, current->protocol))
+      return false;
+    packet_adapters::FillMissingOfflineChatXuid(frame, current->offlineChat->author, current->offlineChat->xuid);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
 NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     BatchedNetworkPeer const* peer, std::string& frame,
     LatestConnectionSelection const& captured,
@@ -221,9 +247,13 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
     }
     auto& record = *bound;
 #if defined(MAGICSTAR_MIXED_NATIVE_LANES) && MAGICSTAR_MIXED_NATIVE_LANES
-    if ((record.protocol == 2193 && record.transport != NetworkIdentifier::Type::RakNet) ||
-        (record.protocol == 2259 && record.transport != NetworkIdentifier::Type::NetherNet))
-      return DataStatus::NoData;
+    // Recheck the transport bound to this peer with the same policy as admission.
+    if (const auto* route = FindMixedNativeRoute(record.protocol)) {
+      const auto lane = record.transport == NetworkIdentifier::Type::RakNet ? MixedNativeLane::RakNet :
+                        record.transport == NetworkIdentifier::Type::NetherNet ? MixedNativeLane::NetherNet :
+                        MixedNativeLane::Other;
+      if (!route->accepts(lane)) return DataStatus::NoData;
+    }
 #endif
     auto retained = record.peer.lock();
     std::size_t offset = 0;
@@ -241,6 +271,27 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
           packet_adapters::SharedWriteLoginProtocolVersion(
               frame, prefix, ProtocolRegistry::kCanonicalProtocol);
           lock.unlock();
+          const auto offline = captured.protocol == 2259 ? native::verifyOfflineLogin :
+              (mLegacySelfSigned.load(std::memory_order_acquire) ? native::verifyLegacySelfSigned : nullptr);
+          if (captured.protocol == 2259 || offline) {
+            auto checks = native::checkLogin(captured.protocol, frame, prefix, native::verifyOnlineLogin, offline);
+            try {
+              if (checks.online != 0)
+                getSelf().getLogger().info(
+                    "MagicStar latest_login stage=online_check sequence={} protocol={} status={}",
+                    captured.sequence, captured.protocol, checks.online);
+              if (offline && checks.online != 1 && (captured.protocol == 2259 || checks.offline != 0))
+                getSelf().getLogger().info(
+                    "MagicStar latest_login stage=offline_check sequence={} protocol={} status={}",
+                    captured.sequence, captured.protocol, checks.offline);
+            } catch (...) {}
+            if (checks.offline == native::kOfflineLoginVerified) {
+              std::scoped_lock guard(mIngressMutex);
+              auto* current = mIngressConnections.findUnique(captured);
+              if (!current || current->loginState != LatestLoginState::Prepared) return DataStatus::NoData;
+              current->offlineLogin = std::make_shared<native::OfflineLogin>(std::move(checks.proof));
+            }
+          }
           auto proof = native::verifyLoginEnvelope(captured.protocol, frame, prefix);
           if (proof.status == native::ProofStatus::Invalid) {
             RejectLatestIngressSelection(captured);
@@ -274,6 +325,13 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       RejectLatestIngressSelection(captured);
       return DataStatus::BrokenData;
     }
+#if defined(MAGICSTAR_SHARED_WORLD)
+    if (auto world = record.sharedWorld) {
+      if (FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record) return DataStatus::NoData;
+      lock.unlock();
+      return receiveSharedWorld(captured, world, frame);
+    }
+#endif
     if (P120ReadinessBit(record.protocol) && header) {
       const auto id = *header & 0x3ffU;
       if (id == 1 || id == 193) {
@@ -589,13 +647,6 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       RejectLatestIngressSelection(selected);
       return DataStatus::BrokenData;
     }
-#if defined(MAGICSTAR_SHARED_WORLD)
-    if (auto world = record.sharedWorld) {
-      if (FindLatestLoginRecord(captured, LatestLoginState::Forwarded) != &record) return DataStatus::NoData;
-      lock.unlock();
-      return receiveSharedWorld(captured, world, frame);
-    }
-#endif
     if (record.protocol == 2259) {
       using namespace packet_adapters::p2259;
       if (!header || *header > 0x3ff || *header == 1 || *header == 193) return DataStatus::NoData;
@@ -621,6 +672,20 @@ NetworkPeer::DataStatus MagicStar::prepareLatestIngressFrame(
       static const bool observeShield = native::DiagnosticRequested("MAGICSTAR_SHIELD_OBSERVATION");
       SwapOffhandObservation swap;
       const auto source = std::string_view(frame).substr(offset);
+      if (*header == 4 || *header == 5) {
+        // These frames precede authentication and can be repeated by an untrusted peer.
+        static std::atomic<unsigned> reports{};
+        if (reports.load(std::memory_order_relaxed) < 256 &&
+            reports.fetch_add(1, std::memory_order_relaxed) < 256) {
+          try {
+            packet_adapters::detail::PacketCursor body(source);
+            const auto reason = *header == 5 ? body.signed32() : -1;
+            getSelf().getLogger().info(
+                "MagicStar latest_login stage=client_control sequence={} protocol=2259 packet_id={} reason={}",
+                selected.sequence, *header, body.valid() ? reason : -1);
+          } catch (...) {}
+        }
+      }
       const auto route = ProjectRequest(*header, source, target, playerRuntime, *header == 144 ? &swap : nullptr);
       if (route == Ingress::Discard) {
         static native::LegacyPacketObservation observation2259;

@@ -9,7 +9,8 @@ import subprocess
 from benchmark import BASELINE
 
 ROOT = Path(__file__).resolve().parents[2]
-GENERATED = {"src/MagicStar/Registries/NeutralStates.h", "src/MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h",
+GENERATED = {"src/MagicStar/Registries/NeutralStates.h", "src/MagicStar/Translation/WireLayouts.h",
+             "src/MagicStar/PacketAdapters/P121/Data/P121RegistryDelta.h",
              "tools/protocol_codegen/generated/wave1-registry.json"}
 CORE = ("src/MagicStar/Translation/", "src/MagicStar/Registries/")
 PROTOCOLS = (975, 1001, 2168, 2193, 2225)
@@ -56,7 +57,7 @@ def footprint(revision: str) -> dict:
     sites = {str(v): {"cases": [], "host_equality": [], "host_threshold": []} for v in PROTOCOLS}
     bindings = {"common": [], "shared_world": []}
     for row in git("grep", "-n", "-E", r"\b(case|host|protocol|client)\b", revision, "--",
-                   *CORE, "backends/host/*.cpp", "backends/host/*.h", "src/MagicStar/Native/SharedWorld.cpp").splitlines():
+                   *CORE, "backends/host/*.cpp", "backends/host/*.h", "src/MagicStar/Native/SharedWorld*.cpp").splitlines():
         _, path, number, raw = row.split(":", 3)
         source = raw.split("//")[0]
         location = f"{path}:{number}"

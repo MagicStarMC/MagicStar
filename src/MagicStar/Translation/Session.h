@@ -25,7 +25,8 @@ struct Publication {
     // Stateless sends never write back to the connection. Only these
     // transitions and prepared values need the post-send ownership check.
     [[nodiscard]] bool needsCommit(std::uint32_t id) const noexcept {
-        return id == 143 || id == 11 || player.runtime || items || window || directory || aim || !acknowledged.empty();
+        return id == 143 || id == 11 || id == 162 || player.runtime || items || window || directory || aim ||
+               !acknowledged.empty();
     }
 };
 

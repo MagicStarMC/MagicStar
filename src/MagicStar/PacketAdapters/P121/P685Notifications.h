@@ -17,7 +17,7 @@ inline void Append685Signed(std::string& target, std::int32_t value) {
 
 // Before 898 the event type selects the payload. The separate variant
 // ordinal and byte-sized interaction kind start with the modern layout.
-[[nodiscard]] inline bool WriteLegacyEvent(const std::string& validated, std::string& output) {
+[[nodiscard]] inline bool WriteLegacyEvent(const std::string& validated, std::string& output, int protocol = 685) {
     PacketCursor cursor(validated);
     cursor.var64();
     const auto type = cursor.signed32();
@@ -31,7 +31,8 @@ inline void Append685Signed(std::string& target, std::int32_t value) {
     case 1: {
         const auto start = cursor.offset();
         cursor.var64();
-        target.append(validated, start, cursor.offset() - start);
+        // The actor being interacted with was first carried by 1.20.80.
+        if (protocol >= 671) target.append(validated, start, cursor.offset() - start);
         Append685Signed(target, cursor.byte());
         break;
     }

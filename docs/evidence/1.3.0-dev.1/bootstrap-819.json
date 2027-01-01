@@ -1,0 +1,627 @@
+{
+  "host": 819,
+  "bds": "1.21.93.1",
+  "image": "964A2C5972DCA3FFB7F96F1C0166921C32308608B30EAFECC342F6EFAC7D2D7E",
+  "sourceArchive": "b7b94861292ccfb9c4fe53b8fc472b811ffc9144f3248004a1980035436d4f4e",
+  "native": {
+    "011-01.bin": "1340c09ef4af91188a10f63d5494e831c5cd57692939f42572bd1e231b3e6ac6",
+    "162-01.bin": "cc547aa63b5712b53dddcd072379202ee2a89fe7c5d4c04dfeffd4ede4e4ace6"
+  },
+  "sharedCore": {
+    "589": {
+      "reader": "0f7355734e23469b32bff6b696696a22a3d16fe5534c7fe24f305a8e5030e2ac",
+      "outputs": {
+        "011-01.bin": "ad7bdbd18a63cf03c97dc37e81409ffce4848a384cb6bc9540a5e58976b9a5ad",
+        "162-01.bin": "88002b63a875eb4f0a798ef2f1ba6bc974917c09012cb0444e2d489c9692a600"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1296,
+        "reference": 1296,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 59,
+        "reference": 59,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "2bf1579a92aed13e1bd35192f88433dec806c8e2dd2e1a7c02ae6036edc2f5b4",
+        "162-01.bin": "88002b63a875eb4f0a798ef2f1ba6bc974917c09012cb0444e2d489c9692a600"
+      }
+    },
+    "594": {
+      "reader": "e0494c2a5413ebe27f1aed519fb9f5939e36779d2bcd17319225c5c58f9ca18f",
+      "outputs": {
+        "011-01.bin": "894d5cfaede981e87aea424d39607c5a80b1b827474e798c5d7a78c50acaecb6",
+        "162-01.bin": "17c5cc154f20375669866f095b9b25a5ea2905257cfa3b901613213836066b1e"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1328,
+        "reference": 1328,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 76,
+        "reference": 76,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "f68cc5918dd76c49cd7d4ca4cbfed927da025f71260b9d881849f4eb31ebad52",
+        "162-01.bin": "17c5cc154f20375669866f095b9b25a5ea2905257cfa3b901613213836066b1e"
+      }
+    },
+    "618": {
+      "reader": "2a61e74a6041f756252ed0ec620898633821f7aa011135843b37f7a25498e5ff",
+      "outputs": {
+        "011-01.bin": "94eac0c280cf52e4ca0029e0261ab57aef14fd4b990634f1999bd7eb94e06f35",
+        "162-01.bin": "6f55ad9e4e223446be8b1f34dcf364835c3d104b16697238b3a1b6aeb380d480"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1392,
+        "reference": 1392,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 77,
+        "reference": 77,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "5b99acdeb9c9e4b636b8c78bdf1153c207873ac5d4e0899168a3b4e11862ceed",
+        "162-01.bin": "6f55ad9e4e223446be8b1f34dcf364835c3d104b16697238b3a1b6aeb380d480"
+      }
+    },
+    "622": {
+      "reader": "cb5df71c4d92e49c6714fae44313d30771862476bd56df92eb3c5847e1e8e160",
+      "outputs": {
+        "011-01.bin": "94eac0c280cf52e4ca0029e0261ab57aef14fd4b990634f1999bd7eb94e06f35",
+        "162-01.bin": "6f55ad9e4e223446be8b1f34dcf364835c3d104b16697238b3a1b6aeb380d480"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1392,
+        "reference": 1392,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 77,
+        "reference": 77,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "5b99acdeb9c9e4b636b8c78bdf1153c207873ac5d4e0899168a3b4e11862ceed",
+        "162-01.bin": "6f55ad9e4e223446be8b1f34dcf364835c3d104b16697238b3a1b6aeb380d480"
+      }
+    },
+    "630": {
+      "reader": "9278309fba46f42bddc0264a9afd19940cb0037a19c6a404f6a06c5806bf50b7",
+      "outputs": {
+        "011-01.bin": "aae3afb02a96903863b8101ffa0c913c11956342057a05ea49e2fb4f0a9c11e6",
+        "162-01.bin": "c28a6be8d1dd61427abfb25859898972d3315184e6d9ca5520536a0a89c3b340"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1461,
+        "reference": 1461,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 78,
+        "reference": 78,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "ef2ccf6720ba2c2444e6a2f0a3ecf565ca2f527a81177ccb540c18a44383da45",
+        "162-01.bin": "c28a6be8d1dd61427abfb25859898972d3315184e6d9ca5520536a0a89c3b340"
+      }
+    },
+    "649": {
+      "reader": "35049ee950fee101d5b26cc3780f5ddb62a42ad92239e5cc83c7bea4a0cdc46b",
+      "outputs": {
+        "011-01.bin": "fc1da2921ab7e5a7d1b61c5981a95d2973089b72b842f3090d96462ba09e6c71",
+        "162-01.bin": "db35c7091cec19261870120276b5f3bae89151802d4fdbb61ebb58c77cfabba4"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1499,
+        "reference": 1499,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 78,
+        "reference": 78,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "dfb4752ae63201e406b2affeace1f8e2b96946754d3cd1dda1082f68983b0090",
+        "162-01.bin": "db35c7091cec19261870120276b5f3bae89151802d4fdbb61ebb58c77cfabba4"
+      }
+    },
+    "662": {
+      "reader": "995691e301a875fe93b3b417af87eaddd695686a30b849cb78d8dc47dd2bb95e",
+      "outputs": {
+        "011-01.bin": "1fb7a54deded3d98ff7d4ec8fbed187147dd21d8077b2549d422455ffee2a9ab",
+        "162-01.bin": "3812362744da12301196fe85dcb222dd94694b4934cdfa7d245b0f72c1bc98ff"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1531,
+        "reference": 1531,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 78,
+        "reference": 78,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "a14d1f4ceb37e60383d1b00d31e4b35a8c38972105103fa57541f3ff7a17e15c",
+        "162-01.bin": "3812362744da12301196fe85dcb222dd94694b4934cdfa7d245b0f72c1bc98ff"
+      }
+    },
+    "671": {
+      "reader": "f769ac315a00fd3ed3c28ca5c8d73213f7f4da775bc6ccfadefaf564812745c0",
+      "outputs": {
+        "011-01.bin": "8ba54e172c0675f97bf5395394102f15ddd2b3ed4833e8728df1528a00c52f2e",
+        "162-01.bin": "d35ecf6535ca2341d031bfa581e83201ad075b596cc14e8b497058ab57d5a4ad"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1568,
+        "reference": 1568,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 79,
+        "reference": 79,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "524455057701256ac6ce15f2b2e525761085d0712d5b049f3c15a3e8801b6a66",
+        "162-01.bin": "d35ecf6535ca2341d031bfa581e83201ad075b596cc14e8b497058ab57d5a4ad"
+      }
+    },
+    "685": {
+      "reader": "905b37501b872b02e27c16adbe6b012c9e21f8de0ade27d372e6797d704fa8ca",
+      "outputs": {
+        "011-01.bin": "0eab19f96d3ca9fe9896967361f91f1a678321e7b9e12374837321ac183b08d5",
+        "162-01.bin": "21cdaf2cfdeed70e8d0da62f60dbad8c77cbadadd9d5c11d14d5356d55928e8a"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1599,
+        "reference": 1599,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 85,
+        "reference": 85,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "f8ceb4a8e4a641f6fc6ec4328c9a8b3a23b1b1681b125f1c3bc0661494bcd7c4",
+        "162-01.bin": "21cdaf2cfdeed70e8d0da62f60dbad8c77cbadadd9d5c11d14d5356d55928e8a"
+      }
+    },
+    "686": {
+      "reader": "994481dff8c0dd643ed4e9fe85d2a0b4f7544121bdce4c2882dbc74b9a32507a",
+      "outputs": {
+        "011-01.bin": "0eab19f96d3ca9fe9896967361f91f1a678321e7b9e12374837321ac183b08d5",
+        "162-01.bin": "21cdaf2cfdeed70e8d0da62f60dbad8c77cbadadd9d5c11d14d5356d55928e8a"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1599,
+        "reference": 1599,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 85,
+        "reference": 85,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "f8ceb4a8e4a641f6fc6ec4328c9a8b3a23b1b1681b125f1c3bc0661494bcd7c4",
+        "162-01.bin": "21cdaf2cfdeed70e8d0da62f60dbad8c77cbadadd9d5c11d14d5356d55928e8a"
+      }
+    },
+    "712": {
+      "reader": "1c8c935497e0fb98f90b79138e192a22a86b7489812c95b76ef6a3b008c1940d",
+      "outputs": {
+        "011-01.bin": "ddbc82fd97d089fdd41fba322c53186c83ec3ec384f69b42eda0e67c3121efc6",
+        "162-01.bin": "4d67a3d4f8d91329b580d10753247d0c3cf0084e7758224cea98d8f353071a0d"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1698,
+        "reference": 1698,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 86,
+        "reference": 86,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "c7da895cd5b3de776b121ec3eba78ffcf941944db9384ff7298c17f006422339",
+        "162-01.bin": "4d67a3d4f8d91329b580d10753247d0c3cf0084e7758224cea98d8f353071a0d"
+      }
+    },
+    "729": {
+      "reader": "2598b8037fa4a410307452593223533dc56aba3f81f358f2ddc16c1e218cd672",
+      "outputs": {
+        "011-01.bin": "d6ffa59d301e16a0ca9d463e9437872e135d0c3966b541a0c78c78acaea77e51",
+        "162-01.bin": "87ccfdea65e2e710164d9934d1995c060a05d461acbe08ca157ab80997ccb7e9"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1724,
+        "reference": 1724,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 86,
+        "reference": 86,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "08ca75f5475bd500485599723878daaa8eca2c4301e965987bf887bc1d700b7f",
+        "162-01.bin": "87ccfdea65e2e710164d9934d1995c060a05d461acbe08ca157ab80997ccb7e9"
+      }
+    },
+    "748": {
+      "reader": "d124ef4ed0f720e0bc8f44f00a349ca1481fb2c44b425d0ab6dc36d7c2a72b55",
+      "outputs": {
+        "011-01.bin": "4fe76bb06ed87f09e51abe94a7de2dbbf776af90b758f53fb92cc5d3c82416fe",
+        "162-01.bin": "f9c4ed107d7af5b95e6d86c6b649acf517ddc6a3e5bcbdb5f2dddf2367507172"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1748,
+        "reference": 1748,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 103,
+        "reference": 103,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "c19143cbe53e4dd1a84a21f2548e7e5a3ea2a9e19251a16df3cea8699468e4d5",
+        "162-01.bin": "f9c4ed107d7af5b95e6d86c6b649acf517ddc6a3e5bcbdb5f2dddf2367507172"
+      }
+    },
+    "766": {
+      "reader": "d87f1a71aeef240d6d694e9eb1bd23a9e7e0be595ac2b2adb2283fd30d474527",
+      "outputs": {
+        "011-01.bin": "07c88b31b85ee8a10da4570485f8a90ebbcc6c96f62375e561f8bd66f8e874be",
+        "162-01.bin": "8cd6fd27e24815e07660d56d41437f1799224ac61b17de1d910feb5ee1c75525"
+      },
+      "errors": [],
+      "embedded": {
+        "projected": 1788,
+        "reference": 1788,
+        "mismatched": 0
+      },
+      "components": {
+        "projected": 103,
+        "reference": 103,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "b40de7c9b5de1b566f175e71f24aaeef6c6dc2674ef5da4be9002d2d30e6eefd",
+        "162-01.bin": "8cd6fd27e24815e07660d56d41437f1799224ac61b17de1d910feb5ee1c75525"
+      }
+    },
+    "776": {
+      "reader": "575610a1c3b23f698218ae1dd3fb3a36a41b2248256157c3ff2eea577829f27b",
+      "outputs": {
+        "011-01.bin": "5d73746318a6ba6b5d08590fec4353c9f3c62c98950028557fd907438973e8ab",
+        "162-01.bin": "c2880e80aa623f7a12e509a5c9e8bfe1aa96ca96021f372e716e998db97372dd"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1788,
+        "reference": 1788,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "cad2dff6f1a07ba941667bd77dd1535e84498b262784538ad29103700730a007",
+        "162-01.bin": "c2880e80aa623f7a12e509a5c9e8bfe1aa96ca96021f372e716e998db97372dd"
+      }
+    },
+    "786": {
+      "reader": "9af829f432c040603218e131e2322d8ee0420e688f6202c2cd447ebb5a9fead9",
+      "outputs": {
+        "011-01.bin": "530935dd6ae38ae565dbf86ffa9a24676a4cbedec56c1f181c1571d3015257df",
+        "162-01.bin": "d689bc0e532a59dcb8090b250c33b564d722d1bf2e2c841c0dbd72536919f839"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1797,
+        "reference": 1797,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "7d76edd62ea654cbe27bd22ae3c3137d26c95182f8eaaca247339eda714e8343",
+        "162-01.bin": "d689bc0e532a59dcb8090b250c33b564d722d1bf2e2c841c0dbd72536919f839"
+      }
+    },
+    "800": {
+      "reader": "fef0fc8e948d89cec93940b0aa30801748e2fbe86a3a564968f22544d0a00cfa",
+      "outputs": {
+        "011-01.bin": "530935dd6ae38ae565dbf86ffa9a24676a4cbedec56c1f181c1571d3015257df",
+        "162-01.bin": "49aeb6bca605afd7012fe79e17fee831d1e0d3543d33fd761434cba8323c0520"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1815,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "7d76edd62ea654cbe27bd22ae3c3137d26c95182f8eaaca247339eda714e8343",
+        "162-01.bin": "49aeb6bca605afd7012fe79e17fee831d1e0d3543d33fd761434cba8323c0520"
+      }
+    },
+    "818": {
+      "reader": "61571ebada0935274ff19ef42a8ca1c544f0dec5b8771bab12418df55ac54bf9",
+      "outputs": {
+        "011-01.bin": "b26ba92a19e29ffa0f5765d02fd34988b49b427e13a674ae1d40d1684e25459e",
+        "162-01.bin": "e7a82c0de982c3377fa57929369f814dae5321776fac50d35e619b8178e7944e"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1816,
+        "reference": 1816,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "c2d4810064fda28b4d09cf8514e7fdd927be251c055e52596abf87703b9cee1c",
+        "162-01.bin": "e7a82c0de982c3377fa57929369f814dae5321776fac50d35e619b8178e7944e"
+      }
+    },
+    "819": {
+      "reader": "5b8ad8ef5106b4b79bf9a2ce8d3d4b6d0900bbcb49e78b52d23380864611671d",
+      "outputs": {
+        "011-01.bin": "b26ba92a19e29ffa0f5765d02fd34988b49b427e13a674ae1d40d1684e25459e",
+        "162-01.bin": "cbf08cb5f3e906194f958449429db47850530853588e2d2b59a86c4dede8b233"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1817,
+        "reference": 1817,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "1340c09ef4af91188a10f63d5494e831c5cd57692939f42572bd1e231b3e6ac6",
+        "162-01.bin": "cc547aa63b5712b53dddcd072379202ee2a89fe7c5d4c04dfeffd4ede4e4ace6"
+      }
+    },
+    "827": {
+      "reader": "ae82ff3cd2d6c73cefbe58f3bf8270b5e88c66954bbb3297e6f18637e2cbd536",
+      "outputs": {
+        "011-01.bin": "ab0b2c1bbea53438c0378008f50fe04b748e5f0710805442be8d6f7b185aac1c",
+        "162-01.bin": "d3660fd09190605eefa06b4d70e9a4cc28b4120b1f96e9964c33811828922c06"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1817,
+        "reference": 1836,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "b9546ffc6f04a64a3c22686e6e7098e174ccb265743880131c3cf94706db6dfb",
+        "162-01.bin": "4b786784ac710fbe29a6db4cb7d40d232d3bc9019005f55444be148ca04c7225"
+      }
+    },
+    "844": {
+      "reader": "83e6955aba9be95f8f73286e5a912309df2e1fb5ef5752cf9b58872d7c48c893",
+      "outputs": {
+        "011-01.bin": "ab0b2c1bbea53438c0378008f50fe04b748e5f0710805442be8d6f7b185aac1c",
+        "162-01.bin": "10e6a9ee372991ec913989846e03e4f41d8fefab112ed84e202531add45bc78c"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1888,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "b9546ffc6f04a64a3c22686e6e7098e174ccb265743880131c3cf94706db6dfb",
+        "162-01.bin": "7962a6e9a32f34be7cd392b77c35b01643d8bd9ee822cb28e2d7aefb97644786"
+      }
+    },
+    "859": {
+      "reader": "b185f22a7b024b15464d06c5fcb7b22aeb34eea8d57e56f0a9d333dc505bd6e7",
+      "outputs": {
+        "011-01.bin": "ab0b2c1bbea53438c0378008f50fe04b748e5f0710805442be8d6f7b185aac1c",
+        "162-01.bin": "d4aa5b0eb40c7477c25bd90847b108a227d8fadb222206bdc28a6d4dbba86848"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1888,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "b9546ffc6f04a64a3c22686e6e7098e174ccb265743880131c3cf94706db6dfb",
+        "162-01.bin": "06ad4963080a9a4033b453b7f5ee5272b8675cc9572e255174260cb187719bc0"
+      }
+    },
+    "860": {
+      "reader": "fc0c9d37dad436c6013ef928483e2bfa9c06436c54e6c0fdd06d770efc485348",
+      "outputs": {
+        "011-01.bin": "ab0b2c1bbea53438c0378008f50fe04b748e5f0710805442be8d6f7b185aac1c",
+        "162-01.bin": "d4aa5b0eb40c7477c25bd90847b108a227d8fadb222206bdc28a6d4dbba86848"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1888,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "b9546ffc6f04a64a3c22686e6e7098e174ccb265743880131c3cf94706db6dfb",
+        "162-01.bin": "06ad4963080a9a4033b453b7f5ee5272b8675cc9572e255174260cb187719bc0"
+      }
+    },
+    "898": {
+      "reader": "bddec8aca460e79b004b55951fb670f1d071443585acad8af13b15b2adb3889b",
+      "outputs": {
+        "011-01.bin": "b26ba92a19e29ffa0f5765d02fd34988b49b427e13a674ae1d40d1684e25459e",
+        "162-01.bin": "b0bb3598428c621b5de3ad5d660939beac67d780aae98de6a094e7a3e969c427"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1905,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "f8817256e03e1aaed6855d3e94a878e387dd7e99353e087a52a90017d3041c10",
+        "162-01.bin": "8ad73f8358b838479e1e99dbd21e7dc7679e6d84ca1da4e7b865122ac6c29e3b"
+      }
+    },
+    "924": {
+      "reader": "67289e95973e72ed024eb031dcd176986b8c34d19bef899452743edcadd3b4ef",
+      "outputs": {
+        "011-01.bin": "d608d495990b21516afa3abefe36a91fdf4fce9c89bd7fecb67aff70f4ee4099",
+        "162-01.bin": "b0bb3598428c621b5de3ad5d660939beac67d780aae98de6a094e7a3e969c427"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1905,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "7e2b1ed689266af53d5f17c7263f7e3c82cab152e82cbba61988d6a8de42d49c",
+        "162-01.bin": "f5d4cc649446d0a9db1e80edcb2b46b5af669beb3b4f6b1b77ee85359000acd0"
+      }
+    },
+    "944": {
+      "reader": "a3e866247bcc532516daa92b5632e3f0cda3588af1f20362645496ec6ccddba4",
+      "outputs": {
+        "011-01.bin": "d7fca97bac8caaccfe602e86e55237440e8d56c9d36727d9be237a95ec522237",
+        "162-01.bin": "f30a3e25851f9063284ea9a03b73baa6b972d2ffe213ddb268af5c52d2da08be"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1905,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "bed52007509b97498d3f7065a80ef63a76fa63a2787e02e32ab3f0c7f2e0d77a",
+        "162-01.bin": "155d415ecee32ba68c80b520ce2bfa4d1ae68647fc16adcf6d8649b6705e3a0f"
+      }
+    },
+    "975": {
+      "reader": "e5a5431492bdf31e91525451ed12be7248bf07b3a22b710a44b050f76a74650d",
+      "outputs": {
+        "011-01.bin": "12898e61ec97e83058422b170ae57f25945450aedca2da47109eb89f905210f0",
+        "162-01.bin": "4496a51403954fdd4ec6998a98cf4bcf72eadde34393d75b43336eae418145df"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1815,
+        "reference": 1905,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "ed70a0ff23674c9f2e09f5177eda8b490073c56027cc4060cbc48e858a1acdf5",
+        "162-01.bin": "8d96359b0ac0809497eebaa69f23f928a58a20045deab19392bf2bcaa4bb4f72"
+      }
+    },
+    "1001": {
+      "reader": "0dd741a20c896002232716962f70c03b7e4f616c7c5fbb987e09034b59f5f4e0",
+      "outputs": {
+        "011-01.bin": "66d27425142331c3dda31bfc986ee4be4f959b4d18051e51dc174c3d3fb5abe1",
+        "162-01.bin": "e54694110f1098b877883b2f46c4c96fe32f604ec82bebcd6a7a8dd3e81e524a"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1805,
+        "reference": 1895,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "10ef953954c0be47d95bf0b97c695e77693d45d1c68728d66072f0d7dcb14a9e",
+        "162-01.bin": "cc459d7b9c54e8f7740ef214e7b1b5dc7b5c064c242bb8e8c23639a67afc1e99"
+      }
+    },
+    "2168": {
+      "reader": "c6a12666593fff3175e063b395b86403cfcad7dcc549059216eeb7a920578eb9",
+      "outputs": {
+        "011-01.bin": "90a4373e6b224c824e786c409f2c82aae014ab932a2e630f5637f2fe554278ce",
+        "162-01.bin": "d9b84e4bced473a929d60c6abe4afe397c1dae4e561095d68d4bf4df64f9882a"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1805,
+        "reference": 1895,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "9730a4f3ca39c6ae57506ca9b1d79ca7d10daf1c0941c607ba29f45e6da18659",
+        "162-01.bin": "03a541e7e86993eaf77e93e0f41a58dc9334ea33006480bd70efd8f771fcb9d9"
+      }
+    },
+    "2193": {
+      "reader": "c8f60a28b7f4ee0673335ed1fd136153d36fa0f79eefce54a3d36b8643b4b4d6",
+      "outputs": {
+        "011-01.bin": "b2c71419d95b773136fb8238e73cddb82c43b1868e94e5a7e44c31679a121923",
+        "162-01.bin": "fb020d533d60bda9f116685f57848f2c47e081d7624a41cd9802ec54e3601ea2"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1805,
+        "reference": 1895,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "533eb432357f3e9ceffb260ad1f129440ca7bf0b264d5a0c6de955d925f64c77",
+        "162-01.bin": "d383a6d2358aa0dd3d7c99d15980f1fc4392d9649633093beb1ea64408df7c5d"
+      }
+    },
+    "2225": {
+      "reader": "5694cc23c0300737ad6c2036dea89ca79bc5d0f7e094bbdba3adc969e0b98c2c",
+      "outputs": {
+        "011-01.bin": "d394af7ca8f20162b2bdb977aed4fbd9c4f2856afb50c79b399ea5c96610559b",
+        "162-01.bin": "3d2e9223fee55fc836b8ee70099fdddb641c4a540a231e1e3fbdabd7683cb54a"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1805,
+        "reference": 1895,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "a81cead193380fcb91f25fe50cdafabfca67eb60f3428465fbc5fa895e6ea072",
+        "162-01.bin": "0881d8058ac1c19cc7ecb4ac1c9720018208bf204ff6f5a5a2a19370ab26d241"
+      }
+    },
+    "2259": {
+      "reader": "0525e158312a9c7fcd8c7e1e8903e6eb89102714113d0c7649632aa9b78222aa",
+      "outputs": {
+        "011-01.bin": "ebf850d636bd3a9fe16f51510f2ad2fba5e3727694b96511ada91f952142acb4",
+        "162-01.bin": "3d2e9223fee55fc836b8ee70099fdddb641c4a540a231e1e3fbdabd7683cb54a"
+      },
+      "errors": [],
+      "registry": {
+        "projected": 1805,
+        "reference": 1895,
+        "mismatched": 0
+      },
+      "reference": {
+        "011-01.bin": "ad0367a11296acfd136f02c9d7e2d4c84ecccc2aada20b8eff0cae4e85d7d1b0",
+        "162-01.bin": "0881d8058ac1c19cc7ecb4ac1c9720018208bf204ff6f5a5a2a19370ab26d241"
+      }
+    }
+  },
+  "referenceNote": "Shared-core #11/#162. References use the 898 route corpus, except the native 819 registry. The separate live 818 adapter preserves host IDs after deleting disc 805."
+}

@@ -3,15 +3,25 @@
 #include "MagicStar/Native/ManagedRakLab.h"
 #endif
 
+#include "MagicStar/Native/OfflineAccounts.h"
 #include "MagicStar/Native/NetworkIdentity.h"
 #include "MagicStar/Runtime/MixedNativeLane.h"
+#include "ll/api/mod/ModManagerRegistry.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
+#include "mc/certificates/identity/PlayerAuthenticationType.h"
+#include "mc/network/ConnectionRequest.h"
 #include "mc/network/BatchedNetworkPeer.h"
+#include "mc/network/CompressedNetworkPeer.h"
 #include "mc/network/NetworkConnection.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
+#include "mc/network/packet/LoginPacket.h"
 
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <string>
 #include <utility>
 
 namespace magicstar {
@@ -41,6 +51,15 @@ constexpr bool kMixedNativeLanes = false;
     const auto* connection = network.getConnectionFromId(source);
     return connection ? connection->mBatchedPeer.lock() : nullptr;
 }
+
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+// The first login that needs it resolves the plugin data directory once.
+native::OfflineAccounts& offlineAccounts() {
+    static native::OfflineAccounts store{
+        MagicStar::getInstance().getSelf().getDataDir() / "offline-accounts.tsv"};
+    return store;
+}
+#endif
 
 } // namespace
 
@@ -91,7 +110,7 @@ RequestDisposition MagicStar::processRequest(
   }
 
   // A mismatched route cannot even become a passive witness in the ledger.
-#if MAGICSTAR_MANAGED_RAKNET_LAB
+#if MAGICSTAR_MANAGED_RAKNET_LAB && !defined(MAGICSTAR_SHARED_WORLD)
   if (P120ReadinessBit(protocol) && !lab::hasActiveListener())
     return RequestDisposition::NativeVersionReject;
 #endif
@@ -117,6 +136,17 @@ RequestDisposition MagicStar::processRequest(
     // acceptance.
     if (auto network = ll::service::getNetworkSystem()) {
       if (auto peer = RetainNativeBootstrapPeer(*network, source, protocol)) {
+#if defined(MAGICSTAR_SHARED_WORLD)
+        if (UsesFixedCompression(protocol) && IsLatestLoginProtocolReady(protocol)) {
+          std::scoped_lock lock(*network->mConnectionsMutex);
+          auto* connection = network->getConnectionFromId(source);
+          if (!connection || !SameIngressPeer(peer, connection->mBatchedPeer.lock()))
+            return RequestDisposition::Drop;
+          auto codec = connection->mCompressedPeer.lock();
+          if (!codec || codec->mCompressionEnabled) return RequestDisposition::Drop;
+          codec->mHybridCompressionEnabled = false;
+        }
+#endif
         bindIngress(source, peer, protocol, *admission);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
         latestPeer = std::move(peer);
@@ -230,8 +260,8 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
   if (!bound || !SameIngressPeer(IngressLedger::retain(peer.get(), *bound), peer) ||
       bound->identity != identity || bound->protocol != expected_protocol) return false;
   if constexpr (kMixedNativeLanes) {
-    const auto required = RequiredMixedNativeLane(expected_protocol);
-    if (required && ObserveNativeLane(bound->transport) != *required) return false;
+    const auto* route = FindMixedNativeRoute(expected_protocol);
+    if (route && !route->accepts(ObserveNativeLane(bound->transport))) return false;
   }
   auto& record = *bound;
   captured.protocol = record.protocol;
@@ -257,11 +287,12 @@ bool MagicStar::armLatestLogin(SessionIdentity const& identity,
   return true;
 }
 
-void MagicStar::bindVerifiedLogin(LatestConnectionSelection const& selected, Packet const& packet) {
+void MagicStar::bindDecodedLogin(LatestConnectionSelection const& selected, Packet const& packet) {
   std::scoped_lock lock(mIngressMutex);
   auto* record = mIngressConnections.findUnique(selected);
-  if (record && record->loginState == LatestLoginState::Prepared && record->verifiedLogin)
-    record->verifiedLogin->decoded = &packet;
+  if (!record || record->loginState != LatestLoginState::Prepared) return;
+  if (record->protocol == 2259 || record->offlineLogin) record->decodedLogin = &packet;
+  else if (record->verifiedLogin) record->verifiedLogin->decoded = &packet;
 }
 
 std::optional<native::LegacyIdentity> MagicStar::takeVerifiedLogin(
@@ -276,6 +307,109 @@ std::optional<native::LegacyIdentity> MagicStar::takeVerifiedLogin(
       mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return std::nullopt;
   auto verified = std::move(record.verifiedLogin);
   return verified->identity;
+}
+
+std::optional<native::LegacyIdentity> MagicStar::takeOfflineLogin(
+    NetworkIdentifier const& source, Packet const& packet) {
+  const auto identity = native::sessionIdentity(source);
+  IngressSelection<BatchedNetworkPeer> captured;
+  std::shared_ptr<native::OfflineLogin> proof;
+  {
+    std::scoped_lock lock(mIngressMutex);
+    const auto found = mIngressConnections.findIdentity(identity);
+    const auto* record = found.record;
+    if (!record || record->loginState != LatestLoginState::Forwarded ||
+        record->decodedLogin != &packet || !record->offlineLogin ||
+        (record->protocol != 2259 && !mLegacySelfSigned.load(std::memory_order_acquire)) ||
+        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return std::nullopt;
+    captured = {record->protocol, record->sequence, IngressLedger::retain(found.address, *record), identity};
+    if (!captured.peer) return std::nullopt;
+    proof = record->offlineLogin;
+  }
+  // The native request accessor may re-enter BDS. Revalidate the exact
+  // generation and proof after the call, without holding the ingress lock.
+  const auto* request = static_cast<LoginPacket const&>(packet).mConnectionRequest.get();
+  if (!request || static_cast<int>(request->mAuthenticationType) != static_cast<int>(PlayerAuthenticationType::SelfSigned) ||
+      native::normalizeOfflineId(request->getSelfSignedId()) != native::normalizeOfflineId(proof->selfSignedId))
+    return std::nullopt;
+  {
+    std::scoped_lock lock(mIngressMutex);
+    if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active) return std::nullopt;
+    proof = native::consumeOfflineProof(mIngressConnections, captured, proof, &packet);
+    if (!proof) return std::nullopt;
+  }
+
+  auto& logger = getSelf().getLogger();
+  auto local = proof->identity;
+  bool reused = false;
+  // Auth selects the account by the final UUID. Never preselect someone
+  // else's password-protected profile, including while Auth is disabled.
+  try {
+    if (!ll::mod::ModManagerRegistry::getInstance().hasMod("MagicStarAuth") &&
+        !std::filesystem::exists(getSelf().getModDir().parent_path() / "MagicStarAuth" / "manifest.json")) {
+      const auto selected = offlineAccounts().shareOfflineName(local.name, {local.xuid, local.uuid});
+      if (!selected) {
+        logger.warn("MagicStar offline_login stage=name_table_unavailable identity=original");
+      } else if (selected->xuid != local.xuid || selected->uuid != local.uuid) {
+        // Only the local account identifiers change. The current key and signed request stay intact.
+        std::memcpy(local.xuid, selected->xuid.c_str(), selected->xuid.size() + 1);
+        std::memcpy(local.uuid, selected->uuid.c_str(), selected->uuid.size() + 1);
+        reused = true;
+      }
+    }
+  } catch (...) {
+    logger.warn("MagicStar offline_login stage=name_table_unavailable identity=original");
+  }
+
+  // A nickname match is not evidence for a Full login. Do not register the
+  // alias or create a second migration record on each new SelfSignedId.
+  if (captured.protocol == 2259 && !reused) {
+    using Status = native::RememberStatus;
+    auto status = Status::Unavailable;
+    try {
+      status = offlineAccounts().remember(proof->selfSignedId, local.xuid, local.uuid);
+    } catch (...) {}
+    if (status != Status::Recorded && status != Status::Unchanged) {
+      logger.warn("MagicStar offline_login stage=record_failed reason={} migration=unavailable",
+                  status == Status::Conflict ? "conflict" : status == Status::WriteFailed ? "write" : "read_or_format");
+    }
+  }
+
+  // Keep only this generation's final local identity, after any name-based
+  // restoration. The signed login proof stays consumed and is never reused.
+  {
+    std::scoped_lock lock(mIngressMutex);
+    auto* active = mIngressConnections.findUnique(captured);
+    if (!active || active->loginState != LatestLoginState::Forwarded || active->decodedLogin != &packet ||
+        mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active)
+      return std::nullopt;
+    active->offlineChat = IngressRecord::ChatIdentity{local.name, local.xuid};
+  }
+  if (reused) logger.info("MagicStar offline_login stage=name_restored protocol={}", captured.protocol);
+  logger.info("MagicStar offline_login stage=admitted status=1 protocol={}", captured.protocol);
+  return local;
+}
+
+native::OfficialProfile MagicStar::resolveOfficialLogin(
+    NetworkIdentifier const& source, Packet const& packet, std::string const& xuid) {
+  const auto* request = static_cast<LoginPacket const&>(packet).mConnectionRequest.get();
+  if (!request || static_cast<int>(request->mAuthenticationType) != static_cast<int>(PlayerAuthenticationType::Full))
+    return {native::ProfileStatus::Native};
+  std::string self;
+  try { self = request->getSelfSignedId(); } catch (...) {} // A known XUID can restore without a client ID.
+  const auto identity = native::sessionIdentity(source);
+  int forwardedProtocol = 0;
+  {
+    std::scoped_lock lock(mIngressMutex);
+    if (mHookLifecycle.load(std::memory_order_acquire) != NativeHookLifecycle::Active)
+      return {native::ProfileStatus::Native};
+    const auto found = mIngressConnections.findIdentity(identity);
+    const auto* record = found.record;
+    if (record && record->protocol == 2259 && record->loginState == LatestLoginState::Forwarded &&
+        record->decodedLogin == &packet && IngressLedger::retain(found.address, *record))
+      forwardedProtocol = record->protocol;
+  }
+  return offlineAccounts().resolveOfficial(forwardedProtocol, static_cast<int>(request->mAuthenticationType), self, xuid);
 }
 
 bool MagicStar::processLatestLogin(

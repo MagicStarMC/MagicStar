@@ -18,6 +18,11 @@ struct MixedNativeRoute {
     int protocol;
     MixedNativeLane lane;
     MixedNativeWitness witness;
+    std::optional<MixedNativeLane> alternate{};
+
+    [[nodiscard]] constexpr bool accepts(MixedNativeLane actual) const noexcept {
+        return actual == lane || alternate == actual;
+    }
 };
 
 // Transport selection is independent of adapter readiness and native authentication.
@@ -31,11 +36,14 @@ inline constexpr auto kMixedNativeRoutes = [] {
         MixedNativeRoute{975, Lane::RakNet, Witness::P975Inventory},
         MixedNativeRoute{1001, Lane::RakNet, Witness::P1001StartGame},
         MixedNativeRoute{2168, Lane::RakNet, Witness::P2168World},
-        MixedNativeRoute{2193, Lane::RakNet, Witness::JoiningWorld},
+        // 26.50-26.52 can negotiate either transport on the same server address.
+        MixedNativeRoute{2193, Lane::RakNet, Witness::JoiningWorld, Lane::NetherNet},
         MixedNativeRoute{2259, Lane::NetherNet, Witness::ModernBootstrap},
     };
-    std::array<MixedNativeRoute, packet_adapters::kP121SupportedProtocols.size() + modern.size()> routes{};
+    std::array<MixedNativeRoute, kP120Protocols.size() + packet_adapters::kP121SupportedProtocols.size() + modern.size()> routes{};
     std::size_t index = 0;
+    for (const int protocol : kP120Protocols)
+        routes[index++] = {protocol, Lane::RakNet, Witness::EmbeddedRegistry};
     for (const int protocol : packet_adapters::kP121SupportedProtocols) {
         routes[index++] = {protocol, Lane::RakNet, packet_adapters::P121EmbedsItemRegistry(protocol)
             ? Witness::EmbeddedRegistry : Witness::ExternalRegistry};
@@ -61,12 +69,6 @@ inline constexpr auto kMixedNativeRoutes = [] {
     return route && route->witness == MixedNativeWitness::ExternalRegistry;
 }
 
-[[nodiscard]] constexpr std::optional<MixedNativeLane> RequiredMixedNativeLane(int protocol) noexcept {
-    if (P120ReadinessBit(protocol)) return MixedNativeLane::RakNet;
-    if (const auto* route = FindMixedNativeRoute(protocol)) return route->lane;
-    return std::nullopt;
-}
-
 // This policy only restricts an existing native connection. It does not open a
 // listener, enable a protocol, or grant authentication or gameplay authority.
 // Pending and unknown routes keep their previous behavior through this gate;
@@ -74,8 +76,8 @@ inline constexpr auto kMixedNativeRoutes = [] {
 [[nodiscard]] constexpr bool AllowsMixedNativeLane(
     bool enabled, int protocol, MixedNativeLane lane, bool primary) noexcept {
     if (!enabled) return true;
-    const auto required = RequiredMixedNativeLane(protocol);
-    return !required || (primary && lane == *required);
+    const auto* route = FindMixedNativeRoute(protocol);
+    return !route || (primary && route->accepts(lane));
 }
 
 } // namespace magicstar

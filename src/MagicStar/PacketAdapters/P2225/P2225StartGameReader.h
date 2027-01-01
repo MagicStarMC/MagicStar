@@ -225,7 +225,7 @@ template <class Reader>
   } else if (cursor.boolean()) reader.Field(&Fields::force_experimental_gameplay, cursor.boolean());
   reader.Field(&Fields::chat_restriction, cursor.byte());
   reader.Field(&Fields::disable_player_interactions, cursor.boolean());
-  if (protocol == 898) {
+  if (protocol == 819 || protocol == 898) {
     reader.Field(&Fields::server_id, cursor.readString());
     reader.Field(&Fields::world_id, cursor.readString());
     reader.Field(&Fields::scenario_id, cursor.readString());

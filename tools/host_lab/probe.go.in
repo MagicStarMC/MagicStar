@@ -12,6 +12,7 @@ import (
     "os"
     "path/filepath"
     "strconv"
+    "strings"
     "sync"
     "time"
 
@@ -24,6 +25,20 @@ import (
 )
 
 const wire = PROBE_PROTOCOL
+
+// A block placed by the client may share a tick with an unrelated update.
+// BDS can batch both in #172. Only the primary layer at the test position counts.
+func worldBlock(pk packet.Packet, pos protocol.BlockPos) (uint32, bool) {
+    switch v:=pk.(type) {
+    case *packet.UpdateBlock:
+        if v.Layer==0 && v.Position==pos {return v.NewBlockRuntimeID,true}
+    case *packet.UpdateSubChunkBlocks:
+        for _,block:=range v.Blocks {
+            if block.BlockPos==pos {return block.BlockRuntimeID,true}
+        }
+    }
+    return 0,false
+}
 
 type item struct {
     Name string
@@ -57,9 +72,9 @@ func place(count byte, from, to protocol.StackRequestSlotInfo) protocol.StackReq
     return action
 }
 
-func craft(id int32, recipe uint32, from protocol.StackRequestSlotInfo, quantity byte, to byte) []protocol.StackRequestAction {
+func craft(id int32, recipe uint32, from protocol.StackRequestSlotInfo, cost, quantity, to byte) []protocol.StackRequestAction {
     use := &protocol.ConsumeStackRequestAction{}
-    use.Source, use.Count = from, 1
+    use.Source, use.Count = from, cost
     return []protocol.StackRequestAction{
         &protocol.CraftRecipeStackRequestAction{RecipeNetworkID:recipe, NumberOfCrafts:1}, use,
         place(quantity, slot(protocol.ContainerCreatedOutput, 50, id), slot(12, to, 0)),
@@ -80,7 +95,7 @@ func decodeFile(pool packet.Pool, path string) {
     file := filepath.Base(path)
     defer func(){if recover()!=nil {fmt.Println("malformed",file)}}()
     var id uint32
-    if _,err:=fmt.Sscanf(file,"%d-",&id); err!=nil || pool[id]==nil {fmt.Println("unknown",file);return}
+    if _,err:=fmt.Sscanf(strings.TrimPrefix(file,"down-"),"%d-",&id); err!=nil || pool[id]==nil {fmt.Println("unknown",file);return}
     raw,err:=os.ReadFile(path)
     if err!=nil {fmt.Println("unreadable",file);return}
     body:=bytes.NewBuffer(raw)
@@ -112,12 +127,14 @@ func main() {
     fmt.Fprintln(trace,"direction,id,index,bytes,sha256")
     start := time.Now()
     PROBE_ENDPOINTS
+    identity:=int(wire)
+    PROBE_REPLICA
     d:=minecraft.Dialer{
         ErrorLog:probeLogger(os.Stderr),
         // Synthetic per-protocol identifiers stay stable across a reconnect.
-        ClientData:login.ClientData{PROBE_PLATFORM DeviceID:"PROBE_DEVICE", ClientRandomID:7000000+wire,
-            PlayFabID:fmt.Sprintf("%016x",0x4d530000+wire),SelfSignedID:fmt.Sprintf("33a01a05-65c7-4d26-8bf4-%012d",wire)},
-        IdentityData:login.IdentityData{DisplayName:fmt.Sprintf("MSV040A%d",wire),Identity:fmt.Sprintf("ec801005-9427-4deb-89fa-%012d",wire)},
+        ClientData:login.ClientData{PROBE_PLATFORM DeviceID:PROBE_DEVICE, ClientRandomID:7000000+int64(identity),
+            PlayFabID:fmt.Sprintf("%016x",0x4d530000+identity),SelfSignedID:fmt.Sprintf("33a01a05-65c7-4d26-8bf4-%012d",identity)},
+        IdentityData:login.IdentityData{DisplayName:fmt.Sprintf("MSV040A%d",identity),Identity:fmt.Sprintf("ec801005-9427-4deb-89fa-%012d",identity)},
         PacketFunc:func(h packet.Header, body []byte, src,dst net.Addr) {
             id:=h.PacketID
             if id==1 || id==3 || id==4 { return }
@@ -209,10 +226,12 @@ func main() {
             }
         }
     }()
+    chest:=mode=="take" || mode=="watch"
     var actor uint64
     var win,kind byte
     var trade offer
-    var gold uint32
+    var awaitingPayment bool
+    var gold,planks uint32
     var opening, moving, closed, deposited, completed, reopened, crafted bool
     var inventory [36]protocol.ItemInstance
     var placed, broken, tried, dropped, visited bool
@@ -237,6 +256,13 @@ func main() {
         p:=&packet.ItemStackRequest{Requests:[]protocol.ItemStackRequest{{RequestID:id,Actions:actions,FilterCause:-1}}}
         if err:=c.WritePacket(p);err!=nil {fmt.Println("request_error",id,err)}
         c.Flush()
+    }
+    payMerchant:=func(){
+        if !awaitingPayment {return}
+        s:=inventory[6]
+        if names[s.Stack.NetworkID]!=trade.BuyA.Name || int(s.Stack.Count)!=trade.BuyCountA {return}
+        awaitingPayment=false
+        send(-9,place(byte(trade.BuyCountA),slot(12,6,s.StackNetworkID),slot(47,4,0)))
     }
     observeHeld:=func(s protocol.ItemInstance){
         if mode!="soak" || s.Stack.Count==0 || s.StackNetworkID==lastDrop || peer==0 {return}
@@ -264,6 +290,18 @@ func main() {
         fmt.Println("closing",win)
         c.WritePacket(&packet.ContainerClose{WindowID:win,ContainerType:kind})
         c.Flush()
+    }
+    seenChest:=false
+    observeChest:=func(s protocol.ItemInstance) {
+        name:=names[s.Stack.NetworkID]
+        fmt.Println("chest_slot",name,s.Stack.Count,s.StackNetworkID)
+        if !seenChest && name=="minecraft:emerald" && s.Stack.Count==6 {
+            seenChest=true
+            if mode=="take" {
+                time.Sleep(450*time.Millisecond)
+                send(-201,place(6,slot(protocol.ContainerLevelEntity,4,s.StackNetworkID),slot(12,7,0)))
+            }
+        } else if seenChest && mode=="watch" && s.Stack.Count==0 {closeWindow()}
     }
     interact:=func() {
         fmt.Println("interact",actor,names[inventory[0].Stack.NetworkID],inventory[0].Stack.Count)
@@ -301,32 +339,39 @@ func main() {
             if (mode=="soak" || mode=="world") && v.PredictionType==0 {
                 select {case destinations<-v.Position: default:}
             }
-        case *packet.UpdateBlock:
-            if mode!="world" || v.Layer!=0 {continue}
-            // On reconnect the previous dirt stack can arrive before the controller clears the anchor.
-            if !tried && time.Since(spawned)>500*time.Millisecond && v.Position==(protocol.BlockPos{2,-60,0}) &&
-               names[inventory[0].Stack.NetworkID]=="minecraft:dirt" {
+        case *packet.UpdateBlock, *packet.UpdateSubChunkBlocks:
+            if mode!="world" && (!chest || tried) {continue}
+            at:=protocol.BlockPos{2,-60,0}
+            if tried {at[1]++}
+            state,found:=worldBlock(v,at)
+            if !found {continue}
+            held:=names[inventory[0].Stack.NetworkID]
+            // Wait for the controller to clear and rebuild the anchor.
+            if !tried && time.Since(spawned)>500*time.Millisecond &&
+               (chest || held=="minecraft:dirt" || (wire<=671 && (held=="minecraft:planks" || held=="minecraft:acacia_planks"))) {
                 tried=true
                 tx:=&protocol.UseItemTransactionData{ActionType:protocol.UseItemActionClickBlock,
-                    BlockPosition:v.Position,BlockFace:1,HotBarSlot:0,HeldItem:inventory[0],Position:pos,
-                    ClickedPosition:[3]float32{0.5,1,0.5},BlockRuntimeID:v.NewBlockRuntimeID}
+                    BlockPosition:at,BlockFace:1,HotBarSlot:0,HeldItem:inventory[0],Position:pos,
+                    ClickedPosition:[3]float32{0.5,1,0.5},BlockRuntimeID:state}
                 PROBE_TRIGGER
-                fmt.Println("place_request",v.NewBlockRuntimeID)
+                fmt.Println("place_request",state)
                 c.WritePacket(&packet.InventoryTransaction{TransactionData:tx})
                 c.Flush()
-            } else if tried && v.Position==(protocol.BlockPos{2,-59,0}) {
+            } else if tried {
                 if !placed {
                     placed=true
-                    placedID=v.NewBlockRuntimeID
+                    placedID=state
+                    fmt.Println("world_update",v.ID(),state)
                     fmt.Println("block_change",placedID)
                     fmt.Println("placed_observed")
                     go func(pos protocol.BlockPos){
                         time.Sleep(1100*time.Millisecond)
                         blocks<-protocol.PlayerBlockAction{Action:protocol.PlayerActionStartBreak,BlockPos:pos,Face:1}
-                    }(v.Position)
-                } else if !broken && v.NewBlockRuntimeID!=placedID {
+                    }(at)
+                } else if !broken && state!=placedID {
                     broken=true
-                    fmt.Println("break_change",v.NewBlockRuntimeID)
+                    fmt.Println("world_update",v.ID(),state)
+                    fmt.Println("break_change",state)
                     fmt.Println("broken_observed")
                 }
             }
@@ -360,11 +405,44 @@ func main() {
         case *packet.CraftingData:
             for _,entry:=range v.Recipes {
                 if r,ok:=entry.(*protocol.ShapedRecipe);ok && r.RecipeID=="minecraft:gold_nugget" {gold=r.RecipeNetworkID}
+                if r,ok:=entry.(*protocol.ShapedRecipe);ok && r.RecipeID=="minecraft:acacia_planks" {planks=r.RecipeNetworkID}
             }
             fmt.Println("recipes",len(v.Recipes),gold)
+        case *packet.SetActorLink:
+            if mode=="horse" && !tried {
+                tried=true
+                time.Sleep(300*time.Millisecond)
+                fmt.Println("mounted_open")
+                c.WritePacket(&packet.Interact{ActionType:packet.InteractActionOpenInventory,TargetEntityRuntimeID:runtime})
+                c.Flush()
+            }
+        case *packet.UpdateEquip:
+            if mode=="horse" {
+                win,kind=v.WindowID,v.WindowType
+                fmt.Println("mount_window",win,kind,v.Size)
+                closeWindow()
+            }
+        case *packet.ActorEvent:
+            if mode=="attack" && actor!=0 && v.EntityRuntimeID==actor && v.EventType==2 {
+                fmt.Println("hurt",actor,v.EventData)
+                c.WritePacket(&packet.Interact{ActionType:packet.InteractActionOpenInventory,TargetEntityRuntimeID:runtime})
+                c.Flush()
+            }
         case *packet.AddActor:
-            if (mode!="play" && mode!="move" && mode!="pair") || time.Since(spawned)<650*time.Millisecond {continue}
-            if actor==0 && (v.EntityType=="minecraft:villager_v2" || v.EntityType=="minecraft:villager") {
+            if mode=="attack" && actor==0 && v.EntityType=="minecraft:pig" && v.Position.Sub(pos).Len()<3.7 {
+                actor=v.EntityRuntimeID
+                time.Sleep(300*time.Millisecond)
+                fmt.Println("attack",actor)
+                c.WritePacket(&packet.Animate{ActionType:1,EntityRuntimeID:runtime})
+                c.WritePacket(&packet.InventoryTransaction{TransactionData:&protocol.UseItemOnEntityTransactionData{
+                    TargetEntityRuntimeID:actor,ActionType:protocol.UseItemOnEntityActionAttack,Position:pos,
+                    HotBarSlot:0,HeldItem:inventory[0],ClickedPosition:[3]float32{0,.5,0}}})
+                c.Flush()
+                continue
+            }
+            if (mode!="play" && mode!="move" && mode!="pair" && mode!="merchant") || time.Since(spawned)<650*time.Millisecond {continue}
+            if actor==0 && (v.EntityType=="minecraft:villager_v2" || v.EntityType=="minecraft:villager" ||
+                    (mode=="merchant" && v.EntityType=="minecraft:wandering_trader")) {
                 delta:=v.Position.Sub(pos)
                 if delta.Len()>3.7 {continue}
                 actor=v.EntityRuntimeID
@@ -374,15 +452,30 @@ func main() {
         case *packet.InventoryContent:
             if v.WindowID==0 && len(v.Content)>=len(inventory) {
                 copy(inventory[:],v.Content)
+                payMerchant()
                 observeHeld(inventory[0])
                 if mode=="soak" {continue}
+                if wire<=671 {
+                    stack:=inventory[0].Stack
+                    fmt.Println("block_item",stack.NetworkID,uint32(stack.BlockRuntimeID),stack.MetadataValue,stack.Count)
+                    if mode=="world" && stack.Count==4 && (names[stack.NetworkID]=="minecraft:planks" || names[stack.NetworkID]=="minecraft:acacia_planks") {fmt.Println("wood_ready")}
+                }
                 for i:=2;i<=8;i++ {s:=inventory[i];fmt.Println("inventory",i,names[s.Stack.NetworkID],s.Stack.Count,s.StackNetworkID)}
                 if mode=="return" {fmt.Println("return_done");return}
             }
             if win!=0 && v.WindowID==uint32(win) {
+                if chest {
+                    if len(v.Content)>4 {observeChest(v.Content[4])}
+                    continue
+                }
                 if reopened {closeWindow();continue}
                 if moving {continue}
                 moving=true
+                if mode=="merchant" {
+                    if trade.NetID==0 {fmt.Println("no_single_input_offer");return}
+                    send(-7,&protocol.CraftRecipeStackRequestAction{RecipeNetworkID:trade.NetID, NumberOfCrafts:1})
+                    continue
+                }
                 a:=&protocol.TakeStackRequestAction{}
                 a.Count=1
                 a.Source=slot(12,5,inventory[5].StackNetworkID)
@@ -390,8 +483,10 @@ func main() {
                 send(-3,a)
             }
         case *packet.InventorySlot:
+            if chest && win!=0 && v.WindowID==uint32(win) && v.Slot==4 {observeChest(v.NewItem)}
             if v.WindowID==0 && uint32(v.Slot)<36 {
                 inventory[v.Slot]=v.NewItem
+                payMerchant()
                 s:=v.NewItem
                 if v.Slot==0 {observeHeld(s)}
                 fmt.Println("slot",v.Slot,names[s.Stack.NetworkID],s.Stack.Count,s.StackNetworkID)
@@ -400,6 +495,18 @@ func main() {
             recipes,err:=readOffers(v.SerialisedOffers)
             if err!=nil {fmt.Println("offer_error",err);return}
             for _,r:=range recipes {
+                if mode=="merchant" {
+                    if r.Tier!=0 || r.BuyCountB!=0 || r.BuyCountA<1 || r.BuyCountA>64 || r.Sell.Count<1 || r.Sell.Count>64 {continue}
+                    if trade.NetID==0 {
+                        trade=r
+                        fmt.Println("merchant_offer",r.BuyA.Name,r.BuyCountA,r.Sell.Name,r.Sell.Count,r.Uses)
+                    }
+                    if reopened && r.BuyA.Name==trade.BuyA.Name && r.Sell.Name==trade.Sell.Name &&
+                        r.BuyCountA==trade.BuyCountA && r.Sell.Count==trade.Sell.Count && r.Uses==trade.Uses+1 {
+                        fmt.Println("uses_verified",r.Uses)
+                    }
+                    continue
+                }
                 if r.Tier==0 && r.BuyA.Name=="minecraft:emerald" && r.BuyCountA==1 && r.BuyCountB==0 && r.Sell.Name=="minecraft:bread" {
                     fmt.Println("offer",v.WindowID,r.NetID,r.BuyCountA,r.Sell.Count,r.Uses)
                     if trade.NetID==0 {trade=r}
@@ -420,6 +527,7 @@ func main() {
                     }
                 }
                 if response.RequestID==-101 {closeWindow();continue}
+                if chest && response.RequestID==-201 {time.Sleep(600*time.Millisecond);closeWindow();continue}
                 if response.Status!=0 {
                     if response.RequestID==-7 {fmt.Println("refused_without_payment")
                     } else if response.RequestID==-15 {fmt.Println("craft_refused");closeWindow();continue
@@ -434,19 +542,42 @@ func main() {
                     send(-7,&protocol.CraftRecipeStackRequestAction{RecipeNetworkID:trade.NetID, NumberOfCrafts:1})
                 case -7:
                     if response.Status==0 {fmt.Println("unexpected_accept");closeWindow();continue}
+                    if mode=="merchant" {
+                        awaitingPayment=true
+                        fmt.Println("request_payment",trade.BuyA.Name,trade.BuyCountA)
+                        continue
+                    }
                     send(-9,place(1,slot(12,6,inventory[6].StackNetworkID),slot(47,4,0)))
                 case -9:
                     deposited=true
-                    send(-11,craft(-11,trade.NetID,slot(47,4,stacks[[2]byte{47,4}]),byte(trade.Sell.Count),7)...)
+                    send(-11,craft(-11,trade.NetID,slot(47,4,stacks[[2]byte{47,4}]),byte(trade.BuyCountA),byte(trade.Sell.Count),7)...)
                 case -11:
                     completed=true;fmt.Println("trade_applied");closeWindow()
                 case -13:
-                    send(-15,craft(-15,gold,slot(protocol.ContainerCraftingInput,28,stacks[[2]byte{protocol.ContainerCraftingInput,28}]),9,3)...)
+                    send(-15,craft(-15,gold,slot(protocol.ContainerCraftingInput,28,stacks[[2]byte{protocol.ContainerCraftingInput,28}]),1,9,3)...)
                 case -15:
-                    fmt.Println("craft_applied");closeWindow()
+                    fmt.Println("craft_applied")
+                    if mode=="play" && wire<=671 && planks!=0 && names[inventory[4].Stack.NetworkID]=="minecraft:acacia_log" {
+                        send(-17,place(1,slot(12,4,inventory[4].StackNetworkID),slot(protocol.ContainerCraftingInput,28,0)))
+                    } else {closeWindow()}
+                case -17:
+                    send(-19,craft(-19,planks,slot(protocol.ContainerCraftingInput,28,stacks[[2]byte{protocol.ContainerCraftingInput,28}]),1,4,0)...)
+                case -19:
+                    fmt.Println("acacia_crafted",planks);closeWindow()
                 }
             }
         case *packet.ContainerOpen:
+            if mode=="attack" {
+                win,kind=v.WindowID,v.ContainerType
+                fmt.Println("inventory_after_hit",win,kind)
+                closeWindow()
+                continue
+            }
+            if chest {
+                win,kind=v.WindowID,v.ContainerType
+                fmt.Println("chest_open",win,kind)
+                continue
+            }
             if mode=="soak" && opening && !dropped {
                 win,kind=v.WindowID,v.ContainerType
                 dropped=true
@@ -463,6 +594,7 @@ func main() {
         case *packet.ContainerClose:
             if !closed || v.WindowID!=win {continue}
             fmt.Println("close_ack",v.WindowID)
+            if chest || mode=="attack" || mode=="horse" {return}
             win=0
             if mode=="soak" {continue}
             if crafted {fmt.Println("finished");return}
@@ -471,7 +603,7 @@ func main() {
                 reopened=true;interact()
             } else {
                 fmt.Println("reopen_confirmed",deposited,completed)
-                if mode=="move" || gold==0 {return}
+                if mode=="move" || mode=="merchant" || gold==0 {return}
                 time.Sleep(250*time.Millisecond)
                 opening=true
                 c.WritePacket(&packet.Interact{ActionType:packet.InteractActionOpenInventory,TargetEntityRuntimeID:runtime})

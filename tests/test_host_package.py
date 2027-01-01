@@ -113,6 +113,31 @@ class Candidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest"):
             pack.verify(self.target, different)
 
+    def test_2660_offline_login_requires_complete_exports(self):
+        target = replace(self.target, name="2660")
+        with (self.mod / "MagicStar.dll").open("ab") as library:
+            library.write(b"VerifyOfflineLoginV1\0")
+        self.exports.return_value = pack.LOGIN_2259_EXPORTS - {"VerifyOfflineLoginV1"}
+        with self.assertRaisesRegex(ValueError, "VerifyOfflineLoginV1"):
+            pack.package(target, self.project, self.archive, self.login)
+        self.assertFalse(self.archive.exists())
+        self.exports.return_value = pack.LOGIN_2259_EXPORTS
+        pack.package(target, self.project, self.archive, self.login)
+        self.exports.return_value = {"VerifyLegacyLoginV1"}
+        with self.assertRaisesRegex(ValueError, "VerifyOfflineLoginV1"):
+            pack.verify(target, self.archive)
+
+    def test_legacy_self_signed_requires_matching_companion(self):
+        target = replace(self.target, name="2660")
+        with (self.mod / "MagicStar.dll").open("ab") as library:
+            library.write(b"VerifyLegacySelfSignedV1\0")
+        self.exports.return_value = pack.LOGIN_2259_EXPORTS
+        with self.assertRaisesRegex(ValueError, "VerifyLegacySelfSignedV1"):
+            pack.package(target, self.project, self.archive, self.login)
+        self.exports.return_value = pack.LOGIN_2259_EXPORTS | {"VerifyLegacySelfSignedV1"}
+        pack.package(target, self.project, self.archive, self.login)
+        pack.verify(target, self.archive)
+
     def test_discovery_binding_cannot_ship_with_the_login_only_dll(self):
         with (self.mod / "MagicStar.dll").open("ab") as library:
             library.write(b"MSStartDiscoveryV1\0")

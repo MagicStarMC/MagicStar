@@ -53,7 +53,8 @@ struct FixtureIngress {
 };
 using FixtureConnections = IngressConnections<FixturePeer, FixtureIngress>;
 
-constexpr std::array kRakProtocols{685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827,
+constexpr std::array kRakProtocols{589, 594, 618, 622, 630, 649, 662, 671,
+                                   685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827,
                                    844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2193};
 
 template<class Exchange>
@@ -62,7 +63,7 @@ void checkP120Packs(int protocol, std::string version, std::size_t offerBytes, s
     using namespace std::string_literals;
     using Lane = MixedNativeLane;
     ProtocolRegistry registry;
-    require(registry.isKnown(protocol) && !registry.isEnabled(protocol) && !CompatibilityPolicy{}.allows(protocol) &&
+    require(registry.isKnown(protocol) && !registry.isEnabled(protocol) && CompatibilityPolicy{}.allows(protocol) &&
             !UsesP944ItemBinding(protocol) && OwnsLatestIngress(protocol, LatestLoginState::Forwarded) &&
             AllowsMixedNativeLane(true, protocol, Lane::RakNet, true) &&
             !AllowsMixedNativeLane(true, protocol, Lane::NetherNet, true) &&
@@ -132,7 +133,7 @@ void checkP120InitialLoading() {
     initOnly.observeNativeInitialization();
     require(!AcceptP120InitialRespawn(initOnly, reply, 300) && !initOnly.pendingEnd(),
             "a later death must not finish the initial join");
-    require(!NeedsLegacyInitialLoadingEnd(618) && !NeedsLegacyInitialLoadingEnd(623) &&
+    require(!NeedsLegacyInitialLoadingEnd(617) && !NeedsLegacyInitialLoadingEnd(623) &&
             !NeedsLegacyInitialLoadingEnd(712) && !NeedsLegacyInitialLoadingEnd(2225),
             "loading completion escaped its protocol set");
 
@@ -202,9 +203,16 @@ void checkP120Bootstrap() {
     checkP120Packs<P662PackExchange>(662, "1.20.70", 9, 5);
     checkP120Packs<P671PackExchange>(671, "1.20.80", 9, 6);
     static_assert(HasP120Pre662ProvenPlayerCorrection(622) && HasP120Pre662ProvenPlayerCorrection(630) &&
-                  !HasP120Pre662ProvenPlayerCorrection(649));
-    static_assert(!P120ReadinessBit(618) && !P120ReadinessBit(623) && !P120ReadinessBit(685));
-    require(!UsesLegacyWorldIdentity(618) && !ProtocolRegistry{}.isKnown(618), "1.20.30 must remain closed");
+                  HasP120Pre662ProvenPlayerCorrection(649) && !HasP120Pre662ProvenPlayerCorrection(662));
+    const auto correction = std::string(34, '\0') + "\x01\xac\x02"s;
+    std::string projected;
+    require(ProjectP2225PlayerCorrectionToP120Pre662(630, correction, projected) &&
+                projected == std::string(24, '\0') + "\x01\xac\x02"s &&
+            ProjectP2225PlayerCorrectionToP120Pre662(649, correction, projected) &&
+                projected == std::string(24, '\0') + "\x01\xac\x02\0"s,
+            "649 appends prediction type after the complete tick");
+    static_assert(!P120ReadinessBit(617) && !P120ReadinessBit(623) && !P120ReadinessBit(685));
+    require(!UsesLegacyWorldIdentity(617) && !ProtocolRegistry{}.isKnown(617), "unknown protocols stay closed");
     for (int status = -1; status <= 10; ++status)
         require(IsP120LoginFailure(status) == (status > 0 && status <= 9 && status != 3),
                 "terminal PlayStatus must never skip login or spawn checks");
@@ -244,6 +252,14 @@ void checkP120Bootstrap() {
             require(InspectLoginPrefix(login(invalid), protocol).status == LoginFrameStatus::Invalid,
                     "1.20 accepted invalid Login field lengths");
         std::string control;
+        if (protocol < 622) {
+            require(ConvertLegacyDisconnectToP2225(protocol, "\0\3bye"s, control) && control == "\0\0\3bye\0"s &&
+                    ConvertLegacyDisconnectToP2225(protocol, "\1"s, control) && control == "\0\1"s &&
+                    !ConvertLegacyDisconnectToP2225(protocol, "\x1c\1"s, control) &&
+                    !ConvertLegacyDisconnectToP2225(protocol, "\0\3by"s, control),
+                    "through 1.20.30 disconnect starts with the hide flag");
+            continue;
+        }
         require(ConvertLegacyDisconnectToP2225(protocol, "\x1c\0\3bye"s, control) && control == "\x1c\0\3bye\0"s &&
                 ConvertLegacyDisconnectToP2225(protocol, "\x1c\1"s, control) && control == "\x1c\1"s &&
                 !ConvertLegacyDisconnectToP2225(protocol, "\xea\1\1"s, control) &&
@@ -304,7 +320,7 @@ void checkMixedNativeLanePolicy() {
                     OwnsLatestIngress(protocol, LatestLoginState::Forwarded),
                 "the route must identify the adapter's actual publication family");
         require(ClassifyMixedNativeProtocol(protocol) == Kind::CheckedPrototype &&
-                    RequiredMixedNativeLane(protocol) == expected,
+                    row->lane == expected && row->accepts(expected),
                 "translated protocols require their own transport");
         require(UsesWitnessedMixedExternalRegistry(protocol) ==
                     (UsesP944ItemBinding(protocol) && !packet_adapters::P121EmbedsItemRegistry(protocol)),
@@ -314,8 +330,8 @@ void checkMixedNativeLanePolicy() {
                 require(AllowsMixedNativeLane(false, protocol, lane, primary),
                         "the disabled slice does not change existing admission policy");
                 require(AllowsMixedNativeLane(true, protocol, lane, primary) ==
-                            (primary && lane == expected),
-                        "only a primary client on the required transport may enter");
+                            (primary && (lane == expected || (protocol == 2193 && lane == Lane::NetherNet))),
+                        "only a primary client on a supported transport may enter");
                 require(AllowsMixedNativeLane(true, 2225, lane, primary), "native admission remains BDS-owned");
             }
         }
@@ -335,7 +351,7 @@ void checkMixedNativeLanePolicy() {
             "BDS-owned native clients bypass the translated prototype, including native subclients");
     for (const int protocol : {-1, 0, 820, 899, 2194, 2258, 2260, 9999}) {
         require(ClassifyMixedNativeProtocol(protocol) == Kind::Unknown && !FindMixedNativeRoute(protocol) &&
-                    !RequiredMixedNativeLane(protocol) && !CompatibilityPolicy::supports(protocol),
+                    !CompatibilityPolicy::supports(protocol),
                 "unknown or adjacent protocols cannot be inferred as a guarded translated route");
     }
 }
@@ -364,7 +380,9 @@ void checkMixedNativeLaneOwnership(int rakProtocol, int replacementProtocol) {
                     SessionInsertResult::Inserted, "only validated peers enter the shared session map");
         return Selection{protocol, *seq, peer, identity};
     };
-    require(!bind(rakProtocol, Lane::NetherNet, true, rak, rakPeer) &&
+    require(!bind(rakProtocol, Lane::Other, true, rak, rakPeer) &&
+                !bind(rakProtocol, Lane::NetherNet, false, nether, netherPeer) &&
+                (rakProtocol == 2193 || !bind(rakProtocol, Lane::NetherNet, true, nether, netherPeer)) &&
                 !bind(rakProtocol, Lane::RakNet, false, rak, rakPeer) &&
                 !bind(2259, Lane::RakNet, true, nether, netherPeer) &&
                 !bind(2259, Lane::NetherNet, false, nether, netherPeer) &&
@@ -466,7 +484,8 @@ void checkConcurrentRoutePairs() {
     using Phase = LatestLoginState;
     using Selection = FixtureConnections::Selection;
     struct Endpoint { int protocol; Lane lane; };
-    std::vector<Endpoint> endpoints{{2225, Lane::RakNet}, {2225, Lane::NetherNet}, {2259, Lane::NetherNet}};
+    std::vector<Endpoint> endpoints{{2225, Lane::RakNet}, {2225, Lane::NetherNet},
+                                    {2193, Lane::NetherNet}, {2259, Lane::NetherNet}};
     for (const int protocol : kRakProtocols) endpoints.push_back({protocol, Lane::RakNet});
     for (const auto first : endpoints) for (const auto second : endpoints) {
         FixtureConnections ingress;

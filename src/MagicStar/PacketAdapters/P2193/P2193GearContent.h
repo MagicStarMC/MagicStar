@@ -33,26 +33,35 @@ namespace detail {
            projectBlock(hashes->network_id) == hashes->network_id;
 }
 
-[[nodiscard]] inline bool ValidateLegacyTradeItem(NetworkNbtValueView item_field, const auto& binding, auto projectBlock) {
-    const auto item = ReadP2225TradeItem(item_field);
-    if (!item || !binding.ContainsName(item->name)) return false;
-    const auto item_name = item->name;
-    const auto metadata = item->metadata;
+[[nodiscard]] inline bool ValidateLegacyTradeItem(const P2225TradeItem& item, const auto& binding, auto projectBlock) {
+    if (!binding.ContainsName(item.name)) return false;
+    const auto item_name = item.name;
+    const auto metadata = item.metadata;
     // Two new potion effects also occupy the next two tipped-arrow values.
     if ((item_name == "minecraft:arrow" && (metadata == 48 || metadata == 49)) ||
         ((item_name == "minecraft:potion" || item_name == "minecraft:splash_potion" ||
           item_name == "minecraft:lingering_potion") && (metadata == 47 || metadata == 48))) return false;
-    return item->block.type == 0 || ValidateLegacyTradeBlock(item->block, item_name, projectBlock);
+    return item.block.type == 0 || ValidateLegacyTradeBlock(item.block, item_name, projectBlock);
 }
 
-[[nodiscard]] inline bool ValidateLegacyTradeRecipe(NetworkNbtValueView recipe, const auto& binding, auto projectBlock,
-                                                      std::vector<std::uint32_t>* offers = nullptr) {
-    const auto slots = ReadP2225TradeRecipe(recipe, offers);
-    if (!slots) return false;
-    const auto& [buy_a, buy_b, sell] = *slots;
-    return ValidateLegacyTradeItem(buy_a, binding, projectBlock) &&
-           (buy_b.type == 0 || ValidateLegacyTradeItem(buy_b, binding, projectBlock)) &&
-           ValidateLegacyTradeItem(sell, binding, projectBlock);
+[[nodiscard]] inline bool VisitLegacyTradeItems(std::string_view body, std::vector<std::uint32_t>* offers,
+                                               auto visit) {
+    if (body.size() > kP2225UpdateTradeBudget || body.size() < 2 || body[1] != kP2225TradeWindowType)
+        return false;
+    const auto root = ReadP2225TradeRoot(body);
+    if (!root) return false;
+    const auto recipes = ReadP2225TradeRecipes(*root);
+    if (!recipes) return false;
+    return VisitNetworkNbtList(*recipes, [&](auto recipe) {
+        const auto slots = ReadP2225TradeRecipe(recipe, offers);
+        if (!slots) return false;
+        for (auto field : {slots->buy_a, slots->buy_b, slots->sell}) {
+            if (!field.type) continue;
+            const auto item = ReadP2225TradeItem(field);
+            if (!item || !visit(*item)) return false;
+        }
+        return true;
+    });
 }
 
 template <typename Binding>
@@ -82,16 +91,10 @@ template <typename Binding>
 
 [[nodiscard]] inline bool ValidateLegacyUpdateTrade(std::string_view body, const auto& binding, auto projectBlock,
                                                     std::vector<std::uint32_t>* offers = nullptr) {
-    if (body.size() > detail::kP2225UpdateTradeBudget ||
-        body.size() < 2 || body[1] != detail::kP2225TradeWindowType) return false;
-    const auto root = detail::ReadP2225TradeRoot(body);
-    if (!root) return false;
-    const auto recipes = detail::ReadP2225TradeRecipes(*root);
-    if (!recipes) return false;
     // Keep every offer, stack tag, network ID and price byte-exact. Removing an
     // offer would change the authoritative server recipe table seen by the UI.
-    return detail::VisitNetworkNbtList(*recipes, [&](auto recipe) {
-        return detail::ValidateLegacyTradeRecipe(recipe, binding, projectBlock, offers);
+    return detail::VisitLegacyTradeItems(body, offers, [&](const auto& item) {
+        return detail::ValidateLegacyTradeItem(item, binding, projectBlock);
     });
 }
 
@@ -100,7 +103,8 @@ template <typename Binding>
 }
 
 template <typename Binding>
-[[nodiscard]] inline bool SupportsLegacyMountItems(detail::P2225MountEquipLayout layout, const Binding& binding) {
+[[nodiscard]] inline bool SupportsLegacyMountItems(detail::P2225MountEquipLayout layout, const Binding& binding,
+        std::span<const std::string_view> horseArmor = detail::kP2225HorseArmor) {
     using Layout = detail::P2225MountEquipLayout;
     const auto has_item = [&binding](std::string_view name) {
         return detail::ValidateLegacyEquipItem(name, binding);
@@ -113,7 +117,7 @@ template <typename Binding>
     case Layout::Carpet:
         return has_item(detail::kP2225Carpet[0]);
     case Layout::HorseArmor:
-        return has_item(detail::kP2225Saddle[0]) && std::ranges::all_of(detail::kP2225HorseArmor, has_item);
+        return has_item(detail::kP2225Saddle[0]) && std::ranges::all_of(horseArmor, has_item);
     case Layout::NautilusArmor:
         // Only the accepted armor denotes items. The default is a slot marker.
         return has_item(detail::kP2225Saddle[0]) && std::ranges::all_of(detail::kP2225NautilusArmor, has_item);
@@ -121,8 +125,9 @@ template <typename Binding>
     return false;
 }
 
-[[nodiscard]] inline bool ValidateLegacyUpdateEquip(std::string_view body, const auto& binding) {
-    return SupportsLegacyMountItems(detail::ReadP2225MountEquipLayout(body), binding);
+[[nodiscard]] inline bool ValidateLegacyUpdateEquip(std::string_view body, const auto& binding,
+        std::span<const std::string_view> horseArmor = detail::kP2225HorseArmor) {
+    return SupportsLegacyMountItems(detail::ReadP2225MountEquipLayout(body, horseArmor), binding, horseArmor);
 }
 
 [[nodiscard]] inline bool ValidateP2193UpdateEquip(std::string_view body, const P2193ItemBinding& binding) {

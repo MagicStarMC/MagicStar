@@ -21,6 +21,8 @@ inline constexpr std::string_view kP2225HorseArmor[] = {
     "minecraft:horsearmorleather",  kP2225DefaultHorseArmor,
     "minecraft:horsearmorgold",     "minecraft:horsearmordiamond",
     "minecraft:copper_horse_armor", "minecraft:netherite_horse_armor"};
+// 1.21.93 vanilla horse.json ends the accepted list at diamond.
+inline constexpr auto kP819HorseArmor = std::span{kP2225HorseArmor}.first<4>();
 inline constexpr std::string_view kP2225NautilusArmor[] = {
     "minecraft:copper_nautilus_armor", "minecraft:iron_nautilus_armor",
     "minecraft:golden_nautilus_armor", "minecraft:diamond_nautilus_armor",
@@ -96,7 +98,7 @@ enum class P2225MountEquipLayout {
 };
 
 [[nodiscard]] inline P2225MountEquipLayout ReadP2225MountEquipLayout(
-    std::string_view body) {
+    std::string_view body, std::span<const std::string_view> horseArmor = kP2225HorseArmor) {
   using Layout = P2225MountEquipLayout;
   // The largest pinned vanilla window is 523 bytes with its native header.
   // One KiB leaves room for the full-width window size and entity ID.
@@ -129,7 +131,7 @@ enum class P2225MountEquipLayout {
   if (!MatchesP2225EquipSlot(slots[0], 0, kP2225Saddle[0], kP2225Saddle))
     return Layout::Invalid;
   if (count == 1) return Layout::Saddle;
-  if (MatchesP2225EquipSlot(slots[1], 1, kP2225DefaultHorseArmor, kP2225HorseArmor))
+  if (MatchesP2225EquipSlot(slots[1], 1, kP2225DefaultHorseArmor, horseArmor))
     return Layout::HorseArmor;
   if (MatchesP2225EquipSlot(slots[1], 1, "minecraft:nautilusarmor", kP2225NautilusArmor))
     return Layout::NautilusArmor;

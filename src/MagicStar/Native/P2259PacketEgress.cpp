@@ -20,6 +20,8 @@
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkSystem.h"
 #include "mc/network/packet/AddActorPacket.h"
+#include "mc/network/packet/DisconnectPacket.h"
+#include "mc/network/packet/PlayStatusPacket.h"
 #include "mc/network/packet/RemoveActorPacket.h"
 #include "mc/network/packet/SetActorDataPacket.h"
 #include "mc/network/packet/StartGamePacket.h"
@@ -190,6 +192,16 @@ void MagicStar::SendP2259Packet(NetworkIdentifier const& source, Packet const& p
     const auto id = packet.getId();
     const auto wire = static_cast<std::uint32_t>(id);
     const bool control = id == Id::PlayStatus || id == Id::Disconnect;
+    // A later NetherNet channel close can hide the earlier native rejection.
+    if (control || id == Id::ServerToClientHandshake) {
+        try {
+            const auto code = id == Id::Disconnect ? static_cast<int>(static_cast<DisconnectPacket const&>(packet).mReason) :
+                              id == Id::PlayStatus ? static_cast<int>(static_cast<PlayStatusPacket const&>(packet).mStatus) : -1;
+            getSelf().getLogger().info(
+                "MagicStar latest_login stage=server_control sequence={} protocol=2259 packet_id={} code={}",
+                selected.sequence, wire, code);
+        } catch (...) {}
+    }
     const bool settings = id == Id::NetworkSettings;
     if (!control && selected.disposition != (settings ? LatestStartGameDisposition::Negotiating :
                                                        LatestStartGameDisposition::Convert)) return;

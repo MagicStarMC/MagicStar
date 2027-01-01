@@ -154,7 +154,12 @@ Delivery effect(Route route, Frame frame, Exchange exchange) {
     case 27: {
         const auto position = route.client < 975 ? ActorEventPosition::Omitted : ActorEventPosition::Optional;
         const auto limit = route.client < 859 ? 78 : route.client < 898 ? 79 : route.client < 975 ? 80 : 81;
-        if (!ProjectActorEvent(frame.body, output, position, item, [limit](auto event, auto value) {
+        std::string legacy;
+        if (route.host == 819) {
+            legacy.assign(frame.body);
+            legacy.push_back(0); // 819 has no optional effect position.
+        }
+        if (!ProjectActorEvent(legacy.empty() ? frame.body : std::string_view(legacy), output, position, item, [limit](auto event, auto value) {
                 return event <= limit && p975_gameplay::actorEvent(event, value);
             })) return {Action::Omit};
         break;
@@ -164,7 +169,7 @@ Delivery effect(Route route, Frame frame, Exchange exchange) {
         if (detail::ProjectP2225LegacyTelemetry(frame.body, 512, item, checked) != P2168TelemetryStatus::Converted)
             return {Action::Omit};
         if (route.client >= 898) return deliver(frame, checked);
-        if (!detail::WriteLegacyEvent(checked, output)) return {Action::Omit};
+        if (!detail::WriteLegacyEvent(checked, output, route.client)) return {Action::Omit};
         break;
     }
     case 86: return play(route, frame);

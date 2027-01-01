@@ -55,6 +55,7 @@ public:
 
     static constexpr std::size_t kDefaultMaxPending = 128;
     static constexpr auto kDefaultPendingTtl = std::chrono::seconds{10};
+    static constexpr auto kNetherNetLoginTtl = std::chrono::seconds{30};
 
     struct Record {
         int         protocol;
@@ -63,12 +64,13 @@ public:
         Token       connectionToken;
     };
 
-    explicit SessionMap(
-        std::size_t maxPending = kDefaultMaxPending,
-        std::chrono::seconds pendingTtl = kDefaultPendingTtl
-    )
+    explicit SessionMap(std::size_t maxPending = kDefaultMaxPending)
+    : mMaxPending(maxPending), mPendingTtl(kDefaultPendingTtl), mNetherNetLoginTtl(kNetherNetLoginTtl) {}
+
+    SessionMap(std::size_t maxPending, std::chrono::seconds pendingTtl)
     : mMaxPending(maxPending),
-      mPendingTtl(pendingTtl < std::chrono::seconds::zero() ? std::chrono::seconds::zero() : pendingTtl) {}
+      mPendingTtl(pendingTtl < std::chrono::seconds::zero() ? std::chrono::seconds::zero() : pendingTtl),
+      mNetherNetLoginTtl(mPendingTtl) {}
 
     SessionMap(SessionMap const&)            = delete;
     SessionMap& operator=(SessionMap const&) = delete;
@@ -238,9 +240,13 @@ private:
         std::size_t removed = 0;
         for (auto it = mSessions.begin(); it != mSessions.end();) {
             auto const& record = it->second;
+            // Mobile 2259 clients can take over 15 s to deliver Login after NetworkSettings.
+            // Once forwarded, native authentication still uses the normal deadline.
+            const auto ttl = record.protocol == 2259 && record.state == SessionState::Pending
+                ? mNetherNetLoginTtl : mPendingTtl;
             bool expired = isPreAuth(record.state)
                 && now >= record.lastSeen
-                && now - record.lastSeen >= mPendingTtl;
+                && now - record.lastSeen >= ttl;
             if (expired) {
                 it = mSessions.erase(it);
                 ++removed;
@@ -255,6 +261,7 @@ private:
     std::unordered_map<Key, Record, Hash, Equal> mSessions;
     std::size_t                                mMaxPending;
     std::chrono::seconds                       mPendingTtl;
+    std::chrono::seconds                       mNetherNetLoginTtl;
 };
 
 } // namespace magicstar

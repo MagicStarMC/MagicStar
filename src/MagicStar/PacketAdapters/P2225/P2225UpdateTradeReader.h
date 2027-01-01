@@ -88,6 +88,7 @@ struct P2225TradeItem {
     std::string_view name;
     std::uint16_t metadata;
     NetworkNbtValueView block;
+    std::string_view name_payload; // Includes the network string length for a variable-width rename.
 };
 
 [[nodiscard]] inline std::optional<P2225TradeItem> ReadP2225TradeItem(NetworkNbtValueView item) {
@@ -96,7 +97,8 @@ struct P2225TradeItem {
         return std::nullopt;
     const auto& [name, count, damage, block] = fields;
     if (name.type == 0 || count.type == 0 || damage.type == 0) return std::nullopt;
-    return P2225TradeItem{PacketCursor(name.payload).readString(), PacketCursor(damage.payload).little16(), block};
+    return P2225TradeItem{PacketCursor(name.payload).readString(), PacketCursor(damage.payload).little16(),
+                          block, name.payload};
 }
 
 struct P2225TradeBlock {

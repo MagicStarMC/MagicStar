@@ -6,13 +6,100 @@
 
 每个客户端协议有一个独立的 Go 模块，包含固定依赖的 `go.mod`、`go.sum`、入口 `main.go` 和版本适配 `version.go`。版本适配提供 `probeLogger`、`finishLoading` 和 `movementInput`。已有的 1.21 实验模块使用 [旧版传输适配](../build_121_lab_client.py)。旧模块的离线连接只使用本机合成身份。挂载的外部模块和官方样本不随源码分发。
 
-`build_probe.py` 通过 Go overlay 只替换入口，保留模块对协议读写器的显式修正。它禁用联网下载，记录最终源码、模块声明、调用到的本地覆盖文件和可执行文件的 SHA-256。缺少对应协议的本地模块时，该组合不能标为已经实测。不要用其他协议的探针改握手版本代替。
+`build_probe.py` 通过 Go overlay 替换入口，并在需要时修正指定版本的读写器，不改动原始模块。它禁用联网下载，记录最终源码、模块声明、调用到的本地覆盖文件和可执行文件的 SHA-256。缺少对应协议的本地模块时，该组合不能标为已经实测。不要用其他协议的探针改握手版本代替。
 
 ```powershell
 python -B tools/host_lab/build_probe.py 712 ./lab/g712 ./lab/probes/712.exe --cache ./lab/go-cache
 ```
 
 运行时还会核对编译时的 `protocol.CurrentProtocol`。712 探针显式使用旧 Windows 平台 7，其余协议保留各自库的默认值。探针在进入世界前就开始读取 #63，逐条核对长度、条目数和剩余字节。明细只保留这些统计和包摘要。每个客户端进程通过 Windows 作业对象限额 192 MiB。该限制不应用于 BDS。
+
+## 开发版的 1.20 和 1.21.90 回归
+
+`all` 始终表示已发布 1.1.0 的 24 个协议。测试开发版时，给七个原后端准备以下八套独立的 gophertunnel 编解码器。沿用已有实验模块的本机离线身份封装，保留 `go.mod` 中指向该版本本地 `gophertunnel` 目录的替换声明。构建器通过 Go overlay 修正读包差异。649 的 #161 在 tick 之后还有一个预测类型字节，671 的交互事件还需读取目标实体 ID。
+
+旧版批量方块更新 #172 的子区块原点和每个变化位置均使用无符号 VarInt 传输 Y 的 32 位值。构建器只在相应读取器中调整这些字段，保留 #174 和 #175 的有符号中心坐标。`world` 同时观察 #21 和 #172 的主层。报告检查原点对齐、每条更新的坐标范围和指定位置的方块状态，按收包顺序匹配放置与破坏，并要求 BDS 两次 `testforblock` 成功。准备场地时的空气更新、相邻方块和次层水块都不能用作破坏证据。
+
+| 协议 | 589 | 594 | 618 | 622 | 630 | 649 | 662 | 671 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Go 模块版本 | v1.30.0 | v1.31.0 | v1.32.0 | v1.33.0 | v1.34.1 | v1.35.0 | v1.36.1 | v1.37.0 |
+
+`12193` 使用 818、819 的**原版**登录包格式，单独输出到另一目录。传入 `--host-protocol 819` 后，818 的离线包会显式写入该 BDS 要求的离线类型。禁止将这种探针用于在线认证。
+
+```powershell
+foreach ($p in 589,594,618,622,630,649,662,671) {
+    python -B tools/host_lab/build_probe.py $p ./lab/g$p ./lab/probes120/$p.exe --cache ./lab/go-cache
+    if ($LASTEXITCODE) { throw "probe $p" }
+}
+foreach ($p in 818,819) {
+    python -B tools/host_lab/build_probe.py $p ./lab/g$p ./lab/probes819/$p.exe --host-protocol 819 --cache ./lab/go-cache
+    if ($LASTEXITCODE) { throw "probe $p" }
+}
+```
+
+在 26.32、26.40、26.51 和 26.60 的双入口隔离服上，另用下列命令构建 1.20 探针。它保留每版的游戏编解码器，使用与托管监听器同一版本的 RakNet 处理握手，在进程结束前等候传输层确认关闭。原始模块及 Go 缓存内的源码均不改动。不要为兼容旧探针关闭服务端的握手校验。
+
+```powershell
+python -B tools/host_lab/build_120_raknet.py 589 ./lab/g589 ./lab/dual120 --cache ./lab/go-cache
+```
+
+按下节配置隔离服。为避免 BDS 短时间内仍保留前一次的玩家名额，八协议测试建议设置 `max-players=10`，探针仍逐一运行。示例使用 LL 1.4.4，其他后端替换目标名、服务端目录、探针目录和包名，另取新输出目录。
+
+```powershell
+python -B tools/host_lab/run_world.py 12193 ./lab/12193 ./lab/probes819 ./lab/run-12193
+```
+
+在运行中的终端输入 `first development`，等到 `batch_finished first` 再输入 `stop`。命令依次检查每种协议的交易与合成、重连、方块和维度切换。1.20 会使用一根金合欢原木合成四块木板，重连检查原料和产物，再用原先的木板放置方块并破坏。仅在 1.21.93 的测试世界临时预加载下界中心区块，结束时移除常加载区。必须实际收到下界区块和主世界返回包才算通过。
+
+```powershell
+python -B tools/host_lab/development_report.py ./lab/MagicStar-LL-1.4.4-windows-x64.zip ./lab/run-12193 ./lab/verified-12193.json --probes ./lab/probes819
+```
+
+报告核对候选包、BDS 和加载器版本、进程、监听端口、客户端握手、服务端出生记录和包摘要。`--probes` 只指向自己构建的受信目录。工具核对可执行文件摘要后，逐个解码采样策略保留的下行包体。缺测、未知包、读包失败或剩余字节都会导致非零退出，补测后会保留所有尝试并注明重试。此命令只接受同一进程的隔离 RakNet 记录，无法证明正版登录、NetherNet 或跨网连接。不要上传原始测试世界、流量或登录资料。
+
+按[版本清单](../protocol_codegen/bedrock_120.py)从 [mc-zuri/bedrock-data 的固定版本](https://github.com/mc-zuri/bedrock-data/tree/f86a4c3d0e17598955068c4dc32b3bf10f1c92f6)取得八个 `release/<build>/` 目录下的 `items.json.gz`、`entities.json.gz`、`biomes.json.gz`。将文件保存到 `./lab/items/`，文件名前加 `<build>-`。例如 `1.20.62.03` 的移动样本和协议 649 的注册表来源独立，注册表使用清单固定的 `1.20.61.01-items.json.gz` 等三个文件。
+
+工具先核对 24 份原始文件的 SHA-256，再逐项比较 #11 的物品编号和标记、#162 的 NBT 类型、浮点精度、列表顺序和字段值、#119 的实体编号、刷怪蛋和召唤标记，以及 #122 的群系名称、气候、降雨、水色和标签。群系标签只改变顺序时会记入 `tag_order`。可重复指定 `--run` 加入其他后端。来源是 Linux BDS 的类型化导出，不能替代同版本的正版客户端进服记录。
+
+```powershell
+python -B tools/host_lab/check_120_registry.py ./lab/items ./lab/registry.json --run ./lab/run-2610 ./lab/verified-2610.json
+```
+
+### 村民交易专项
+
+在 1.21.132.3 隔离服运行一次 `all villager 898`，使用 898 原生探针采集 13 个职业首次打开和重开的报价。测试期间复用同一进程。等到批次结束后输入 `stop`。将原生采集目录记作 `./lab/native-898`。另在各个后端的 1.20 隔离测试中依次输入 `leatherworker villager 1.20`、`mason villager 1.20`，每批等到完成再继续。也可以在同一进程追加 `first development`。专项只移动并归还一张皮革，核对报价、关窗和重开。实际成交需另外验证。
+
+给离线回放准备一份完整的 898 输入副本 `./lab/with-offers`，其中原有的 `080-01.bin` 仍须匹配交易请求。`stage` 在副本里新建 `offers/`，把 26 份原生报价排在原交易之后。重新使用已有输出目录会报错。以下命令沿用本页的 1.20 回放输入、读包器和映射仓库。
+
+```powershell
+python -B tools/host_lab/check_120_trades.py stage ./lab/native-898 ./lab/probes898 ./lab/with-offers
+./build/windows/x64/release/magicstar_backend_replay.exe 898 ./lab/with-offers ./lab/input120 ./lab/data/start-game.definitions ./lab/merchants/898 --1.20
+python -B tools/host_lab/check_120_trades.py check ./lab/native-898 ./lab/probes898 ./lab/merchants.json ./lab/merchants ./lab/probes120 ./lab/Data ./lab/BedrockBlockUpgradeSchema ./lab/BedrockItemUpgradeSchema
+python -B tools/host_lab/check_120_trades.py live ./lab/run-2610 ./lab/probes120 ./lab/merchants-2610.json
+```
+
+工具逐项检查网络 ID、顺序、价格、使用次数和附加 NBT。旧版海龟鳞甲使用 `scute` 名称，石匠等职业的方块物品使用同一版创造栏对应的名称和完整状态。所有转换后的物品名必须能在该连接的注册表中找到。
+
+### 重新生成 1.20 物品表
+
+仅维护协议表时需要以下步骤。普通安装和编译都使用源码中已有的头文件。准备保留固定提交历史的 [CloudburstMC/Data](https://github.com/CloudburstMC/Data) 本地 Git 仓库，并按[物品生成器](../protocol_codegen/generate_120_items.py)里的 `PMMP` 清单，从 [pmmp/BedrockData](https://github.com/pmmp/BedrockData) 对应提交取得七份 `required_item_list.json`。按协议号命名，例如 `./lab/pmmp/589-required_item_list.json`。第一项输入沿用上文的八个物品文件。
+
+```powershell
+python -B tools/protocol_codegen/generate_120_items.py ./lab/items ./lab/Data ./lab/pmmp --check
+python -B tools/protocol_codegen/generate_120_items.py ./lab/items ./lab/Data ./lab/pmmp --output ./lab/rebuilt-120
+```
+
+`--check` 只校验，`--output` 只写新目录。生成器用 BDS 和 Cloudburst 两侧的注册名与数字编号交叉核对，并从带类型的 NBT 生成组件包体。649 起保留与 PocketMine 编号是否一致的独立标记。只有 618 和 622 的物品、标记及组件包体完全相同时才能共用头文件。
+
+### 核对方块与物品映射
+
+另用保留固定提交历史的[方块升级规则](https://github.com/opencollab-incubator/BedrockBlockUpgradeSchema)和[物品升级规则](https://github.com/opencollab-incubator/BedrockItemUpgradeSchema)两个本地仓库核验方块及物品映射。最后一个目录需要同版本原生 BDS 的 `145-01.bin` 和 `162-01.bin`。每个 `--run` 对应一个宿主。
+
+```powershell
+python -B tools/protocol_codegen/generate_120_blocks.py ./lab/Data ./lab/BedrockBlockUpgradeSchema --check
+python -B tools/protocol_codegen/generate_120_variants.py ./lab/Data ./lab/BedrockBlockUpgradeSchema ./lab/BedrockItemUpgradeSchema --check
+python -B tools/host_lab/check_120_creative.py ./lab/Data ./lab/BedrockBlockUpgradeSchema ./lab/BedrockItemUpgradeSchema ./lab/creative.json --run ./lab/run-2610 ./lab/verified-2610.json ./lab/p944
+```
 
 ## 隔离服
 
@@ -83,13 +170,37 @@ stop
 
 ## 以原生 RakNet 为主入口的本机验证
 
-适用于带 `MSNNStartV1` 接口的目标 `121132`、`2610`、`2620`。按[本机配置](../../docs/multi-backend.md#开启双入口)启用双入口。将下方命令的 `2620` 换成实际目标。使用本页原有的隔离平坦世界，保持 `transport=raknet`。将 `server-udp-ports` 设为 `127.0.0.1:50820:50820`，`server-port=50820`，`server-portv6=50821`。允许名单只放一个正式测试账号。
+适用于 `121132`、`2610`、`2620`。1.2 开发版前两个目标通过 `MSNNStartV2` 启动，`2620` 仍使用 `MSNNStartV1`。按[本机配置](../../docs/multi-backend.md#开启双入口)启用双入口。将下方命令的 `2620` 换成实际目标。使用本页原有的隔离平坦世界，保持 `transport=raknet` 和 `server-ip=127.0.0.1`。将 `server-udp-ports` 设为 `127.0.0.1:50820:50820`，`server-port=50820`，`server-portv6=50821`。允许名单只放一个正式测试账号。
 
 ```powershell
 python -B tools/host_lab/run_world.py 2620 ./lab/server ./lab/probes ./lab/nn20-online --access online --transport dual
 ```
 
 启动器核对同一 PID 的原生 UDP 和回环 TCP，并对照日志确认实际信令端口。分别启动旧版与 26.70，在同一进程内核对余额。使用 `stop` 正常退出。正式 DLL 拒绝离线探针模式。测试专用配套 DLL 只能在另行准备的本机离线世界使用，不随候选分发。
+
+### V2 网卡与端口映射测试
+
+下面的 Go 测试独立于 BDS。只在有权限使用的测试网络执行。它会短暂绑定一张私有 IPv4 网卡，还会访问 Minecraft 在线认证服务验证未受信身份被拒。按[构建说明](../../docs/build.md)准备 Windows x64 和 CGO，在仓库根目录的新 PowerShell 会话中执行。重复测试时可以复用编译好的程序。
+
+```powershell
+go -C tools/legacy_login test -c -mod=readonly -tags nethernet2620 -o ../../build/nn.test.exe .
+if ($LASTEXITCODE) { throw "NetherNet test build" }
+$env:MAGICSTAR_TEST_NN_INTERFACE = "1"
+$env:MAGICSTAR_TEST_LIVE_AUTHORITY = "1"
+& ./build/nn.test.exe "-test.v"
+if ($LASTEXITCODE) { throw "NetherNet tests" }
+```
+
+检查 `TestNNLiveAuthority` 和 `TestNetherNetInterface` 是否实际运行。后者同时建立三条 WebRTC 数据通道，验证各自收到正确回应及 ICE 实际选中的地址和端口。两条连接只选择私网地址。第三条只选择映射地址，测试套接字在本机模拟相同 UDP 端口的静态转发，并拒绝私网直连。示例公网地址不会收到真实数据。该测试无法覆盖实际路由器、防火墙或异地玩家网络。
+
+### 用正式客户端核对 V2 入口
+
+适用于 1.21.132.3 和 26.10。选择独立测试世界，按[开发版指南](../../docs/development-1.2.md#在-1211323-或-2610-上开启跨设备-nethernet)使用完整候选包、`transport=raknet`、`online-mode=true`。记录 ZIP、加载组件和启动前配置的摘要。以下检查使用正式客户端，常规 `run_world.py` 仍只接受其限定的本机配置。
+
+1. 指定一张私网网卡，开启允许名单，只加入测试账号。核对同一 BDS 进程拥有 RakNet UDP、信令 TCP 和 WebRTC UDP 三个端口。使用私网地址进服，确认 `NN… login bound`、`Player Spawned` 和 `client=2259` 出现在同一次连接中。
+2. 在登录前、出生后、退出后、重连后和再次退出后分别请求 `GET /v1/join`。核对 `players` 依次为 0、1、0、1、0。查验每次退出后的 `retired`，并用 BDS 检查交易后、重连后、重新打开并关闭交易窗口后的物品数量。
+3. 名单对照只在限制本机连接的独立世界进行。使用回环地址和 `MAGICSTAR_LOOPBACK_ONLY=isolated`，核实 `local lab admission enabled` 和 `loopback TCP=`。准备空的 `allowlist.json`，分别以 `allow-list=true`、`allow-list=false`、省略该键启动。第一组要求客户端明确提示未获邀请，登录绑定后释放连接，BDS 没有玩家出生。后两组要求同一正版账号正常出生、退出，人数回到 0。超时或未完成信任确认都不能算作名单拒绝。
+4. 停服并恢复测试前的文件，核对摘要。公开记录只保留脱敏结果和摘要。账号、身份文件、日志、截图和抓包留在本机。同机私网地址的结果与跨设备、公网实测分开记录。
 
 ## 26.70 的 NetherNet 入口
 
@@ -111,6 +222,32 @@ python -B tools/host_lab/run_world.py 2660 ./lab/2660 ./lab/nethernet ./lab/sign
 正式客户端另用新世界和输出目录，启用 `online-mode=true` 和 `allow-list=true`，允许名单只留一名测试玩家，`ignoresPlayerLimit` 设为 `false`。启动时同时指定 `--transport nethernet --access online`。使用正式客户端登录，此模式拒绝合成探针。允许名单、日志和截图仅保留在本机。
 
 在隔离世界排查信令超时，可对照测试空 STUN 列表。先备份该实例的 LeviLamina 配置并核对摘要，停服后只修改 `targeted.netherNetPatch.stunServers`。记录对照前后的运行条件，实验结束后核对备份并恢复原文件，验证恢复后的摘要。这只能证明本机回环路径，不能证明跨网可达。
+
+## 1.20 与 26.70 的混连回归
+
+在下节的双入口隔离环境中使用 1.20 探针和 2259 探针。禁用外部访问，只允许测试进程连接。BDS 1.21.132.3、26.10 和 26.20 使用原生 RakNet 与回环测试版 `LegacyLogin.dll`。26.32 至 26.60 使用原生 NetherNet 与隔离版 `MagicStar.dll`，配套清单的版本后缀为 `-isolated-fixture`。不要把隔离组件装入正式服。
+
+每个协议组运行 `pair589 pair 589 2259` 形式的命令，按实际协议同时替换两处 `589`。相邻两组之间等待至少 16 秒。同一轮可追加一次 `five soak 671 2259 310`，再执行 `stop`。保留停服时的插件目录并用原 ZIP 核对。
+
+```powershell
+python -B tools/host_lab/paired_120_report.py ./lab/MagicStar-LL-26.10.14-windows-x64.zip ./lab/run-2610 ./lab/2610/plugins/MagicStar ./lab/pairs-2610.json --readers ./lab/probes120 ./lab/nethernet
+```
+
+校验器核对每次游戏及重连的 BDS 进程、时间、端口、协议和传输，要求两人交易请求有重叠、余额分离、合成及交易物品在反向重连后持久化。输出仅覆盖本轮实际执行的组。探针用替代组件，不能用作完整开发包的正版登录证明。
+
+无论是否指定读取器，交易或重连结束前的传输错误、服务端断开包和缺少出生记录都会导致校验失败。RakNet 探针主动退出时，异步读取可能报告 `use of closed network connection`。只有该提示出现在 `finished` 或 `return_done` 之后才视为正常关闭。
+
+`--readers` 后按顺序指定这次使用的 RakNet 和 NetherNet 探针目录。只传入自己构建的可信程序。26.32 至 26.60 的第一个目录应改为 `./lab/dual120`。工具核对程序摘要和握手版本，重读每次交易和反向重连中两端留存的下行包体。省略 `--readers` 时，报告不含 `wire` 逐次解码记录。五分钟同服测试单独统计。
+
+### 1.21.90 与原生 1.21.93 同服
+
+为 `12193` 新建独立的 RakNet 隔离世界。使用原 ZIP 内的 `MagicStar.dll` 和清单，保留服务端的原生 819 登录路径。运行 `pair818 pair 818 819`，等重连结束并等待至少 16 秒后执行 `five soak 818 819 310`，最后执行 `stop`。检查两个探针是否都连到同一个 RakNet 端口，且只有 818 进入转换路径。
+
+也可先把已验证的 671 探针及其摘要清单放入同一探针目录，执行 `boundary return 671`。工具要求 671 只发送网络设置请求，随即收到状态码 1 的 PlayStatus，不能将连接超时或其他拒绝原因计为版本检查通过。
+
+```powershell
+python -B tools/host_lab/paired_120_report.py ./lab/MagicStar-LL-1.4.4-windows-x64.zip ./lab/run-818-819 ./lab/12193/plugins/MagicStar ./lab/pairs-818-819.json --readers ./lab/probes819
+```
 
 ## 1.0 双入口同服回归
 
@@ -162,6 +299,16 @@ python -B tools/host_lab/decode_replay.py ./lab/replay ./lab/probes ./lab/reader
 ```
 
 完整矩阵按服务端协议 975、1001、2168、2193、2225 分别回放，之后省略 `--hosts` 以核验五个目录。独立读取器逐个检查输出，未识别、截断、剩余字节、超时和丢失结果都不能通过。
+
+开发版可在两条回放命令末尾都追加 `--1.20`，单独运行 589 至 671 的八组输入，输出到新目录。使用同一场景的原生包作为对照。#30 交互目标和 #147 的物品栈编号随会话变化，在测试副本中按实体和物品对应关系统一编号，并保留原始包与更改记录。#47 采用该客户端的实际关窗格式。#144 缺少新版镜头和碰撞字段，按动作语义验证，不能计为逐字节相同。
+
+例如，`first` 这轮使用同一农民交易场景。准备工具会先核对探针的输入包摘要，再检查 #30 和 #147 除动态编号外的字段与 685 对照一致。它只取四种上行包，在新目录写入原始和回放摘要。对照输入目录应有 685 和七个宿主的原版样本。
+
+```powershell
+python -B tools/host_lab/prepare_120_replay.py ./lab/run-2660 first ./lab/input ./lab/input-120
+./build/windows/x64/release/magicstar_backend_replay.exe 2225 ./lab/p2225 ./lab/input-120 ./lab/start-game.definitions ./lab/replay-120/2225 --1.20
+python -B tools/host_lab/decode_replay.py ./lab/replay-120 ./lab/probes120 ./lab/readers-120.json --hosts 2225 --1.20
+```
 
 性能工具在独立二进制中编译固定提交的头文件，避免和当前代码混用同名内联函数。原生对照的 #174 来自本机对应版本进入世界后实际返回的非空子区块。原生目录还需 #111、#148 和 #162。示例给出 2660 的五轮交错对照。
 

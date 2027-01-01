@@ -11,6 +11,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -120,6 +121,8 @@ func (p *nnPeer) write() {
 }
 
 type nnServer struct {
+	network  nnNetwork
+	data     io.Closer
 	cancel   context.CancelFunc
 	http     *http.Server
 	listener *nn.Listener
@@ -131,6 +134,7 @@ type nnServer struct {
 }
 
 var nnHost atomic.Pointer[nnServer]
+var nnLifecycle sync.Mutex
 var peersMu sync.Mutex
 var nnPeers = map[uint64]*nnPeer{}
 var nextGeneration uint64
@@ -167,7 +171,7 @@ func (s *nnServer) accept() {
 		conn := c.(*nn.Conn)
 		addr := conn.RemoteAddr().(*nn.Addr)
 		id, err := strconv.ParseUint(addr.NetworkID, 10, 64)
-		if err != nil || id == 0 || id == ^uint64(0) || strconv.FormatUint(id, 10) != addr.NetworkID || addr.SelectedCandidate == nil || !localCandidate(net.ParseIP(addr.SelectedCandidate.Address)) || conn.PublicKey() == nil {
+		if err != nil || id == 0 || id == ^uint64(0) || strconv.FormatUint(id, 10) != addr.NetworkID || addr.SelectedCandidate == nil || !s.network.permitsPeer(net.ParseIP(addr.SelectedCandidate.Address)) || conn.PublicKey() == nil {
 			fmt.Println("NN2620 rejected remote")
 			conn.Close()
 			continue
@@ -208,7 +212,7 @@ func (s *nnServer) accept() {
 	}
 }
 
-func nnBind(primary, explicit uint16) (net.Listener, error) {
+func nnBind(ip net.IP, primary, explicit uint16) (net.Listener, error) {
 	port := primary
 	if explicit != 0 {
 		port = explicit
@@ -217,7 +221,7 @@ func nnBind(primary, explicit uint16) (net.Listener, error) {
 		return nil, errors.New("reserved port")
 	}
 	bind := func(n uint16) (net.Listener, error) {
-		return net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(n)})
+		return net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: int(n)})
 	}
 	l, err := bind(port)
 	// Windows exclusive TCP listeners report WSAEACCES for a duplicate bind.
@@ -263,17 +267,17 @@ func nnTransportContext(parent context.Context, _ *nn.Conn) (context.Context, co
 	return context.WithTimeout(parent, 30*time.Second)
 }
 
-func nnOpen(s *nnServer, port uint16) int {
+func nnOpen(s *nnServer, options nnOptions) int {
 	raw, err := os.ReadFile("server.properties")
 	if err != nil {
 		return -1
 	}
 	props, err := discovery.ReadProperties(raw)
-	if err != nil || props.IP != "127.0.0.1" || props.Transport != "raknet" || !props.Online {
+	if err != nil {
 		return -1
 	}
 	values := map[string]string{}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(strings.TrimPrefix(string(raw), "\ufeff"), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
@@ -287,20 +291,27 @@ func nnOpen(s *nnServer, port uint16) int {
 			values[k] = strings.TrimSpace(v)
 		}
 	}
-	if values["allow-list"] != "true" {
+	s.network, err = options.network(props, values["allow-list"])
+	if err != nil {
 		return -1
 	}
 	maxPlayers, err := strconv.Atoi(values["max-players"])
 	if err != nil || maxPlayers < 1 || maxPlayers > 100 {
 		return -1
 	}
-	tcp, err := nnBind(props.Port, port)
+	tcp, err := nnBind(s.network.bind.AsSlice(), props.Port, options.joinPort)
 	if err != nil {
 		return -2
 	}
 	defer func() {
 		if s.http == nil {
 			tcp.Close()
+			if s.data != nil {
+				s.data.Close()
+			}
+			if s.handler != nil {
+				s.handler.Close()
+			}
 		}
 	}()
 	issuer, err := discovery.OperatorIssuer("plugins/MagicStar/config/nethernet-operator.dpapi")
@@ -309,10 +320,10 @@ func nnOpen(s *nnServer, port uint16) int {
 	}
 	logger := slog.New(stageLog{})
 	engine := webrtc.SettingEngine{}
-	engine.SetIncludeLoopbackCandidate(true)
-	engine.SetIPFilter(localCandidate)
-	engine.SetRemoteIPFilter(localCandidate)
-	engine.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	s.data, err = s.network.configure(&engine)
+	if err != nil {
+		return -4
+	}
 	s.handler = endpoint.HandlerConfig{Logger: logger}.New()
 	s.status = endpoint.Status{ServerName: props.Name, LevelName: values["level-name"], Version: "1.26.70", Protocol: 2259, MaxPlayerCount: maxPlayers, GameType: map[string]int{"creative": 1, "adventure": 2}[values["gamemode"]]}
 	s.handler.Status(s.status)
@@ -363,22 +374,45 @@ func MSNNStatus(players, maximum C.int) {
 	s.handler.Status(status)
 }
 
-//export MSNNStartV1
-func MSNNStartV1(port C.uint16_t) C.int {
+func startNN(options nnOptions) int {
+	nnLifecycle.Lock()
+	defer nnLifecycle.Unlock()
 	if nnHost.Load() != nil {
 		return -6
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &nnServer{ctx: ctx, cancel: cancel}
-	n := nnOpen(s, uint16(port))
+	n := nnOpen(s, options)
 	if n < 0 {
 		cancel()
+	}
+	return n
+}
+
+//export MSNNStartV1
+func MSNNStartV1(port C.uint16_t) C.int {
+	return C.int(startNN(nnOptions{joinPort: uint16(port)}))
+}
+
+//export MSNNStartV2
+func MSNNStartV2(port, dataPort C.uint16_t, address *C.char, size C.int, boundData *C.uint16_t) C.int {
+	if boundData == nil || size < 0 || size > 15 || (size != 0 && address == nil) {
+		return -1
+	}
+	*boundData = 0
+	n := startNN(nnOptions{scope: serverInterfaces, joinPort: uint16(port), dataPort: uint16(dataPort), publicIP: C.GoStringN(address, size)})
+	if n > 0 {
+		if active := nnHost.Load(); active != nil {
+			*boundData = C.uint16_t(active.network.port)
+		}
 	}
 	return C.int(n)
 }
 
 //export MSNNStop
 func MSNNStop() {
+	nnLifecycle.Lock()
+	defer nnLifecycle.Unlock()
 	s := nnHost.Swap(nil)
 	if s == nil {
 		return
@@ -387,6 +421,9 @@ func MSNNStop() {
 	s.http.Close()
 	s.listener.Close()
 	s.handler.Close()
+	if s.data != nil {
+		s.data.Close()
+	}
 	peersMu.Lock()
 	for g, p := range nnPeers {
 		p.close()

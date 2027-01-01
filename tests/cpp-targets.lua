@@ -1,10 +1,14 @@
 local suites = os.scriptdir()
 local src = path.join(suites, "../src")
 
+add_requires("nlohmann_json 3.12.0")
+
 local runtime_sources = {
     path.join(src, "MagicStar/ProtocolRegistry.cpp"),
     path.join(suites, "ProtocolRegistryTests.cpp"),
     path.join(suites, "SessionMapTests.cpp"),
+    path.join(suites, "OfflineAccountTests.cpp"),
+    path.join(suites, "LegacyLoginEnvelopeTests.cpp"),
     path.join(suites, "TranslationCacheTests.cpp"),
     path.join(suites, "ConnectionProtocolRoutesTests.cpp"),
     path.join(suites, "HookLifecycleTests.cpp"),
@@ -136,6 +140,7 @@ if is_plat("windows") then
 end
 
 add_test_target("magicstar_tests")
+    add_packages("nlohmann_json")
     add_translation_sources()
     add_files(runtime_sources)
     add_files(protocol_sources)
@@ -149,6 +154,7 @@ add_test_target("magicstar_protocol_tests")
 target_end()
 
 add_test_target("magicstar_runtime_tests")
+    add_packages("nlohmann_json")
     add_files(runtime_sources)
     add_defines("MAGICSTAR_RUNTIME_TESTS_ONLY")
 target_end()

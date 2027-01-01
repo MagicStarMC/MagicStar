@@ -14,7 +14,7 @@ option("managed_raknet_lab")
 option_end()
 add_repositories("levimc-repo " .. (get_config("levimc_repo") or "https://github.com/LiteLDev/xmake-repo.git"))
 add_requires("levilamina " .. magicstar_host_loader, {configs = {target_type = "server"}})
-add_requires("levibuildscript 0.6.1")
+add_requires(magicstar_host_loader == "1.4.4" and "levibuildscript 0.4.1" or "levibuildscript 0.6.1")
 set_toolchains("clang-cl")
 set_runtimes("MD")
 
@@ -27,12 +27,12 @@ target("MagicStar")
     set_symbols("debug")
     add_includedirs(path.join(os.projectdir(), "generated"), "../../src")
     if magicstar_managed_nethernet then
-        if magicstar_host_loader == "1.9.9" or magicstar_host_loader == "26.10.14" then
+        if magicstar_host_loader == "1.4.4" or magicstar_host_loader == "1.9.9" or magicstar_host_loader == "26.10.14" then
             add_defines("MAGICSTAR_LEGACY_NETHER_ID")
         elseif magicstar_host_loader ~= "26.20.7" then
             raise("Unsupported managed NetherNet loader: " .. magicstar_host_loader)
         end
-        add_defines("MAGICSTAR_MANAGED_NETHERNET")
+        add_defines("MAGICSTAR_MANAGED_NETHERNET", "MAGICSTAR_EXTERNAL_NETHERNET")
         add_files("NetherNet.cpp")
     end
     if magicstar_host_loader == "26.32.0" or magicstar_host_loader == "26.40.6" or magicstar_host_loader == "26.51.9" then
@@ -43,9 +43,17 @@ target("MagicStar")
             add_includedirs(transport)
             add_files("../../tools/managed_raknet/native/ManagedRakPeer.cpp")
             add_defines("MAGICSTAR_MANAGED_RAKNET_LAB=1")
+            if magicstar_host_loader == "26.51.9" then
+                add_defines("MAGICSTAR_LOOPBACK_ICE")
+            end
         end
     end
-    add_files("Host.cpp", "Login.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
+    if magicstar_host_loader == "1.4.4" then
+        add_defines("MAGICSTAR_HOST_819")
+    else
+        add_files("Login.cpp")
+    end
+    add_files("Host.cpp", "../../src/MagicStar/Translation/*.cpp", "../../src/MagicStar/Registries/*.cpp",
               "../../src/MagicStar/MemoryOperators.cpp",
               "../../src/MagicStar/Native/BackendAbiValidator.cpp",
               "../../src/MagicStar/Native/BdsImageVerifier.cpp")

@@ -1,0 +1,504 @@
+{
+  "authenticated": true,
+  "empty_allow_list_checks": [
+    {
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        0
+      ],
+      "empty_list": true,
+      "host": 898,
+      "launch": "b7849d840af84a68d630a50162389299bf83676d2c1f31322840b083253d541b",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "not_invited",
+      "online": true,
+      "policy": "true",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "cc35209f4fb0f61b2ba791f6a1f1553c08196a24bbd4f9cab369ce6a8a465457",
+      "server_log": "46641f49322b294818654eb46b38034aac48039a796090f024870365bdd5d5de",
+      "spawns": 0,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        1,
+        0
+      ],
+      "empty_list": true,
+      "host": 898,
+      "launch": "23f18f804cc6bd1e96e9940525181cce0202520110142a8810c0ce08baa2fd19",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "spawn",
+      "online": true,
+      "policy": "false",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "9d88dd3c1d03ac2e5bc88cd4df0c080ed74d9bf3cfa890d0cbbf85c4a087adc4",
+      "server_log": "dab13d23233a5e1c751992720e4da958affb21de961f9555b3a3c6c2d93f0dd0",
+      "spawns": 1,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        1,
+        0
+      ],
+      "empty_list": true,
+      "host": 898,
+      "launch": "1fa8e1940d6e3bf89c55b76213cb8dc092b5523948d5662c71227e7c9e06eb9e",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "spawn",
+      "online": true,
+      "policy": "absent",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "445252effcfad4dd58e22af053ecd3e75fdd943105cbec04790918808ace0d2a",
+      "server_log": "da221d1398ed7c71db42f22315ebdfa139a38583c805fcec476b1199b10f8b3a",
+      "spawns": 1,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "candidate": "f0c372a9e5bc271d1031cd7f33784f0a2f108edfb284e30c33167760205dead4",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        0
+      ],
+      "empty_list": true,
+      "host": 944,
+      "launch": "cd57e25f448d7042970bcaff1e8954fe6436e0fefab0c639f7ce612583b43996",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "not_invited",
+      "online": true,
+      "policy": "true",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "e4718a68c823f2e84e8e35c7b9e9bc28fc8588bf3d18077d0d17afd19dc43544",
+      "server_log": "15ce751d0b85ddfa932a933420db901b5f030906f4343257e701547f1d6666c8",
+      "spawns": 0,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "candidate": "f0c372a9e5bc271d1031cd7f33784f0a2f108edfb284e30c33167760205dead4",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        1,
+        0
+      ],
+      "empty_list": true,
+      "host": 944,
+      "launch": "b4efbe76b8ec564b8d481c240f203b10d4901bb189afad8ceee69144b45b056d",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "spawn",
+      "online": true,
+      "policy": "false",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "88fdf7e54c86f52bd6d13eab55d175dce38f4e4cc0892a0a58c547c551e7aaa6",
+      "server_log": "de9466067c2bc2f3f32868bc3a2b2e045328438b83a14a39dee942dd6a0caf56",
+      "spawns": 1,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "candidate": "f0c372a9e5bc271d1031cd7f33784f0a2f108edfb284e30c33167760205dead4",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "discovery_player_counts": [
+        1,
+        0
+      ],
+      "empty_list": true,
+      "host": 944,
+      "launch": "9ecbf8c1c509072e6d3c39fe702f55161c4a65335248f23d4b9f5f2784266dcb",
+      "login_bound": 1,
+      "network": "loopback",
+      "observed": "spawn",
+      "online": true,
+      "policy": "absent",
+      "protocol": 2259,
+      "retired": 1,
+      "screen": "1ef606b3a16c7f83f9f87ac5c82b2ccc2f5a62cc89cbdc0d050a97aedc75aff8",
+      "server_log": "cab7c4703224c9b7beb0ae76435a98d2f051bc02fe3a7c423b392b82885b2f13",
+      "spawns": 1,
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    }
+  ],
+  "mode": "retail-single-account",
+  "public_internet": false,
+  "runs": [
+    {
+      "after": {
+        "emerald": 9,
+        "leather": 6
+      },
+      "allow_list": true,
+      "before": {
+        "emerald": 8,
+        "leather": 12
+      },
+      "block_checks": [
+        "acacia_planks",
+        "air"
+      ],
+      "candidate": "ab1bb6cf3e989da097e92591e852f46279e2a2195421cdc6881f3f733e9ea476",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.21.9003.0",
+        "sha256": "3b73b958c043bc055cb6ec1c457a1b0e3b6588160a51947052bf0b66cc434cd7"
+      },
+      "creative_item": "minecraft:acacia_planks",
+      "dimensions": [
+        0,
+        0,
+        1,
+        1,
+        0
+      ],
+      "disconnects": 2,
+      "host": 819,
+      "launch": "dee73427373da4019ad69777fa5cf19d0d42a619a45a05255fe7d4d896665b33",
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "online": true,
+      "protocol": 818,
+      "quantity_checks": [
+        1,
+        2
+      ],
+      "screens": {
+        "before": "b8e5af1795b9097e0f1666d9bcc6e3c8b0b432b803c2eb26f5062233c8cb446e",
+        "broken": "49179c92dc20429cb677f15b256e56bdfbac4dce269889637d34cdb8c2a305b3",
+        "creative": "b1e6b7a604bef8921364f6426269cc9512b77df59297a72fdc6108d2ef41e089",
+        "creative_pick": "c919ec90d1a6ebca136ed8af851f44f55411f886b5b229a752c0079250f96d80",
+        "nether": "29a3ceb04331ea2ee3499dcab0e3c8de93fcc2a06bc44a1f2cb939099153e574",
+        "overworld": "3739b487eba7c69b9f0cc724bb2e1de9a7b4a5e4235aa17dcec359d9c61b9736",
+        "placed": "a6f5643f3bcee74ae641f6479cf4f451541563fd9458353dac0e6da20a840850",
+        "rejoin": "491278b3379b34bd79bb2055110363dc493dc3b2512cef8f719e6461961a3459",
+        "reopen": "ef60d7d86460320235f4ec75a7a3009222163dcb41be6e37314979b6628143d6",
+        "spawn": "66a88c6ce10fdb4d991a8a791a6a7dc66f16729c63d46ecdd2d041faee825545",
+        "trade": "7fd102d9b4b52fc1f660dc6f61556453e46d6c35923d8248a2d0a217c5800b3c"
+      },
+      "server_log": "16294ac91cd6950c49bceb936ca1aa358205302135a617291943e566d7501adb",
+      "spawns": 2,
+      "trade": "leatherworker",
+      "transport": "raknet",
+      "version": "1.2.0-dev.1"
+    },
+    {
+      "allow_list": true,
+      "candidate": "937a40ddce1c9105887c7e0e9d387c86e94afb0338ced1ade8110efa6d2b1710",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.20.4001.0",
+        "sha256": "b4d0b2b948643cc826ee690e4348f9d66b8c2fcdcf0d846d5f261632631f9d29"
+      },
+      "disconnects": 1,
+      "host": 898,
+      "launch": "e4e9ca28cf8a437700c6808025c1e09558e0dc0de021e17d55704cff722587a6",
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "online": true,
+      "protocol": 622,
+      "purchase_confirmed": false,
+      "rejected_packet": 80,
+      "screens": {
+        "before": "b65984dc27c3ee7ced149bdc982fab1c17567e794f8675d369f13ace6b2ab73f",
+        "rejection": "fe9408bad12a902e12a425622a0572235d60463c5e298c900494f320ec48a1f9",
+        "spawn": "b1176cfbdd21f19983815285855ec1e8f10eabc2f566a2fed005e419a5d7f940"
+      },
+      "server_log": "f8813077123cb0034723e521a7b845694541cce4f45b2d11d5a01ae1584d8eb5",
+      "spawns": 1,
+      "trade": "leatherworker",
+      "transport": "raknet",
+      "version": "1.2.0-dev.1"
+    },
+    {
+      "after": {
+        "emerald": 9,
+        "leather": 6
+      },
+      "allow_list": true,
+      "before": {
+        "emerald": 8,
+        "leather": 12
+      },
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.20.4001.0",
+        "sha256": "b4d0b2b948643cc826ee690e4348f9d66b8c2fcdcf0d846d5f261632631f9d29"
+      },
+      "dimensions": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "disconnects": 3,
+      "host": 898,
+      "inventory_after_dimension_and_second_reconnect": true,
+      "launch": "ecfc9a73d34517b218a460d6e9040f6c7eafd0e7b1ee4359116f5abb01cb4e54",
+      "mason": {
+        "apprentice": true,
+        "block_checks": [
+          "air",
+          "chiseled_stone_bricks",
+          "air"
+        ],
+        "emerald_after_purchase": 13,
+        "novice_clay": 64,
+        "purchased": "minecraft:chiseled_stone_bricks",
+        "received": 4,
+        "remaining": 3,
+        "remaining_clay": 14
+      },
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "online": true,
+      "protocol": 622,
+      "quantity_checks": [
+        1,
+        2
+      ],
+      "screens": {
+        "apprentice": "5c2c5c361f252c2cf3d31458fa764997bacc9dfbbabeff731509f000d73a84bd",
+        "before": "b65984dc27c3ee7ced149bdc982fab1c17567e794f8675d369f13ace6b2ab73f",
+        "broken": "1c93e65e3068cd3f74bf365db14dce92fc35be4bc9aef2db6ed0e0edde22ed94",
+        "craft": "ee04201d7be1f8e6bfc96eb99c824607b3be41a37fa21e11d566c79b1195c562",
+        "helmet": "2885d69a84ce2019b258a73d5d51e80cfb17bb7f87307baf5b90fc8262130fa2",
+        "mason": "394accf79b4b7de37cd9d0d519bf4b650f544e7a9223e00ca9a1a0b8cc68dbb8",
+        "nether": "df87668a36d18f1876ebb2182f273647d0722af0804556f4e83ad12d83cfde32",
+        "overworld": "67a3e8e56b654e316ac113da961e31ea050748d3a47d1a0c4fab614e667aa22b",
+        "persisted": "de420e8a4b90df8d81eb8508e9d9f09fc295c0ccffeea4f3364efd2655dcf7d4",
+        "placed": "89f69c8befcbbebb144739c11eda0eda755b42bccaec9bd8a348724a12bf7428",
+        "rejoin": "2b37f5eb1285db7103b2111faadce49aa9c816e21ca71cc87bf5d020cd244a86",
+        "reopen": "e8209d9a9b99d63116218e20165fe62ba4aea846f5c4745d50286583e0a4f866",
+        "scute": "5c181dacb3650824abde2742592a478d11a7c6f424eb8575edad3a9de2fdb45a",
+        "spawn": "bbd04adb8c7950c315e44c9c907961a4e04bf79f1dd85efbb41d14168431b37d",
+        "stone": "df01fc6678af04edd08e48a279fca221b1dd53401652039a630c39a3cf9d4b00",
+        "stone_buy": "f5c4b7dd59635fac881b8cd66e1d77beeef6e886d3a9d628c79fda426c907650",
+        "stone_slot": "ce386b8e55349844ddbdcc2545c8f823b092d6693ae898a6f2ca303e6c8a696b",
+        "trade": "f9b4fdf7beafa589c12af0ece8a946a71157ad8772b15729491b27b122692a85"
+      },
+      "server_log": "df257924a0ab0c78186506b9135d37c25df0466aaeec6a4d2f7e435b78c2ab98",
+      "spawns": 3,
+      "survival_crafting": {
+        "after": 0,
+        "before": 5,
+        "count": 1,
+        "ingredient": "minecraft:turtle_scute",
+        "output": "minecraft:turtle_helmet"
+      },
+      "trade": "leatherworker",
+      "transport": "raknet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "after": {
+        "emerald": 9,
+        "leather": 6
+      },
+      "allow_list": true,
+      "before": {
+        "emerald": 8,
+        "leather": 12
+      },
+      "block_checks": [
+        "air",
+        "acacia_planks",
+        "air"
+      ],
+      "candidate": "5ecd2bcd39228c3d372d68af8247d3dbb253aa5e32f8de29b147e21a52ef885b",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.21.9003.0",
+        "sha256": "3b73b958c043bc055cb6ec1c457a1b0e3b6588160a51947052bf0b66cc434cd7"
+      },
+      "creative_item": "minecraft:acacia_planks",
+      "dimensions": [
+        0,
+        0,
+        1,
+        1,
+        0,
+        0
+      ],
+      "disconnects": 2,
+      "host": 819,
+      "launch": "d22d5e8e8db467b56abf09f19e919ef78ef776a5f7cf7e73f790e7bc7cd61e95",
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "nether_air_checks": [
+        "chunk_not_ready",
+        "confirmed"
+      ],
+      "online": true,
+      "protocol": 818,
+      "quantity_checks": [
+        1,
+        2
+      ],
+      "screens": {
+        "before": "03d1163195e9063d4a3dce05564893925f4489bfe991a4cbeb4e2e35696d5d11",
+        "broken": "640762f9906507f3c2d1093135017f3b9645d9f5ebe4b555ec5d1267788b5078",
+        "creative_pick": "de0ce0fb3171209de9284c2b2f14dabfc75d008756986068b02c058df7bafb40",
+        "nether": "6800b71242d7df2c12d61190c416abd5a85c3a68a0e263bb5ba67ff9dc0bb5d8",
+        "overworld": "ee1a29d6eb36069d257b413db9d75a4aeef180de9f08c85055cf52d8a2e5e105",
+        "placed": "afb60614070c460cecd09b4ae9fe8137a1c53ea50fb67aea745353f5afc54522",
+        "rejoin": "d02f35ddea07fc0a16a138311f42856bcafa59e2c677a11ec2e56996ccd2dc70",
+        "reopen": "62b67e3a5b3062a2ce315c8485e12043ff0c8beb8d907fd10fc686b339babecc",
+        "spawn": "69a1b5cdc4db98277bc3a675d5d5db86b0d8da1024a0dbac3e4d093554e25a8a",
+        "trade": "40f7ec0b2accfe626a391338a40d088c4eb29d81a19b22c507c2f95d3034be41"
+      },
+      "server_log": "15cd4518d5fd8ec8322c09b13cd9710c62d37a8422438b66d22a9df933197cbc",
+      "spawns": 2,
+      "trade": "leatherworker",
+      "transport": "raknet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "after": {
+        "emerald": 9,
+        "leather": 6
+      },
+      "allow_list": true,
+      "before": {
+        "emerald": 8,
+        "leather": 12
+      },
+      "candidate": "79f06227c27faf3f53be24b6e5f9a13d2b81f179b3fd567dc09850850c0b3906",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "disconnects": 2,
+      "discovery_player_counts": [
+        0,
+        1,
+        0,
+        1,
+        0
+      ],
+      "host": 898,
+      "launch": "b69100a70b91ad57c95414c501927b43a1cb71320fb63c06fa3235873fd5332d",
+      "login_bound": 2,
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "nethernet_tcp": 50820,
+      "nethernet_udp": 50830,
+      "network": "same-device-private-ipv4",
+      "online": true,
+      "prelogin_negotiation_errors": 1,
+      "protocol": 2259,
+      "quantity_checks": [
+        1,
+        2
+      ],
+      "retired": 2,
+      "screens": {
+        "before": "ffed35f2751b5801110c940d9772fd80c955fefad9f798aa97b53d078539d649",
+        "rejoin": "c20143f3b1032d8854e9ab7c5a21a7cbd03c8bbaaf5f3c1cc2a684199350eba5",
+        "reopen": "bbfdbe22521899990c57b8141e88093729e2cd720796ed808d5e448a2524450d",
+        "trade": "f747c045115e9f7d22a3bfdec41631bc68d582f9ff440a506937b47c28c9697c"
+      },
+      "server_log": "f099efb3b97adbe98786dfdee4928405684e47d57e9c294090ace8afae2e17e3",
+      "spawns": 2,
+      "trade": "leatherworker",
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    },
+    {
+      "after": {
+        "emerald": 9,
+        "leather": 6
+      },
+      "allow_list": true,
+      "before": {
+        "emerald": 8,
+        "leather": 12
+      },
+      "candidate": "f0c372a9e5bc271d1031cd7f33784f0a2f108edfb284e30c33167760205dead4",
+      "clean_exit": true,
+      "client": {
+        "appx": "1.26.7003.0",
+        "sha256": "37d35be5a44092c719e29ad8f61594c697bdd9238b7eccbc907604a333d5a28c"
+      },
+      "disconnects": 2,
+      "discovery_player_counts": [
+        0,
+        1,
+        0,
+        1,
+        0
+      ],
+      "host": 944,
+      "launch": "21137113cd5df5626546f5da137736b2df976669ec1b81d6bca4ff70d11c9f30",
+      "login_bound": 2,
+      "mode": "retail-single-account",
+      "movement_blocks": 2.59,
+      "nethernet_tcp": 50820,
+      "nethernet_udp": 50830,
+      "network": "same-device-private-ipv4",
+      "online": true,
+      "prelogin_negotiation_errors": 0,
+      "protocol": 2259,
+      "quantity_checks": [
+        1,
+        2
+      ],
+      "retired": 2,
+      "screens": {
+        "before": "cffdfa730183b7358e1cacd5e5bf4c052f7fdd35de681d63bbbdd5ad00f108a3",
+        "rejoin": "672b44990a9af2cb843e7a920a81ca6b535690b81ee9d2a4391aba19bde32111",
+        "reopen": "7e9554db61db6f09da7ebaf53a8d7fcf8a8691e99e82da416a97a28a631940ca",
+        "trade": "890c980f1089f079309da406e342088e905ca5462df472f3cf2e08b991b05966"
+      },
+      "server_log": "2248bb58a75e76edd756c0294fef2cd343a3e2b6dd363cebfd0b8bf18db56863",
+      "spawns": 2,
+      "trade": "leatherworker",
+      "transport": "nethernet",
+      "version": "1.2.0-dev.2"
+    }
+  ],
+  "second_device": false
+}

@@ -32,6 +32,8 @@ class Target:
 
     @property
     def managed_nethernet(self) -> bool:
+        if (self.name, self.loader, self.protocol) == ("12193", "1.4.4", 819):
+            return self.version not in {"1.2.0-dev.1", "1.2.0-dev.2", "1.2.0-rc.1", "1.2.0-rc.2", "1.3.0-dev.1"}
         return (self.name, self.loader, self.protocol) in {
             ("121132", "1.9.9", 898), ("2610", "26.10.14", 944), ("2620", "26.20.7", 975),
         }
@@ -57,8 +59,7 @@ inline constexpr std::string_view kLeviLaminaVersion = "{self.loader}";
 """
 
 
-def targets() -> dict[str, Target]:
-    config = read_json(CONFIG.read_bytes())
+def read_profiles(config: dict) -> dict[str, Target]:
     version = config["version"]
     if not isinstance(version, str) or not VERSION.fullmatch(version):
         raise ValueError("invalid package version")
@@ -67,7 +68,10 @@ def targets() -> dict[str, Target]:
         image = read_json((ROOT / pin["image"]).read_bytes())
         loader, runtime = pin["loader"], pin["runtime"]
         bds, sha = image["bds_image_version"], image["bds_image_sha256"].upper()
-        if name == "121132":
+        if name == "12193":
+            matching = (loader, bds, runtime, image["protocol"], pin["install"]) == (
+                "1.4.4", "1.21.93.1", "1.21.93-server.6", 819, "plugins")
+        elif name == "121132":
             matching = (loader, bds, runtime, image["protocol"]) == (
                 "1.9.9", "1.21.132.3", "1.21.132-server.10", 898)
         else:
@@ -84,6 +88,20 @@ def targets() -> dict[str, Target]:
     if len({target.protocol for target in result.values()}) != len(result):
         raise ValueError("duplicate host protocol")
     return result
+
+
+def targets() -> dict[str, Target]:
+    return read_profiles(read_json(CONFIG.read_bytes()))
+
+
+def build_targets() -> dict[str, Target]:
+    # The published 1.1.0 verification matrix must remain reproducible.
+    config = read_json(CONFIG.read_bytes())
+    development = config["development"]
+    if "-" not in development["version"] or config["targets"].keys() & development["targets"].keys():
+        raise ValueError("development targets must be distinct prerelease profiles")
+    return read_profiles({"version": development["version"],
+                          "targets": {**config["targets"], **development["targets"]}})
 
 
 def release_targets() -> dict[str, Target]:
@@ -149,7 +167,7 @@ def verify_output(target: Target, project: Path) -> None:
 
 
 def main() -> None:
-    profiles = targets()
+    profiles = build_targets()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=profiles)
     parser.add_argument("--repo", help="LeviLamina xmake repository URL or absolute path")

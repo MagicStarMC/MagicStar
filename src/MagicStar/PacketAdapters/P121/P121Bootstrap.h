@@ -63,6 +63,7 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
     int protocol, const ResourcePacksInfoView& source, std::string& output) {
     using Status = ResourcePackConversionStatus;
     std::string converted(source.body.substr(0, 3));
+    if (protocol < 662) converted.erase(1, 1); // HasAddons appeared in 1.20.70.
     if (protocol <= 712) {
         // The old extra forcing flag has no source counterpart. Required packs
         // retain their separate acceptance flag, and no behavior packs are sent.
@@ -98,7 +99,7 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
             converted.append(packs.substr(start, addon_offset - start));
             converted.push_back(packs[addon_offset + 1]); // RTX flag follows the omitted addon flag.
         }
-        if (protocol < 748 && !url.empty()) {
+        if (protocol >= 618 && protocol < 748 && !url.empty()) {
             std::string id_version(uuid);
             id_version.push_back('_');
             id_version.append(version);
@@ -108,7 +109,7 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
         }
         if (converted.size() + urls.size() > kResourcePackBodyBudget) return Status::CapacityExceeded;
     }
-    if (protocol < 748) {
+    if (protocol >= 618 && protocol < 748) {
         wire::appendVarUInt32(converted, url_count);
         converted.append(urls);
     }
@@ -120,15 +121,21 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
 } // namespace detail
 
 [[nodiscard]] inline bool ConvertPreResinTrimData(std::string_view body, std::string& output,
-                                                  const P975NativeIdentifierPolicy& identifiers) {
+    const P975NativeIdentifierPolicy& identifiers, int protocol = 685) {
     if (body.size() > 8U * 1024U * 1024U) return false;
     detail::StartGameCursor cursor(body);
     const auto patterns = cursor.count(cursor.var32(), 2);
+    std::string patternRows;
+    std::uint32_t retained = 0;
     for (std::uint32_t i = 0; i < patterns && cursor.valid(); ++i) {
-        cursor.string();
-        cursor.string();
+        const auto offset = cursor.offset();
+        const auto item = cursor.readString();
+        const auto pattern = cursor.readString();
+        if (protocol < 671 && ((pattern == "flow" && item == "minecraft:flow_armor_trim_smithing_template") ||
+                               (pattern == "bolt" && item == "minecraft:bolt_armor_trim_smithing_template"))) continue;
+        ++retained;
+        patternRows.append(body.substr(offset, cursor.offset() - offset));
     }
-    const auto countOffset = cursor.offset();
     const auto materials = cursor.count(cursor.var32(), 3);
     const auto begin = cursor.offset();
     std::size_t removedBegin = 0, removedEnd = 0;
@@ -144,7 +151,9 @@ inline void AppendP121PackString(std::string& output, std::string_view value) {
         }
     }
     if (!cursor.finished()) return false;
-    std::string projected(body.substr(0, countOffset));
+    std::string projected;
+    wire::appendVarUInt32(projected, retained);
+    projected.append(patternRows);
     wire::appendVarUInt32(projected, materials - (removedBegin ? 1U : 0U));
     if (removedBegin) projected.append(body.substr(begin, removedBegin - begin));
     projected.append(body.substr(removedBegin ? removedEnd : begin));

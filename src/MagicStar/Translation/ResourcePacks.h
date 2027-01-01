@@ -29,10 +29,22 @@ inline Delivery packInfo(Route route, std::string_view body) {
 
 inline Delivery packStack(Route route, std::string_view body) {
     using namespace packet_adapters;
+    if (route.host == 819) {
+        // Only an empty behavior stack can be dropped on newer clients.
+        if (body.size() < 2 || body.size() > kResourcePackBodyBudget || body[1] != 0)
+            return {Action::Unsupported};
+        std::string current(body);
+        current.erase(1, 1);
+        if (!ReadResourcePackStack(current)) return {Action::Malformed};
+        if (route.client >= 898) return Delivery::replace(7, current);
+        if (route.client < 671) return Delivery::replace(7, body.substr(0, body.size() - 1));
+        return {Action::Pass};
+    }
     if (!ReadResourcePackStack(body)) return {Action::Malformed};
     if (route.client >= 898) return {Action::Pass};
     std::string result(body);
     result.insert(1, 1, '\0'); // Empty behavior-pack stack on the older wire.
+    if (route.client < 671) result.pop_back(); // No IncludeEditorPacks yet.
     return Delivery::replace(7, result);
 }
 

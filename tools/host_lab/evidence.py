@@ -154,6 +154,34 @@ def records(directory: Path, protocol: int, scenario: str) -> tuple[dict, str, l
     return proof, events, packets
 
 
+def merchant_observations(events: str, inventory: str) -> dict:
+    offers = re.findall(r"^merchant_offer (minecraft:\w+) (\d+) (minecraft:\w+) (\d+) (\d+)$", events, re.M)
+    if len(offers) != 1:
+        raise ValueError("need one selected merchant offer")
+    payment, cost, product, quantity, uses = offers[0]
+    if not (1 <= int(cost) <= 64 and 1 <= int(quantity) <= 64):
+        raise ValueError("invalid single-stack offer")
+    steps = [r"response -7 [1-9]\d*", "refused_without_payment", f"request_payment {payment} {cost}",
+             rf"(?:slot|inventory) 6 {payment} {cost} [1-9]\d*", "response -9 0", "response -11 0",
+             "trade_applied", rf"close_ack \d+", f"uses_verified {int(uses)+1}",
+             r"close_ack \d+", "reopen_confirmed true true"]
+    offset = 0
+    for step in steps:
+        match = re.compile("^" + step + "$", re.M).search(events, offset)
+        if not match:
+            raise ValueError(f"missing or out-of-order merchant event: {step}")
+        offset = match.end()
+    lines = events.splitlines()
+    for ack in ("ack -9 12 6 0 0", "ack -11 47 4 0 0"):
+        if lines.count(ack) != 1:
+            raise ValueError("missing payment debit")
+    if (len(re.findall(rf"^ack -11 12 7 {quantity} [1-9]\d*$", events, re.M)) != 1
+            or "return_done" not in inventory.splitlines() or "inventory 6 air 0 0" not in inventory.splitlines()
+            or not re.search(rf"^inventory 7 {product} {quantity} [1-9]\d*$", inventory, re.M)):
+        raise ValueError("merchant output did not persist")
+    return dict(payment=payment, cost=int(cost), product=product, count=int(quantity), uses=int(uses)+1)
+
+
 def gameplay(events: str, inventory: str, packets: list[dict], emeralds: int = 4) -> dict:
     """Require independent observations for move, transaction, close, and persisted counts."""
     def present(name):
@@ -231,9 +259,10 @@ def leather_response_712(events: str) -> bytes:
     return bytes(body)
 
 
-def live_case(root: Path, label: str, protocol: int, scenario: str = "play", emeralds: int = 4) -> dict:
+def live_case(root: Path, label: str, protocol: int, scenario: str = "play", emeralds: int = 4, *,
+              return_label: str | None = None) -> dict:
     play = root / f"{label}-p{protocol}-{scenario}"
-    again = root / f"{label}-p{protocol}-return"
+    again = root / f"{return_label or label}-p{protocol}-return"
     if not (play / "exit.json").is_file():
         return {"status": "not-run"}
     first, events, packets = records(play, protocol, scenario)
@@ -284,15 +313,26 @@ def ordered(events: str, expected: list[str]) -> bool:
 def world_observations(events: str, server: str, packets: list[dict], client: int) -> dict:
     count = Counter((p["direction"], int(p["id"])) for p in packets)
     changes = [int(n) for n in re.findall(r"^(?:block|break)_change (\d+)$", events, re.M)]
+    # Archived probes watched only #21. For new probes require each reported
+    # state change to agree with the primary updates found in the packet trace.
+    updates = count["down", 21]
+    if re.search(r"^world_update\b", events, re.M):
+        observed = re.findall(r"^world_update (21|172) (\d+)$", events, re.M)
+        kinds = Counter(int(pid) for pid, _ in observed)
+        valid = (len(observed) == len(re.findall(r"^world_update\b", events, re.M)) and
+                 [int(state) for _, state in observed] == changes and
+                 all(count["down", pid] >= n for pid, n in kinds.items()))
+        updates = len(observed) if valid else 0
     tested = server.count("Successfully found the block at 2,-59,0.")
     lengths = sorted({int(p["bytes"]) for p in packets if p["direction"] == "down" and p["id"] == "161"})
     dimensions = ["dimension 1", "dimension_ack 1", "terrain 1", "dimension 0", "dimension_ack 0",
                   "terrain 0", "world_done"]
     return {
         "spawn": bool(count["down", 11] and re.search(rf"^spawn {client} ", events, re.M)),
-        "place": bool(count["up", 30] and count["down", 21] and tested >= 1 and "placed_observed" in events),
-        "break": bool(count["up", 144] and count["down", 21] >= 2 and tested == 2
-                      and len(set(changes)) == 2 and ordered(events, ["placed_observed", "broken_observed"])),
+        "place": bool(count["up", 30] and updates and tested >= 1 and "placed_observed" in events),
+        "break": bool(count["up", 144] and updates >= 2 and tested == 2
+                      and len(changes) == 2 and changes[0] != changes[1] and ordered(events, [
+                          f"block_change {changes[0]}", "placed_observed", f"break_change {changes[1]}", "broken_observed"])),
         "dimensions": bool(count["down", 61] >= 2 and count["up", 36] >= 2 and ordered(events, dimensions)),
         "loading": count["up", 312] >= 4 if client >= 712 else count["up", 312] == 0,
         "terrain": bool(count["down", 174] >= 3 and count["up", 175] >= 3

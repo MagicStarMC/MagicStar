@@ -102,10 +102,10 @@ func TestLabSettings(t *testing.T) {
 	if !*probeLab {
 		t.Skip("requires an explicitly selected running isolation lab")
 	}
-	if *probeProtocol < 0 || *probeProtocol > 0xffff || (!isExperimental120(uint16(*probeProtocol)) && !slices.Contains(supportedProtocols[:], uint16(*probeProtocol))) {
+	if *probeProtocol < 0 || *probeProtocol > 0xffff || (!isLegacy120(uint16(*probeProtocol)) && !slices.Contains(supportedProtocols[:], uint16(*probeProtocol))) {
 		t.Fatal("unsupported RakNet protocol")
 	}
-	if (*probeBatch || *probeEmptyLogin) && !isExperimental120(uint16(*probeProtocol)) {
+	if (*probeBatch || *probeEmptyLogin) && !isLegacy120(uint16(*probeProtocol)) {
 		t.Fatal("post-settings probes require a 1.20 loopback protocol")
 	}
 	if *probeBatch && *probeEmptyLogin {
@@ -115,7 +115,7 @@ func TestLabSettings(t *testing.T) {
 }
 
 func TestLab120SettingsTimeout(t *testing.T) {
-	if !*probeLab || !*probeIdle || *probeProtocol < 0 || *probeProtocol > 0xffff || !isExperimental120(uint16(*probeProtocol)) {
+	if !*probeLab || !*probeIdle || *probeProtocol < 0 || *probeProtocol > 0xffff || !isLegacy120(uint16(*probeProtocol)) {
 		t.Skip("requires a 1.20 loopback protocol and the isolated lab")
 	}
 	if *probeBatch || *probeEmptyLogin {
@@ -240,13 +240,13 @@ func probeSettingsWithDialer(t *testing.T, protocol uint16, dialer raknet.Dialer
 		if !validSettingsReply(frame) {
 			t.Fatalf("expected primary %d NetworkSettings, received %d bytes", protocol, len(frame))
 		}
-		emptyLogin := *probeEmptyLogin && t.Name() == "TestLabSettings" && isExperimental120(protocol)
+		emptyLogin := *probeEmptyLogin && t.Name() == "TestLabSettings" && isLegacy120(protocol)
 		if emptyLogin {
 			t.Logf("%d NetworkSettings received; testing empty Login rejection", protocol)
 		} else {
 			t.Logf("%d NetworkSettings received; no Login sent", protocol)
 		}
-		if (*probeBatch || emptyLogin) && isExperimental120(protocol) {
+		if (*probeBatch || emptyLogin) && isLegacy120(protocol) {
 			if binary.LittleEndian.Uint16(frame[6:]) != 0 {
 				t.Fatal("post-settings probe requires a DEFLATE lab")
 			}
@@ -264,7 +264,7 @@ func probeSettingsWithDialer(t *testing.T, protocol uint16, dialer raknet.Dialer
 			}
 			var batch bytes.Buffer
 			batch.WriteByte(0xfe)
-			if protocol != 622 && protocol != 630 {
+			if protocol >= 649 {
 				batch.WriteByte(0)
 			}
 			writer, err := flate.NewWriter(&batch, flate.DefaultCompression)

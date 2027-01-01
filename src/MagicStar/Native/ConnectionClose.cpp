@@ -10,7 +10,6 @@
 #include "mc/network/connection/DisconnectFailReason.h"
 
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-#    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #    include "ll/api/service/Bedrock.h"
 #    include "mc/network/NetworkConnection.h"
 #    include "mc/network/NetworkSystem.h"
@@ -18,7 +17,15 @@
 #    include "mc/network/ServerNetworkHandler.h"
 #endif
 
+#include <magic_enum/magic_enum.hpp>
 #include <utility>
+
+// The SDK includes disconnect reasons beyond magic_enum's default limit of 127.
+template <>
+struct magic_enum::customize::enum_range<Connection::DisconnectFailReason> {
+    static constexpr int min = 0;
+    static constexpr int max = static_cast<int>(Connection::DisconnectFailReason::MaxDisconnectFailReason) - 1;
+};
 
 namespace magicstar {
 
@@ -52,24 +59,13 @@ void native::closeConnection(
 ) {
     auto& plugin = MagicStar::getInstance();
     auto callback = plugin.enterNativeCallback();
+    [[maybe_unused]] const auto closing = plugin.BeginNativeClose(source, callback, reason);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
-    const auto closing = plugin.BeginNativeClose(source, callback);
     struct FinishClose {
         MagicStar& plugin;
         IngressSelection<BatchedNetworkPeer> const& selection;
         ~FinishClose() { if (selection.peer) plugin.FinishNativeClose(selection); }
     } finish{plugin, closing};
-    if (closing.peer && (P120ReadinessBit(closing.protocol) ||
-                         (closing.protocol <= 766 && packet_adapters::P121ReadinessBit(closing.protocol)) ||
-                         packet_adapters::IsP1219xProtocol(closing.protocol))) {
-        try {
-            plugin.getSelf().getLogger().info(
-                "MagicStar latest_login stage=connection_closed sequence={} protocol={} reason={}",
-                closing.sequence, closing.protocol, static_cast<int>(reason));
-        } catch (...) {}
-    }
-#else
-    (void)plugin.BeginNativeClose(source, callback);
 #endif
     (network.*origin)(
         source,
@@ -82,7 +78,7 @@ void native::closeConnection(
 }
 
 IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
-    NetworkIdentifier const& source, CallbackGate::Lease const& callback
+    NetworkIdentifier const& source, CallbackGate::Lease const& callback, Connection::DisconnectFailReason reason
 ) noexcept {
     IngressSelection<BatchedNetworkPeer> closing;
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
@@ -93,13 +89,17 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
     try {
         auto identity = native::sessionIdentity(source);
         IngressLedger::RemovedSequences removed;
+        std::optional<DisconnectDiagnostics::Sample> sample;
         {
             std::scoped_lock lock(mIngressMutex);
 #if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
             if (isStopping()) PurgeExpiredIngressLocked();
+#endif
             const auto found = mIngressConnections.findIdentity(identity);
-            if (found.status == IngressIdentityStatus::Collision) return closing;
             auto* record = found.record;
+            if (record) sample = mDisconnectDiagnostics.close(*record, DisconnectDiagnostics::Clock::now());
+#if MAGICSTAR_LATEST_P1001_LOGIN_CANARY_BUILD
+            if (found.status == IngressIdentityStatus::Collision) return closing;
             if (record && (record->protocol == 1001 ||
                            OwnsLatestIngress(record->protocol, record->loginState))) {
                 if (auto peer = IngressLedger::retain(found.address, *record)) {
@@ -113,17 +113,27 @@ IngressSelection<BatchedNetworkPeer> MagicStar::BeginNativeClose(
                     record->p2193_recipes.close();
                     record->p671_recipes.close();
                     (void)mSessions.markClosing(record->identity.ownerKey, record->identity.connectionToken);
-                    return closing;
                 }
             }
-            if (!callback) return closing;
 #endif
-
-            // Admission shares this lock. Retire the identity before sweeping
-            // other peers or allowing a replacement to register.
-            RetireIngressIdentityLocked(identity);
-            removed = mIngressConnections.eraseIdentity(identity);
-            PurgeExpiredIngressLocked();
+            if (!closing.peer && callback) {
+                // Admission shares this lock. Retire the identity before sweeping
+                // other peers or allowing a replacement to register.
+                RetireIngressIdentityLocked(identity);
+                removed = mIngressConnections.eraseIdentity(identity);
+                PurgeExpiredIngressLocked();
+            }
+        }
+        if (sample) {
+            const auto name = magic_enum::enum_name(reason);
+            const auto transport = magic_enum::enum_name(source.mType);
+            getSelf().getLogger().info(
+                "MagicStar latest_login stage=connection_closed sequence={} protocol={} reason={} "
+                "reason_name={} transport={} transport_name={} duration_ms={} tick_age_ms={} recent_tick_gap_ms={}",
+                sample->sequence, sample->protocol, static_cast<int>(reason),
+                name.empty() ? "Unrecognized" : name, static_cast<int>(source.mType),
+                transport.empty() ? "Unrecognized" : transport, sample->durationMs, sample->tickAgeMs,
+                sample->recentTickGapMs);
         }
         for (std::size_t index = 0; index < removed.count; ++index) {
             getSelf().getLogger().info("MagicStar ingress status=close sequence={}", removed.values[index]);

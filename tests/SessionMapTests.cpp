@@ -166,6 +166,26 @@ void runSessionMapTests() {
     require(!expiredPending.contains(23, t0 + std::chrono::seconds{10}),
             "expired pending session survived failed authentication");
 
+    Map netherNet;
+    using namespace std::chrono_literals;
+    require(netherNet.begin(24, 2259, "slow", t0) == SessionInsertResult::Inserted &&
+            netherNet.begin(25, 2193, "rak", t0) == SessionInsertResult::Inserted &&
+            netherNet.begin(26, 2259, "idle", t0) == SessionInsertResult::Inserted,
+            "login timeout fixtures not inserted");
+    require(!netherNet.contains(25, t0 + 10s), "RakNet login deadline changed");
+    const auto loginAt = t0 + 15871ms;
+    require(netherNet.markLoginForwarded(24, "slow", 2259, loginAt),
+            "2259 login rejected after 15.871 seconds");
+    require(!netherNet.isAuthenticated(24, "slow", 2259, loginAt) &&
+            !netherNet.markAuthenticated(24, "slow", loginAt + 10s),
+            "slow login extended the native authentication window");
+    require(netherNet.contains(26, t0 + 30s - 1ms) &&
+            !netherNet.markLoginForwarded(26, "idle", 2259, t0 + 30s),
+            "2259 pending login deadline mismatch");
+    Map bounded(1, 3s);
+    require(bounded.begin(27, 2259, "limited", t0) == SessionInsertResult::Inserted &&
+            !bounded.contains(27, t0 + 3s), "explicit login timeout ignored");
+
     Map forwardedAuth;
     require(forwardedAuth.begin(30, 1001, "auth", t0) == SessionInsertResult::Inserted,
             "authentication session not inserted");

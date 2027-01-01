@@ -1,3 +1,5 @@
+> **[1.3.0-dev.2 / LL 26.60.14](docs/releases/1.3.0-dev.2.md)** - This dual-transport prerelease allows offline logins for protocol 2259. Do not use it for Xbox-only deployments. The stable installation table below is for 1.1.0.
+
 <h1 align="center">
   <img src="assets/readme/magicstar-milestone.svg" alt="MagicStar 1.1 · 七个后端，共用一个协议转换核心" width="100%">
 </h1>
@@ -12,8 +14,12 @@
   <a href="#开启双入口">新旧客户端同服</a> ·
   <a href="docs/releases/1.1.0.md">实测与限制</a> ·
   <a href="docs/multi-backend.md">安装排障</a> ·
+  <a href="docs/development-1.2.md">1.2 候选版</a> ·
+  <a href="docs/implementation-plan-1.2-1.3.md">实施计划</a> ·
   <a href="docs/index.md">文档</a>
 </p>
+
+> **[1.2 候选版](docs/development-1.2.md)** 仍在本地验证。原有七个后端新增 1.20 的八个正式协议组。新增的 LeviLamina 1.4.4 后端仅接入 1.21.90 和原生 1.21.93 协议组。1.21.132.3、26.10 和 26.20 可配置[跨设备 NetherNet](docs/development-1.2.md#跨设备-nethernet)，允许名单跟随 BDS。下方安装包和配置说明适用于 1.1.0 正式版。
 
 ## 安装
 

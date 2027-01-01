@@ -62,6 +62,14 @@ template<std::int32_t LastReason>
 inline constexpr auto ProjectP2225DisconnectToP686 = ProjectSingleMessageDisconnect<121>;
 inline constexpr auto ProjectP2225DisconnectToP120 = ProjectSingleMessageDisconnect<kP120LastDisconnectReason>;
 
+[[nodiscard]] inline bool ProjectDisconnectBefore622(std::string_view body, std::string& target) {
+  if (!ProjectP2225DisconnectToP120(body, target)) return false;
+  detail::PacketCursor cursor(target);
+  cursor.signed32();
+  target.erase(0, cursor.offset());
+  return true;
+}
+
 // 818 and 819 end at FailedToJoinExperience (121). Use their Unknown
 // value for newer reasons and keep the native message variant byte-for-byte.
 [[nodiscard]] inline bool ProjectP2225DisconnectReasonToP1219x(
@@ -92,12 +100,14 @@ namespace detail {
   const bool p120 = P120ReadinessBit(protocol) != 0;
   if (p120 || protocol == 685 || protocol == 686) {
     detail::PacketCursor cursor(body);
-    const auto reason = cursor.signed32();
+    const bool has_reason = protocol >= 622;
+    const auto reason = has_reason ? cursor.signed32() : 0;
     const auto hidden = cursor.boolean();
     if (!hidden) cursor.string();
     if (!cursor.finished() || reason < 0 || reason > (p120 ? kP120LastDisconnectReason : 121) ||
-        (!hidden && body.size() == kBootstrapControlFrameBudget)) return false;
-    target.assign(body);
+        body.size() + !has_reason + !hidden > kBootstrapControlFrameBudget) return false;
+    target.assign(has_reason ? 0 : 1, '\0');
+    target.append(body);
     if (!hidden) target.push_back('\0');
     return true;
   }

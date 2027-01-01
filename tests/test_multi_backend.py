@@ -85,6 +85,28 @@ class BackendBuild(unittest.TestCase):
                 self.assertEqual(call.kwargs["env"]["XMAKE_CONFIGDIR"], str(project))
             self.assertEqual(run.call_args.args[0][-3:], ["-j", "2", "MagicStar"])
 
+    def test_external_nethernet_needs_both_exports_and_an_enabled_loader(self):
+        from package_backend import check_nethernet_pair, NETHERNET_EXPORTS
+        extended = NETHERNET_EXPORTS | {"MSNNStartV2"}
+        for key in ("121132", "2610", "2620"):
+            target = hosts.build_targets()[key]
+            check_nethernet_pair(target, b"MSNNStartV2", b"", extended)
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"MSNNStartV2", b"", NETHERNET_EXPORTS)
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"MSNNStartV1", b"", extended)
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(target, b"MSNNStartV1\0MSNNStartV2", b"", extended)
+            check_nethernet_pair(self.targets[key], b"MSNNStartV1", b"", NETHERNET_EXPORTS)
+        check_nethernet_pair(self.targets["2620"], b"MSNNStartV1", b"", extended)
+        for version in ("1.2.0-dev.1", "1.2.0-dev.2", "1.2.0-rc.1"):
+            old = replace(self.targets["2620"], version=version)
+            check_nethernet_pair(old, b"MSNNStartV1", b"", extended)
+            with self.assertRaises(ValueError):
+                check_nethernet_pair(old, b"MSNNStartV2", b"", extended)
+        with self.assertRaises(ValueError):
+            check_nethernet_pair(self.targets["2620"], b"MSNNStartV2", b"", extended)
+
     def test_mixed_outputs_rejected(self):
         host = self.targets["2651"]
         mod = self.root / "bin/MagicStar"

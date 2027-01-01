@@ -2,7 +2,10 @@
 
 #include "MagicStar/PacketAdapters/P944/P944Inventory.h"
 #include "MagicStar/PacketAdapters/P975/P975Item.h"
+#include "MagicStar/Registries/Items120.h"
 #include "MagicStar/Translation/StackResponse.h"
+
+#include <algorithm>
 
 namespace magicstar::translation {
 using namespace packet_adapters;
@@ -13,6 +16,54 @@ std::optional<std::int16_t> Exchange::id(std::int32_t value) const {
 std::optional<std::uint32_t> Exchange::block(std::uint32_t value) const {
     if (!value) return 0;
     return direction == PacketDirection::ServerToClient ? blocks.toClient(value) : blocks.toHost(value);
+}
+
+std::optional<Exchange::StackIdentity> Exchange::stack(
+    std::int32_t item, std::uint32_t metadata, std::uint32_t state) const {
+    const auto client = items.protocol();
+    if (client <= 671) {
+        if (direction == PacketDirection::ServerToClient) {
+            for (std::uint32_t aux = 0; aux < std::size(skulls120); ++aux) {
+                const auto& skull = skulls120[aux];
+                if (item != skull.id) continue;
+                auto id = items.announcedId("minecraft:skull");
+                if (!id || metadata || state != skull.state || !items.KnowsHostId(item)) return {};
+                return StackIdentity{*id, 0, aux};
+            }
+        } else if (item == items.announcedId("minecraft:skull")) {
+            if (state || metadata >= std::size(skulls120)) return {};
+            const auto& skull = skulls120[metadata];
+            if (!items.KnowsHostId(skull.id)) return {};
+            return StackIdentity{skull.id, skull.state, 0};
+        }
+        // The 1.20 chain is a non-block item. Its lightning rod has no
+        // powered_bit. Only the actual vanilla stack defaults are reversible.
+        const auto host = direction == PacketDirection::ServerToClient ? item : items.SourceId(item).value_or(0);
+        if (host == -286 || host == -312) {
+            const auto mapped = id(item);
+            const auto modern = host == -286 ? 3830269682U : 1504023697U;
+            const auto legacy = host == -286 ? 0U : 2155657291U;
+            const auto down = direction == PacketDirection::ServerToClient;
+            if (!mapped || metadata || state != (down ? modern : legacy)) return {};
+            return StackIdentity{*mapped, down ? legacy : modern};
+        }
+        // The state on a held item can differ from the placed block. Only
+        // accept a complete, reversible pair from the two creative catalogs.
+        if (direction == PacketDirection::ServerToClient) {
+            if (const auto* row = BlockItem120::fromHost(client, item)) {
+                if (metadata || row->hostBlock(items.hostProtocol()) != state || !items.KnowsHostId(item)) return {};
+                return StackIdentity{row->clientId, row->clientBlock};
+            }
+        } else if (const auto rows = BlockItem120::fromClient(client, item); !rows.empty()) {
+            auto row = std::ranges::find(rows, state, &BlockItem120::clientBlock);
+            if (metadata || row == rows.end() || !items.KnowsHostId(row->hostId)) return {};
+            return StackIdentity{row->hostId, row->hostBlock(items.hostProtocol())};
+        }
+    }
+    const auto mapped = id(item);
+    const auto projected = block(state);
+    if (!mapped || !projected) return {};
+    return StackIdentity{*mapped, *projected};
 }
 
 bool ItemCodec::read(Cursor& cursor, Item& item) const {
@@ -35,34 +86,37 @@ bool ItemCodec::write(Writer& out, const Item& item) const {
         air(out);
         return true;
     }
-    auto id = exchange.id(item.item_id);
-    auto block = exchange.block(item.block_network_id);
+    auto identity = exchange.stack(item.item_id, item.metadata, item.block_network_id);
     const auto client = exchange.items.protocol();
     if (detail::P121UsesSharedBlockItemIds(client) && !item.metadata) {
         for (const auto& pair : detail::kP121SplitBlockItems) {
             if (exchange.direction == PacketDirection::ServerToClient &&
-                item.item_id == pair.sourceId && block == pair.targetBlock) id = pair.targetId;
+                item.item_id == pair.sourceId && exchange.block(item.block_network_id) == pair.targetBlock)
+                identity = Exchange::StackIdentity{pair.targetId, pair.targetBlock};
             if (exchange.direction == PacketDirection::ClientToServer &&
-                item.item_id == pair.targetId && item.block_network_id == pair.targetBlock) id = pair.sourceId;
+                item.item_id == pair.targetId && item.block_network_id == pair.targetBlock) {
+                if (const auto block = exchange.block(item.block_network_id))
+                    identity = Exchange::StackIdentity{pair.sourceId, *block};
+            }
         }
     }
-    if (!id && exchange.direction == PacketDirection::ServerToClient &&
+    if (!identity && exchange.direction == PacketDirection::ServerToClient &&
         detail::NeedsP121LeafLitterDisplay(item, client)) {
-        id = exchange.items.TargetId(-305);
-        block = 0xfffffffeU;
+        if (auto id = exchange.items.TargetId(-305)) identity = Exchange::StackIdentity{*id, 0xfffffffeU};
     }
-    if (!id || !block || !*id || !item.count || *id == -158) return false;
-    if (target == ItemLayout::ShortAir) detail::P975Signed32(out, *id);
-    else detail::P975Fixed16(out, *id);
+    if (!identity || !identity->item || !item.count || identity->item == -158) return false;
+    if (target == ItemLayout::ShortAir) detail::P975Signed32(out, identity->item);
+    else detail::P975Fixed16(out, identity->item);
     out.append(item.count_bytes);
-    out.append(item.metadata_bytes);
+    if (identity->aux) out.var32(*identity->aux);
+    else out.append(item.metadata_bytes);
     if (item.has_stack_network_id) {
         out.one();
         if (target == ItemLayout::TaggedStack) out.zero();
         out.append(item.stack_network_id_bytes);
     } else out.zero();
-    if (target == ItemLayout::ShortAir) detail::P975Signed32(out, std::bit_cast<std::int32_t>(*block));
-    else out.var32(*block);
+    if (target == ItemLayout::ShortAir) detail::P975Signed32(out, std::bit_cast<std::int32_t>(identity->block));
+    else out.var32(identity->block);
     out.append(item.user_data_bytes);
     return true;
 }

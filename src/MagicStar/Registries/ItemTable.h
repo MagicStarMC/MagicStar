@@ -21,12 +21,14 @@ class ItemTable {
 public:
     static PreparedItems prepare(Route route, std::string_view body, Digest digest);
 
+    [[nodiscard]] int hostProtocol() const { return route.host; }
     [[nodiscard]] int protocol() const { return route.client; }
     [[nodiscard]] std::size_t size() const { return entries.size(); }
     [[nodiscard]] std::optional<std::int16_t> TargetId(std::int32_t hostId) const;
     [[nodiscard]] std::optional<std::int16_t> SourceId(std::int32_t clientId) const;
     [[nodiscard]] std::optional<std::int16_t> TargetIdForName(std::string_view name) const;
     [[nodiscard]] std::optional<std::string_view> FindName(std::int32_t hostId) const;
+    // The canonical host name for an incoming client ID, including renamed items.
     [[nodiscard]] std::optional<std::string_view> FindTargetName(std::int32_t clientId) const;
     // The legacy client loads some definitions which have no playable host ID.
     [[nodiscard]] std::optional<std::int16_t> announcedId(std::string_view name) const;

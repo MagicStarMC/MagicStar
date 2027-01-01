@@ -18,7 +18,6 @@ namespace detail {
 
 struct P120Pre662MovementProfile {
     bool clientAckServerData;
-    bool playerCorrectionWithoutType;
 };
 
 [[nodiscard]] constexpr std::optional<P120Pre662MovementProfile> P120Pre662Profile(std::uint32_t protocol) {
@@ -26,14 +25,11 @@ struct P120Pre662MovementProfile {
     case 589:
     case 594:
     case 618:
-        return P120Pre662MovementProfile{false, true};
+        return P120Pre662MovementProfile{false};
     case 622:
     case 630:
-        return P120Pre662MovementProfile{true, true};
     case 649:
-        // Cloudburst writes one more byte than the contemporary PocketMine
-        // and Go codecs. Until native evidence resolves this, do not guess.
-        return P120Pre662MovementProfile{true, false};
+        return P120Pre662MovementProfile{true};
     default:
         return std::nullopt;
     }
@@ -42,8 +38,7 @@ struct P120Pre662MovementProfile {
 } // namespace detail
 
 [[nodiscard]] constexpr bool HasP120Pre662ProvenPlayerCorrection(std::uint32_t protocol) {
-    const auto profile = detail::P120Pre662Profile(protocol);
-    return profile && profile->playerCorrectionWithoutType;
+    return detail::P120Pre662Profile(protocol).has_value();
 }
 
 // #144 only. The caller must still enforce the current authenticated
@@ -91,8 +86,8 @@ struct P120Pre662MovementProfile {
     return true;
 }
 
-// #161: the verified player-only legacy body has no discriminator. Native
-// position/delta, grounded and original tick are never synthesized.
+// Stock BDS 1.20.62.03 appends the player type after the tick. Earlier
+// codecs end at the tick. The input cursor above only admits plain players.
 [[nodiscard]] inline bool ProjectP2225PlayerCorrectionToP120Pre662(
     std::uint32_t protocol, std::string_view body, std::string& output) {
     if (!HasP120Pre662ProvenPlayerCorrection(protocol)) return false;
@@ -100,6 +95,7 @@ struct P120Pre662MovementProfile {
     if (!correction) return false;
     std::string converted(correction->positionAndDelta);
     converted.append(correction->groundedAndTick);
+    if (protocol == 649) converted.push_back('\0');
     output.swap(converted);
     return true;
 }

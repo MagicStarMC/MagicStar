@@ -140,10 +140,11 @@ public:
     return request;
 }
 
-// The 622 request carries the chain directly. The current reader expects
-// the original JSON as a string in Certificate. Only request full online
-// authentication. Never synthesize a token or change either signed payload.
-[[nodiscard]] inline bool wrapLegacyChain(std::string& frame, packet_adapters::LoginPrefix prefix) {
+enum class ChainAuthentication { Full = 0, SelfSigned = 2 };
+
+// Preserve both signed payloads. Only a verified single-entry chain can select SelfSigned.
+[[nodiscard]] inline bool wrapLegacyChain(std::string& frame, packet_adapters::LoginPrefix prefix,
+                                          ChainAuthentication auth = ChainAuthentication::Full) {
     if (observe(frame, prefix).shape != "chain_only") return false;
     const auto versionEnd = prefix.protocol_offset + 4;
     const auto body = std::string_view(frame).substr(versionEnd);
@@ -153,7 +154,7 @@ public:
     const auto chain = cursor.readBytes(length);
     const auto client = body.substr(cursor.offset());
     const auto outer = nlohmann::json{
-        {"Certificate", std::string(chain)}, {"AuthenticationType", 0}, {"Token", ""}
+        {"Certificate", std::string(chain)}, {"AuthenticationType", static_cast<int>(auth)}, {"Token", ""}
     }.dump();
     std::string converted(frame, 0, versionEnd);
     const auto size = 4 + outer.size() + client.size();

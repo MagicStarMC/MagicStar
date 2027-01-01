@@ -1,9 +1,9 @@
 -- The build and the candidate preflight share the image identity in backend-image.json.
 local profile = {
     game_version = "1.26.60",
-    levilamina_version = "26.60.9",
+    levilamina_version = "26.60.14",
     bds_package_version = "1.26.60",
-    runtime_data_version = "26.60.6-server.17"
+    runtime_data_version = "26.60.6-server.21"
 }
 
 magicstar_backend_profile = profile

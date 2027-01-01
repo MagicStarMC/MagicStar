@@ -297,7 +297,9 @@ class P2225CraftingSourceReader {
     if (tag == 1 || tag == 7) {
       start = cursor_.offset();
       (void)cursor_.boolean();
-      visitor_.Raw(cursor_.since(start));
+      if constexpr (requires { visitor_.Symmetry(cursor_.since(start)); })
+        visitor_.Symmetry(cursor_.since(start));
+      else visitor_.Raw(cursor_.since(start));
     }
     P2225CraftingUnlockView unlock;
     start = cursor_.offset();

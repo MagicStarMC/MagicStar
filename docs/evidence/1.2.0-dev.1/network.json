@@ -1,0 +1,3143 @@
+{
+  "counts": {
+    "decoded": 34437,
+    "sampled_packets": 45189,
+    "sessions": 224
+  },
+  "host_network_tests": {
+    "executable": "1d8a11afa86f0be5874328ec940aa295d45bf04d7d83916d04813419590ac6c7",
+    "log": "dd26d196c09ce0f6bb0dc1230f5ef36ad68e7e443406a494d0c07a06f918aff0",
+    "passed_with_subtests": 17,
+    "static_mapping": {
+      "additional_runs": "9e96a851a0e3654bc1fc45d7fa9a5d693dd0fdeef8ccc3ffda23ee39a74aa826",
+      "forwarded_only_clients": 1,
+      "lan_clients": 2,
+      "mode": "same-host-simulated",
+      "public_network": false,
+      "rounds": 6
+    },
+    "verified": [
+      "TestNNLiveAuthority",
+      "TestNetherNetScope",
+      "TestNetherNetAllowListFollowsBDS",
+      "TestNetherNetInterface/shared-port/first",
+      "TestNetherNetInterface/shared-port/second",
+      "TestNetherNetInterface/shared-port/forwarded"
+    ]
+  },
+  "hosts": {
+    "121132": {
+      "candidate": "937a40ddce1c9105887c7e0e9d387c86e94afb0338ced1ade8110efa6d2b1710",
+      "host": 898,
+      "launch": "f0cc20a21f5269e238893ecd72dc48a1142c1cd1316304fbbd727da136c14bc4",
+      "listeners": "3266941b4e5811e83329fe787a18707389f150b9b0464b4f82d6985617a8dc9c",
+      "loaded": {
+        "LegacyLogin.dll": "1432cfe443f652aa891bcc4e6e1cf379cd52c69b79388e177cf403088df00f87",
+        "MagicStar.dll": "76cc3aa9d319de22462df636c5066697ef86b8f4aa353b0d302e82db45bfccfe",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "30d8429865d6c672338d4bd7be15df179c8e2ed28523d459a45f99b47969dba5"
+      },
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "299290f6953840fc64b5f5f1e27c8da628f619318f231e0e496a5986e64fd4e7",
+              "port": 50820,
+              "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+              "protocol": 589,
+              "reconnect": "078b87c3596ea2868df96c4be5fd6431ab995b0f439e9d88c7be45472a9c95bd",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "cbc1ff55995ff043f40862c59dc703c39aecea844470206f3a4154cc66b0beee",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "bc693079a9e5e51cd1f1adfeffcae986ea8e5e0106a703b968af711100089aca",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "d2152953bcaed07a264fdd3499f6bf1adba807daadb8b6954aeb6eb6e0844f78",
+              "port": 50820,
+              "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+              "protocol": 594,
+              "reconnect": "61c36d1d9c1998f00314de8d34f6c8c07a6c7f7a96291afae2ba7d2364a4b5bb",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "f22f633be1f47894dad879c3a9d3fd965ba1c3d24f4b498165f368ee8e0a9f4d",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "54055a8882789e5f6488ae3af404314af2157533898e50354c90904768e67524",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "25c302076ec19616a4b5a130eb5d78ab6f2f33fda53b933816ae777d728ef8e8",
+              "port": 50820,
+              "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+              "protocol": 618,
+              "reconnect": "531e3f7fbbcd8f0ca36fe9bc13e402dada08d1554d7d25d82833c6510e9469f9",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "8e556c8e87935f7feb67b2346da62f9bae4dc8c9f76563cddd9afbd39cf8b02b",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "a7a5ed2241f96b1e192388215436503aa9f44fe0de424e640df6d8e3ed28a9bb",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "5adbbce411ce1c03b68b01ad37d8a2b787256b056faf296f846cdba0d71b6e49",
+              "port": 50820,
+              "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+              "protocol": 622,
+              "reconnect": "81bce371e36837837b0379b733553eac4e087279f1614120ad22fb025b901346",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "04457939b679c79734104875658f0f262d1f2ad835f02593484242d12d83b500",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "1511d92194c25a624c237722e425149a0cd559842f9b77f71c513932e5e8d84c",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "c1c2d3c25ed80d4788f51026a69f5e4502fd1189fe416ce5e6dbfb636cfa445b",
+              "port": 50820,
+              "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+              "protocol": 630,
+              "reconnect": "4232027b36996b9d7d1d07d8b712e2ba1e5fbdb3f718847e06576616128e177c",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "9827e4d8e7cf86577bdd9773ffdb29a8a6e4c30e336cf4270e945c90134c5c0b",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "dcb71923f57daf1f0962a28bdbeaf4a24dfcd309b812e6b79fedc71e1ee4deb3",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "f68d2421690892d5835bec9b83dcdf4e8d03a7e26d66bfddfd8eceae35fde857",
+              "port": 50820,
+              "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+              "protocol": 649,
+              "reconnect": "761333a2dc718c1d76cd5632e1016f316a74297b1fc5b48b984f2dc6fc9f5cbe",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "9a353acfb96d034bceb0e908decb5c00f3382ff88f7244ec2ee0f9472552d911",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "828b78a28658adf41755efac95fe69e2c4c2eb7f39b702c123b47965bcd5d99c",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "bcaf89065f4512e06285ddd1504c2af83d2c2a10f5ebf2e1e75607a10b72186b",
+              "port": 50820,
+              "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+              "protocol": 662,
+              "reconnect": "5e492998a1e83a651e76bb3b3b8172288fc1e10d26dd7b2d17c7cbc86332eec1",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "9d07fe1131b0e2ee9438c1bea1286ad1adb67e9ebce03c828a53fa4dd82185d6",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "68437b80a180adbfaf207a09283f54428a8d6e9309ffd50fbc1b3cb76df32461",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "ea3b0455e857949d9790c3298748d75261ff32a34c48343ba38b1bcbf5828b62",
+              "port": 50820,
+              "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+              "protocol": 671,
+              "reconnect": "c3067ada89ea5dad202fa9a1c0ae5aaa32d5c2d46942e5e5b6c50162ebcaf3a0",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "f3b05cf15d40487d72650b999fdce5f00c50595834a8df298a2a33e8e536d603",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "6f24cd1b9daa9f5de9400f7216ce4f0a7f366b44c04898ad17c924f0272b449f",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "private_ipv4": {
+        "allow_list": true,
+        "discovery_http": 200,
+        "mode": "private-ipv4-self",
+        "nethernet_tcp": 50820,
+        "nethernet_udp": 50830,
+        "online_mode": true,
+        "players": 0,
+        "primary_udp": 50820,
+        "server_log": "c83817da27490a747fb35d32712925070c6aeae04ec07670171b597356c505ae"
+      },
+      "server_log": "542bdf615f1d1b83dc21100d1030d254dcd05f86d9ae99af582bbdfb268dbd54",
+      "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400",
+      "soak": {
+        "clock": "94785f357478a4a82512cfe167abfafe1bf74105cb7bbda9d2f19df90881eeab",
+        "overlap_seconds": 309.474,
+        "players": [
+          2
+        ],
+        "protocols": [
+          671,
+          2259
+        ],
+        "server_seconds": 310.25,
+        "traces": {
+          "2259": "71c89d37b8294169ac23c672b7fda928dd5f1794824d5ec750bb2a1a4112d3e5",
+          "671": "9d61158287ae9dcdb0fc2ebf1992ee95794290ad77e81dd839092546da18211c"
+        }
+      },
+      "substituted": "LegacyLogin.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 167,
+          "events": "d4b074b2c0f039efc98ae777b3f0dbf089097890e478d1c0978089b0902b3449",
+          "packets": 228,
+          "trace": "cbc1ff55995ff043f40862c59dc703c39aecea844470206f3a4154cc66b0beee"
+        },
+        "pair589-p2259-return": {
+          "decoded": 67,
+          "events": "216d88dc0813fbd837be234b9e6c9a7462ea5fbd71403914be8664bc590d7ca8",
+          "packets": 101,
+          "trace": "bc693079a9e5e51cd1f1adfeffcae986ea8e5e0106a703b968af711100089aca"
+        },
+        "pair589-p589-pair": {
+          "decoded": 180,
+          "events": "49267a15a5b7d4e45b96069e94bfc35f720dc15bf5e3c8fea8cc7149f07543af",
+          "packets": 244,
+          "trace": "299290f6953840fc64b5f5f1e27c8da628f619318f231e0e496a5986e64fd4e7"
+        },
+        "pair589-p589-return": {
+          "decoded": 73,
+          "events": "a440f53dcb47bf8ed284686df440af1cbd5556f562b2e2d85ec2e89cb7c46bbc",
+          "packets": 105,
+          "trace": "078b87c3596ea2868df96c4be5fd6431ab995b0f439e9d88c7be45472a9c95bd"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 184,
+          "events": "b69f1afab5561ed0bc1e70c4fdb25c190f1d115d2b42ad6aebc7ad670ca769ca",
+          "packets": 247,
+          "trace": "f22f633be1f47894dad879c3a9d3fd965ba1c3d24f4b498165f368ee8e0a9f4d"
+        },
+        "pair594-p2259-return": {
+          "decoded": 80,
+          "events": "eac50158aec084e9a53f5cc20c154994f40d270b08f96adf69353067544b6a16",
+          "packets": 115,
+          "trace": "54055a8882789e5f6488ae3af404314af2157533898e50354c90904768e67524"
+        },
+        "pair594-p594-pair": {
+          "decoded": 185,
+          "events": "15930ddb7ea3e9542aa6a6361bf4ff9059850eed595aa34d56ce376e2979f715",
+          "packets": 247,
+          "trace": "d2152953bcaed07a264fdd3499f6bf1adba807daadb8b6954aeb6eb6e0844f78"
+        },
+        "pair594-p594-return": {
+          "decoded": 83,
+          "events": "54da22de8278380a98740a8f363a028cef0fec9c609a9bff6bdff48e3beeb651",
+          "packets": 115,
+          "trace": "61c36d1d9c1998f00314de8d34f6c8c07a6c7f7a96291afae2ba7d2364a4b5bb"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 194,
+          "events": "4c55f8c4feb084cc009fd0127b3822fee529fee2737b1c0c016822e5973f338a",
+          "packets": 256,
+          "trace": "8e556c8e87935f7feb67b2346da62f9bae4dc8c9f76563cddd9afbd39cf8b02b"
+        },
+        "pair618-p2259-return": {
+          "decoded": 89,
+          "events": "aadbed81f163e93b534fe8e8f45fc1561f9ec5cee286c7935278751ef93bae32",
+          "packets": 124,
+          "trace": "a7a5ed2241f96b1e192388215436503aa9f44fe0de424e640df6d8e3ed28a9bb"
+        },
+        "pair618-p618-pair": {
+          "decoded": 204,
+          "events": "c46cde7f963912cf9b3c48a041c051f9f46ff1e6c8e2f5ea3636383cfb21637c",
+          "packets": 269,
+          "trace": "25c302076ec19616a4b5a130eb5d78ab6f2f33fda53b933816ae777d728ef8e8"
+        },
+        "pair618-p618-return": {
+          "decoded": 109,
+          "events": "a4eeb81325f1e894337eb80a5e4237a36d12bb9f804f8d92cd76f20809fce5a7",
+          "packets": 142,
+          "trace": "531e3f7fbbcd8f0ca36fe9bc13e402dada08d1554d7d25d82833c6510e9469f9"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 193,
+          "events": "e0facf60d498e3980948f76860785970d3a627594dbec2e7e33ba33213c45c39",
+          "packets": 256,
+          "trace": "04457939b679c79734104875658f0f262d1f2ad835f02593484242d12d83b500"
+        },
+        "pair622-p2259-return": {
+          "decoded": 100,
+          "events": "fe464eb271e217596a52c2d516bc80d07e8576cd18673ac4f8c0b3dd93dc2dd8",
+          "packets": 134,
+          "trace": "1511d92194c25a624c237722e425149a0cd559842f9b77f71c513932e5e8d84c"
+        },
+        "pair622-p622-pair": {
+          "decoded": 210,
+          "events": "1e875376b1915d07c7769a5dc2761216e99972706ab59e0ebf6ae4c733d36349",
+          "packets": 276,
+          "trace": "5adbbce411ce1c03b68b01ad37d8a2b787256b056faf296f846cdba0d71b6e49"
+        },
+        "pair622-p622-return": {
+          "decoded": 120,
+          "events": "16ba9d689f4c493c4089775dfd18d100beaba3c19e66fbdd0f7330fae81bd86c",
+          "packets": 153,
+          "trace": "81bce371e36837837b0379b733553eac4e087279f1614120ad22fb025b901346"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 202,
+          "events": "90f652842d774eaa734701ca4e59c1dd8e37c4f8e5ca304638ae56683ef05687",
+          "packets": 266,
+          "trace": "9827e4d8e7cf86577bdd9773ffdb29a8a6e4c30e336cf4270e945c90134c5c0b"
+        },
+        "pair630-p2259-return": {
+          "decoded": 102,
+          "events": "eece571f2f9166985a81c87a005a4435766c0f9f04c228dd73d6e24cab88000e",
+          "packets": 137,
+          "trace": "dcb71923f57daf1f0962a28bdbeaf4a24dfcd309b812e6b79fedc71e1ee4deb3"
+        },
+        "pair630-p630-pair": {
+          "decoded": 216,
+          "events": "d3b493f2eef94c33f0369e7affc363b3487e3272144d01622c918c2641525d5a",
+          "packets": 281,
+          "trace": "c1c2d3c25ed80d4788f51026a69f5e4502fd1189fe416ce5e6dbfb636cfa445b"
+        },
+        "pair630-p630-return": {
+          "decoded": 114,
+          "events": "e214f09d4f011b1f59916be3c4eec080217ff8c8a281680f88c9b3c01e81b974",
+          "packets": 147,
+          "trace": "4232027b36996b9d7d1d07d8b712e2ba1e5fbdb3f718847e06576616128e177c"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 187,
+          "events": "6c86ffe606a538ae8436f29cba8ef1fc03e48a3b4e913a6762403ceb9e1befd1",
+          "packets": 250,
+          "trace": "9a353acfb96d034bceb0e908decb5c00f3382ff88f7244ec2ee0f9472552d911"
+        },
+        "pair649-p2259-return": {
+          "decoded": 110,
+          "events": "5964ae22cdd36ec31d7bf45f57167d2c784f42c9e1e8bd910ef8be6767dad6ea",
+          "packets": 145,
+          "trace": "828b78a28658adf41755efac95fe69e2c4c2eb7f39b702c123b47965bcd5d99c"
+        },
+        "pair649-p649-pair": {
+          "decoded": 207,
+          "events": "1e7fce0326144dd74d93df5f289ff25d82e59c853d8dfab5a3b95a5d4da2153b",
+          "packets": 273,
+          "trace": "f68d2421690892d5835bec9b83dcdf4e8d03a7e26d66bfddfd8eceae35fde857"
+        },
+        "pair649-p649-return": {
+          "decoded": 127,
+          "events": "b131457a63bf7ecfcef47e6fa1f198d16b7064f4856db0675fe04374abe6d8f9",
+          "packets": 161,
+          "trace": "761333a2dc718c1d76cd5632e1016f316a74297b1fc5b48b984f2dc6fc9f5cbe"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 190,
+          "events": "dc497cdb1bdc1d9e0397be9d3b477d713333be1f116d0dceaf74a32b4d29364f",
+          "packets": 254,
+          "trace": "9d07fe1131b0e2ee9438c1bea1286ad1adb67e9ebce03c828a53fa4dd82185d6"
+        },
+        "pair662-p2259-return": {
+          "decoded": 115,
+          "events": "58621c369a36a6ab222251e838d6340499e131c875bee0215f5a3bb20e9e02dc",
+          "packets": 149,
+          "trace": "68437b80a180adbfaf207a09283f54428a8d6e9309ffd50fbc1b3cb76df32461"
+        },
+        "pair662-p662-pair": {
+          "decoded": 211,
+          "events": "0fb1f4c48135cd0ba84507cc7b13aaaf82f9eb8d23a1a014d54675ddd4d3d22b",
+          "packets": 278,
+          "trace": "bcaf89065f4512e06285ddd1504c2af83d2c2a10f5ebf2e1e75607a10b72186b"
+        },
+        "pair662-p662-return": {
+          "decoded": 129,
+          "events": "8c4011631a1a8ff53b244539585b8d9dd3c72feae10fcd1876855559a2d426ba",
+          "packets": 162,
+          "trace": "5e492998a1e83a651e76bb3b3b8172288fc1e10d26dd7b2d17c7cbc86332eec1"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 211,
+          "events": "68d4f10525fac178abe90470b7da848ab675c24dd85459953b17299e44fb5922",
+          "packets": 280,
+          "trace": "f3b05cf15d40487d72650b999fdce5f00c50595834a8df298a2a33e8e536d603"
+        },
+        "pair671-p2259-return": {
+          "decoded": 109,
+          "events": "03237748058e6fa6e7c796a8faa9dcf8b67c3737dfde1a1a4edcb0b270a0d9ed",
+          "packets": 144,
+          "trace": "6f24cd1b9daa9f5de9400f7216ce4f0a7f366b44c04898ad17c924f0272b449f"
+        },
+        "pair671-p671-pair": {
+          "decoded": 208,
+          "events": "d1f4dfd249f4c72e58bf94f6651cfd5efeb55791587b869645c9c840c6352ece",
+          "packets": 271,
+          "trace": "ea3b0455e857949d9790c3298748d75261ff32a34c48343ba38b1bcbf5828b62"
+        },
+        "pair671-p671-return": {
+          "decoded": 129,
+          "events": "eea43136c6145be02d16768108b005911b75c6eb4aca2a0e8671e25884e0d298",
+          "packets": 162,
+          "trace": "c3067ada89ea5dad202fa9a1c0ae5aaa32d5c2d46942e5e5b6c50162ebcaf3a0"
+        }
+      }
+    },
+    "2610": {
+      "candidate": "8804264f3cd38f4a6c767da485892b60ed1d27b87bea6420ca48de86e6a84554",
+      "host": 944,
+      "launch": "145fdb86ae7d827a51e4a229da1f3b04c255d215fcb03b6794cf25ea2066d8b2",
+      "listeners": "ff369822e6705ccd84cede28706aeb84cdfb45c10dad282cdc4f73d7a01d4c6d",
+      "loaded": {
+        "LegacyLogin.dll": "1432cfe443f652aa891bcc4e6e1cf379cd52c69b79388e177cf403088df00f87",
+        "MagicStar.dll": "31bf21ba16dfa02b6b35a9f0cf65cfec85294a570278c3914ab5eb8154f24d32",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "30d8429865d6c672338d4bd7be15df179c8e2ed28523d459a45f99b47969dba5"
+      },
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "c7e24b1d7f3b090b8ce3484d398734bbaa53056541de0a29ce880e69c26cd134",
+              "port": 50820,
+              "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+              "protocol": 589,
+              "reconnect": "5b5a028b194cddd0369307a424d64a68eb5eabbcea8ccd0a36600b0609100326",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "49edc3964ffd273428894a3f266783d7269de7efaa2e3ea1252053250fbb0f9b",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "b8b32ef8b39bced33318676d18d42a1c4e3762e757fab5c495765b3e4958ce20",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "46b8f3b518f0457f855ee225e9cd0493624b524b5fae277021e4b7009a22b1b4",
+              "port": 50820,
+              "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+              "protocol": 594,
+              "reconnect": "359ced56629fe1fd79ef2ab92a5493e00d1cc3dd0145f004495ab46e919cf00b",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "203dd6b272c7e4a94b6f73fdc9f9bafcadf46cb2b785e97514217e1b9be0c9bb",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "3eda9b886e62a19d15eec88dd7542344710cb0262424d7eb3ac50a8649808778",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "48db3bf5f21e83b9f1a6fecd4abddc10b0c60ebb1b8bbf8d400dc3ab2381a5d5",
+              "port": 50820,
+              "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+              "protocol": 618,
+              "reconnect": "c38049c7ea3f2bffc01338cb4457561870b8503400f4eaac5c7bb3cef36fd749",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "b6866fb7a5473e32202aa2c723ffd1ab4f3631831cbe8f59217565e25adda021",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "f21755d40a390ff56510e00633b6fcc11ec7cf7a7f7af6653eff862bc4228956",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "9ff1dedb1f1c2def75e6a66f564d2574809b376598f810613ff974e172dd7a81",
+              "port": 50820,
+              "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+              "protocol": 622,
+              "reconnect": "f6f3b9f08ad63cb17ddd596bca8a2638972be9fd4072dc9dccec66f92e155e62",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "6668d66522f4cef9954efe15c7d4cb11fccdeae5b3705de2c033b032140049d2",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "a22b701592eb7f8fc2750f03b9b6cf02740cf470fc39a6fe0ffa66c06c434c05",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "5397cc53bf4fc94ba7fd99bfcb88a2419ca25b8931dba49592b93ee1e7b85d11",
+              "port": 50820,
+              "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+              "protocol": 630,
+              "reconnect": "1265b3d4c507a004b16170242f9aefb3f67813befaf712a94fbe97a826889cac",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "ce3ebb4e243f1201b9442885d4040a8446e043c7efe1da03f04b1ada0bcb5804",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "f2d4b49d45465aa232800dc5280f82724fbfc3dcbb2d6b99183d6a93c1369b13",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "bb3a12edc178f759f602ff1cc090f18b8d46c2a6a4ce8a9510d8372a402fd44c",
+              "port": 50820,
+              "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+              "protocol": 649,
+              "reconnect": "1a529242c28b43fd5d273bebb46a3759e62aca1dbfc23a87c45a16f049bc3493",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "f092d92e9e2b9e9a60db44026e236baacf14167c6a8f5ed308e7bbb67e9f1eb9",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "c22d59fd78d64be0debc7b9f1cd0a8d7a0db8f95b4484b479348afe52114de48",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "fc9b762a284b585ea314034ed208bee29f109a1d28d8b40fc7cd1ce1dd7f4ebe",
+              "port": 50820,
+              "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+              "protocol": 662,
+              "reconnect": "0dc826c9fb1824c342a519becff25fae2b4df9aa039171777d34ac8ce6d50353",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "a75b4598290d36bd47e61334eba7b67134b4884b439ded47107c11cf6ff91707",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "ec0d2ae0dec8897a3b9130797afdce9f2a0fb1a3319f7e88ce8f9d9576613120",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "f427f9b5e61c7379dce65fe7158c914d367bd04229c9668e480c0d637569edef",
+              "port": 50820,
+              "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+              "protocol": 671,
+              "reconnect": "142a2f85f5b54464a0726161792073e672c3712e780b4c928f56980c68766cc6",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "2603e159b8c01bfcad9f112aab949a95a36e0db4c2f9a9f2132cbca74fcf44c5",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "2751dd33d0ed86f3209fe79834d6de8fd8a4224e656c7efa9d8bd33c8cda2320",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "private_ipv4": {
+        "allow_list": true,
+        "discovery_http": 200,
+        "mode": "private-ipv4-self",
+        "nethernet_tcp": 50820,
+        "nethernet_udp": 50830,
+        "online_mode": true,
+        "players": 0,
+        "primary_udp": 50820,
+        "server_log": "28efea8a69b2204cd1443b28e4729664aec03e76121f304761e2e3d50084cf0c"
+      },
+      "server_log": "43972030b9f4d2645043e814d2256905e4ed6bf026c0deff9832b28b801f4561",
+      "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400",
+      "soak": {
+        "clock": "37421d8aebedf4c39d347f0715dddc7e9df621166fd3311289fe81296496d918",
+        "overlap_seconds": 309.431,
+        "players": [
+          2
+        ],
+        "protocols": [
+          671,
+          2259
+        ],
+        "server_seconds": 310.228,
+        "traces": {
+          "2259": "39bf6ef74da85511f4e31c7b3761c8541149457fdc0d23411792cc481d23c813",
+          "671": "4371b84062fe4ceb079457e726f5767f5dc6b036f3d310b3fe6b5794fcc364c8"
+        }
+      },
+      "substituted": "LegacyLogin.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 189,
+          "events": "8a7a240cdddbbe37f636a5c4bf13f6155e0b34059acaf09564622db6a99e89ba",
+          "packets": 250,
+          "trace": "49edc3964ffd273428894a3f266783d7269de7efaa2e3ea1252053250fbb0f9b"
+        },
+        "pair589-p2259-return": {
+          "decoded": 78,
+          "events": "531d8d621a61187652b97f0bd8598e69200f6e9b1d542c61a990146ef8d29350",
+          "packets": 112,
+          "trace": "b8b32ef8b39bced33318676d18d42a1c4e3762e757fab5c495765b3e4958ce20"
+        },
+        "pair589-p589-pair": {
+          "decoded": 192,
+          "events": "504754af84fb2bf050db778a1cbefd020f4918bfcbd4522728f0aa4841bfe18c",
+          "packets": 256,
+          "trace": "c7e24b1d7f3b090b8ce3484d398734bbaa53056541de0a29ce880e69c26cd134"
+        },
+        "pair589-p589-return": {
+          "decoded": 86,
+          "events": "edf4c90cbeb455de64314cc0a1479709834dcaa0c23d20b353410a4f1f051fec",
+          "packets": 118,
+          "trace": "5b5a028b194cddd0369307a424d64a68eb5eabbcea8ccd0a36600b0609100326"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 187,
+          "events": "1fda0190149eee337fcee731aecabaa8f546734ddc5f0b7b5af8a72172487010",
+          "packets": 248,
+          "trace": "203dd6b272c7e4a94b6f73fdc9f9bafcadf46cb2b785e97514217e1b9be0c9bb"
+        },
+        "pair594-p2259-return": {
+          "decoded": 79,
+          "events": "addabed8181fc01917539a99875ad3c55da30a22c9c20d58634269d48b17dae5",
+          "packets": 113,
+          "trace": "3eda9b886e62a19d15eec88dd7542344710cb0262424d7eb3ac50a8649808778"
+        },
+        "pair594-p594-pair": {
+          "decoded": 192,
+          "events": "49456302a6ef20c0aeceedc7eaf83834f649757d67e1661f7c06319fee0cec91",
+          "packets": 256,
+          "trace": "46b8f3b518f0457f855ee225e9cd0493624b524b5fae277021e4b7009a22b1b4"
+        },
+        "pair594-p594-return": {
+          "decoded": 87,
+          "events": "30bf677a7bab032df86645a6cf10661e3abf53e07ecb481f24c210d12bc2f0b9",
+          "packets": 119,
+          "trace": "359ced56629fe1fd79ef2ab92a5493e00d1cc3dd0145f004495ab46e919cf00b"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 192,
+          "events": "51b653add6cf0b27c7143b52c4639c4a5875873c61d0700ac8aa1dd429f9fdde",
+          "packets": 253,
+          "trace": "b6866fb7a5473e32202aa2c723ffd1ab4f3631831cbe8f59217565e25adda021"
+        },
+        "pair618-p2259-return": {
+          "decoded": 88,
+          "events": "7158d2085c1584cb621e9de4f936c10aa831e77fc591bcf07e039841e5579421",
+          "packets": 123,
+          "trace": "f21755d40a390ff56510e00633b6fcc11ec7cf7a7f7af6653eff862bc4228956"
+        },
+        "pair618-p618-pair": {
+          "decoded": 201,
+          "events": "7b8ee15590c7335d072f895ec27bb38ac39b798324a33655d0d0d4a3ada963d4",
+          "packets": 265,
+          "trace": "48db3bf5f21e83b9f1a6fecd4abddc10b0c60ebb1b8bbf8d400dc3ab2381a5d5"
+        },
+        "pair618-p618-return": {
+          "decoded": 98,
+          "events": "f2109bf46145e5e35ddabdc766a2aac26ffecdf83b992776f4e2c4b305641fdc",
+          "packets": 131,
+          "trace": "c38049c7ea3f2bffc01338cb4457561870b8503400f4eaac5c7bb3cef36fd749"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 205,
+          "events": "3665030cd18e9c13e9a4ee8e591935e93279ad4909559cfe6edc523c7d3e4918",
+          "packets": 267,
+          "trace": "6668d66522f4cef9954efe15c7d4cb11fccdeae5b3705de2c033b032140049d2"
+        },
+        "pair622-p2259-return": {
+          "decoded": 97,
+          "events": "148cccd852333a9072369eabe603eebad8448b491d058016a9e6b797536d42aa",
+          "packets": 132,
+          "trace": "a22b701592eb7f8fc2750f03b9b6cf02740cf470fc39a6fe0ffa66c06c434c05"
+        },
+        "pair622-p622-pair": {
+          "decoded": 209,
+          "events": "6db3fbc210b5b64036ee39467b31e9d7aecefe216e6512a86c9edae293c3b7ec",
+          "packets": 274,
+          "trace": "9ff1dedb1f1c2def75e6a66f564d2574809b376598f810613ff974e172dd7a81"
+        },
+        "pair622-p622-return": {
+          "decoded": 97,
+          "events": "5e8d2a6fd6eac061a41c0a4f3420f42e8bbe10bf220c9a0d934d908c38eb314f",
+          "packets": 130,
+          "trace": "f6f3b9f08ad63cb17ddd596bca8a2638972be9fd4072dc9dccec66f92e155e62"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 199,
+          "events": "dd03c8b21b6ba5ecb48ac1834e2e782efe4654ba5b0cf2f3f8781d4d5cf8e297",
+          "packets": 261,
+          "trace": "ce3ebb4e243f1201b9442885d4040a8446e043c7efe1da03f04b1ada0bcb5804"
+        },
+        "pair630-p2259-return": {
+          "decoded": 100,
+          "events": "d385429ef749d0bf7716388df391a9cf8fcd49172740d0e010df608403715df9",
+          "packets": 135,
+          "trace": "f2d4b49d45465aa232800dc5280f82724fbfc3dcbb2d6b99183d6a93c1369b13"
+        },
+        "pair630-p630-pair": {
+          "decoded": 212,
+          "events": "bf57c71690ec209e8bb2cf571e4fa9ad4eae484c476caab7ee7820eee7fda130",
+          "packets": 277,
+          "trace": "5397cc53bf4fc94ba7fd99bfcb88a2419ca25b8931dba49592b93ee1e7b85d11"
+        },
+        "pair630-p630-return": {
+          "decoded": 126,
+          "events": "780f3ea5155d41e676fc6a44c02ce6eea9bf967dbe28ba2453c7ecb205502cea",
+          "packets": 159,
+          "trace": "1265b3d4c507a004b16170242f9aefb3f67813befaf712a94fbe97a826889cac"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 203,
+          "events": "8bfb7bff9f974a8c1ca180217020d71a8272c278624208f47ada785328accf6d",
+          "packets": 266,
+          "trace": "f092d92e9e2b9e9a60db44026e236baacf14167c6a8f5ed308e7bbb67e9f1eb9"
+        },
+        "pair649-p2259-return": {
+          "decoded": 106,
+          "events": "5dd69936fdb1b282c2fdd9656d8b66da504e586c5a821d8b0776de82d98577db",
+          "packets": 140,
+          "trace": "c22d59fd78d64be0debc7b9f1cd0a8d7a0db8f95b4484b479348afe52114de48"
+        },
+        "pair649-p649-pair": {
+          "decoded": 219,
+          "events": "b2d682fa6e5ee86fb59021456b49995cd4321de32ef76ebb0804a8311237a39a",
+          "packets": 285,
+          "trace": "bb3a12edc178f759f602ff1cc090f18b8d46c2a6a4ce8a9510d8372a402fd44c"
+        },
+        "pair649-p649-return": {
+          "decoded": 124,
+          "events": "fcf1866c386d25c038caff7437499aa2c6eb737fa94f7f61178e18e772c3a6c6",
+          "packets": 157,
+          "trace": "1a529242c28b43fd5d273bebb46a3759e62aca1dbfc23a87c45a16f049bc3493"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 205,
+          "events": "fb619612b8c48131146ac11a89821467a35e2852c09664e7c390c9ac1d17d20a",
+          "packets": 269,
+          "trace": "a75b4598290d36bd47e61334eba7b67134b4884b439ded47107c11cf6ff91707"
+        },
+        "pair662-p2259-return": {
+          "decoded": 119,
+          "events": "0f8f6506dcaf1ea3b09b1839cf6d29036b7441c9e54d5917cf8d9f624803975e",
+          "packets": 154,
+          "trace": "ec0d2ae0dec8897a3b9130797afdce9f2a0fb1a3319f7e88ce8f9d9576613120"
+        },
+        "pair662-p662-pair": {
+          "decoded": 216,
+          "events": "dbef9571c7a2231b4cf9a817dabd96e8c6718e404da7a9feedfdc7292af3c84f",
+          "packets": 282,
+          "trace": "fc9b762a284b585ea314034ed208bee29f109a1d28d8b40fc7cd1ce1dd7f4ebe"
+        },
+        "pair662-p662-return": {
+          "decoded": 130,
+          "events": "b8ec1179c15758a971f98f527e22785043f1d5ba3b171dc20f62e24643d7261d",
+          "packets": 164,
+          "trace": "0dc826c9fb1824c342a519becff25fae2b4df9aa039171777d34ac8ce6d50353"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 221,
+          "events": "82038d644484a3f303e907f59baf75d76e7cb70a07078c47c63496f9c7b99b98",
+          "packets": 287,
+          "trace": "2603e159b8c01bfcad9f112aab949a95a36e0db4c2f9a9f2132cbca74fcf44c5"
+        },
+        "pair671-p2259-return": {
+          "decoded": 110,
+          "events": "83de5b18c941a0bf0a37f917bce31dc760ee6d0f2997d76ce2992566534dc1c5",
+          "packets": 144,
+          "trace": "2751dd33d0ed86f3209fe79834d6de8fd8a4224e656c7efa9d8bd33c8cda2320"
+        },
+        "pair671-p671-pair": {
+          "decoded": 220,
+          "events": "1e04ae7b9d353e0d4cf733a629be2063bd59e0e4fc7aab8de901805b0b2594a9",
+          "packets": 287,
+          "trace": "f427f9b5e61c7379dce65fe7158c914d367bd04229c9668e480c0d637569edef"
+        },
+        "pair671-p671-return": {
+          "decoded": 130,
+          "events": "62183d31d43894a78f7cd55345f9115e0e4c2981c3b0a5899231edc392307176",
+          "packets": 164,
+          "trace": "142a2f85f5b54464a0726161792073e672c3712e780b4c928f56980c68766cc6"
+        }
+      }
+    },
+    "2620": {
+      "candidate": "8704f41c1a827c4f549533d9e182a3d345519f25e49ba86a16e2da9b3f53866f",
+      "host": 975,
+      "launch": "c8bc40f50a7fd2e2f82a831730286b94400681adecfc46851d150a6f5113d220",
+      "listeners": "409f9b74171f1aa4bbe8449107c4eae61379bb8ede8e372660dff227b3fc327b",
+      "loaded": {
+        "LegacyLogin.dll": "1432cfe443f652aa891bcc4e6e1cf379cd52c69b79388e177cf403088df00f87",
+        "MagicStar.dll": "8d120a523050b32b7e9838872406835a09abf7037aefc36d0fef52e2d873bde5",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "30d8429865d6c672338d4bd7be15df179c8e2ed28523d459a45f99b47969dba5"
+      },
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "773d58f2a288c1c0327be386bd6a59b8cd955b8e857e6f976836d559c1946151",
+              "port": 50820,
+              "probe": "7aceef162a866fa7067bd2eccacdad233c41559dc1e42633cb6cf637f01a1e14",
+              "protocol": 589,
+              "reconnect": "dabf25f4ed605e152e4f6ea24c1c9a01dbb380ab927eb1fe14f3079667935a47",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "5276d75d2a58541518c47cca07c806555bb4c34e42587ca1c609adca62f11ab4",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "26e1fb05f9eb356127ffef9a976f04149a31f8fbab27eb8138458d8b0e368559",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "e3b88aa4eaa34729a43138f8e3dbe831dcdb09da7b507d92463a114f945fb055",
+              "port": 50820,
+              "probe": "c5124edd97f5ce7cf52fcc1687cbf1fbbab8fb35101d8aa6af8194b98af94433",
+              "protocol": 594,
+              "reconnect": "6df6f78890a9acf72dd2e54a2422ff9057714d099172014d034559e097ffbc17",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "b93b3be33454b139268283e9adedb754e5aaa6e98501f3ce02c204a6d197b4e3",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "8f516a98a671d78e1d2df0abcf9b9beab74686383451431dd0a30d17c0886623",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "51883ce947ce83532a4ec9b84a35c3219c5c706c91eda9efe02e08c980adc74c",
+              "port": 50820,
+              "probe": "4bfa48d08d86b7d54b8aa19bebe1ac17c72db1bab451e7130c1071eb2c7e78df",
+              "protocol": 618,
+              "reconnect": "3f1721331d812a79697e687864b09dffc1d0d21388d4df049af596b740b9c04b",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "28bc80146d422502ab328855331bf36239ca317d9df5d12c5c2a8bb8a6e81fba",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "63a76a0e6f3d1c2797dccda1cb24410b4a4ddb89ef191400cc11b4b9a4de421c",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "756ef32c4c661c9c7bf0ff8dba75154dbce45c09f8354e9192596e08c2fa1c57",
+              "port": 50820,
+              "probe": "067606718c429f832d59f489593ccc48b1c6afe987b6535bf89bef36e6aa4922",
+              "protocol": 622,
+              "reconnect": "144e91c01dceafa244d44835f00ae329f166d630e6156be54713e505de0151d2",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "745d3388ee906bd3144636d2efc53c827672d65feebe399fbaf43194fc9ab8db",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "43cf589450dc1a8076fb7e7b89938b9aa4fa100b73c7702508113bc6970d253f",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "744a3fa60fd55b4e0123efee2e8afbbec50cf4bea6fdfd409037c80715a5fc58",
+              "port": 50820,
+              "probe": "81be50d1eae8e49dee91e1afd882289069b9bcbabe4058df5ea22a37489ddab5",
+              "protocol": 630,
+              "reconnect": "868128856d6b3abf66ae322e9e96d468d7fd85714bfc6f467ef0228ffcb945e5",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "68810290fd369010beb0824fee4000cebe674ae239ef532f1ac66298ba9cb889",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "6d5d3a438bd3fdcbdc99e0203e6bbdb69d41955b88d9ca2ba81de50a9f3e306d",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "81e9a8c80b4935456edeaa54e7981515f72cea2879d325161fa7e7e28370c7f3",
+              "port": 50820,
+              "probe": "9c617346751e26183f0fe4cd2ea6ad7cee1d1e6c200b204a8a9396854e4bd43d",
+              "protocol": 649,
+              "reconnect": "a0e52e64e4ba1945cc7e53e93ec5a05f5c1951a516ea06bc44d1c686058761bb",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "d8c36b1185eceb1646d869c9b39df10f386e543a612af734ae3ca6e31bafff44",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "1eceb31ffe48be60cd937be86e1a5cc576188f6db71c9c7af542589109aebe48",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "4dcb08806f14211ada7b451cbe1e4cb710b951722d49badebeb6e9002c34ebd4",
+              "port": 50820,
+              "probe": "448517c16b214870e24198adb8797846685beafe87027830eecc5a5b4d9338d3",
+              "protocol": 662,
+              "reconnect": "fdab433090e3e5b11730abeae5682fed1b101b19aacb89aa0de2d6a4aa951aec",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "ddee427ca77fd2b8a393c6df46ba4f1cfee1691b43479930669015cdfb2973d0",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "a61b3677a30abeff3137adf70b01038e48e781e1a615a2c747c80b16b6c9ef69",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "61936015332887476fede1c37bfb4abcf8a93ce951c20ba7345af0353a36a0c9",
+              "port": 50820,
+              "probe": "4320b7a85aebc32a05b551441e3218d8597fd8e285399ef5b2d285d1b4bc001e",
+              "protocol": 671,
+              "reconnect": "38a6fd417c82d895c3610f6cc57ae1b0f38a929b2ffafdbb4c6d52274b1b97bf",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "9b287a129d3687b27f67c39d4ab2ae38afdf1c92e4e6f647fad1c09e333931ef",
+              "port": 50820,
+              "probe": "2676bb766266ec5a84b9ae17dc4af0e27972e9c6066ba38caeb0a7f59b15d5cb",
+              "protocol": 2259,
+              "reconnect": "b8d3a933fcf9d67e519f405f315205195301c5b40c1c2482bdc22a14e9913573",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "server_log": "4558d4b9f1c651b84ba0558b48cdb8baecce452377a9d40c38f317a5a59bafb3",
+      "signaling": "3850b7b21760bcee076ab9b9f456e07439068071eae2152445a5c23639ac9400",
+      "substituted": "LegacyLogin.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 196,
+          "events": "87f4da97bf5cd4dc2d6929e384e714970b2f34575dd895b844c37d614ec3f860",
+          "packets": 258,
+          "trace": "5276d75d2a58541518c47cca07c806555bb4c34e42587ca1c609adca62f11ab4"
+        },
+        "pair589-p2259-return": {
+          "decoded": 75,
+          "events": "7068dce4d254a90bdfc729a6dfb7c248f41d17858228fec8525ceb5aaed94d9d",
+          "packets": 109,
+          "trace": "26e1fb05f9eb356127ffef9a976f04149a31f8fbab27eb8138458d8b0e368559"
+        },
+        "pair589-p589-pair": {
+          "decoded": 195,
+          "events": "1f13ff23589c9d66ffb7b63a567d8b9b109d595d02329d8a2884563d08de2055",
+          "packets": 258,
+          "trace": "773d58f2a288c1c0327be386bd6a59b8cd955b8e857e6f976836d559c1946151"
+        },
+        "pair589-p589-return": {
+          "decoded": 74,
+          "events": "2a6bf49434ef17941351692dc67cd085fcf9605cc4801f96a2a6acb78c0ad11e",
+          "packets": 107,
+          "trace": "dabf25f4ed605e152e4f6ea24c1c9a01dbb380ab927eb1fe14f3079667935a47"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 200,
+          "events": "89bb54e315a2c0d38a63a24c521d16aca02f50e46a20d899c6f758b0ad517d0b",
+          "packets": 261,
+          "trace": "b93b3be33454b139268283e9adedb754e5aaa6e98501f3ce02c204a6d197b4e3"
+        },
+        "pair594-p2259-return": {
+          "decoded": 86,
+          "events": "314d101de14ccc88559f6daaafcd383644b61ba9fdcd8fa2e7c02edf0c6bb2a9",
+          "packets": 120,
+          "trace": "8f516a98a671d78e1d2df0abcf9b9beab74686383451431dd0a30d17c0886623"
+        },
+        "pair594-p594-pair": {
+          "decoded": 206,
+          "events": "91df5e715fecf3cd915458dec06fa1fc162d1e6fa65ae2525a676c704b64a0b5",
+          "packets": 270,
+          "trace": "e3b88aa4eaa34729a43138f8e3dbe831dcdb09da7b507d92463a114f945fb055"
+        },
+        "pair594-p594-return": {
+          "decoded": 99,
+          "events": "62b16f54c852891a7bce9c33e5786d568a309576fe4af18b8ab6a582db68c660",
+          "packets": 131,
+          "trace": "6df6f78890a9acf72dd2e54a2422ff9057714d099172014d034559e097ffbc17"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 199,
+          "events": "643da8647fa0818def3828082f2343383829e8543de2371d3a2e0087ffd8fc83",
+          "packets": 261,
+          "trace": "28bc80146d422502ab328855331bf36239ca317d9df5d12c5c2a8bb8a6e81fba"
+        },
+        "pair618-p2259-return": {
+          "decoded": 88,
+          "events": "8845a17abd6f25bf821e9038b1c901924e140f7dff37d1e8067c645fff5c54b3",
+          "packets": 123,
+          "trace": "63a76a0e6f3d1c2797dccda1cb24410b4a4ddb89ef191400cc11b4b9a4de421c"
+        },
+        "pair618-p618-pair": {
+          "decoded": 203,
+          "events": "07ff8be4c22a8555d317f5fdb50ad4ae20aac05f153a19aecd9d8826a4bc2ad5",
+          "packets": 268,
+          "trace": "51883ce947ce83532a4ec9b84a35c3219c5c706c91eda9efe02e08c980adc74c"
+        },
+        "pair618-p618-return": {
+          "decoded": 90,
+          "events": "1d04b7ebac19d299dbe57e2dc07141b16b936e1dfebbafcd87d0cbc89f86236a",
+          "packets": 123,
+          "trace": "3f1721331d812a79697e687864b09dffc1d0d21388d4df049af596b740b9c04b"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 199,
+          "events": "cb56e6d7aafe83f5dde7342a91bfd78f13aefa43953c93c9afb33490fabac773",
+          "packets": 261,
+          "trace": "745d3388ee906bd3144636d2efc53c827672d65feebe399fbaf43194fc9ab8db"
+        },
+        "pair622-p2259-return": {
+          "decoded": 97,
+          "events": "5ab43a3af08b32fc38a37b3ffb297a9cf5e1561aabdd571d7fee017babfa8d1c",
+          "packets": 132,
+          "trace": "43cf589450dc1a8076fb7e7b89938b9aa4fa100b73c7702508113bc6970d253f"
+        },
+        "pair622-p622-pair": {
+          "decoded": 203,
+          "events": "f0283ad0cd4a1e08ab733aa306e2c1207a258cfad93b7c4c0c44e49ee8bd892e",
+          "packets": 268,
+          "trace": "756ef32c4c661c9c7bf0ff8dba75154dbce45c09f8354e9192596e08c2fa1c57"
+        },
+        "pair622-p622-return": {
+          "decoded": 99,
+          "events": "81a95cdad0ca46e994f60a735455f210b9b202b6047c5fc9229ca6306b7616e9",
+          "packets": 132,
+          "trace": "144e91c01dceafa244d44835f00ae329f166d630e6156be54713e505de0151d2"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 211,
+          "events": "b0d78a57fc8561bb9e2b97b5752f74c714edc250d048efcfa10d80c339781b37",
+          "packets": 273,
+          "trace": "68810290fd369010beb0824fee4000cebe674ae239ef532f1ac66298ba9cb889"
+        },
+        "pair630-p2259-return": {
+          "decoded": 101,
+          "events": "c5f51bd0d660dc509fb7086cf98c12597f9110c55b9a34622422c219ad45cbd9",
+          "packets": 135,
+          "trace": "6d5d3a438bd3fdcbdc99e0203e6bbdb69d41955b88d9ca2ba81de50a9f3e306d"
+        },
+        "pair630-p630-pair": {
+          "decoded": 215,
+          "events": "9f66607537a5f4b692769c23c951a07e9b56dc59a8ed7994e108a2af9f157933",
+          "packets": 280,
+          "trace": "744a3fa60fd55b4e0123efee2e8afbbec50cf4bea6fdfd409037c80715a5fc58"
+        },
+        "pair630-p630-return": {
+          "decoded": 119,
+          "events": "d72c49489f7c68f25a58e3a260f26af4879fe9c24a62384f8895656d1d84710e",
+          "packets": 152,
+          "trace": "868128856d6b3abf66ae322e9e96d468d7fd85714bfc6f467ef0228ffcb945e5"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 210,
+          "events": "ae5da1ef19d98776e73663eb1e5d869a330d6e886bba638b6e2e8b70dfc411fb",
+          "packets": 274,
+          "trace": "d8c36b1185eceb1646d869c9b39df10f386e543a612af734ae3ca6e31bafff44"
+        },
+        "pair649-p2259-return": {
+          "decoded": 111,
+          "events": "56712024c014a9bde040fdd30dcdbb7ba2751859a205aed39a5e85d62e8a4846",
+          "packets": 146,
+          "trace": "1eceb31ffe48be60cd937be86e1a5cc576188f6db71c9c7af542589109aebe48"
+        },
+        "pair649-p649-pair": {
+          "decoded": 210,
+          "events": "a898305a7366b3387aeda4f59f28f41b042da5956197bf18c881e9cfe5c2c771",
+          "packets": 275,
+          "trace": "81e9a8c80b4935456edeaa54e7981515f72cea2879d325161fa7e7e28370c7f3"
+        },
+        "pair649-p649-return": {
+          "decoded": 126,
+          "events": "1f5dc18a60fb859949339c7bbb94a448127bb7ae1faf2afd74a96a970574c190",
+          "packets": 159,
+          "trace": "a0e52e64e4ba1945cc7e53e93ec5a05f5c1951a516ea06bc44d1c686058761bb"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 207,
+          "events": "c1752ec3078dc138fd00c40fba84e731a47161776f08a6a39df4d481a69c5af7",
+          "packets": 272,
+          "trace": "ddee427ca77fd2b8a393c6df46ba4f1cfee1691b43479930669015cdfb2973d0"
+        },
+        "pair662-p2259-return": {
+          "decoded": 114,
+          "events": "e3096193b7e2205aa9774a390a78dc9d935921cfe70f29ef5ae71857dec825d5",
+          "packets": 148,
+          "trace": "a61b3677a30abeff3137adf70b01038e48e781e1a615a2c747c80b16b6c9ef69"
+        },
+        "pair662-p662-pair": {
+          "decoded": 208,
+          "events": "85b2f36eec5b433e3525d3d530f15aeee82df5429af3e78b70ee7e1e79fb2b49",
+          "packets": 273,
+          "trace": "4dcb08806f14211ada7b451cbe1e4cb710b951722d49badebeb6e9002c34ebd4"
+        },
+        "pair662-p662-return": {
+          "decoded": 128,
+          "events": "abab646f17033f194b194506878ba456a2d595476365c82e707786b01867e5f6",
+          "packets": 161,
+          "trace": "fdab433090e3e5b11730abeae5682fed1b101b19aacb89aa0de2d6a4aa951aec"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 211,
+          "events": "1fdcf5fce90e009352e597066dd44ba786c66793bda0e1d19d49244acebd8717",
+          "packets": 275,
+          "trace": "9b287a129d3687b27f67c39d4ab2ae38afdf1c92e4e6f647fad1c09e333931ef"
+        },
+        "pair671-p2259-return": {
+          "decoded": 113,
+          "events": "01b8d47072cabe502d9d72cc6528575d244def76d55042f730035a8d79ad5b0a",
+          "packets": 148,
+          "trace": "b8d3a933fcf9d67e519f405f315205195301c5b40c1c2482bdc22a14e9913573"
+        },
+        "pair671-p671-pair": {
+          "decoded": 215,
+          "events": "870509746997cdddd56c017165e315791fb4777db29e8524820f0523f7b9b2c8",
+          "packets": 282,
+          "trace": "61936015332887476fede1c37bfb4abcf8a93ce951c20ba7345af0353a36a0c9"
+        },
+        "pair671-p671-return": {
+          "decoded": 131,
+          "events": "90a03a71e861119dd2dbe3d5fd9e1594c185f7d91f85635276aa0fabfb1718dc",
+          "packets": 164,
+          "trace": "38a6fd417c82d895c3610f6cc57ae1b0f38a929b2ffafdbb4c6d52274b1b97bf"
+        }
+      }
+    },
+    "2632": {
+      "candidate": "102ecb986c3fb90a0102dce0f358e9af0a2bb5b34ecac408d330e34dd7fc9d2d",
+      "host": 1001,
+      "launch": "f4713161d856eefa189cad99c53e086454c3c532c2a08c7c09f6190e0ecaf7bc",
+      "listeners": "4c9e238c19bc914d13bdb80599bbe914ee05300704dda4cea4e7fe226aa49556",
+      "loaded": {
+        "LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+        "MagicStar.dll": "18d66ac1de7ad9b9f6df763d0f09588ea40dd0dd7a421bc35ed1699905d85382",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "ab0200fb70426f4282db4b16bd20c04c4701feb295cd85ed1cfd8cecb6d1b126",
+        "msrak.dll": "70a44bbc82932399b1ab116556e4f15c4c17aeef92c07162694c692e0a48a5bc"
+      },
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "c2ad44bd99a67f8c4441bd5dfe4f89182fc92dc339eba08da0e095cb5a8401bb",
+              "port": 50822,
+              "probe": "b603d5f89fef24f8fca1ac6b4d5296bce3eb8c807b02002193b38db5caf91787",
+              "protocol": 589,
+              "reconnect": "fa878b58e3bd3f43667eb5647a0e33b4e8c39152c9712456dc8a65e2239a79c5",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "d29d8ee5c7d628fc6cf0103065274eb861987ca6eae20c20f4b330e3c089d608",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "6c72eb551045b84a0ca6a629c554efc90e39478032a3c8bc86dca1784f8d73d2",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "6d2e12f227d57e8bb47d095d3b19dfda8a9a8834d913fe5298ecb793cefcf14e",
+              "port": 50822,
+              "probe": "a0667d01bd4a476f13b505fad936e9025f0ca1d88adfc94bb5c548b1b97d126b",
+              "protocol": 594,
+              "reconnect": "d82a92a07c7ae294b9500cb64925189615506460340cc0dc59a806efeed49caf",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "2447149890ee411633d09ae8c380d545600b4649d94cf1e3633e9c0105f8692a",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "836c858e9d28d28cd6c14ac1b70e3911e1a732f0dc83a8faa9daff9b14e9f1e9",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "2c4167d8c55ba71a4f0ab87fcbf35c59e9161fa516ab83f91a324fadd2a82987",
+              "port": 50822,
+              "probe": "792ed3c7a65c135c8675ccebb54d0d9bd0786b49a5547f6522a5ae623532fd76",
+              "protocol": 618,
+              "reconnect": "03f5bbbdfb4f56a47256ff9601202d044ff7588011a55d02cbb1c1c22cbe0b94",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "141ac28cc5c3640aaa4c0dbf7568819e0212379c8d5751b83222c12e33c4480f",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "60f7786b3684027815604d87aae16f16ae28f3c67849e380a680022db2c834e8",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "c2ba89b7ee25d7a1f165537a5d2402848de208459cdc0c2dec269716e2da7be8",
+              "port": 50822,
+              "probe": "bb3327156722c5e881cf4b029ae17aea03a6f4869460cc33aa6dffc4333e31ad",
+              "protocol": 622,
+              "reconnect": "3785151ffea9336d6e7806ceba6070c669ca294dddd2ec6214b94b79dccbeff8",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "c0b789f0ad5b28087b371f2ab6a105118f62eef1d872dc557942dcbf6c17ac8d",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "ed4cfaf1c6fa914bb6a5cbaea518993ef1922211360b9c48bab2d243121a1a05",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "b6e7d9a14731d5849d1de1ca7aae984be0ea97cd91d2d96382340bd5cb9026c6",
+              "port": 50822,
+              "probe": "583bcb019918a1ef3fc9069dbd1c44db782f2dc8a9a4e128d2ac86ef561dbc9f",
+              "protocol": 630,
+              "reconnect": "05dd23f84ccb4846204f6d6e27d8b3e5e938ad0fcb225b210a1003cfb13c1842",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "537cd345b54738cde390eedd857925c5582cd471ac8d00ab7c607e186de0fc1a",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "491214e6ff723e291d24d09e7c47698e29a1633f31a7253538ff3c476369b982",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "1b6db85fef13a6ddcb31cb1dc73ef1d24b30eb64106733eb5b34a1fa34baac35",
+              "port": 50822,
+              "probe": "155880425513741fe167c873daea9da02616a602ab42ab8b598e7455e766aaef",
+              "protocol": 649,
+              "reconnect": "461caf985c6a47b6050a71d81bdaae3751b52627d1d8858f7490bf0832e2a196",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "3de20ee154899364309a91613affcab023c39df9afb3fbd2f877d77fff3aee73",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "fee8bd3da2c127d2c78389021487f4e75de3bfbf2ae94596b40e28899c925792",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "3810e62dfe05f1f7692d1a6f4254f1175c23f8b289c63ab334aab43d4d0b4544",
+              "port": 50822,
+              "probe": "64d4b2b3d9e236e707bdebf52830690ee0d9ab5c59d72887e895872c9fe15de5",
+              "protocol": 662,
+              "reconnect": "e0ad7bf7dcb8e829f5f7a2f41073834c2e68eb41e3bb63e6aaed2de0e2c200b8",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "a5fb08272343a05436ec76db76f21540dce79abc2c78483c5d4214b9404384e9",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "ab8c33031e681de323b256b7cee8f3c5111db46d422d750c4175975d12e7c747",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "51448df27700e67b80eef338177a0a3b3f474a2fad1613486e6d0b85fc25516d",
+              "port": 50822,
+              "probe": "6c85b582c86100d32cf28125e586e9645e0105fbf21689dc557e59d3c99800b1",
+              "protocol": 671,
+              "reconnect": "ac26aa5403f72eecf9354e6b934b13bf5800c1e59271e21562514601f0c01cb1",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "148e4af1f82723a5c4bea5a9815c9da7e97c593dccc218fe00b78c83fe38e296",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "26ba3de83070b803427e77040781ec4ec3aa4f0d05e1ef6b245fa0c0743729a4",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "server_log": "87296407dd36d5cba19203df5f7139792665b47a0af714147b362353e962b7fe",
+      "substituted": "MagicStar.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 192,
+          "events": "3738375aacab846c42391883eb3d94d0ddd850776158cb04aa06cff719c274b2",
+          "packets": 251,
+          "trace": "d29d8ee5c7d628fc6cf0103065274eb861987ca6eae20c20f4b330e3c089d608"
+        },
+        "pair589-p2259-return": {
+          "decoded": 105,
+          "events": "74fb7b238952f6b483bcbc41252995ca8e6868b6604523d9d48487f6deb41079",
+          "packets": 138,
+          "trace": "6c72eb551045b84a0ca6a629c554efc90e39478032a3c8bc86dca1784f8d73d2"
+        },
+        "pair589-p589-pair": {
+          "decoded": 169,
+          "events": "5ff2d82aab328249f0694ebae0ec03415f4863276d15b0675524c2e300881af9",
+          "packets": 232,
+          "trace": "c2ad44bd99a67f8c4441bd5dfe4f89182fc92dc339eba08da0e095cb5a8401bb"
+        },
+        "pair589-p589-return": {
+          "decoded": 69,
+          "events": "4a30d087b444fad6f1c063eb5ad84b9b3e9921dd54b62e01423c100d95d8730c",
+          "packets": 100,
+          "trace": "fa878b58e3bd3f43667eb5647a0e33b4e8c39152c9712456dc8a65e2239a79c5"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 208,
+          "events": "529e318576d2151aea35847fd402a42f0c0b8a696061300168f69ea660c226a7",
+          "packets": 268,
+          "trace": "2447149890ee411633d09ae8c380d545600b4649d94cf1e3633e9c0105f8692a"
+        },
+        "pair594-p2259-return": {
+          "decoded": 98,
+          "events": "52b6e2e43f9a6af19d014122a1902084d1e95ddfb07236f72937d6a50731f426",
+          "packets": 131,
+          "trace": "836c858e9d28d28cd6c14ac1b70e3911e1a732f0dc83a8faa9daff9b14e9f1e9"
+        },
+        "pair594-p594-pair": {
+          "decoded": 183,
+          "events": "91d8d4927888a90c12029afdec0211fdd051cc6cd40e7adeea28a76756b08654",
+          "packets": 244,
+          "trace": "6d2e12f227d57e8bb47d095d3b19dfda8a9a8834d913fe5298ecb793cefcf14e"
+        },
+        "pair594-p594-return": {
+          "decoded": 76,
+          "events": "937636929ab5c1fee2e2cf2cea2a455ac245780d5d6e3e181b051c9229907137",
+          "packets": 107,
+          "trace": "d82a92a07c7ae294b9500cb64925189615506460340cc0dc59a806efeed49caf"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 209,
+          "events": "ab408502fe04d629e582d9f3d18690a8b3129fd07dee70fc7c39aa6eeb60e2bd",
+          "packets": 269,
+          "trace": "141ac28cc5c3640aaa4c0dbf7568819e0212379c8d5751b83222c12e33c4480f"
+        },
+        "pair618-p2259-return": {
+          "decoded": 125,
+          "events": "09e07176d969f8ffedde8d2e9fbdfd2c5a71ac3012f99511b53364e5de0f20bc",
+          "packets": 157,
+          "trace": "60f7786b3684027815604d87aae16f16ae28f3c67849e380a680022db2c834e8"
+        },
+        "pair618-p618-pair": {
+          "decoded": 191,
+          "events": "dee5dbd675dc942ffbf12c7c12e23f3093cb16d294476f2d15bb88d72d66d458",
+          "packets": 254,
+          "trace": "2c4167d8c55ba71a4f0ab87fcbf35c59e9161fa516ab83f91a324fadd2a82987"
+        },
+        "pair618-p618-return": {
+          "decoded": 84,
+          "events": "9747bd8f459df64da261756e4a8daa7d2477ff1437a78fd6f750fad9115c0b14",
+          "packets": 117,
+          "trace": "03f5bbbdfb4f56a47256ff9601202d044ff7588011a55d02cbb1c1c22cbe0b94"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 206,
+          "events": "bc9a01aa4d070d57f22535cd83e1822291d664bcc18178c0a7d1c8309823a0d8",
+          "packets": 267,
+          "trace": "c0b789f0ad5b28087b371f2ab6a105118f62eef1d872dc557942dcbf6c17ac8d"
+        },
+        "pair622-p2259-return": {
+          "decoded": 128,
+          "events": "28aae5900babc9502b61350ebc1056f54626d5ed4ed6d462c290f00b178fd64a",
+          "packets": 161,
+          "trace": "ed4cfaf1c6fa914bb6a5cbaea518993ef1922211360b9c48bab2d243121a1a05"
+        },
+        "pair622-p622-pair": {
+          "decoded": 185,
+          "events": "58f1d6a92cdb52c6118cbae11272f94fde84af2ae0363505dd966c7112d6c16c",
+          "packets": 247,
+          "trace": "c2ba89b7ee25d7a1f165537a5d2402848de208459cdc0c2dec269716e2da7be8"
+        },
+        "pair622-p622-return": {
+          "decoded": 90,
+          "events": "63cac308a2d5b0bf44613668f4d180bb145d8514f645f21a73498c4213b6438d",
+          "packets": 123,
+          "trace": "3785151ffea9336d6e7806ceba6070c669ca294dddd2ec6214b94b79dccbeff8"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 209,
+          "events": "ceb1e40e302399bc2ba0f29645f94f4c0b6f093c8569745c1437c201414ef5e2",
+          "packets": 270,
+          "trace": "537cd345b54738cde390eedd857925c5582cd471ac8d00ab7c607e186de0fc1a"
+        },
+        "pair630-p2259-return": {
+          "decoded": 128,
+          "events": "1e165229365818ec5b3abb7018845c83a9bd0ce52294b15172b715e37287620a",
+          "packets": 161,
+          "trace": "491214e6ff723e291d24d09e7c47698e29a1633f31a7253538ff3c476369b982"
+        },
+        "pair630-p630-pair": {
+          "decoded": 194,
+          "events": "6cc3d8767f0dafcd48a347b06a241c8a1b14846c8e24070216bc9f8141fc4968",
+          "packets": 257,
+          "trace": "b6e7d9a14731d5849d1de1ca7aae984be0ea97cd91d2d96382340bd5cb9026c6"
+        },
+        "pair630-p630-return": {
+          "decoded": 94,
+          "events": "4bf80eabaf8f7e1d295762061c0e66b604326bfbad74b25de629133d30c485bf",
+          "packets": 127,
+          "trace": "05dd23f84ccb4846204f6d6e27d8b3e5e938ad0fcb225b210a1003cfb13c1842"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 210,
+          "events": "1ce9de77e7f360d9959b03e742584fa116112a51d4fad9142d3167430812cb75",
+          "packets": 272,
+          "trace": "3de20ee154899364309a91613affcab023c39df9afb3fbd2f877d77fff3aee73"
+        },
+        "pair649-p2259-return": {
+          "decoded": 132,
+          "events": "0e981980753adfb5d2f9385ea363fc58104f0565044b124bc3db3537c6c77f5a",
+          "packets": 164,
+          "trace": "fee8bd3da2c127d2c78389021487f4e75de3bfbf2ae94596b40e28899c925792"
+        },
+        "pair649-p649-pair": {
+          "decoded": 194,
+          "events": "2a79593bd5479da06f76eab7f05b94825c9db5a8d63a2b5131a5a8e6ebf4e92c",
+          "packets": 257,
+          "trace": "1b6db85fef13a6ddcb31cb1dc73ef1d24b30eb64106733eb5b34a1fa34baac35"
+        },
+        "pair649-p649-return": {
+          "decoded": 98,
+          "events": "4dd63e80db28a34f55778d2da4fae4cf7b2e97954a69c3f2095083c24b420ed2",
+          "packets": 131,
+          "trace": "461caf985c6a47b6050a71d81bdaae3751b52627d1d8858f7490bf0832e2a196"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 214,
+          "events": "bb3239ee6a6ed23e4c36b91fbff988cad26f3cf4aabef062d5600034300cb12b",
+          "packets": 278,
+          "trace": "a5fb08272343a05436ec76db76f21540dce79abc2c78483c5d4214b9404384e9"
+        },
+        "pair662-p2259-return": {
+          "decoded": 140,
+          "events": "1aae957c5fd5937aef06166c04cc4a64c08b06924d7765d095143716e75d5a28",
+          "packets": 173,
+          "trace": "ab8c33031e681de323b256b7cee8f3c5111db46d422d750c4175975d12e7c747"
+        },
+        "pair662-p662-pair": {
+          "decoded": 199,
+          "events": "a2daf6e66d400c86156a44630e541bde0d064661366895038506f2e5c269f765",
+          "packets": 265,
+          "trace": "3810e62dfe05f1f7692d1a6f4254f1175c23f8b289c63ab334aab43d4d0b4544"
+        },
+        "pair662-p662-return": {
+          "decoded": 103,
+          "events": "1dbedd5afae3b6af4c23bcede32328a083258166779f29f2a529dccf04606e08",
+          "packets": 135,
+          "trace": "e0ad7bf7dcb8e829f5f7a2f41073834c2e68eb41e3bb63e6aaed2de0e2c200b8"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 213,
+          "events": "22d94f495d6feb6f2456a2f9299f7a59caf3f83079f556e264012699db152d49",
+          "packets": 276,
+          "trace": "148e4af1f82723a5c4bea5a9815c9da7e97c593dccc218fe00b78c83fe38e296"
+        },
+        "pair671-p2259-return": {
+          "decoded": 138,
+          "events": "cc481ed0bd922d520fc64754486faaf70ac041dcec4436d088406e7b881e78e1",
+          "packets": 171,
+          "trace": "26ba3de83070b803427e77040781ec4ec3aa4f0d05e1ef6b245fa0c0743729a4"
+        },
+        "pair671-p671-pair": {
+          "decoded": 197,
+          "events": "ad814ecd99c1f511a07c6197524a2034d752825ff60936243e6a5763c6cf091d",
+          "packets": 262,
+          "trace": "51448df27700e67b80eef338177a0a3b3f474a2fad1613486e6d0b85fc25516d"
+        },
+        "pair671-p671-return": {
+          "decoded": 103,
+          "events": "4c17b6aaf42bee5d5fffcc597eeb8a0bd665c12cc7e65745821c3151daa6dc5d",
+          "packets": 135,
+          "trace": "ac26aa5403f72eecf9354e6b934b13bf5800c1e59271e21562514601f0c01cb1"
+        }
+      }
+    },
+    "2640": {
+      "candidate": "95218da1ce120151c89404346ff83481854821c7e564567939d2990c92650eed",
+      "host": 2168,
+      "launch": "0b2983b0a7a38bc7e121a262fdf322ebfc9322de3d267716b801aa1c968c8f91",
+      "listeners": "f5cdb02f590804d91b318749cdbac92d6b07ffe8d6f0b1bf4e98df56056a15ee",
+      "loaded": {
+        "LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+        "MagicStar.dll": "b4a15570a3dab31d2108a32bd175ec585460f50ca255b21d031ef57846d45ee3",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "ab0200fb70426f4282db4b16bd20c04c4701feb295cd85ed1cfd8cecb6d1b126",
+        "msrak.dll": "70a44bbc82932399b1ab116556e4f15c4c17aeef92c07162694c692e0a48a5bc"
+      },
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "afd9dbb65b78fb393765fce9e07e5c88dafc2162e2cc7a50aa5afd4b616b77e3",
+              "port": 50822,
+              "probe": "b603d5f89fef24f8fca1ac6b4d5296bce3eb8c807b02002193b38db5caf91787",
+              "protocol": 589,
+              "reconnect": "f9d41ff3ded3ab85d403a503e077cc89d5d7255371ecede46368f07ebc13f9e2",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "32f4c868649b3cffbdb06de3d95cf0d1221b86c937dadb73aea4094fce41fbe5",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "5ac2e8c4782d8840ea21d9dcd48e1ba4b64ea9f3d7a08a912d2b1bd73e00fa0f",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "5efea23976b152823516d73a3dc96830ba99c4aa10f7a84cd9863226e4b8e7fa",
+              "port": 50822,
+              "probe": "a0667d01bd4a476f13b505fad936e9025f0ca1d88adfc94bb5c548b1b97d126b",
+              "protocol": 594,
+              "reconnect": "4c71abbeee9119f70a1e82598143cc7acf94d701fb35d15fb0d3b6d872c329ad",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "357ce415de2269bf8ba8c6adde048a9628780736314247a30e0c3bc8424a9eb0",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "7141ce80e11280376eb0982b47b2a5536bc269c091c778b0d1b481d98f042b6e",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "c94504d904198993541919d10d40ff4dd3adaea848264960cb225ea2a37d9764",
+              "port": 50822,
+              "probe": "792ed3c7a65c135c8675ccebb54d0d9bd0786b49a5547f6522a5ae623532fd76",
+              "protocol": 618,
+              "reconnect": "4060a70d0f6c0067d042e689414fe916fc0d2378a70fbe9118549cfbf9335384",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "388af6e235474490333c7dbe962d127912d9b3787a03d4bb0cb2c4ee3cfc7c1e",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "b6c5d85961c0331193dbc40c2944e3bbfd5bbbaa1a8ab197f2777ffec80b0f85",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "e44c864f9f51d713689f88a9b32c06031cb8ac34ab69e6d63bef29bb497b0ddd",
+              "port": 50822,
+              "probe": "bb3327156722c5e881cf4b029ae17aea03a6f4869460cc33aa6dffc4333e31ad",
+              "protocol": 622,
+              "reconnect": "18b19ae949b7e7a95acf2a99ac0e33258149afc0e9a46174abbdbe2acad037ba",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "cc5d9160e60daef72f9aaaf2b23bc602825c701cef799ab487886bc0f6e73d0c",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "d6751809d9f1d9db2f400049f98cd5012aae3df55ce078d22e01b8c8d52f6668",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "5dfa20a76663b1652245701314c285e78472bed777722656bdcd4270ca394bfb",
+              "port": 50822,
+              "probe": "583bcb019918a1ef3fc9069dbd1c44db782f2dc8a9a4e128d2ac86ef561dbc9f",
+              "protocol": 630,
+              "reconnect": "2c1bf06a6598b41f211bd504a2f71ccd32d89aae0578922635ccb3ed6c95b351",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "71a23341592ad4e7bf50a03de421953e1aeca80756232d46bb282fcfca7220fb",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "f49ba32929820d3b0a00cec89a9d6569f74afdfde9cc2fbb28e3354ef5ac9334",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "44ca56129145d31c72e1192fe19563322b174a7111841b85fa716e82738ee9ad",
+              "port": 50822,
+              "probe": "155880425513741fe167c873daea9da02616a602ab42ab8b598e7455e766aaef",
+              "protocol": 649,
+              "reconnect": "5d6f75ad384f74935b9786d8157401d889b455089aae23604df82ee8287b5107",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "73d50147d264aaf04a06417322ef1d11147cffaba57f918e0754b491216e5398",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "4ad72178a76a70475c72863a60c278fe7c8d6cd12b113d9b6ae40801bab4cac1",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "69c6c413bc8b4403890ffb60c96509427b4777776bf56772cd21ca44d04f6ed5",
+              "port": 50822,
+              "probe": "64d4b2b3d9e236e707bdebf52830690ee0d9ab5c59d72887e895872c9fe15de5",
+              "protocol": 662,
+              "reconnect": "36fd240149b14f9363e5285a4a0377ff11a065178d73fe14f711c2e82a74252a",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "3b2fac94ec767139c46a7f8c5141cf6e775101f998677ee2ecc949ca38916fb0",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "282b2d174168377575c708e6a82870afabfc5ddcb38d3dacd8bcce17dd56a178",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "97c40654038ca15dce4aaff16b1307fb416c78a2438ab91c31bdfc3e0c2a4cd5",
+              "port": 50822,
+              "probe": "6c85b582c86100d32cf28125e586e9645e0105fbf21689dc557e59d3c99800b1",
+              "protocol": 671,
+              "reconnect": "1f3543fa6984bc25186756a01187ce4a22420aa188432610ff239d4741d156ce",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "75632d73649954b52bf6ea75b48cdcfe3e6c39f0108ad7244a3209f3db359fea",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "8cf1bc247f4cbce21aa68769ad8983b30a960bb9bbf9e6e720160dd4c9229ffa",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "server_log": "a85b9098591f162665e3c13f8476b1654e0883374ef441a6f4de615c5d8f6b39",
+      "substituted": "MagicStar.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 200,
+          "events": "1c4d332f9393cdc474b69a3aa4c2bf1bc75628e093119b5260a7197971af9264",
+          "packets": 258,
+          "trace": "32f4c868649b3cffbdb06de3d95cf0d1221b86c937dadb73aea4094fce41fbe5"
+        },
+        "pair589-p2259-return": {
+          "decoded": 85,
+          "events": "dc7cc2c6a4c2e3baa0c027a3d86cf155f68b1c6f150c4f159ee965f7e13616e5",
+          "packets": 118,
+          "trace": "5ac2e8c4782d8840ea21d9dcd48e1ba4b64ea9f3d7a08a912d2b1bd73e00fa0f"
+        },
+        "pair589-p589-pair": {
+          "decoded": 181,
+          "events": "a129e8d26f9ee305e0b365180397069673444733c3049a03e7d4dd3926ad8989",
+          "packets": 245,
+          "trace": "afd9dbb65b78fb393765fce9e07e5c88dafc2162e2cc7a50aa5afd4b616b77e3"
+        },
+        "pair589-p589-return": {
+          "decoded": 64,
+          "events": "46fac42abc22d5dbd2622996e7fd293f1155b687a0242d92159fe5b321ce9ff3",
+          "packets": 95,
+          "trace": "f9d41ff3ded3ab85d403a503e077cc89d5d7255371ecede46368f07ebc13f9e2"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 203,
+          "events": "0c973dc038a7f756a76c4baf61c08f0e516fec09bd9cfefc8adf650d9afb2fac",
+          "packets": 263,
+          "trace": "357ce415de2269bf8ba8c6adde048a9628780736314247a30e0c3bc8424a9eb0"
+        },
+        "pair594-p2259-return": {
+          "decoded": 113,
+          "events": "681fc21c3ab54d7984e51dedbea3db65c4d4232b24e3b8b92ab9e462da6e5acb",
+          "packets": 146,
+          "trace": "7141ce80e11280376eb0982b47b2a5536bc269c091c778b0d1b481d98f042b6e"
+        },
+        "pair594-p594-pair": {
+          "decoded": 180,
+          "events": "da3a3ac2c263935fea124f0b6d277cb4050a050d4c46a01018c9c99b2799d924",
+          "packets": 241,
+          "trace": "5efea23976b152823516d73a3dc96830ba99c4aa10f7a84cd9863226e4b8e7fa"
+        },
+        "pair594-p594-return": {
+          "decoded": 73,
+          "events": "1633992b138db34a34a280d3fad5d8f9ec5519152b6a85e6b47023df962a13c7",
+          "packets": 104,
+          "trace": "4c71abbeee9119f70a1e82598143cc7acf94d701fb35d15fb0d3b6d872c329ad"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 206,
+          "events": "22adcc5a80326f970482db59e9888f3384d8e3f3ab55faf60c19477ed3e9bedd",
+          "packets": 267,
+          "trace": "388af6e235474490333c7dbe962d127912d9b3787a03d4bb0cb2c4ee3cfc7c1e"
+        },
+        "pair618-p2259-return": {
+          "decoded": 121,
+          "events": "c698509464bb247f53adbe018ff362b9a6365a104a501d7bdc1bc2af70e8abc1",
+          "packets": 154,
+          "trace": "b6c5d85961c0331193dbc40c2944e3bbfd5bbbaa1a8ab197f2777ffec80b0f85"
+        },
+        "pair618-p618-pair": {
+          "decoded": 187,
+          "events": "9dc3391b5a0e5f1723800dc21153d4104cc4953be0dfa5b40234a69cba812599",
+          "packets": 249,
+          "trace": "c94504d904198993541919d10d40ff4dd3adaea848264960cb225ea2a37d9764"
+        },
+        "pair618-p618-return": {
+          "decoded": 82,
+          "events": "d79c123d6c159e956607f0132424ca2899d3972181a90ab5739c48ad39ed5565",
+          "packets": 114,
+          "trace": "4060a70d0f6c0067d042e689414fe916fc0d2378a70fbe9118549cfbf9335384"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 211,
+          "events": "27fe220f4cc566d0bcc797a0da1d12863c72047e05911e7c14e1ffe13d2710e5",
+          "packets": 272,
+          "trace": "cc5d9160e60daef72f9aaaf2b23bc602825c701cef799ab487886bc0f6e73d0c"
+        },
+        "pair622-p2259-return": {
+          "decoded": 124,
+          "events": "8d41e3c9d8d1d69afbbbc4ddb61cdf4b48a3822744f8b258ba351458093915d5",
+          "packets": 156,
+          "trace": "d6751809d9f1d9db2f400049f98cd5012aae3df55ce078d22e01b8c8d52f6668"
+        },
+        "pair622-p622-pair": {
+          "decoded": 194,
+          "events": "fb46355421bc9f1594f3a8c9022936fa22fea2234f2467e811ec9899c7dcd6fd",
+          "packets": 256,
+          "trace": "e44c864f9f51d713689f88a9b32c06031cb8ac34ab69e6d63bef29bb497b0ddd"
+        },
+        "pair622-p622-return": {
+          "decoded": 89,
+          "events": "0025507c9997234832c32168cb6638a6a7c7aff700e15b9a1128a4defb5c557f",
+          "packets": 122,
+          "trace": "18b19ae949b7e7a95acf2a99ac0e33258149afc0e9a46174abbdbe2acad037ba"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 198,
+          "events": "44fe51fc8d530092d2bd10c17b28af9c3424a36a5e78491732132357ba9beefa",
+          "packets": 260,
+          "trace": "71a23341592ad4e7bf50a03de421953e1aeca80756232d46bb282fcfca7220fb"
+        },
+        "pair630-p2259-return": {
+          "decoded": 129,
+          "events": "e773d3b65eb72d99cdf137709cca5118adad98a3ec1f9d4cf93da051b70df0d3",
+          "packets": 162,
+          "trace": "f49ba32929820d3b0a00cec89a9d6569f74afdfde9cc2fbb28e3354ef5ac9334"
+        },
+        "pair630-p630-pair": {
+          "decoded": 182,
+          "events": "309e7455fe3df1b6a18f43cb476dfb31797ae8999bf8f276a86a4ca20ffd83a5",
+          "packets": 245,
+          "trace": "5dfa20a76663b1652245701314c285e78472bed777722656bdcd4270ca394bfb"
+        },
+        "pair630-p630-return": {
+          "decoded": 94,
+          "events": "50dba3a5fd5231934523cfa5f10cf80f900a99616dfc57fd8dfef3eaf6141706",
+          "packets": 127,
+          "trace": "2c1bf06a6598b41f211bd504a2f71ccd32d89aae0578922635ccb3ed6c95b351"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 208,
+          "events": "a40e6e8a45572a76a712bff7e4ac2b699fbe8f72c1b69fd596e6a34fc6a7dc2c",
+          "packets": 270,
+          "trace": "73d50147d264aaf04a06417322ef1d11147cffaba57f918e0754b491216e5398"
+        },
+        "pair649-p2259-return": {
+          "decoded": 133,
+          "events": "e69a2c0d2e8c1de380036d02ffa6621249468b22504bd19ee7f0b8cfb61784be",
+          "packets": 166,
+          "trace": "4ad72178a76a70475c72863a60c278fe7c8d6cd12b113d9b6ae40801bab4cac1"
+        },
+        "pair649-p649-pair": {
+          "decoded": 192,
+          "events": "738715fb687d9cefcc7adad765dea5772549515ea4b71c4fd6f0545702ef7cfc",
+          "packets": 255,
+          "trace": "44ca56129145d31c72e1192fe19563322b174a7111841b85fa716e82738ee9ad"
+        },
+        "pair649-p649-return": {
+          "decoded": 99,
+          "events": "c1fc253a0a3a72ad1d1b34281799b8e1b302229f9f1c0796676de775a014baec",
+          "packets": 132,
+          "trace": "5d6f75ad384f74935b9786d8157401d889b455089aae23604df82ee8287b5107"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 217,
+          "events": "3f82de2ddd4458b1ca7dc0f16f1fba3118cae79e42557a526efa1f160c4195df",
+          "packets": 280,
+          "trace": "3b2fac94ec767139c46a7f8c5141cf6e775101f998677ee2ecc949ca38916fb0"
+        },
+        "pair662-p2259-return": {
+          "decoded": 140,
+          "events": "701ba64f70fb11748aec266b757b10dc4995423207321415150d487fd26cf164",
+          "packets": 172,
+          "trace": "282b2d174168377575c708e6a82870afabfc5ddcb38d3dacd8bcce17dd56a178"
+        },
+        "pair662-p662-pair": {
+          "decoded": 202,
+          "events": "af7f9bea402b470f1b44e81afeb695bb4b3dc88b2c060bc3ea9f6f478e7ed8dd",
+          "packets": 266,
+          "trace": "69c6c413bc8b4403890ffb60c96509427b4777776bf56772cd21ca44d04f6ed5"
+        },
+        "pair662-p662-return": {
+          "decoded": 104,
+          "events": "c352d08236caf74f78ffa6518fd30037f39e1f67ead60b0ebd69a454932d6724",
+          "packets": 137,
+          "trace": "36fd240149b14f9363e5285a4a0377ff11a065178d73fe14f711c2e82a74252a"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 230,
+          "events": "ae277342ea7d220788bb46aa9e8e7f95221ae8ac13936a2864dbae632704574b",
+          "packets": 294,
+          "trace": "75632d73649954b52bf6ea75b48cdcfe3e6c39f0108ad7244a3209f3db359fea"
+        },
+        "pair671-p2259-return": {
+          "decoded": 138,
+          "events": "b7fadeded041347c47c344fcc584e1640a8e0fe911464a961aeaa0058c7a1b9c",
+          "packets": 170,
+          "trace": "8cf1bc247f4cbce21aa68769ad8983b30a960bb9bbf9e6e720160dd4c9229ffa"
+        },
+        "pair671-p671-pair": {
+          "decoded": 210,
+          "events": "3f25a276a6af07c1066837738834e768f82c6067c257afbe4d6887ddedad778d",
+          "packets": 277,
+          "trace": "97c40654038ca15dce4aaff16b1307fb416c78a2438ab91c31bdfc3e0c2a4cd5"
+        },
+        "pair671-p671-return": {
+          "decoded": 103,
+          "events": "bf9c94b3a4ec25ba66fb9c46b18b95a8154223eecfe175aee14079869144fe19",
+          "packets": 136,
+          "trace": "1f3543fa6984bc25186756a01187ce4a22420aa188432610ff239d4741d156ce"
+        }
+      }
+    },
+    "2651": {
+      "candidate": "6e0050168bddf7225b793365035cdabd4e29be0adcaece64df3934d00e5b704b",
+      "host": 2193,
+      "isolated_stun_servers": 0,
+      "launch": "1bc7d73c956159de130c0cdbebf7062d67b36ab2772f4804a3d3c58a1457385e",
+      "listeners": "322f548641ebd72566efc7717f57c59b8ed60c05a9d5ec767902c7805c83931a",
+      "loaded": {
+        "LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+        "MagicStar.dll": "83e4efac1098adfe7bdf45375bae6cff809c00750783d77457f520374da7134d",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "ab0200fb70426f4282db4b16bd20c04c4701feb295cd85ed1cfd8cecb6d1b126",
+        "msrak.dll": "70a44bbc82932399b1ab116556e4f15c4c17aeef92c07162694c692e0a48a5bc"
+      },
+      "loader_config_restored": true,
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "90106302ff66732caf139674646646c94f943b000d425819f46e894425902246",
+              "port": 50822,
+              "probe": "b603d5f89fef24f8fca1ac6b4d5296bce3eb8c807b02002193b38db5caf91787",
+              "protocol": 589,
+              "reconnect": "96f6a16d492a5e5da8bc762eab5e7610cba8b73ad8e3f35f9d5e3b493f8bb2c2",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "f40dcd2bd4bc42a1b28ccbb92bfeb2b7af75bb109874e68c2dccf43887e62649",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "7d14638ea4fce4f486a1bd735533453e64044b79e2abfa785a5d8402bc19b0ac",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "39a78a3d6a4273f26f39ac9c1784d650dda043173b5ef07bc5cca6e15805b58d",
+              "port": 50822,
+              "probe": "a0667d01bd4a476f13b505fad936e9025f0ca1d88adfc94bb5c548b1b97d126b",
+              "protocol": 594,
+              "reconnect": "e072e3415c4a54d8a7713880a15b2af13c341a0789e7e0e2ace2ad6a6f645548",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "ba2ec699d6a47fe1ad4aee612215c8b6083c0f83aaebb2a694870b84b363e95a",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "a09ca28ac1fa5a0996b188f1859d4b25af5732372d57ed830acff297d6ba5b9d",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "e07951e0ba642d2b33840248219fe569a51bb7623ba46e6779f06aa8a28d948c",
+              "port": 50822,
+              "probe": "792ed3c7a65c135c8675ccebb54d0d9bd0786b49a5547f6522a5ae623532fd76",
+              "protocol": 618,
+              "reconnect": "e9ffab8f6f29e94b164becb245f7050c666773e03a299c890a1a6c1024423af1",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "f6c03e8fab4698a803e540a7ab92eefb3046412d648634591712cd8821501ac2",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "3846dadfa319d952fc03e6bba63e9dd8d52c7ba0f7e81d2523da0e2ca3fa7d4a",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "6ba57fa79afbae3e251b34e28f891d37592f49445b9b68ef6278259f920734b0",
+              "port": 50822,
+              "probe": "bb3327156722c5e881cf4b029ae17aea03a6f4869460cc33aa6dffc4333e31ad",
+              "protocol": 622,
+              "reconnect": "963adba17c9f20198a0a618eca28730666437fa86f0164f14f3fcc7949b26ba1",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "6ac0cf60e59a2eccf1cb32c8570367b5c0ff99bd1e8ca491e448d1763fda234e",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "2fc3dc9d5196ed3e1a683594eafa6ab6ec6567abdbb0102bda005c2efdda7cdd",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "b4bf076ce0e3428258148bdc9260732760cee57e9fad78ad7bb47960cfc55f29",
+              "port": 50822,
+              "probe": "583bcb019918a1ef3fc9069dbd1c44db782f2dc8a9a4e128d2ac86ef561dbc9f",
+              "protocol": 630,
+              "reconnect": "ed74a55bcb3ad6b89d91752e763af56674e1d85dd87d698e77cd75ba4acc6414",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "1047431bb2cc0971cfaaeedaee871adfd9fa7dcaf040117a21eff54415bff22c",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "514a2b16bbd4de7de74dfd4bace2105cc796bf2495c2de18ddcc8947daa607a2",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "ae9ed77c17982bf9d26818733887753a7e78a542d3c98d9b520d90f88f8d4a02",
+              "port": 50822,
+              "probe": "155880425513741fe167c873daea9da02616a602ab42ab8b598e7455e766aaef",
+              "protocol": 649,
+              "reconnect": "654420421995ba3db6c829ea11d9e131cc95041c2d7f08c66b43f07aa5215661",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "a819454c708510e5a652b139ffee34ca5d6a12ccc5f16344a09cb443bc25d872",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "35029c6f757225cd4adfc8ab793c5404f613ccc51ac351c0ccbe80ec3c27c93b",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "18379f5e91d57fe57a37e60dfebd8ff122d2ebc60580a81fd877ea6b1c02a84c",
+              "port": 50822,
+              "probe": "64d4b2b3d9e236e707bdebf52830690ee0d9ab5c59d72887e895872c9fe15de5",
+              "protocol": 662,
+              "reconnect": "8cb2297c2fb6540540fea628405c87b6e470f1ca99642042d6f7fbde620bf9a1",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "eed58373bae8c871b4181a5218adfa7dcdeca7e1afb692ae75cc9c63f54e876f",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "53825fe88a370209cffb5c1ecaefb8a31b4e3696d321d938cb980bf9b0ba8b2b",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "cc5fe05c65f5beaa39eb147353be7b3cf7321fe8a5a524898c5a1e5636ccc962",
+              "port": 50822,
+              "probe": "6c85b582c86100d32cf28125e586e9645e0105fbf21689dc557e59d3c99800b1",
+              "protocol": 671,
+              "reconnect": "7c196da6758aa83650d032331bec9f53dae5673bd99d405049f285a168624f4a",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "aab434c2f27d545731397b842df6bec2c47ddacc60392d4916099248f418a1b1",
+              "port": 50822,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "65d4d87d4dd31a8c30ad7f5559528736e623d8b85ea5fc579328140c25f37d97",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "server_log": "26541c9630543244cb71f540e0b04ebc844f19696fbae2769445257142c69db1",
+      "substituted": "MagicStar.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 196,
+          "events": "f3831277cb4d09c30e9a0010a776aa5f26b4df424df9e978b7d29797a275474a",
+          "packets": 256,
+          "trace": "f40dcd2bd4bc42a1b28ccbb92bfeb2b7af75bb109874e68c2dccf43887e62649"
+        },
+        "pair589-p2259-return": {
+          "decoded": 104,
+          "events": "de9dd6aa2b7c584397af3638f5cb4d7eb3ceda018e7d93470d2669d1b237fe9c",
+          "packets": 137,
+          "trace": "7d14638ea4fce4f486a1bd735533453e64044b79e2abfa785a5d8402bc19b0ac"
+        },
+        "pair589-p589-pair": {
+          "decoded": 168,
+          "events": "86e4f56d85dcd6d29a72943a75f866f8b4c30b00787f2cd51c4678c973de8a28",
+          "packets": 229,
+          "trace": "90106302ff66732caf139674646646c94f943b000d425819f46e894425902246"
+        },
+        "pair589-p589-return": {
+          "decoded": 68,
+          "events": "e2038dbf37c69a29bbee84411710c8f3ae88561307ff165e6d4d87d301621611",
+          "packets": 99,
+          "trace": "96f6a16d492a5e5da8bc762eab5e7610cba8b73ad8e3f35f9d5e3b493f8bb2c2"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 213,
+          "events": "fb977d920c225dee6829bd6a5f953cb69d53f2670af9df4c6c89c0351b0be8b1",
+          "packets": 272,
+          "trace": "ba2ec699d6a47fe1ad4aee612215c8b6083c0f83aaebb2a694870b84b363e95a"
+        },
+        "pair594-p2259-return": {
+          "decoded": 118,
+          "events": "9cc9fcc5b45cfece4c2e67439e874db50ff152ededa06c5229725acc9d1dc7ec",
+          "packets": 151,
+          "trace": "a09ca28ac1fa5a0996b188f1859d4b25af5732372d57ed830acff297d6ba5b9d"
+        },
+        "pair594-p594-pair": {
+          "decoded": 194,
+          "events": "fb2f1f084281184a150b05b7475eacbe965a7f41b2ceee56be79a90871999291",
+          "packets": 258,
+          "trace": "39a78a3d6a4273f26f39ac9c1784d650dda043173b5ef07bc5cca6e15805b58d"
+        },
+        "pair594-p594-return": {
+          "decoded": 76,
+          "events": "1eabe88de0b5c970cf31c860468c2b57a592050e3cd469282efdfc07e7beb104",
+          "packets": 108,
+          "trace": "e072e3415c4a54d8a7713880a15b2af13c341a0789e7e0e2ace2ad6a6f645548"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 209,
+          "events": "c19445f25bc4731f81ae780eadad5e8426fd5f5803e43fc6cc04edcbda3fa693",
+          "packets": 270,
+          "trace": "f6c03e8fab4698a803e540a7ab92eefb3046412d648634591712cd8821501ac2"
+        },
+        "pair618-p2259-return": {
+          "decoded": 129,
+          "events": "f2ebc4f0609b1dbab5119a780ab2aa1ae095f59b671b8abf9c6200afe02515d8",
+          "packets": 163,
+          "trace": "3846dadfa319d952fc03e6bba63e9dd8d52c7ba0f7e81d2523da0e2ca3fa7d4a"
+        },
+        "pair618-p618-pair": {
+          "decoded": 189,
+          "events": "c73e1c0b9c3d57e6d4faa119793ec1a50e748c3d1b3a5b602fbdc2f714287d0b",
+          "packets": 251,
+          "trace": "e07951e0ba642d2b33840248219fe569a51bb7623ba46e6779f06aa8a28d948c"
+        },
+        "pair618-p618-return": {
+          "decoded": 85,
+          "events": "7f0f164b19bcb2827945e204dd4bc0a59be34c364e8e05d0833d301a13bea569",
+          "packets": 117,
+          "trace": "e9ffab8f6f29e94b164becb245f7050c666773e03a299c890a1a6c1024423af1"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 220,
+          "events": "65a2eb42fa8ee987362ba02916e14538115bd35753b7108ff834163eba8d430b",
+          "packets": 282,
+          "trace": "6ac0cf60e59a2eccf1cb32c8570367b5c0ff99bd1e8ca491e448d1763fda234e"
+        },
+        "pair622-p2259-return": {
+          "decoded": 130,
+          "events": "90feacbb256e3ef74f1dbf3daced2d2b52b3a9ff4fe8e2699715b0d96902a69c",
+          "packets": 163,
+          "trace": "2fc3dc9d5196ed3e1a683594eafa6ab6ec6567abdbb0102bda005c2efdda7cdd"
+        },
+        "pair622-p622-pair": {
+          "decoded": 199,
+          "events": "19cdd81623bf20d6be6a132f549a977bce987be673e2ca929887923db6274f99",
+          "packets": 262,
+          "trace": "6ba57fa79afbae3e251b34e28f891d37592f49445b9b68ef6278259f920734b0"
+        },
+        "pair622-p622-return": {
+          "decoded": 100,
+          "events": "e7cb31e0fb3c2750893d69c2381096ed5f845ea720d5b11c25f30989fb6bfb1c",
+          "packets": 133,
+          "trace": "963adba17c9f20198a0a618eca28730666437fa86f0164f14f3fcc7949b26ba1"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 221,
+          "events": "5588b0e0e08f3a1cfadad62a837a870340f923d839892b456def6dda82ee40dc",
+          "packets": 283,
+          "trace": "1047431bb2cc0971cfaaeedaee871adfd9fa7dcaf040117a21eff54415bff22c"
+        },
+        "pair630-p2259-return": {
+          "decoded": 131,
+          "events": "53be9e78fe7243c37430f0773ad3956787b71608d6757027bb5f9e298d505f36",
+          "packets": 164,
+          "trace": "514a2b16bbd4de7de74dfd4bace2105cc796bf2495c2de18ddcc8947daa607a2"
+        },
+        "pair630-p630-pair": {
+          "decoded": 201,
+          "events": "cdfdf8a9ca838af672dc16512b694357109364282293899c024b489a58059c2c",
+          "packets": 264,
+          "trace": "b4bf076ce0e3428258148bdc9260732760cee57e9fad78ad7bb47960cfc55f29"
+        },
+        "pair630-p630-return": {
+          "decoded": 94,
+          "events": "2c0741fe6a204943dc9ec67a58103f1b32d4dcf13705bb9f3b489be081ce7570",
+          "packets": 126,
+          "trace": "ed74a55bcb3ad6b89d91752e763af56674e1d85dd87d698e77cd75ba4acc6414"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 218,
+          "events": "bbeeac7a599425eb2735faafe261fdac85afb260019314cd2afd83b4af4d46b3",
+          "packets": 281,
+          "trace": "a819454c708510e5a652b139ffee34ca5d6a12ccc5f16344a09cb443bc25d872"
+        },
+        "pair649-p2259-return": {
+          "decoded": 137,
+          "events": "4f1b1c839ee1595dfb2c10a9fcdfa8370f6ec5f873c211aefd39627769aaa60d",
+          "packets": 170,
+          "trace": "35029c6f757225cd4adfc8ab793c5404f613ccc51ac351c0ccbe80ec3c27c93b"
+        },
+        "pair649-p649-pair": {
+          "decoded": 201,
+          "events": "5a4ff51857470a14a2cbc637b6b46898b6d09ebba6649dee0901f72fab9c9edb",
+          "packets": 264,
+          "trace": "ae9ed77c17982bf9d26818733887753a7e78a542d3c98d9b520d90f88f8d4a02"
+        },
+        "pair649-p649-return": {
+          "decoded": 101,
+          "events": "d726195a89c5b893b8f2da448c7ae9e706b4ae31b6873210cde5068216c438d3",
+          "packets": 133,
+          "trace": "654420421995ba3db6c829ea11d9e131cc95041c2d7f08c66b43f07aa5215661"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 220,
+          "events": "58e31d75181835c7d849b7c6059e8902f0a66d3d4bd612b06dfde5ff83f7de00",
+          "packets": 281,
+          "trace": "eed58373bae8c871b4181a5218adfa7dcdeca7e1afb692ae75cc9c63f54e876f"
+        },
+        "pair662-p2259-return": {
+          "decoded": 140,
+          "events": "a458bc9defbc41e24e32cc557b133716a7abf28ad80b4051bb4e5bcdc0196ab1",
+          "packets": 173,
+          "trace": "53825fe88a370209cffb5c1ecaefb8a31b4e3696d321d938cb980bf9b0ba8b2b"
+        },
+        "pair662-p662-pair": {
+          "decoded": 207,
+          "events": "ea4e9bbd227128a7109958b2e5b8e41fdecf6db1a47d602348b2799893728fc5",
+          "packets": 273,
+          "trace": "18379f5e91d57fe57a37e60dfebd8ff122d2ebc60580a81fd877ea6b1c02a84c"
+        },
+        "pair662-p662-return": {
+          "decoded": 103,
+          "events": "871affa72adce6e0a04e3546d25ca7e4d6bae291350f96e9690e7948ae3db9e7",
+          "packets": 135,
+          "trace": "8cb2297c2fb6540540fea628405c87b6e470f1ca99642042d6f7fbde620bf9a1"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 217,
+          "events": "f72a2cee24ddb7fee459e6621482d3cc3f6613c3d07fa9af1c6fca5acc85d5f7",
+          "packets": 280,
+          "trace": "aab434c2f27d545731397b842df6bec2c47ddacc60392d4916099248f418a1b1"
+        },
+        "pair671-p2259-return": {
+          "decoded": 141,
+          "events": "00d378942fa4c72bf131ef68d2a378b8a61a826eb95f9fb45f09567ab08fc86a",
+          "packets": 174,
+          "trace": "65d4d87d4dd31a8c30ad7f5559528736e623d8b85ea5fc579328140c25f37d97"
+        },
+        "pair671-p671-pair": {
+          "decoded": 198,
+          "events": "9abb902a8f41ab81a8435b4d8452e56a3d52e64a565e65f9a326ed091603f85f",
+          "packets": 262,
+          "trace": "cc5fe05c65f5beaa39eb147353be7b3cf7321fe8a5a524898c5a1e5636ccc962"
+        },
+        "pair671-p671-return": {
+          "decoded": 105,
+          "events": "5a93904d82721f76f6e0513828136ee986f0cf652d13e1ee4f7326e98e30d39f",
+          "packets": 137,
+          "trace": "7c196da6758aa83650d032331bec9f53dae5673bd99d405049f285a168624f4a"
+        }
+      }
+    },
+    "2660": {
+      "candidate": "ac950034c8febdfcfb5db9efa15ccd621d79916abe00fb0193077d556716dbd7",
+      "host": 2225,
+      "isolated_stun_servers": 0,
+      "launch": "6f2cfcb8b4d6e4dad02ef9c605ce253309849ae2387b3cc44a6d9875287a1048",
+      "listeners": "e1607d1f01833c3c1bc9f50442ad76e0f64a8462df49346b24aa5e0c92a262d0",
+      "loaded": {
+        "LegacyLogin.dll": "a3e60af97a4740cfa98e8c946e09ad0fb04b3c86255baa3f247980a52df1bafb",
+        "MagicStar.dll": "1a36a195d1ec7eca9a899b2d59483572916bfba4157caab34378a6ef0821238e",
+        "data/legacy-item-components.bin": "8b7ab33ffb739b705b0590a83bb9e8f892c13066ac1497f4b95f944300ac0539",
+        "data/start-game.definitions": "1e7e585257e8f57e4bf29f8c84f8b43683b007772ace91355302f0a22897d247",
+        "manifest.json": "ab0200fb70426f4282db4b16bd20c04c4701feb295cd85ed1cfd8cecb6d1b126",
+        "msrak.dll": "70a44bbc82932399b1ab116556e4f15c4c17aeef92c07162694c692e0a48a5bc"
+      },
+      "loader_config_restored": true,
+      "mode": "synthetic-dual",
+      "pairs": {
+        "589": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "a90ed6bb08914e33588a81096203e3f48819535ede14cbc27b75695d78b6f66d",
+              "port": 50820,
+              "probe": "b603d5f89fef24f8fca1ac6b4d5296bce3eb8c807b02002193b38db5caf91787",
+              "protocol": 589,
+              "reconnect": "5c0e285e74b51c3113b2ae89bada0257118f2db4276c7de6ad91f9721c2d3234",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "43303c1998e87460da317630371b3c2063346435351f5729f911a6a9067fd1d0",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "8c6458a9a5392bda7b922ca597008037d7f1f5d97c3ca47950e7fffe9af589e5",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "594": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "3d58d1fd5b4ef0a3d33c4d3e6552064b6ad4f7da806f5adabed19924e256398c",
+              "port": 50820,
+              "probe": "a0667d01bd4a476f13b505fad936e9025f0ca1d88adfc94bb5c548b1b97d126b",
+              "protocol": 594,
+              "reconnect": "26fea8f9e89a54f734714096abbae33d4387252d276f5719520c51bbaf72c6ff",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "a410745545d1d0e6a68119afcef9db76dcae4f7bfd8bc29f8c94ff457fc50194",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "5da2db46b7a2964935ebfeab13e1cb6bd97df52a3c8c3466bd7078aa75614e89",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "618": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "df864809604aa934752cf64395f6c9797a864c9b1904c7323f0ac7f5ba4809e2",
+              "port": 50820,
+              "probe": "792ed3c7a65c135c8675ccebb54d0d9bd0786b49a5547f6522a5ae623532fd76",
+              "protocol": 618,
+              "reconnect": "983dad1515351c157977fe557b444f82fa5583092224608986189ccb71da33a8",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "5b4d55886b04044ebce74d7c57a2e4e798e4a745cda75ea85d4b44d99a73379a",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "8dbcdc222ab15b7d862fa429ff6c480148c5c4f6d6b7cb3ee997c5a412e5b63d",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "622": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "49baea1461d859acec12e8765ce91c606544fe583843027bbecd62007fc8e11f",
+              "port": 50820,
+              "probe": "bb3327156722c5e881cf4b029ae17aea03a6f4869460cc33aa6dffc4333e31ad",
+              "protocol": 622,
+              "reconnect": "eb638da93897bfcff41ae9308a2f0f3316e178d92349d70845d779e7d67cb054",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "97b78171da732a8068b0c8d6637f2ffa9c854aa80e292d4e33e01cadb858dd4a",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "67c2dfacefea39a9f69dd2a8af19a8f5f2673bf76fb080231fd96b830c913196",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "630": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "9a27affb383a38a5a921ac8b44defb963b0fdd05d751c8261aa5145f77bdb164",
+              "port": 50820,
+              "probe": "583bcb019918a1ef3fc9069dbd1c44db782f2dc8a9a4e128d2ac86ef561dbc9f",
+              "protocol": 630,
+              "reconnect": "a617f9e82e8ee17f1d2ddbe4e75983f4da8a953d111d15086c51badce2c0b043",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "a252717265ee784cefb14dba852ae5cf84d0c937dd5bca96834f44f3053955ab",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "98eb0c258f7258482b76066d0e1e90ec2e729f2fe7a79d0f8f3ffbbc65dfc514",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "649": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "74a795e92d729c4da90c4ced179c5d5170f1efc12358b5464a0b2287254eaae3",
+              "port": 50820,
+              "probe": "155880425513741fe167c873daea9da02616a602ab42ab8b598e7455e766aaef",
+              "protocol": 649,
+              "reconnect": "cdc85289364298155de52d5e99bc1f17a0e35dea3932be66d869a36e46093aa0",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "e736596d37af2473eb5e45e2a1343bd98c45e7082d99acf0558af7bd46ec91f4",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "c7115d821f471b618b01ce7d4c3e795fcfc0fd849085bbecbb41e7153a84a3ee",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "662": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "ac0eaffe15c27a0b0c95569dc79e8350dd5fdc9cf1fa91eef34240227d5315d9",
+              "port": 50820,
+              "probe": "64d4b2b3d9e236e707bdebf52830690ee0d9ab5c59d72887e895872c9fe15de5",
+              "protocol": 662,
+              "reconnect": "d17966c42ac5e6a32662f8ba3a67dcf3920f4903b3c95f67d8db771066e8ce6d",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "18e8db90f4053cb955fa22046896756288648c3b159a7f982e12c6bbe5148951",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "5fe0484f7d01f7b998ccda678bda43993239847a10b75ff19e803db887ae91c3",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        },
+        "671": {
+          "clients": [
+            {
+              "initial_emeralds": 4,
+              "play": "265a01902307e12b52d24de34f2e3139b63c7758ce4fda96b2b8e37216f6efe7",
+              "port": 50820,
+              "probe": "6c85b582c86100d32cf28125e586e9645e0105fbf21689dc557e59d3c99800b1",
+              "protocol": 671,
+              "reconnect": "a444abb2cd131adadcec7bc815e60a2f10d001ea9694f3b1febde7649c37f175",
+              "transport": "raknet"
+            },
+            {
+              "initial_emeralds": 9,
+              "play": "6a2eaf843ce450114b845b5eb01c6bf35a75f2940045a674b645a4814d9acc95",
+              "port": 50820,
+              "probe": "846033259f1dd6a45eef8c95bfe95094fff794701ec80e7e015584ced5a3dd54",
+              "protocol": 2259,
+              "reconnect": "d564c5bc3b47b4a8e3a015a6e9b5d0e407e905eab3d4f20f2d7cecf0916edb70",
+              "transport": "nethernet"
+            }
+          ],
+          "concurrent_requests": true,
+          "reverse_reconnect": true
+        }
+      },
+      "server_log": "70187ca42899abe8a99da1c88fc7a7ebbfb16dc5cc15c9e8cd1fd1446d969a50",
+      "substituted": "MagicStar.dll",
+      "wire": {
+        "pair589-p2259-pair": {
+          "decoded": 200,
+          "events": "85e95e3d105cfe24deb21fa09fa051aba2b788468cd6ab063cd796b051f94ced",
+          "packets": 260,
+          "trace": "43303c1998e87460da317630371b3c2063346435351f5729f911a6a9067fd1d0"
+        },
+        "pair589-p2259-return": {
+          "decoded": 108,
+          "events": "c4311e39290b762c8548c5a8ec2ea640236e498088e33e1350b138f27f73858c",
+          "packets": 141,
+          "trace": "8c6458a9a5392bda7b922ca597008037d7f1f5d97c3ca47950e7fffe9af589e5"
+        },
+        "pair589-p589-pair": {
+          "decoded": 173,
+          "events": "4cb66662dc83375cf4a6071a6f37fc84e057a9ab0885c10581f163366030ba8c",
+          "packets": 234,
+          "trace": "a90ed6bb08914e33588a81096203e3f48819535ede14cbc27b75695d78b6f66d"
+        },
+        "pair589-p589-return": {
+          "decoded": 69,
+          "events": "976e91c58179135fddde00fbb2febd599eb07f71bd16bb69fb19114b19b63738",
+          "packets": 101,
+          "trace": "5c0e285e74b51c3113b2ae89bada0257118f2db4276c7de6ad91f9721c2d3234"
+        },
+        "pair594-p2259-pair": {
+          "decoded": 200,
+          "events": "01584ef940df443bbe03d76b8cbd86adc7d81eb986f94e24fd1c1c85bfdbc76b",
+          "packets": 261,
+          "trace": "a410745545d1d0e6a68119afcef9db76dcae4f7bfd8bc29f8c94ff457fc50194"
+        },
+        "pair594-p2259-return": {
+          "decoded": 120,
+          "events": "ab7bad835602266287a1fc1b4308181d8d2402f476c75b9a7de74834eb9a4ba1",
+          "packets": 153,
+          "trace": "5da2db46b7a2964935ebfeab13e1cb6bd97df52a3c8c3466bd7078aa75614e89"
+        },
+        "pair594-p594-pair": {
+          "decoded": 175,
+          "events": "42da3a910b18c6c9eeabca2cf9def9b783d93d46547ff29b6ac20a54d7f428be",
+          "packets": 237,
+          "trace": "3d58d1fd5b4ef0a3d33c4d3e6552064b6ad4f7da806f5adabed19924e256398c"
+        },
+        "pair594-p594-return": {
+          "decoded": 78,
+          "events": "6cb7234d43a90fb031d3643093a0fe8c996aa8c7bf56b9eb49e494408d270bc3",
+          "packets": 109,
+          "trace": "26fea8f9e89a54f734714096abbae33d4387252d276f5719520c51bbaf72c6ff"
+        },
+        "pair618-p2259-pair": {
+          "decoded": 211,
+          "events": "51547a46a9f56b6855b234ec04a64d566953bcf1072489c48dfa5bdf5857ad05",
+          "packets": 271,
+          "trace": "5b4d55886b04044ebce74d7c57a2e4e798e4a745cda75ea85d4b44d99a73379a"
+        },
+        "pair618-p2259-return": {
+          "decoded": 125,
+          "events": "64dde1c2aa63390da8f59be4c44605577cde2bef97bf382d489dad3c015677d4",
+          "packets": 157,
+          "trace": "8dbcdc222ab15b7d862fa429ff6c480148c5c4f6d6b7cb3ee997c5a412e5b63d"
+        },
+        "pair618-p618-pair": {
+          "decoded": 191,
+          "events": "3bfab2ccdbb493eccea2c90cf821f49a3b02b1853ec9327079ca08bcf14958bd",
+          "packets": 254,
+          "trace": "df864809604aa934752cf64395f6c9797a864c9b1904c7323f0ac7f5ba4809e2"
+        },
+        "pair618-p618-return": {
+          "decoded": 87,
+          "events": "293f56942b0fa8486d4d9ed56280c6dd9c41b19d2d0fcd75f59f87593a30b5e4",
+          "packets": 119,
+          "trace": "983dad1515351c157977fe557b444f82fa5583092224608986189ccb71da33a8"
+        },
+        "pair622-p2259-pair": {
+          "decoded": 220,
+          "events": "04215950cf9b354f79e3c28715e3b29a30d035c466b78158c9939162428652bb",
+          "packets": 281,
+          "trace": "97b78171da732a8068b0c8d6637f2ffa9c854aa80e292d4e33e01cadb858dd4a"
+        },
+        "pair622-p2259-return": {
+          "decoded": 127,
+          "events": "6f569667cfdae44f25a274a27ec9a65f0da563b8d18c0534aa88249337c853dd",
+          "packets": 160,
+          "trace": "67c2dfacefea39a9f69dd2a8af19a8f5f2673bf76fb080231fd96b830c913196"
+        },
+        "pair622-p622-pair": {
+          "decoded": 200,
+          "events": "9d6b9ca301c0bd97a17584e500268e9e13c8864e5b70498e4d6ad51c0681127b",
+          "packets": 262,
+          "trace": "49baea1461d859acec12e8765ce91c606544fe583843027bbecd62007fc8e11f"
+        },
+        "pair622-p622-return": {
+          "decoded": 92,
+          "events": "480875b58a2bc26f6eb21f56db9a99388671ac08c713a83006a918e751d988f3",
+          "packets": 124,
+          "trace": "eb638da93897bfcff41ae9308a2f0f3316e178d92349d70845d779e7d67cb054"
+        },
+        "pair630-p2259-pair": {
+          "decoded": 207,
+          "events": "6c5a96cec21e0a045115ae425be2b72523589836b249a06b5f8ea45c2e9cd723",
+          "packets": 270,
+          "trace": "a252717265ee784cefb14dba852ae5cf84d0c937dd5bca96834f44f3053955ab"
+        },
+        "pair630-p2259-return": {
+          "decoded": 134,
+          "events": "ab0aa459fd58069bb775d6d3e2b30813a274a6399b76087c955faadd64620e0e",
+          "packets": 167,
+          "trace": "98eb0c258f7258482b76066d0e1e90ec2e729f2fe7a79d0f8f3ffbbc65dfc514"
+        },
+        "pair630-p630-pair": {
+          "decoded": 188,
+          "events": "38794fbadb8ed7feeaffda0c826f7f5b3083b2673545b483a6f91af6417b79c2",
+          "packets": 252,
+          "trace": "9a27affb383a38a5a921ac8b44defb963b0fdd05d751c8261aa5145f77bdb164"
+        },
+        "pair630-p630-return": {
+          "decoded": 100,
+          "events": "37cebea97eedb11e751ab50afd5ce68fe33429ae13c875cd1f22b13c5a1b7600",
+          "packets": 132,
+          "trace": "a617f9e82e8ee17f1d2ddbe4e75983f4da8a953d111d15086c51badce2c0b043"
+        },
+        "pair649-p2259-pair": {
+          "decoded": 217,
+          "events": "efeed6f149450bd82276f49d808242e09cf75e64e0049537db7ecd8eb51be66a",
+          "packets": 280,
+          "trace": "e736596d37af2473eb5e45e2a1343bd98c45e7082d99acf0558af7bd46ec91f4"
+        },
+        "pair649-p2259-return": {
+          "decoded": 136,
+          "events": "b48cc14d4d777633b14813db693166f8bc7351fae7cc6780285d9a7a5b776d1c",
+          "packets": 168,
+          "trace": "c7115d821f471b618b01ce7d4c3e795fcfc0fd849085bbecbb41e7153a84a3ee"
+        },
+        "pair649-p649-pair": {
+          "decoded": 198,
+          "events": "6d330521d7c07b06e069c411ea94aeea1128b3fdb8d3f5bbd85c7e43b669efd6",
+          "packets": 263,
+          "trace": "74a795e92d729c4da90c4ced179c5d5170f1efc12358b5464a0b2287254eaae3"
+        },
+        "pair649-p649-return": {
+          "decoded": 100,
+          "events": "4077abf15b9ec165bf83ea5a5a22f32718e69d2b3f80602ab19c17378313bf74",
+          "packets": 132,
+          "trace": "cdc85289364298155de52d5e99bc1f17a0e35dea3932be66d869a36e46093aa0"
+        },
+        "pair662-p2259-pair": {
+          "decoded": 216,
+          "events": "9b0dba7ab86965fdacc5b353c0ccae762589b563873cc1afb3386a3151ea182c",
+          "packets": 276,
+          "trace": "18e8db90f4053cb955fa22046896756288648c3b159a7f982e12c6bbe5148951"
+        },
+        "pair662-p2259-return": {
+          "decoded": 139,
+          "events": "912ce3d8357f4ab2ea17b392ae6d483e5770ea08243232b6181a7a6410eefdd9",
+          "packets": 172,
+          "trace": "5fe0484f7d01f7b998ccda678bda43993239847a10b75ff19e803db887ae91c3"
+        },
+        "pair662-p662-pair": {
+          "decoded": 199,
+          "events": "1c3233c868d80715d28c639e12aad5c6f688f08924d01a12955b1348b19075a7",
+          "packets": 261,
+          "trace": "ac0eaffe15c27a0b0c95569dc79e8350dd5fdc9cf1fa91eef34240227d5315d9"
+        },
+        "pair662-p662-return": {
+          "decoded": 105,
+          "events": "8483e2c5ef3ad16dd4562db5b19c27443abb4791c43dae72b483abeeaa89324e",
+          "packets": 137,
+          "trace": "d17966c42ac5e6a32662f8ba3a67dcf3920f4903b3c95f67d8db771066e8ce6d"
+        },
+        "pair671-p2259-pair": {
+          "decoded": 208,
+          "events": "a1f1dc838d7482abebb50ed96c69fb249480b02b47654a0cf5d8a5adf96c6029",
+          "packets": 272,
+          "trace": "6a2eaf843ce450114b845b5eb01c6bf35a75f2940045a674b645a4814d9acc95"
+        },
+        "pair671-p2259-return": {
+          "decoded": 143,
+          "events": "66ea2f72f2383cb4d7d744f555b01887a5becd9e4edb0ec455913b8a2a30256b",
+          "packets": 176,
+          "trace": "d564c5bc3b47b4a8e3a015a6e9b5d0e407e905eab3d4f20f2d7cecf0916edb70"
+        },
+        "pair671-p671-pair": {
+          "decoded": 192,
+          "events": "41e312e9b9c0fb9e99e3e76cd125462a7c4afaa8cd17b08ef7f68bded33279cc",
+          "packets": 257,
+          "trace": "265a01902307e12b52d24de34f2e3139b63c7758ce4fda96b2b8e37216f6efe7"
+        },
+        "pair671-p671-return": {
+          "decoded": 109,
+          "events": "f3666eb051b61d142b208656e0739b66475ae0e4766d673a8a684e18b9cd0913",
+          "packets": 141,
+          "trace": "a444abb2cd131adadcec7bc815e60a2f10d001ea9694f3b1febde7649c37f175"
+        }
+      }
+    }
+  },
+  "listener_policy": {
+    "cases": [
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "true",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false,
+        "udp_exclusive": true
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "true",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "false",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": true,
+        "udp_exclusive": true
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "false",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "omitted",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false,
+        "udp_exclusive": true
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "omitted",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "private",
+        "allow_list": "duplicate",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "private",
+        "allow_list": "true",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "private",
+        "allow_list": "false",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "private",
+        "allow_list": "omitted",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "true",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "true",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "false",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "false",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "omitted",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "omitted",
+        "listener": "refused",
+        "online": false,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V2",
+        "adapter": "loopback",
+        "allow_list": "duplicate",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "loopback",
+        "allow_list": "true",
+        "discovery_http": 200,
+        "listener": "started",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "loopback",
+        "allow_list": "false",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      },
+      {
+        "abi": "V1",
+        "adapter": "loopback",
+        "allow_list": "omitted",
+        "listener": "refused",
+        "online": true,
+        "released": true,
+        "static_nat": false
+      }
+    ],
+    "legacy": "69081069b7cc2f24fcea525515c119a98e0451d262cb9ecc96229bb3b2aba03a",
+    "mode": "dll-listener",
+    "player_login": false
+  },
+  "mode": "synthetic-dual",
+  "pairs": 56,
+  "previous_attempts": [
+    {
+      "candidate": "b59f77d113dc3f0cfcfe1c0a6f4c962c808db8173f6736d754fe5d553dc45ddd",
+      "http": 504,
+      "requests": 16,
+      "server_log": "ceeb567692684c358a7330314708cc6e6d21836f14d0e24b4aa21c96e7f6a232",
+      "stage": "signal-offer",
+      "stun_servers": 2,
+      "target": "2660"
+    },
+    {
+      "candidate": "b75f19f1a304cefd5ff54ff54bc0280f66312b7cd992eaf39f454d664952c7e4",
+      "protocol": 589,
+      "server_log": "d031bc85b42b37749f09547892890c5c36443fabd3bd16b8288e7eef0c292c87",
+      "stage": "early-probe-reconnect",
+      "target": "2632"
+    }
+  ],
+  "public_internet": false,
+  "remote_device": false,
+  "retail": false
+}

@@ -10,6 +10,34 @@ SPEC.loader.exec_module(export)
 
 
 class SourceManifestTests(unittest.TestCase):
+    def test_candidate_only_exports_reviewed_matrix(self):
+        folder = "docs/evidence/1.2.0-rc.1"
+        self.assertTrue(export.public_file(f"{folder}/matrix.json"))
+        for name in ("launch.json", "raw/matrix.json", "permissions.json", "identity.txt"):
+            self.assertFalse(export.public_file(f"{folder}/{name}"))
+
+    def test_documentation_links_include_only_the_reviewed_icons_and_lab_guide(self):
+        for name in ("assets/icons/magicstar-pixel-network.svg", "assets/icons/magicstar-pixel-star.svg",
+                     "assets/icons/magicstar-pixel-terrain.svg", "backends/121132/README.md"):
+            with self.subTest(name=name):
+                self.assertIn(name, export.REQUIRED_CONTENTS)
+                self.assertTrue(export.public_file(name))
+                self.assertTrue((export.ROOT / name).is_file())
+        for name in ("assets/icons/local.svg", "backends/121132/Plugin.cpp", "backends/121132/codec/session.go",
+                     "archive/121132/build.py", "archive/121132/codec/session.go", "archive/121132/README.md",
+                     "backends/121132/server.properties", "backends/121132/allowlist.json"):
+            self.assertFalse(export.public_file(name))
+
+    def test_development_archive_includes_summaries_but_not_private_sidecars(self):
+        folder = "docs/evidence/1.2.0-dev.2"
+        for report in ("retail", "trades", "matrix", "network", "client-818", "adjacent"):
+            path = f"{folder}/{report}.json"
+            self.assertIn(path, export.REQUIRED_CONTENTS)
+            self.assertTrue(export.public_file(path))
+        for record in ("server.log", "allowlist.json", "retail-client.json", "join/launch.json",
+                       "raw/retail.json", "screen.png", "discovery.txt", "wire/down-080-01.bin"):
+            self.assertFalse(export.public_file(f"{folder}/{record}"))
+
     def test_mixed_transport_reference_inputs_are_required_and_scoped(self):
         for name in ("tools/managed_raknet/native/msrak.def", "tools/protocol_codegen/CheckLegacyUi.java",
                      "tools/managed_raknet/testdata/managed_receive.go",

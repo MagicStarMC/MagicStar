@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "MagicStar/Common/PacketCursor.h"
+#include "MagicStar/Runtime/P120Protocol.h"
 #include "MagicStar/PacketAdapters/Common/LegacyMobEffect.h"
 #include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #include "MagicStar/PacketAdapters/P121/P685Requests.h"
@@ -59,7 +60,7 @@ inline bool StripP898TextNames(std::string_view body, std::string& fixed) {
 } // namespace detail
 
 [[nodiscard]] inline bool ConvertP2225TextToP121(int protocol, std::string_view body, std::string& output) {
-    if (!P121ReadinessBit(protocol) || body.size() > 512U * 1024U ||
+    if ((!P121ReadinessBit(protocol) && !P120ReadinessBit(protocol)) || body.size() > 512U * 1024U ||
         !detail::ReadText(body, detail::TextLayout::Fixed2225)) return false;
     detail::PacketCursor cursor(body);
     const auto translated = cursor.boolean();
@@ -75,21 +76,31 @@ inline bool StripP898TextNames(std::string_view body, std::string& fixed) {
         converted.push_back(static_cast<char>(translated));
         const auto fields = cursor.offset();
         if (category == 1) cursor.string();
+        const auto message = cursor.offset();
         cursor.string();
+        const auto afterMessage = cursor.offset();
         if (category == 2) {
             const auto count = cursor.var32();
             for (std::uint32_t i = 0; i < count; ++i) cursor.string();
         }
         cursor.string(); cursor.string();
-        converted.append(body.substr(fields, cursor.offset() - fields));
-        detail::AppendP121String(converted, cursor.boolean() ? cursor.readString() : std::string_view{});
+        const auto end = cursor.offset();
+        const auto filtered = cursor.boolean() ? cursor.readString() : std::string_view{};
+        if (protocol <= 671 && !filtered.empty()) {
+            converted.append(body.substr(fields, message - fields));
+            detail::AppendP121String(converted, filtered);
+            converted.append(body.substr(afterMessage, end - afterMessage));
+        } else {
+            converted.append(body.substr(fields, end - fields));
+            if (protocol > 671) detail::AppendP121String(converted, filtered);
+        }
     }
     output.swap(converted);
     return true;
 }
 
 [[nodiscard]] inline bool ConvertP121TextToP2225(int protocol, std::string_view body, std::string& output) {
-    if (!P121ReadinessBit(protocol) || body.size() > 512U * 1024U) return false;
+    if ((!P121ReadinessBit(protocol) && !P120ReadinessBit(protocol)) || body.size() > 512U * 1024U) return false;
     detail::PacketCursor cursor(body);
     std::string converted;
     if (protocol == 898) {
@@ -102,7 +113,7 @@ inline bool StripP898TextNames(std::string_view body, std::string& fixed) {
         const auto fields = cursor.offset();
         cursor.string(); cursor.string(); cursor.string(); cursor.string();
         const auto filter = cursor.offset();
-        const auto filtered = cursor.readString();
+        const auto filtered = protocol <= 671 ? std::string_view{} : cursor.readString();
         if (!cursor.finished()) return false;
         converted.append(body.substr(fields, filter - fields));
         converted.push_back(static_cast<char>(!filtered.empty()));
@@ -349,7 +360,12 @@ inline bool StripP898TextNames(std::string_view body, std::string& fixed) {
 }
 
 [[nodiscard]] constexpr bool IsUnavailableEarlyP121Packet(int protocol, std::uint32_t id) {
-    if (!P121ReadinessBit(protocol) || protocol > 819) return false;
+    if ((!P121ReadinessBit(protocol) && !P120ReadinessBit(protocol)) || protocol > 819) return false;
+    if (protocol <= 671) {
+        const auto last = protocol >= 649 ? 308U : protocol >= 630 ? 307U :
+                          protocol >= 618 ? 305U : protocol >= 594 ? 304U : 303U;
+        if (id > last) return true;
+    }
     if (id >= 329) return true;
     if (id == 328) return protocol < 818;
     if (id == 326 || id == 327) return protocol < 800;

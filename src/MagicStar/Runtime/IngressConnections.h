@@ -263,6 +263,8 @@ public:
         return count;
     }
 
+    [[nodiscard]] bool empty() const noexcept { return mByPeer.empty(); }
+
     [[nodiscard]] bool hasLoginOwners() const {
         for (auto const& [peer, record] : mByPeer) {
             if (record.loginState != LatestLoginState::None) return true;

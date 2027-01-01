@@ -15,6 +15,9 @@
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/RemoteConnector.h"
+#ifdef MAGICSTAR_LOOPBACK_ICE
+#include "mc/deps/nether_net/ServerNegotiator.h"
+#endif
 #include "mc/network/ServerNetworkHandler.h"
 #include "mc/world/level/Level.h"
 #include "mc/world/level/storage/LevelData.h"
@@ -34,6 +37,7 @@
 
 #include <array>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,7 +50,7 @@ namespace magicstar::lab {
 static decltype(&::MSListenIPv4) MSListenIPv4;
 static decltype(&::MSStop) MSStop;
 static decltype(&::MSSetServerStatus) MSSetServerStatus;
-static decltype(&::MSClaimExcept) MSClaimExcept;
+static decltype(&::MSClaimAvailable) MSClaimAvailable;
 static decltype(&::MSCompleted) MSCompleted;
 static decltype(&::MSDrop) MSDrop;
 static decltype(&::MSRead) MSRead;
@@ -61,7 +65,7 @@ static bool loadTransport(std::filesystem::path const& path) {
     MS_RESOLVE(MSListenIPv4);
     MS_RESOLVE(MSStop);
     MS_RESOLVE(MSSetServerStatus);
-    MS_RESOLVE(MSClaimExcept);
+    MS_RESOLVE(MSClaimAvailable);
     MS_RESOLVE(MSCompleted);
     MS_RESOLVE(MSDrop);
     MS_RESOLVE(MSRead);
@@ -72,9 +76,9 @@ static bool loadTransport(std::filesystem::path const& path) {
 static ListenerLifetime lifetime;
 static ll::mod::NativeMod* ownerMod;
 static std::string configuredName;
+static std::string joinAddress;
 #ifdef MAGICSTAR_LEGACY_DISCOVERY
 static CompatibilityPolicy compatibility;
-static std::string joinAddress;
 #endif
 #endif
 
@@ -237,7 +241,9 @@ public:
             !expected.owner_before(current) && route() == Route::Exact) MSDrop(generation);
     } catch (...) { quarantine(); }
 
-    State pump(uint64_t listener, RakNetSlot const& sibling) noexcept try {
+    uint64_t reservedGuid() const noexcept { return generation ? id.mGuid.g : 0; }
+
+    State pump(uint64_t listener, uint64_t* reserved, int count) noexcept try {
         if (busy) return State::Busy;
         busy = true;
         struct Reset { bool& flag; ~Reset() { flag = false; } } reset{busy};
@@ -277,9 +283,10 @@ public:
             return quarantine();
         }
         uint64_t guid{};
-        generation = MSClaimExcept(listener, sibling.generation ? sibling.id.mGuid.g : 0, &guid);
+        generation = MSClaimAvailable(listener, reserved, count, &guid);
         if (!generation) return State::Idle;
-        if (!guid || guid == UINT64_MAX || (sibling.generation && sibling.id.mGuid.g == guid)) return retire();
+        if (!guid || guid == UINT64_MAX || std::find(reserved, reserved + count, guid) != reserved + count)
+            return retire();
         id.mType = NetworkIdentifier::Type::RakNet;
         id.mGuid = RakNet::RakNetGUID(guid, 0);
         if (route() != Route::Gone) return retire();
@@ -314,14 +321,17 @@ public:
     }
 };
 
+constexpr size_t MaxManagedPeers = 128;
+
 class RakNetSlots final {
-    RakNetSlot peers[2];
+    NetworkSystem& network;
+    std::deque<RakNetSlot> peers;
     const uint64_t listener;
 
 public:
     __declspec(dllexport) RakNetSlots(NetworkSystem& owner, uint16_t port, uint16_t advertised,
                                     uint16_t* protocols, int count, std::string host)
-        : peers{RakNetSlot(owner), RakNetSlot(owner)},
+        : network(owner),
           listener(MSListenIPv4(port, advertised, protocols, count, host.data(), static_cast<int>(host.size()))) {}
 #if !MAGICSTAR_MANAGED_RAKNET_LAB
     // In the resident DLL only ListenerLifetime stops Go, outside loader lock.
@@ -329,16 +339,35 @@ public:
 #endif
     uint64_t token() const noexcept { return listener; }
 
-    State pumpSlot(size_t i) noexcept {
+    void pump(auto observe) {
+        std::array<uint64_t, MaxManagedPeers> reserved;
+        int count = 0;
+        // Finish every native teardown before claiming replacements. A dropped
+        // UDP connection can still own a native route for several ticks.
+        for (size_t i = 0; i < peers.size(); ++i) {
+            if (!peers[i].reservedGuid()) continue;
 #if MAGICSTAR_MANAGED_RAKNET_LAB
-        if (lifetime.closed()) return State::Idle;
+            if (lifetime.closed()) return;
 #endif
-        return peers[i].pump(listener, peers[1 - i]);
+            observe(i, peers[i].pump(listener, reserved.data(), count));
+            if (auto guid = peers[i].reservedGuid()) reserved[count++] = guid;
+        }
+        for (size_t i = 0; i < MaxManagedPeers; ++i) {
+#if MAGICSTAR_MANAGED_RAKNET_LAB
+            if (lifetime.closed()) return;
+#endif
+            if (i == peers.size()) peers.emplace_back(network);
+            auto& slot = peers[i];
+            if (slot.reservedGuid()) continue;
+            const auto state = slot.pump(listener, reserved.data(), count);
+            if (state == State::Idle) break;
+            observe(i, state);
+            if (auto guid = slot.reservedGuid()) reserved[count++] = guid;
+        }
     }
-
-    __declspec(dllexport) std::array<State, 2> pump() noexcept {
-        return {pumpSlot(0), pumpSlot(1)};
-    }
+#if !MAGICSTAR_MANAGED_RAKNET_LAB
+    __declspec(dllexport) void pump() { pump([](size_t, State) {}); }
+#endif
 
     void disconnect(NetworkSystem& owner, NetworkIdentifier const& source,
                     std::shared_ptr<BatchedNetworkPeer> const& expected) noexcept {
@@ -356,11 +385,37 @@ std::optional<RakNetSlots> slots;
 std::atomic<NetworkSystem*> boundOwner{};
 RemoteConnector* primary{};
 std::thread::id scheduler;
-std::array<State, 2> previous{};
+std::array<State, MaxManagedPeers> previous{};
 
 struct PumpGuard {
     ~PumpGuard() { pumping.clear(); }
 };
+
+#ifdef MAGICSTAR_LOOPBACK_ICE
+using Peer = webrtc::PeerConnectionInterface;
+using Answer = brstd::move_only_function<void(Bedrock::Result<webrtc::scoped_refptr<Peer>, NetherNet::ESessionError>)>;
+
+// LeviLamina's High priority handler adds public STUN endpoints before the
+// native answer. A loopback-only socket cannot gather public candidates.
+LL_TYPE_INSTANCE_HOOK(
+    LoopbackAnswer, ll::memory::HookPriority::Low, NetherNet::ServerNegotiator,
+    &NetherNet::ServerNegotiator::$createAnswer, void, Peer::RTCConfiguration const& config,
+    NetherNet::ConnectRequest const& offer, Answer&& complete
+) {
+    auto& servers = const_cast<Peer::RTCConfiguration&>(config).servers.get();
+    if (!armed || lifetime.closed() || servers.size() != 2 ||
+        servers[0].uri != "stun:stun.l.google.com:19302" || servers[1].uri != "stun:stun.miwifi.com:3478" ||
+        !servers[0].urls.empty() || !servers[1].urls.empty())
+        return origin(config, offer, std::move(complete));
+    struct Restore {
+        Peer::IceServers& servers;
+        Peer::IceServers saved;
+        ~Restore() { servers.swap(saved); }
+    } restore{servers, {}};
+    servers.swap(restore.saved);
+    origin(config, offer, std::move(complete));
+}
+#endif
 
 void runSlots(NetworkSystem& network) noexcept {
     if (!armed || lifetime.closed() || pumping.test_and_set()) return;
@@ -386,8 +441,7 @@ void runSlots(NetworkSystem& network) noexcept {
             primary = connector;
             scheduler = std::this_thread::get_id();
             constexpr std::array series126{924, 944, 975, 1001, 2168, 2193, 2225};
-            constexpr std::array experimental120{622, 630, 649, 662, 671};
-            std::array<uint16_t, experimental120.size() + packet_adapters::kP121SupportedProtocols.size() + series126.size()> protocols{backend::kProtocol};
+            std::array<uint16_t, kP120Protocols.size() + packet_adapters::kP121SupportedProtocols.size() + series126.size()> protocols{backend::kProtocol};
             int count = 1;
             uint16_t advertised = backend::kProtocol;
             auto includeReady = [&](int protocol) {
@@ -400,6 +454,7 @@ void runSlots(NetworkSystem& network) noexcept {
 #endif
                 protocols[count++] = static_cast<uint16_t>(protocol);
             };
+            for (int protocol : kP120Protocols) includeReady(protocol);
             for (int protocol : packet_adapters::kP121SupportedProtocols) includeReady(protocol);
             for (int protocol : series126) includeReady(protocol);
 #ifdef MAGICSTAR_LEGACY_DISCOVERY
@@ -407,16 +462,13 @@ void runSlots(NetworkSystem& network) noexcept {
 #else
             char address[16]{};
             const auto length = GetEnvironmentVariableA("MAGICSTAR_RAKNET_IPV4", address, sizeof(address));
-            std::string host = "127.0.0.1";
+            std::string host = joinAddress;
             if (length >= sizeof(address) || (!length && GetLastError() != ERROR_ENVVAR_NOT_FOUND)) {
                 seal();
                 logger.warn("MagicStar dual_transport status=unavailable reason=invalid_bind_address");
                 return;
             }
             if (length) host.assign(address, length);
-            if (host == "127.0.0.1") {
-                for (int protocol : experimental120) includeReady(protocol);
-            }
 #endif
             slots.emplace(network, serverPort, advertised, protocols.data(), count, host);
             if (!lifetime.publish(slots->token(), MSStop)) {
@@ -424,7 +476,7 @@ void runSlots(NetworkSystem& network) noexcept {
                             "check UDP port={} and the configured local IPv4 address", serverPort);
                 return;
             }
-            logger.info("MagicStar dual_transport status={} port={} advertised={} protocols={} slots=2",
+            logger.info("MagicStar dual_transport status={} port={} advertised={} protocols={} slots=dynamic",
                         host == "127.0.0.1" ? "loopback_bound" : "ipv4_bound", serverPort, advertised, count);
         }
         if (boundOwner != &network || primary != connector || scheduler != std::this_thread::get_id()) {
@@ -442,12 +494,7 @@ void runSlots(NetworkSystem& network) noexcept {
             if (state == State::Unconfirmed)
                 logger.warn("MagicStar dual_transport status=cleanup_pending reason=route_unconfirmed slot={}", i);
         };
-        const auto states = slots->pump();
-        for (size_t i = 0; i < states.size(); ++i) observe(i, states[i]);
-        // Report both retirements before reusing a GUID. Try exactly once
-        // without pumping a survivor's writes or re-entering a draining route.
-        for (size_t i = 0; i < states.size(); ++i)
-            if (states[i] == State::Retired) observe(i, slots->pumpSlot(i));
+        slots->pump(observe);
     } catch (...) {
         seal();
         try {
@@ -470,7 +517,7 @@ LL_TYPE_INSTANCE_HOOK(
 void arm(ll::mod::NativeMod& mod, const CompatibilityPolicy& policy, const NetherNetBinding& binding,
          unsigned short port) noexcept {
 #else
-void arm() noexcept {
+void arm(const std::string& bindAddress) noexcept {
 #endif
     if (armed || lifetime.closed()) return;
     try {
@@ -484,10 +531,11 @@ void arm() noexcept {
         const auto binding = netherNetBinding(properties);
         if (!binding) {
             mod.getLogger().warn("MagicStar dual_transport status=unavailable reason=server_properties "
-                                 "requires transport=nethernet, online-mode=true, allow-list=true and server-port");
+                                 "requires transport=nethernet, online-mode=true, explicit allow-list and server-port");
             return;
         }
         const auto port = binding->port;
+        joinAddress = bindAddress;
         configuredName = binding->name;
 #endif
         if (!loadTransport(std::filesystem::absolute(mod.getModDir() / "msrak.dll")) ||
@@ -497,6 +545,19 @@ void arm() noexcept {
             return;
         }
         ownerMod = &mod;
+#ifdef MAGICSTAR_LOOPBACK_ICE
+#ifdef MAGICSTAR_LEGACY_DISCOVERY
+        const bool localOnly = binding.explicitLoopback;
+#else
+        const bool localOnly = binding->explicitLoopback;
+#endif
+        if (localOnly) {
+            if (LoopbackAnswer::hook() == 0)
+                mod.getLogger().info("MagicStar loopback ICE: host candidates for default STUN");
+            else
+                mod.getLogger().warn("MagicStar loopback ICE hook unavailable, leaving native gathering unchanged");
+        }
+#endif
         serverPort = port;
         armed = true;
 #ifdef MAGICSTAR_TESTED_RAKNET_PAIR

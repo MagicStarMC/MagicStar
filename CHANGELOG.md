@@ -5,6 +5,21 @@ All notable changes to MagicStar are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- All seven 1.1.0 backends now accept the eight stable Bedrock 1.20 protocol groups over RakNet. Server owners can disable individual protocols or the entire series.
+- A separate LeviLamina 1.4.4 build for BDS 1.21.93.1 accepts 1.21.90 clients (818) alongside native clients (819).
+- On BDS 1.21.132.3 and 1.26.10.4, the optional NetherNet listener can bind to a LAN interface and advertise a static public IPv4 address. Online authentication remains mandatory and BDS controls the allowlist. The 26.20 listener remains local.
+
+### Fixed
+
+- Managed RakNet on 26.32, 26.40, 26.51 and 26.60 now follows the server player limit up to 128 transport slots. Reconnecting clients wait for all matching native routes to retire.
+- Preserve native-only configurations when upgrading from 1.1. New configurations carry a schema version.
+- Project the 1.21.93 disc as a display-only unknown item for 818 inventory, equipment and dropped stacks.
+- Restore 1.20 chain, hanging sign, lightning rod and banner pattern recipes and the spreadplayers directory entry. The 589 command directory retains the terminal execute run form.
+
+- Restored leatherworker and mason offers on 1.20 clients by translating turtle scute names and block states inside trades. The [development report](docs/development-1.2.md) covers retail purchases, crafting, reconnections and the limits of the same-machine network tests.
+
 ## [1.1.0](https://github.com/MagicStarMC/MagicStar/releases/tag/v1.1.0) - 2026-12-29
 
 ### Added

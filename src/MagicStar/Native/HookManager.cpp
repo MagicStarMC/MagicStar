@@ -13,6 +13,9 @@
 #    include "MagicStar/Native/LoginReadLocation.h"
 #    include "MagicStar/Native/LegacyLoginProof.h"
 #    include "MagicStar/Native/P121WindowsLogin.h"
+#    include "MagicStar/Native/P2259OnlineLogin.h"
+#    include "MagicStar/Native/OfflineLogin.h"
+#    include "MagicStar/Native/OfflineAccounts.h"
 #    include "MagicStar/PacketAdapters/P121/P121Protocol.h"
 #    include "ll/api/mod/NativeMod.h"
 #    include "mc/certificates/identity/PlayerAuthenticationType.h"
@@ -155,9 +158,10 @@ LL_TYPE_INSTANCE_HOOK(
         return origin(stream, context);
     };
     const bool legacy = current && verifyLegacyLogin && LegacyChainEnvelope(selected.protocol) != ChainEnvelope::Native;
-    if (!current || (!legacy && !P120ReadinessBit(selected.protocol) && !ObserveP121Login(selected.protocol))) return read();
+    const bool bindPacket = legacy || selected.protocol == 2259 || (current && verifyLegacySelfSigned);
+    if (!current || (!bindPacket && !P120ReadinessBit(selected.protocol) && !ObserveP121Login(selected.protocol))) return read();
     auto decoded = read();
-    if (legacy && decoded) plugin.bindVerifiedLogin(selected, *this);
+    if (bindPacket && decoded) plugin.bindDecodedLogin(selected, *this);
     try {
         plugin.getSelf().getLogger().info(
             "MagicStar latest_login stage=native_read sequence={} protocol={} status={} code={}",
@@ -288,14 +292,43 @@ LL_TYPE_INSTANCE_HOOK(
     LoginPacket const& packet
 ) {
     auto& plugin = MagicStar::getInstance();
+    auto lease = plugin.enterNativeCallback();
+    if (lease) {
+        try {
+            if (auto identity = plugin.takeVerifiedLogin(source, packet)) return legacyAccount(*identity);
+            if (auto identity = plugin.takeOfflineLogin(source, packet)) return legacyAccount(*identity);
+        } catch (...) {}
+    }
+
+    // Native validation owns its failures, including exceptions. Never retry it.
+    auto result = origin(source, packet);
+    if (!lease || !result) return result;
     try {
-        if (auto lease = plugin.enterNativeCallback()) {
-            if (auto identity = plugin.takeVerifiedLogin(source, packet)) {
-                return legacyAccount(*identity);
-            }
+        const auto profile = plugin.resolveOfficialLogin(source, packet, result->Xuid.get());
+        auto& logger = plugin.getSelf().getLogger();
+        switch (profile.status) {
+        case ProfileStatus::Bind:
+        case ProfileStatus::Restore:
+            result->AuthenticatedUuid = mce::UUID::fromString(profile.uuid);
+            if (profile.status == ProfileStatus::Bind)
+                logger.info("MagicStar offline_login stage=official_bound status=1 priority=offline existing_bds_profile=preserved");
+            else
+                logger.info("MagicStar offline_login stage=official_restored status=1");
+            break;
+        case ProfileStatus::Conflict:
+            logger.warn("MagicStar offline_login stage=official_conflict identity=native");
+            break;
+        case ProfileStatus::WriteFailed:
+        case ProfileStatus::Unavailable:
+            logger.warn("MagicStar offline_login stage=official_failed reason={} identity=native",
+                        profile.status == ProfileStatus::WriteFailed ? "write" : "read_or_format");
+            break;
+        case ProfileStatus::Native: break;
         }
-    } catch (...) {}
-    return origin(source, packet);
+    } catch (...) {
+        try { plugin.getSelf().getLogger().warn("MagicStar offline_login stage=official_error"); } catch (...) {}
+    }
+    return result;
 }
 #endif
 
@@ -407,7 +440,14 @@ bool HookManager::installLegacyLogin(ll::io::Logger& logger) {
             return false;
         }
         verifyLegacyLogin = verify;
-        logger.info("MagicStar legacy_login stage=ready");
+        verifyOnlineLogin = reinterpret_cast<VerifyOnlineLogin>(GetProcAddress(module, "VerifyOnlineLoginV1"));
+        if (verifyOnlineLogin) {
+            if (auto warm = reinterpret_cast<void (*)()>(GetProcAddress(module, "WarmOnlineKeysV1"))) warm();
+        }
+        verifyOfflineLogin = reinterpret_cast<VerifyOfflineLogin>(GetProcAddress(module, "VerifyOfflineLoginV1"));
+        verifyLegacySelfSigned = reinterpret_cast<VerifyOfflineLogin>(GetProcAddress(module, "VerifyLegacySelfSignedV1"));
+        logger.info("MagicStar legacy_login stage=ready offline_login={} legacy_self_signed={}",
+                    verifyOfflineLogin ? "available" : "missing", verifyLegacySelfSigned ? "available" : "missing");
     }
     if (P1219xLoginObservationEnabled()) {
         try {
